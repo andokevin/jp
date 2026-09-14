@@ -268,8 +268,13 @@ ne se voit nulle part : la réponse est un JSON de plus.
 ## Les autres, en une phrase chacun
 
 **`auth.ts`** — le jeton n'est jamais stocké en clair, seule son empreinte
-SHA-256 l'est. Un jeton révoqué qui réapparaît fait tomber **toute la famille**
-de rotation : c'est le signe d'un vol *(F0.2)*.
+SHA-256 l'est. La vérification est une **lecture pure** : elle trouve, contrôle,
+rend l'identité ou `null`, et n'écrit jamais. La première version révoquait toute
+la famille de rotation dès qu'un jeton révoqué réapparaissait — **depuis un hook
+global et non authentifié**, ce qui en faisait un déni de service : n'importe quel
+jeton mort ramassé dans un journal coupait toutes les sessions de sa victime. La
+détection de réutilisation vit désormais sur le seul chemin de rafraîchissement,
+là où le secret est authentifié avant qu'on décide quoi que ce soit *(F0.2)*.
 
 **`contexte.ts`** — `AsyncLocalStorage` transporte l'identifiant de corrélation
 à travers les `await`. Une variable globale donnerait le même contexte à deux

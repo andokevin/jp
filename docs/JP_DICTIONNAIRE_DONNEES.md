@@ -98,7 +98,8 @@
 | **`utilisateur`** | ✅ | Le compte. Un seul par adresse électronique, **et d'un seul type — acheteur, boutique ou créatrice** *(`DP-02`)* |
 | **`code_otp`** | ✅ | Le code à 6 chiffres d'entrée. **S'ajoute au mot de passe, ne le remplace plus** |
 | **`identite_externe`** | ✅ | Le rattachement à un compte Google |
-| **`session`** | ✅ | Une session ouverte sur un appareil |
+| **`session`** | ✅ | **Un appareil connecté à un compte** — une ligne par appareil, qui survit aux rotations *(F0.2)* |
+| **`jeton_acces`** | ⬜ | Le laissez-passer court de 15 min. Sans révocation propre : sa validité se lit sur la session *(F0.2)* |
 | **`profil_acheteur`** | ✅ | Tailles, morphologie, budget, styles — ce qui personnalise le fil |
 | **`boutique`** | ✅ | La boutique : vérification, **abonnement**, score, abonnés |
 | **`profil_createur`** | ✅ | La créatrice : audience, palier, ventes générées |
@@ -142,14 +143,45 @@ carte SIM, première cause historique de perte de compte.
 
 ## `session` ✅
 
-**Rôle** — une session ouverte sur un appareil, révocable individuellement.
+**Rôle** — **un appareil connecté à un compte.** Une ligne par appareil, qui survit
+à toutes les rotations ; c'est l'unité qu'on affiche et qu'on révoque *(F0.2)*.
 
 | Attribut | Rôle |
 |---|---|
-| `jeton_empreinte` **UK** | **Le jeton n'est jamais stocké en clair.** Une fuite de base ne donne pas de session utilisable |
-| **`famille`** | La chaîne de rotation. **Quand un jeton de rafraîchissement déjà consommé réapparaît, c'est un vol : on révoque toute la famille**, pas seulement le jeton présenté *(F0.2)* |
-| `appareil`, `adresse_ip` | Affichage « mes appareils » |
-| `expire_le`, `revoquee_le` | — |
+| `empreinte_secret_rafraichissement` **UK** | **Le secret n'est jamais stocké en clair.** Une fuite de base ne donne pas de session utilisable. Le secret est **stable** pour la vie de la session : c'est ce qui permet d'authentifier un jeton ancien, donc de distinguer un vol d'une chaîne inventée |
+| **`generation`** | Le numéro de tour. **Une génération inférieure à la courante, présentée hors de la fenêtre de grâce, est une réutilisation : on révoque cette session** — jamais les autres appareils, jamais le compte *(F0.2)* |
+| `grace_jusqu_a` | 60 s de tolérance après une rotation, pour ne pas punir une réponse perdue sur un réseau lent |
+| `expire_le`, `expire_absolument_le` | Échéance glissante de 90 jours, plafonnée à 180 |
+| `appareil` | Affichage « appareils connectés ». **Donnée fournie par le client, donc non fiable** : bornée à 64 caractères, rendue comme du contenu |
+| `adresse_ip` | **Audit seulement — jamais affichée.** Une IP mobile change tous les jours et fuit sur une capture d'écran |
+| `revoquee_le`, `revoquee_motif` | `utilisateur` · `partout` · `reutilisation` · `plafond` · `migration` |
+| `derniere_utilisation_le` | Écrite **à la rotation seulement**, donc au quart d'heure près. Sert à l'affichage **et** à choisir qui évincer au-delà de cinq appareils |
+| `reverifiee_le` | La **fenêtre de confiance** de 10 min ouverte par une preuve d'identité *(R-C17)*. Portée par la session, jamais par le compte : prouver son identité sur un téléphone n'autorise rien sur la tablette. **Jamais prolongée par une rotation** |
+
+> **Cinq sessions vivantes au maximum par compte.** L'ouverture d'une sixième
+> révoque la plus anciennement utilisée, silencieusement : refuser dresserait un
+> mur au milieu du parcours d'entrée *(F0.2)*.
+
+> **`famille` a disparu.** Elle désignait la chaîne de rotation d'un appareil ;
+> avec une ligne par appareil, elle vaudrait toujours `id`. **La famille EST la
+> session.**
+
+## `jeton_acces` ⬜
+
+**Rôle** — un laissez-passer court, présenté à chaque requête. Plusieurs par
+session : une rotation concurrente en produit deux, tous deux valides.
+
+| Attribut | Rôle |
+|---|---|
+| `session_id` **FK** | `ON DELETE CASCADE` |
+| `empreinte` **UK** | Jamais le jeton en clair |
+| `expire_le` | 15 minutes |
+
+> **Pas de `revoquee_le`.** La validité se lit **par jointure sur la session** :
+> révoquer une session invalide tous ses jetons d'accès sans une seule écriture, et
+> sans fenêtre résiduelle de 15 minutes. C'est ce qui rend la révocation immédiate.
+> La table porte son propre **`REVOKE UPDATE`** : un jeton d'accès ne se modifie
+> jamais, et `ALTER DEFAULT PRIVILEGES` accorde tout aux tables futures.
 
 ## `boutique` ✅
 

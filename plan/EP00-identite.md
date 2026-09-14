@@ -611,25 +611,44 @@ depend: [F0.1, F3.3]
 
 `P1 · M · complet` — **Dépend de** F0.1 · **Règles** R-C2
 
-### 1. Conception
-Une reconnexion fréquente est rédhibitoire *(R-C2)*. Jeton d'accès court (15 min) et jeton de rafraîchissement long (90 jours, rotatif), plusieurs appareils simultanés, liste des sessions consultable et révocable.
+> **Conception faite.** Le détail vit désormais dans
+> [`docs/specs/F0.2-session-fonctionnel.md`](../docs/specs/F0.2-session-fonctionnel.md)
+> et [`docs/specs/F0.2-session-technique.md`](../docs/specs/F0.2-session-technique.md).
+> Ce qui suit en est le résumé ; en cas de désaccord, ce sont les spécifications
+> qui font foi.
 
-**Pourquoi la rotation du jeton de rafraîchissement.** Un jeton long non rotatif volé donne un accès permanent. Avec rotation et détection de réutilisation, un vol est détecté au premier conflit et toute la famille de jetons est révoquée.
+### 1. Conception
+Une reconnexion fréquente est rédhibitoire *(R-C2)*. Jeton d'accès court (15 min) et jeton de rafraîchissement long (90 jours glissants, plafonnés à 180), **jusqu'à cinq appareils simultanés** — le sixième évince le plus anciennement utilisé —, liste des sessions consultable et révocable.
+
+**Pourquoi la rotation du jeton de rafraîchissement.** Un jeton long non rotatif volé donne un accès permanent. Avec rotation et détection de réutilisation, un vol est détecté au premier conflit et **la session de cet appareil** est révoquée.
+
+**Deux défauts existants, découverts à la conception et corrigés ici.** `verifierJeton` révoque toute une famille depuis un hook global et non authentifié — c'est un déni de service sur compte, déclenchable avec n'importe quel jeton mort ; il devient une lecture pure. Et le nettoyeur de journaux filtre par nom de clé exact, donc laisserait passer `jetonRafraichissement`.
 
 ### 2. Structure de code
-`apps/api/src/plateforme/session.ts` · `modules/identite/sessions.ts` · `apps/mobile/src/noyau/session.ts` (rafraîchissement transparent, file d'attente des requêtes pendant le renouvellement) · `apps/mobile/src/features/reglages/ecrans/EcranSessions.tsx`.
+`apps/api/src/plateforme/auth.ts` *(rotation, détection de réutilisation, fenêtre de confiance)* · `modules/identite/routes.ts` *(les cinq routes)* · `apps/mobile/src/noyau/session.ts` *(deux secrets, rafraîchissement transparent, file d'attente des requêtes pendant le renouvellement)* · `apps/mobile/src/features/reglages/ecrans/EcranAppareils.tsx`.
 
 ### 3. Base de données
+**Une ligne par appareil, et non une par rotation** — le secret est stable, seule la génération tourne. Les jetons d'accès vivent dans leur propre table, sans `revoquee_le` : leur validité se lit par jointure, ce qui rend la révocation immédiate sans écriture.
+
 ```
 session
-  id PK · utilisateur_id FK · famille_id
-  empreinte_rafraichissement · appareil_libelle · derniere_utilisation_le
-  expire_le · revoquee_le null
-  IDX(utilisateur_id, revoquee_le)
+  id PK · utilisateur_id FK
+  empreinte_secret_rafraichissement UK · generation
+  grace_jusqu_a · expire_le · expire_absolument_le
+  appareil_libelle · derniere_utilisation_le
+  revoquee_le null · revoquee_motif null
+  IDX(utilisateur_id, expire_le)
+  ⚠ famille_id supprimée — la famille EST la session
+
+jeton_acces
+  id PK · session_id FK ON DELETE CASCADE
+  empreinte UK · cree_le · expire_le
+  IDX(session_id) · IDX(expire_le)
+  ⚠ REVOKE UPDATE — un jeton d'accès ne se modifie jamais
 ```
 
 ### 4. Design
-Écran « Mes appareils » : liste, appareil courant marqué, « Déconnecter » par ligne et « Déconnecter partout ».
+Écran « Appareils connectés » : liste, appareil courant marqué, « Déconnecter » par ligne et « Déconnecter tous les autres appareils » — le bouton épargne l'appareil courant, et le libellé doit le dire. **Aucune adresse IP n'est affichée** : elle change tous les jours sur un réseau mobile, n'aide personne à reconnaître son téléphone, et fuit à la première capture d'écran partagée.
 
 **Prompt Stitch** — préambule commun, puis :
 ```
@@ -642,12 +661,18 @@ At the bottom, a full-width secondary destructive button "Déconnecter partout".
 ```
 
 ### 5. Backend
-`POST /auth/rafraichir` (rotation, détection de réutilisation → révocation de la famille) · `GET /moi/sessions` · `DELETE /moi/sessions/:id` · `DELETE /moi/sessions`.
+`POST /identite/rafraichir` (rotation, détection de réutilisation → révocation de **cette session**) · `POST /identite/reverifier` (preuve d'identité, ouvre 10 min de confiance — `R-C17`) · `GET /identite/sessions` · `DELETE /identite/sessions/:id` · `DELETE /identite/sessions`.
 
-**Tests** : rafraîchissement nominal ; réutilisation d'un jeton déjà tourné → **toute la famille révoquée** ; expiration ; révocation d'une session sans affecter les autres ; deux appareils simultanés.
+Les deux coupures exigent la fenêtre de confiance, sinon **403 `REVERIFICATION_REQUISE`** : sans cela, un voleur détenant une session couperait la propriétaire ligne par ligne.
+
+Le préfixe est `/identite/` et non `/moi/` : le module s'appelle ainsi et déclare déjà tous ses chemins de la sorte. Le jeton de rafraîchissement voyage **dans le corps**, jamais en en-tête, et la rotation ne passe **pas** par `executerUneSeuleFois` — qui écrirait le secret en clair pour 24 h et rendrait 409 sur deux requêtes concurrentes.
+
+**Tests** : rafraîchissement nominal ; rejeu dans la grâce de 60 s → **aucune révocation** ; rejeu hors grâce → **cette session seule** révoquée ; génération supérieure à la courante → session révoquée ; un mauvais secret ne révoque **rien** ; expiration et plafond absolu ; révocation d'une session sans affecter les autres ; deux appareils simultanés.
 
 ### 6. Frontend
-Intercepteur : sur 401, un seul rafraîchissement en vol, les requêtes concurrentes attendent puis rejouent. Sur échec, retour à l'accueil sans perte de contexte de navigation.
+Intercepteur : sur 401, un seul rafraîchissement en vol, les requêtes concurrentes attendent puis rejouent **avec leur clé d'idempotence d'origine** — une clé neuve ferait exécuter l'écriture deux fois. Sur échec, retour à l'accueil sans perte de contexte de navigation.
+
+Prérequis côté mobile : il n'existe aujourd'hui **aucun magasin de session** — le jeton vit dans un `useState` et le client API n'est instancié nulle part.
 
 ```issues
 feature: F0.2

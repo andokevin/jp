@@ -698,13 +698,27 @@ Convention : REST, JSON, `Authorization: Bearer`, en-tête `Idempotency-Key` obl
 
 ## 6.1 Principales ressources
 
+> **Le préfixe est `/identite/`.** Les chemins `/auth/…` listés jusqu'ici n'ont
+> jamais été implémentés : le module s'appelle `identite` et déclare tous ses
+> chemins ainsi. Corrigé à la conception de F0.2, qui refusait d'ouvrir un
+> troisième vocabulaire.
+
 ```
-POST   /auth/otp                        envoi du code par courriel, débit limité
-POST   /auth/otp/verifier               → jeton de session
-POST   /auth/google                     échange du jeton du fournisseur
-POST   /auth/email/changement           → code à l'ancienne adresse  (R-C13)
-POST   /auth/email/changement/confirmer → code à la nouvelle adresse
-POST   /auth/recuperation               demande instruite par un opérateur
+POST   /identite/otp/emettre            envoi du code par courriel, débit limité
+POST   /identite/otp/verifier           → couple de jetons + utilisateur
+POST   /identite/connexion              email + mot de passe
+PATCH  /identite/profil                 mise à jour du profil connecté
+
+POST   /identite/rafraichir             rotation, jeton DANS LE CORPS      (F0.2)
+POST   /identite/reverifier             preuve d'identité → 10 min         (R-C17)
+GET    /identite/sessions               les appareils connectés            (F0.2)
+DELETE /identite/sessions/:id           couper un appareil — fenêtre exigée (F0.2)
+DELETE /identite/sessions               couper tous les AUTRES appareils   (F0.2)
+
+POST   /identite/google                 échange du jeton du fournisseur
+POST   /identite/email/changement       → code à l'ancienne adresse  (R-C13)
+POST   /identite/email/changement/confirmer → code à la nouvelle adresse
+POST   /identite/recuperation           demande instruite par un opérateur
 POST   /moi/telephone                   → code SMS, à la 1re livraison  (R-C15)
 
 GET    /fil?curseur=&type=              fil « Pour toi »
