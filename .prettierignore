@@ -11,3 +11,6 @@ coverage/
 vp/
 prisma/migrations/
 plan/.issues.jsonl
+
+# Généré par Expo à chaque « expo start », et déjà ignoré par git.
+apps/mobile/expo-env.d.ts
