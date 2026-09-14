@@ -48,11 +48,7 @@ export const depot = {
   },
 
   /** Met à jour le profil acheteur (si les préférences arrivent après l'inscription). */
-  async mettreAJourProfilAcheteur(
-    db: PrismaClient,
-    userId: string,
-    clothingPreferences: string[],
-  ) {
+  async mettreAJourProfilAcheteur(db: PrismaClient, userId: string, clothingPreferences: string[]) {
     return db.buyerProfile.upsert({
       where: { userId },
       create: { userId, clothingPreferences },
@@ -65,6 +61,26 @@ export const depot = {
     return db.user.update({
       where: { id: userId },
       data: { passwordFingerprint, passwordUpdatedAt: new Date() },
+    });
+  },
+
+  /**
+   * Met à jour les champs de profil fournis. Les champs absents ne sont PAS
+   * touchés — c'est la sémantique de PATCH, et c'est ce qui permet d'envoyer
+   * le seul prénom sans effacer le téléphone.
+   */
+  async mettreAJourProfil(db: PrismaClient, userId: string, champs: auth.UpdateProfileSchema) {
+    return db.user.update({
+      where: { id: userId },
+      data: {
+        ...(champs.firstName !== undefined ? { firstName: champs.firstName } : {}),
+        ...(champs.lastName !== undefined ? { lastName: champs.lastName } : {}),
+        ...(champs.phone !== undefined ? { phone: champs.phone } : {}),
+        ...(champs.photoUrl !== undefined ? { photoUrl: champs.photoUrl } : {}),
+        ...(champs.language !== undefined ? { language: champs.language } : {}),
+        ...(champs.gender !== undefined ? { gender: champs.gender as never } : {}),
+        ...(champs.birthDate !== undefined ? { birthDate: champs.birthDate } : {}),
+      },
     });
   },
 

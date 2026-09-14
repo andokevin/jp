@@ -16,6 +16,7 @@ import { service } from './service.js';
 import { Limiteur, REGLES } from '../../plateforme/debit.js';
 import { erreurs } from '../../plateforme/erreurs.js';
 import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
+import { exigerIdentite } from '../../plateforme/auth.js';
 
 export const routes = [
   {
@@ -32,6 +33,11 @@ export const routes = [
     methode: 'POST',
     chemin: '/identite/connexion',
     quoi: 'Connexion classique par email et mot de passe',
+  },
+  {
+    methode: 'PATCH',
+    chemin: '/identite/profil',
+    quoi: 'Mise à jour du profil de l’utilisateur connecté',
   },
 ] as const;
 
@@ -100,7 +106,7 @@ export function enregistrerRoutes(app: FastifyInstance, db: PrismaClient) {
   });
 
   // 2. Verify OTP and create full account
-    // 2. Verify OTP and create full account
+  // 2. Verify OTP and create full account
   app.post('/identite/otp/verifier', async (req, reply) => {
     const cle = lireCleIdempotence(req);
 
@@ -130,5 +136,34 @@ export function enregistrerRoutes(app: FastifyInstance, db: PrismaClient) {
 
     const reponse = await service.connexionEmailMotDePasse(db, resultat.data);
     return reply.code(200).send(reponse);
+  });
+
+  // 4. Update the signed-in user's profile
+  app.patch('/identite/profil', async (req, reply) => {
+    // L'authentification AVANT tout le reste. Une requête sans jeton valide
+    // n'a pas à consommer de clé d'idempotence ni de quota.
+    const identite = exigerIdentite(req.identite);
+    const cle = lireCleIdempotence(req);
+
+    const resultat = await executerUneSeuleFois(
+      db,
+      { cle, methode: 'PATCH', chemin: '/identite/profil', corps: req.body },
+      async () => {
+        const parse = auth.updateProfileSchema.safeParse(req.body);
+        if (!parse.success) throw erreurs.requeteInvalide();
+
+        // Le quota porte sur l'UTILISATEUR, pas sur l'email : ici on sait qui
+        // parle. C'est plus juste — deux personnes derrière la même adresse IP
+        // ne se pénalisent pas l'une l'autre.
+        const verdict = await limiteur.verifier(`profil:${identite.userId}`, REGLES.ecriture);
+        if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+
+        const corps = await service.mettreAJourProfil(db, identite.userId, parse.data);
+        return { status: 200, corps };
+      },
+    );
+
+    reply.code(resultat.status);
+    return resultat.corps;
   });
 }
