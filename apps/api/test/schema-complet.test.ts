@@ -161,9 +161,9 @@ describe('ledger_entry — le cœur de la conformité (C4, D3)', () => {
   });
 
   it('jp_app ne peut ni modifier ni supprimer', async () => {
-    await expect(
-      base.appli.query(`UPDATE ledger_entry SET amount = 1`),
-    ).rejects.toMatchObject({ code: DROITS_REFUSES });
+    await expect(base.appli.query(`UPDATE ledger_entry SET amount = 1`)).rejects.toMatchObject({
+      code: DROITS_REFUSES,
+    });
     await expect(base.appli.query(`DELETE FROM ledger_entry`)).rejects.toMatchObject({
       code: DROITS_REFUSES,
     });

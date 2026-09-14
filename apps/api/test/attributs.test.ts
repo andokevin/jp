@@ -196,10 +196,10 @@ describe('article et variante — le facultatif du direct, le garde-fou du stock
     // En direct, la vendeuse essaie le vêtement devant la caméra. Exiger les
     // mesures fermerait le direct à celle qui ne les connaît pas.
     const article = await creerArticle();
-    const { rows } = await base.appli.query<{ measurements: unknown; clothing_condition: string | null }>(
-      `SELECT measurements, clothing_condition FROM article WHERE id = $1`,
-      [article],
-    );
+    const { rows } = await base.appli.query<{
+      measurements: unknown;
+      clothing_condition: string | null;
+    }>(`SELECT measurements, clothing_condition FROM article WHERE id = $1`, [article]);
     expect(rows[0]).toEqual({ measurements: null, clothing_condition: null });
   });
 
@@ -279,14 +279,9 @@ describe('article et variante — le facultatif du direct, le garde-fou du stock
 describe('panier — hors direct, et sans vérité sur le stock (D7 révisé)', () => {
   it('un seul panier ACTIF par personne', async () => {
     const moi = await creerUtilisateur();
-    await base.appli.query(
-      `INSERT INTO cart (id, user_id) VALUES (gen_random_uuid(), $1)`,
-      [moi],
-    );
+    await base.appli.query(`INSERT INTO cart (id, user_id) VALUES (gen_random_uuid(), $1)`, [moi]);
     await expect(
-      base.appli.query(`INSERT INTO cart (id, user_id) VALUES (gen_random_uuid(), $1)`, [
-        moi,
-      ]),
+      base.appli.query(`INSERT INTO cart (id, user_id) VALUES (gen_random_uuid(), $1)`, [moi]),
     ).rejects.toMatchObject({ constraint: 'panier_actif_unique' });
   });
 

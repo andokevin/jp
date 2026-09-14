@@ -54,7 +54,7 @@ describe('RequestCache', () => {
     expect(cache.get('a@jp.test')).not.toBeNull();
   });
 
-  it('à t=60 s pile : miss, ET l\'entrée expirée est retirée de la Map', () => {
+  it("à t=60 s pile : miss, ET l'entrée expirée est retirée de la Map", () => {
     // Deux assertions pour une seule règle. La première prouve que le get
     // rend `null` (visible). La seconde prouve que l'entrée a été
     // SUPPRIMÉE de la Map, pas juste filtrée à la sortie (invisible mais
@@ -91,7 +91,7 @@ describe('RequestCache', () => {
     expect(cache.get('c@jp.test')).toBeNull();
   });
 
-  it('set sur un email existant ÉCRASE l\'entrée précédente', () => {
+  it("set sur un email existant ÉCRASE l'entrée précédente", () => {
     // Scénario légitime : l'entrée précédente venait d'expirer au bord du
     // TTL, l'appel réseau est parti, la réponse fraîche arrive et doit
     // remplacer ce qui pouvait rester.

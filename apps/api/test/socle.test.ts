@@ -137,9 +137,7 @@ describe('utilisateur — R-C1 et R-C15', () => {
       email,
     ]);
     await expect(
-      base.appli.query(`INSERT INTO app_user (id, email) VALUES (gen_random_uuid(), $1)`, [
-        email,
-      ]),
+      base.appli.query(`INSERT INTO app_user (id, email) VALUES (gen_random_uuid(), $1)`, [email]),
     ).rejects.toMatchObject({ code: '23505' });
   });
 
