@@ -174,6 +174,13 @@ export const EVENEMENTS = {
   compteConnecte: 'compte.connecte',
   codeOtpEnvoye: 'code_otp.envoye',
   emailVerifie: 'email.verifie',
+
+  // ── Session longue et multi-appareil (F0.2) ───────────────────────────────
+  sessionRafraichie: 'session.rafraichie',
+  sessionRevoquee: 'session.revoquee',
+  sessionReutilisationDetectee: 'session.reutilisation_detectee',
+  sessionEvincee: 'session.evincee',
+  sessionReverifiee: 'session.reverifiee',
 } as const;
 
 export type NomEvenement = (typeof EVENEMENTS)[keyof typeof EVENEMENTS];

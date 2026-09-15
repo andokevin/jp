@@ -62,4 +62,7 @@ export const ACTIONS = {
   parametreModifie: 'exploitation.parametre.modifie',
   documentConsulte: 'identite.document.consulte',
   sessionRevoquee: 'identite.session.revoquee',
+  sessionsToutesRevoquees: 'identite.sessions.revoquees_toutes',
+  sessionReutilisationDetectee: 'identite.session.reutilisation_detectee',
+  sessionReverifiee: 'identite.session.reverifiee',
 } as const;

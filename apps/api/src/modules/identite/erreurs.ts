@@ -34,6 +34,13 @@ export const ERREURS = {
     new ErreurMetier('TOKEN_EXTERNE_INVALIDE', 401, 'error.invalid_external_token'),
 
   EMAIL_NON_VERIFIE: () => new ErreurMetier('EMAIL_NON_VERIFIE', 403, 'error.email_unverified'),
+
+  // ── Session longue et multi-appareil (F0.2) ───────────────────────────────
+
+  REJEU_DETECTE: () => new ErreurMetier('REJEU_DETECTE', 401, 'error.token_replayed'),
+
+  REVERIFICATION_REQUISE: () =>
+    new ErreurMetier('REVERIFICATION_REQUISE', 403, 'error.reverification_required'),
 } as const;
 
 export type CodeErreur = keyof typeof ERREURS;

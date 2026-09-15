@@ -114,4 +114,19 @@ export const depot = {
       data: { consumedAt: new Date() },
     });
   },
+  // ═════════════════════════════════════════════════════════════════════════
+  // F0.2 — RIEN ICI, ET C'EST VOLONTAIRE
+  //
+  // Les requêtes de session arrivent à l'étape `bdd`, après la migration M1.
+  // Écrire ne serait-ce qu'une signature qui touche `db.accessToken` ou
+  // `session.generation` ferait échouer `tsc` : le client Prisma est généré
+  // depuis le schéma, et ces champs n'existent pas encore.
+  //
+  // Ce que M1 ouvrira, pour que l'étape `bdd` n'ait pas à relire la spéc :
+  //   · trouverSessionParEmpreinteSecret  — la clé de recherche du rafraîchissement
+  //   · tenterRotation                    — l'UPDATE conditionnel de §6.2, LE cœur
+  //   · relireSessionApresEchec           — l'arbitrage des quatre issues de §5.5
+  //   · listerSessionsVivantes            — l'écran « Appareils connectés »
+  //   · creerJetonAcces / purgerJetonsExpires — la table `access_token` et §7
+  // ═════════════════════════════════════════════════════════════════════════
 } as const;

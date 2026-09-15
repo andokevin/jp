@@ -16,6 +16,12 @@ export const EMIS = [
   EVENEMENTS.compteCree,
   EVENEMENTS.compteConnecte,
   EVENEMENTS.emailVerifie,
+  // ── F0.2 ──
+  EVENEMENTS.sessionRafraichie,
+  EVENEMENTS.sessionRevoquee,
+  EVENEMENTS.sessionReutilisationDetectee,
+  EVENEMENTS.sessionEvincee,
+  EVENEMENTS.sessionReverifiee,
 ] as const;
 
 export const CONSOMMES = [] as const;
