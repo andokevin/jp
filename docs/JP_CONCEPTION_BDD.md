@@ -183,7 +183,8 @@ erDiagram
     UTILISATEUR ||--o| BOUTIQUE : "a"
     UTILISATEUR ||--o| PROFIL_CREATEUR : "a"
     UTILISATEUR ||--o{ IDENTITE_EXTERNE : "rattache"
-    UTILISATEUR ||--o{ SESSION : "ouvre"
+    UTILISATEUR ||--o{ SESSION : "ouvre — une par appareil"
+    SESSION ||--o{ JETON_ACCES : "émet"
     UTILISATEUR ||--o{ DOCUMENT_IDENTITE : "fournit"
     UTILISATEUR ||--o{ ADRESSE : "enregistre"
     UTILISATEUR ||--o{ DEMANDE_RECUPERATION : "demande"
@@ -267,10 +268,20 @@ erDiagram
     SESSION {
         uuid id PK
         uuid utilisateur_id FK
-        uuid famille_id "rotation, détection de réutilisation"
-        string empreinte_rafraichissement
-        string appareil_libelle
+        string empreinte_secret_rafraichissement UK "secret STABLE, seule la génération tourne"
+        int generation "une génération périmée hors grâce = réutilisation"
+        timestamp grace_jusqu_a "60 s après rotation"
+        timestamp expire_le "glissant 90 j"
+        timestamp expire_absolument_le "plafond 180 j"
+        string appareil_libelle "fourni par le client, non fiable"
         timestamp revoquee_le
+        string revoquee_motif
+    }
+    JETON_ACCES {
+        uuid id PK
+        uuid session_id FK "ON DELETE CASCADE"
+        string empreinte UK
+        timestamp expire_le "15 min"
     }
     DEMANDE_RECUPERATION {
         uuid id PK
@@ -1214,6 +1225,8 @@ L'ordre suit les dépendances de clés étrangères. Chaque migration est nommé
 |---|---|---|---|
 | 1 | `socle` | extensions (`pg_trgm`, `earthdistance`), rôles, `REVOKE` sur les journaux | tout |
 | 2 | `f0_1_auth_email_otp` | `utilisateur`, `code_otp`, `session` | tout |
+| 2b | **`f0_2_session_rotation`** | `jeton_acces` *(+ `REVOKE UPDATE`)*, `session` gagne `generation`, `grace_jusqu_a`, `expire_absolument_le`, `revoquee_motif` ; `jeton_empreinte` → `empreinte_secret_rafraichissement` | **R-C2**, multi-appareil |
+| 2c | `f0_2_retrait_famille` | retrait de `session.famille` — **après** la livraison backend *(expansion / contraction)* | — |
 | 3 | `f0_13_identite_externe` | `identite_externe` | — |
 | 4 | `f0_4_profils` | `profil_acheteur`, `boutique`, `profil_createur`, `membre_equipe` | catalogue |
 | 5 | `f0_6_verification` | `document_identite`, `demande_verification` | encaissement |

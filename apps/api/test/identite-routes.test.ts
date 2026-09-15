@@ -177,175 +177,174 @@ describe('POST /identite/otp/emettre', () => {
   });
 
   // ═══════════════════════════════════════════════════════════════════════════
-// POST /identite/otp/verifier
-// ═══════════════════════════════════════════════════════════════════════════
+  // POST /identite/otp/verifier
+  // ═══════════════════════════════════════════════════════════════════════════
 
-describe('POST /identite/otp/verifier', () => {
-  it('nominal : returns 200 with a session token for a fresh account', async () => {
-    const email = unEmailNeuf();
-    const code = '123456';
-    await poserOtp(base.prisma, email, code);
+  describe('POST /identite/otp/verifier', () => {
+    it('nominal : returns 200 with a session token for a fresh account', async () => {
+      const email = unEmailNeuf();
+      const code = '123456';
+      await poserOtp(base.prisma, email, code);
 
-    const reponse = await app.inject({
-      method: 'POST',
-      url: '/identite/otp/verifier',
-      headers: { 'Idempotency-Key': uneCle(), 'Content-Type': 'application/json' },
-      payload: { email, code, firstName: 'Hanta', language: 'fr' },
+      const reponse = await app.inject({
+        method: 'POST',
+        url: '/identite/otp/verifier',
+        headers: { 'Idempotency-Key': uneCle(), 'Content-Type': 'application/json' },
+        payload: { email, code, firstName: 'Hanta', language: 'fr' },
+      });
+
+      expect(reponse.statusCode).toBe(200);
+      const corps = reponse.json();
+      expect(corps.token).toBeTruthy();
+      expect(corps.user).toMatchObject({ email, isNew: true });
     });
 
-    expect(reponse.statusCode).toBe(200);
-    const corps = reponse.json();
-    expect(corps.token).toBeTruthy();
-    expect(corps.user).toMatchObject({ email, isNew: true });
+    it('missing Idempotency-Key : returns 400 CLE_IDEMPOTENCE_MANQUANTE', async () => {
+      const reponse = await app.inject({
+        method: 'POST',
+        url: '/identite/otp/verifier',
+        headers: { 'Content-Type': 'application/json' },
+        payload: { email: unEmailNeuf(), code: '000000', language: 'fr' },
+      });
+
+      expect(reponse.statusCode).toBe(400);
+      expect(reponse.json()).toMatchObject({ code: 'CLE_IDEMPOTENCE_MANQUANTE' });
+    });
+
+    it('same key, same body : the replay returns the SAME token WITHOUT re-consuming the OTP', async () => {
+      // The scenario that matters most for THIS route. Without idempotency, a
+      // transport replay of a successful verify would see the OTP already
+      // consumed and throw OTP_EXPIRE — the user would be told their code
+      // failed AFTER it had actually worked.
+      const email = unEmailNeuf();
+      const code = '234567';
+      await poserOtp(base.prisma, email, code);
+      const cle = uneCle();
+      const payload = { email, code, firstName: 'Miora', language: 'fr' };
+
+      const premier = await app.inject({
+        method: 'POST',
+        url: '/identite/otp/verifier',
+        headers: { 'Idempotency-Key': cle, 'Content-Type': 'application/json' },
+        payload,
+      });
+      const rejeu = await app.inject({
+        method: 'POST',
+        url: '/identite/otp/verifier',
+        headers: { 'Idempotency-Key': cle, 'Content-Type': 'application/json' },
+        payload,
+      });
+
+      expect(premier.statusCode).toBe(200);
+      expect(rejeu.statusCode).toBe(200);
+      // Same body byte-for-byte — including the same token. That's the point :
+      // the caller received one valid session, not two ambiguous ones.
+      expect(rejeu.json()).toEqual(premier.json());
+
+      // Exactly ONE user row created — the service ran once.
+      const utilisateurs = await base.prisma.user.findMany({ where: { email } });
+      expect(utilisateurs).toHaveLength(1);
+    });
+
+    it('same key, DIFFERENT body : 422 CLE_IDEMPOTENCE_REUTILISEE', async () => {
+      // Two verify attempts with the same key but different codes — the
+      // second is refused before it can even try the OTP, because it CANNOT
+      // be interpreted as a retry of the first.
+      const email = unEmailNeuf();
+      await poserOtp(base.prisma, email, '345678');
+      const cle = uneCle();
+
+      await app.inject({
+        method: 'POST',
+        url: '/identite/otp/verifier',
+        headers: { 'Idempotency-Key': cle, 'Content-Type': 'application/json' },
+        payload: { email, code: '345678', language: 'fr' },
+      });
+
+      const rejeu = await app.inject({
+        method: 'POST',
+        url: '/identite/otp/verifier',
+        headers: { 'Idempotency-Key': cle, 'Content-Type': 'application/json' },
+        payload: { email, code: '999999', language: 'fr' }, // Different code.
+      });
+
+      expect(rejeu.statusCode).toBe(422);
+      expect(rejeu.json()).toMatchObject({ code: 'CLE_IDEMPOTENCE_REUTILISEE' });
+    });
+
+    it('wrong code : releases the key so the caller can retry with a new key', async () => {
+      // The subtlety of executerUneSeuleFois : when the wrapped action throws,
+      // the key is DELETED. Otherwise a first wrong-code attempt would poison
+      // the key : the user retries (with the same key), the fingerprint of the
+      // corrected body differs, we'd return CLE_IDEMPOTENCE_REUTILISEE for
+      // what is really a legitimate second attempt.
+      //
+      // What we prove : a fresh key with the right code after a wrong-code
+      // attempt goes through. And, as a bonus, the wrong-code attempt does
+      // return OTP_INVALIDE with a proper attempts counter.
+      const email = unEmailNeuf();
+      await poserOtp(base.prisma, email, '456789');
+
+      const mauvais = await app.inject({
+        method: 'POST',
+        url: '/identite/otp/verifier',
+        headers: { 'Idempotency-Key': uneCle(), 'Content-Type': 'application/json' },
+        payload: { email, code: '000000', language: 'fr' },
+      });
+      expect(mauvais.statusCode).toBe(400);
+      expect(mauvais.json()).toMatchObject({ code: 'OTP_INVALIDE' });
+
+      // Fresh key, correct code — must succeed. The OTP was NOT consumed by
+      // the wrong-code attempt (that's a service-level invariant, tested in
+      // identite-service.test.ts), so it's still there for us.
+      const bon = await app.inject({
+        method: 'POST',
+        url: '/identite/otp/verifier',
+        headers: { 'Idempotency-Key': uneCle(), 'Content-Type': 'application/json' },
+        payload: { email, code: '456789', firstName: 'Ony', language: 'fr' },
+      });
+      expect(bon.statusCode).toBe(200);
+      expect(bon.json().user.email).toBe(email);
+    });
+
+    it('replay after OTP expiry : still returns the cached success (safer than re-checking)', async () => {
+      // A more subtle case : the first request succeeded (OTP consumed, session
+      // opened). Days later, the same key is replayed. The OTP is long gone
+      // from any active-lookup window, but the RECORDED response is still there
+      // (CONSERVATION_MS = 24 h). We must return the cached response, not go
+      // hunt for an OTP that no longer exists.
+      //
+      // This is the whole point of idempotency being a REPLAY of a response,
+      // not a REPEAT of the operation.
+      const email = unEmailNeuf();
+      const code = '567890';
+      await poserOtp(base.prisma, email, code);
+      const cle = uneCle();
+      const payload = { email, code, firstName: 'Naina', language: 'fr' };
+
+      const premier = await app.inject({
+        method: 'POST',
+        url: '/identite/otp/verifier',
+        headers: { 'Idempotency-Key': cle, 'Content-Type': 'application/json' },
+        payload,
+      });
+      expect(premier.statusCode).toBe(200);
+
+      // Simulate time passing : we EXPLICITLY expire the OTP in the DB.
+      // No date-mocking library needed — the DB is our clock.
+      await base.prisma.otpCode.updateMany({
+        where: { email },
+        data: { expiresAt: new Date(Date.now() - 60_000) },
+      });
+
+      const rejeu = await app.inject({
+        method: 'POST',
+        url: '/identite/otp/verifier',
+        headers: { 'Idempotency-Key': cle, 'Content-Type': 'application/json' },
+        payload,
+      });
+      expect(rejeu.statusCode).toBe(200);
+      expect(rejeu.json()).toEqual(premier.json());
+    });
   });
-
-  it('missing Idempotency-Key : returns 400 CLE_IDEMPOTENCE_MANQUANTE', async () => {
-    const reponse = await app.inject({
-      method: 'POST',
-      url: '/identite/otp/verifier',
-      headers: { 'Content-Type': 'application/json' },
-      payload: { email: unEmailNeuf(), code: '000000', language: 'fr' },
-    });
-
-    expect(reponse.statusCode).toBe(400);
-    expect(reponse.json()).toMatchObject({ code: 'CLE_IDEMPOTENCE_MANQUANTE' });
-  });
-
-  it('same key, same body : the replay returns the SAME token WITHOUT re-consuming the OTP', async () => {
-    // The scenario that matters most for THIS route. Without idempotency, a
-    // transport replay of a successful verify would see the OTP already
-    // consumed and throw OTP_EXPIRE — the user would be told their code
-    // failed AFTER it had actually worked.
-    const email = unEmailNeuf();
-    const code = '234567';
-    await poserOtp(base.prisma, email, code);
-    const cle = uneCle();
-    const payload = { email, code, firstName: 'Miora', language: 'fr' };
-
-    const premier = await app.inject({
-      method: 'POST',
-      url: '/identite/otp/verifier',
-      headers: { 'Idempotency-Key': cle, 'Content-Type': 'application/json' },
-      payload,
-    });
-    const rejeu = await app.inject({
-      method: 'POST',
-      url: '/identite/otp/verifier',
-      headers: { 'Idempotency-Key': cle, 'Content-Type': 'application/json' },
-      payload,
-    });
-
-    expect(premier.statusCode).toBe(200);
-    expect(rejeu.statusCode).toBe(200);
-    // Same body byte-for-byte — including the same token. That's the point :
-    // the caller received one valid session, not two ambiguous ones.
-    expect(rejeu.json()).toEqual(premier.json());
-
-    // Exactly ONE user row created — the service ran once.
-    const utilisateurs = await base.prisma.user.findMany({ where: { email } });
-    expect(utilisateurs).toHaveLength(1);
-  });
-
-  it('same key, DIFFERENT body : 422 CLE_IDEMPOTENCE_REUTILISEE', async () => {
-    // Two verify attempts with the same key but different codes — the
-    // second is refused before it can even try the OTP, because it CANNOT
-    // be interpreted as a retry of the first.
-    const email = unEmailNeuf();
-    await poserOtp(base.prisma, email, '345678');
-    const cle = uneCle();
-
-    await app.inject({
-      method: 'POST',
-      url: '/identite/otp/verifier',
-      headers: { 'Idempotency-Key': cle, 'Content-Type': 'application/json' },
-      payload: { email, code: '345678', language: 'fr' },
-    });
-
-    const rejeu = await app.inject({
-      method: 'POST',
-      url: '/identite/otp/verifier',
-      headers: { 'Idempotency-Key': cle, 'Content-Type': 'application/json' },
-      payload: { email, code: '999999', language: 'fr' }, // Different code.
-    });
-
-    expect(rejeu.statusCode).toBe(422);
-    expect(rejeu.json()).toMatchObject({ code: 'CLE_IDEMPOTENCE_REUTILISEE' });
-  });
-
-  it('wrong code : releases the key so the caller can retry with a new key', async () => {
-    // The subtlety of executerUneSeuleFois : when the wrapped action throws,
-    // the key is DELETED. Otherwise a first wrong-code attempt would poison
-    // the key : the user retries (with the same key), the fingerprint of the
-    // corrected body differs, we'd return CLE_IDEMPOTENCE_REUTILISEE for
-    // what is really a legitimate second attempt.
-    //
-    // What we prove : a fresh key with the right code after a wrong-code
-    // attempt goes through. And, as a bonus, the wrong-code attempt does
-    // return OTP_INVALIDE with a proper attempts counter.
-    const email = unEmailNeuf();
-    await poserOtp(base.prisma, email, '456789');
-
-    const mauvais = await app.inject({
-      method: 'POST',
-      url: '/identite/otp/verifier',
-      headers: { 'Idempotency-Key': uneCle(), 'Content-Type': 'application/json' },
-      payload: { email, code: '000000', language: 'fr' },
-    });
-    expect(mauvais.statusCode).toBe(400);
-    expect(mauvais.json()).toMatchObject({ code: 'OTP_INVALIDE' });
-
-    // Fresh key, correct code — must succeed. The OTP was NOT consumed by
-    // the wrong-code attempt (that's a service-level invariant, tested in
-    // identite-service.test.ts), so it's still there for us.
-    const bon = await app.inject({
-      method: 'POST',
-      url: '/identite/otp/verifier',
-      headers: { 'Idempotency-Key': uneCle(), 'Content-Type': 'application/json' },
-      payload: { email, code: '456789', firstName: 'Ony', language: 'fr' },
-    });
-    expect(bon.statusCode).toBe(200);
-    expect(bon.json().user.email).toBe(email);
-  });
-
-  it('replay after OTP expiry : still returns the cached success (safer than re-checking)', async () => {
-    // A more subtle case : the first request succeeded (OTP consumed, session
-    // opened). Days later, the same key is replayed. The OTP is long gone
-    // from any active-lookup window, but the RECORDED response is still there
-    // (CONSERVATION_MS = 24 h). We must return the cached response, not go
-    // hunt for an OTP that no longer exists.
-    //
-    // This is the whole point of idempotency being a REPLAY of a response,
-    // not a REPEAT of the operation.
-    const email = unEmailNeuf();
-    const code = '567890';
-    await poserOtp(base.prisma, email, code);
-    const cle = uneCle();
-    const payload = { email, code, firstName: 'Naina', language: 'fr' };
-
-    const premier = await app.inject({
-      method: 'POST',
-      url: '/identite/otp/verifier',
-      headers: { 'Idempotency-Key': cle, 'Content-Type': 'application/json' },
-      payload,
-    });
-    expect(premier.statusCode).toBe(200);
-
-    // Simulate time passing : we EXPLICITLY expire the OTP in the DB.
-    // No date-mocking library needed — the DB is our clock.
-    await base.prisma.otpCode.updateMany({
-      where: { email },
-      data: { expiresAt: new Date(Date.now() - 60_000) },
-    });
-
-    const rejeu = await app.inject({
-      method: 'POST',
-      url: '/identite/otp/verifier',
-      headers: { 'Idempotency-Key': cle, 'Content-Type': 'application/json' },
-      payload,
-    });
-    expect(rejeu.statusCode).toBe(200);
-    expect(rejeu.json()).toEqual(premier.json());
-  });
-});
-
 });

@@ -309,7 +309,7 @@ sequenceDiagram
 **Scénarios alternatifs**
 - **A1 — session encore valide** *(depuis 1)* : l'acteur n'a rien à saisir ; le jeton de rafraîchissement est renouvelé par rotation *(F0.2)*.
 - **A2 — connexion Google** *(depuis 1)* : SYS vérifie le jeton d'identité côté serveur, refuse si l'adresse n'est pas déclarée vérifiée *(R-C11)*, et **rattache** l'identité au compte existant si l'adresse correspond *(R-C12)*.
-- **A3 — jeton de rafraîchissement réutilisé** : SYS détecte la réutilisation et **révoque toute la famille de jetons** *(F0.2)*.
+- **A3 — jeton de rafraîchissement réutilisé** : SYS détecte la réutilisation et **révoque la session de cet appareil**, et elle seule — les autres appareils du compte ne sont pas touchés *(F0.2)*. Un rejeu survenu dans les 60 s qui suivent une rotation est traité comme une réponse perdue, non comme un vol : SYS rend le même couple de jetons et ne révoque rien.
 
 **Diagramme de séquence**
 
@@ -323,14 +323,17 @@ sequenceDiagram
     A->>APP: ouvre l'application
     APP->>APP: lit le jeton de session stocké
     alt session encore valide (A1)
-        APP->>API: POST /auth/rafraichir {jeton}
-        API->>DB: vérifie la famille de jetons
-        alt jeton déjà utilisé (A3)
-            API->>DB: révoque TOUTE la famille de jetons
+        APP->>API: POST /identite/rafraichir {jeton}
+        API->>DB: authentifie le secret, compare la génération
+        alt génération périmée, hors grâce (A3)
+            API->>DB: révoque CETTE session
             API-->>APP: 401 REJEU_DETECTE
-            APP-->>A: « Reconnectez-vous »
+            APP-->>A: « Par sécurité, cette session a été fermée »
+        else génération périmée, dans les 60 s de grâce
+            API-->>APP: 200 le MÊME couple de jetons
+            APP-->>A: écran d'accueil, sans aucune saisie
         else jeton valide
-            API->>DB: rotation du jeton de rafraîchissement
+            API->>DB: rotation — la génération avance d'un cran
             API-->>APP: 200 nouveau couple de jetons
             APP-->>A: écran d'accueil, sans aucune saisie
         end

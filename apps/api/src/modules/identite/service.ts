@@ -49,6 +49,18 @@ export const service = {
     );
 
     mesurer(EVENEMENTS.codeOtpEnvoye, { purpose });
+    // ⚠️ DÉVELOPPEMENT UNIQUEMENT — rien n'envoie encore le code (F0.1).
+    //
+    // Opt-in EXPLICITE : sans OTP_EN_CLAIR=1, rien ne s'affiche. Une garde du
+    // genre `NODE_ENV !== 'production'` s'ouvrirait toute seule le jour où la
+    // variable n'est pas posée sur le serveur — et c'est fréquent.
+    //
+    // `console.warn` et NON `journal()` : le nettoyeur d'observabilité retire
+    // les clés `code` et `codeOtp`. C'est volontaire, on ne le contourne pas.
+    if (process.env['OTP_EN_CLAIR'] === '1') {
+      console.warn(`⚠️  [DEV] code OTP pour ${email} : ${code}`);
+    }
+
     return { ok: true, expiresInS: auth.OTP_TTL_SECONDS };
   },
 
@@ -112,6 +124,35 @@ export const service = {
         hasPassword: Boolean(utilisateur.passwordFingerprint),
         isNew: estNouveau,
       },
+    };
+  },
+
+  /**
+   * Met à jour le profil de l'utilisateur CONNECTÉ.
+   *
+   * `userId` vient de la session, jamais du corps de la requête. C'est toute
+   * la différence entre « je modifie mon profil » et « je modifie celui de
+   * n'importe qui » : un `userId` accepté depuis le corps ferait de cette
+   * route une prise de compte en une ligne.
+   */
+  async mettreAJourProfil(db: PrismaClient, userId: string, champs: auth.UpdateProfileSchema) {
+    const utilisateur = await depot.mettreAJourProfil(db, userId, champs);
+
+    await journaliser(db, {
+      action: 'profil.modifie',
+      cibleType: 'utilisateur',
+      targetId: utilisateur.id,
+      // Les NOMS des champs, pas leurs valeurs. Un journal d'audit répond à
+      // « qui a changé quoi, et quand ». Recopier le téléphone ici en ferait
+      // une seconde copie à protéger, sans rien apprendre de plus.
+      apres: { champs: Object.keys(champs) },
+    });
+
+    return {
+      id: utilisateur.id,
+      email: utilisateur.email,
+      firstName: utilisateur.firstName,
+      lastName: utilisateur.lastName,
     };
   },
 

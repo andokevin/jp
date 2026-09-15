@@ -264,6 +264,10 @@ dossier à instruire, ni action possible. **On le lit, on n'y agit pas.**
 - **R-C15** — Le numéro est demandé **à la première livraison**, pas à l'inscription, et vérifié par SMS à ce moment-là.
 - **R-C16** — Un SMS de vérification non reçu ne DOIT jamais bloquer un paiement. Au-delà de 60 s, la commande se poursuit avec un numéro non vérifié, signalé comme tel sur le bordereau.
 
+**Règles — re-vérification et accès des clients** *(F0.2)*
+- **R-C17** — **Une action importante exige une preuve d'identité récente**, même sur une session déjà ouverte : mot de passe, ou code envoyé par courriel pour un compte qui n'en a pas *(R-C1 : le mot de passe n'est pas obligatoire)*. La preuve ouvre une **fenêtre de confiance** de quelques minutes, pas un droit permanent : on ne redemande pas à chaque geste d'une même série. Sont concernés au minimum le paiement, le retrait, le changement d'adresse électronique et la coupure d'appareils.
+- **R-C18** — Seules les origines **JP** — application mobile et sites JP — sont autorisées à lire les réponses de l'API **depuis un navigateur**. La liste est explicite, jamais un reflet de l'origine appelante. ⚠️ Ce n'est **pas** un contrôle d'accès : un script hors navigateur n'y est pas soumis. Ce qui garde l'API, c'est l'authentification et la limitation de débit ; cette règle protège le navigateur de l'utilisatrice contre les sites tiers.
+
 **Cas d'erreur**
 | Cas | Comportement attendu |
 |---|---|

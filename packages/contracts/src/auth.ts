@@ -181,3 +181,40 @@ export const OTP_RATE_LIMITS = {
 } as const;
 
 export const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 jours
+
+/**
+ * Mise à jour du profil — `PATCH /identite/profil`.
+ *
+ * Tous les champs sont optionnels : on envoie ce qu'on change, rien d'autre.
+ * C'est le sens de PATCH, et c'est ce qui permet à l'écran d'inscription de
+ * n'envoyer que `firstName` sans effacer le reste.
+ *
+ * **Ce qui n'y est PAS est aussi important que ce qui y est** : ni `email`,
+ * ni `password`, ni `status`, ni `emailVerifiedAt`. Changer son adresse par
+ * une route de profil serait une prise de compte — le modèle a déjà
+ * `EmailChangeRequest` pour ça, avec une vérification.
+ */
+export const updateProfileSchema = z
+  .object({
+    firstName: firstName.optional(),
+    lastName: lastName.optional(),
+    phone: phone.optional(),
+    photoUrl: photoUrl,
+    language: languageSchema.optional(),
+    gender: gender.optional(),
+    birthDate: birthDate.optional(),
+  })
+  .strict()
+  .refine((champs) => Object.keys(champs).length > 0, {
+    message: 'Aucun champ à modifier.',
+  });
+export type UpdateProfileSchema = z.infer<typeof updateProfileSchema>;
+
+/** Le profil tel que le serveur le rend après modification. */
+export const ProfileResponseSchema = z.object({
+  id: z.string(),
+  email: z.string().email(),
+  firstName: z.string().nullable(),
+  lastName: z.string().nullable(),
+});
+export type ProfileResponse = z.infer<typeof ProfileResponseSchema>;
