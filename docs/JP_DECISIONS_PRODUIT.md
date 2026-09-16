@@ -861,6 +861,87 @@ deux — c'est ce qui évite d'attendre la réponse pour commencer.
 
 ---
 
+# DP-17 — La vérification d'identité est déléguée, sans recoupement malgache
+
+**Date** : 2026-09-16 · **Portée** `F0.6`, `R-V2`, `UC-52` · **Annule** la seconde moitié de `R-V2`
+
+**L'identité d'une boutique est vérifiée par un prestataire tiers, Didit.** Ce
+qu'il contrôle : authenticité du document, vivacité, concordance du visage,
+filtrage AML. Ce qu'il **ne contrôle pas**, et ne peut pas contrôler : le
+titulaire réel d'un compte Mobile Money, et l'existence de la personne dans un
+registre malgache.
+
+**Pourquoi.** Aucune API d'opérateur mobile money ne permet d'interroger le
+titulaire d'un numéro à Madagascar. Aucun registre civil ou commercial malgache
+n'expose d'API publique. Le contrôle prévu par `R-V2` — « la concordance entre
+le nom de la pièce et le titulaire du compte mobile money » — n'est pas
+implémentable.
+
+**Ce qui le remplace.** Une vérification de **cohérence déclarative** : la
+personne déclare le nom du titulaire du compte Mobile Money, ce nom est envoyé
+au prestataire en `expected_details`, et le prestataire le confronte au nom de
+la pièce d'identité. Une discordance est détectée. Une concordance ne prouve
+rien de plus que la cohérence de la déclaration.
+
+**Ce qu'on perd.** Un escroc peut déclarer un numéro qui n'est pas le sien. Le
+risque est traité **a posteriori** par la réputation — signalements, score de
+confiance — jamais en amont par le KYC. C'est un déplacement du point de
+contrôle, pas une suppression.
+
+---
+
+# DP-18 — Un refus AML est renvoyé vers `F0.3`, pas vers un guichet humain nouveau
+
+**Date** : 2026-09-16 · **Portée** `F0.6` §5.10 · **Confirme** `DP-05`
+
+**Un refus pour filtrage AML ne peut pas être motivé précisément** — détailler
+ce qui a été vu apprendrait au fraudeur ce qu'il faut changer. C'est le seul cas
+où le motif n'est pas actionnable, et c'est un vrai trou dans `R-V3`.
+
+**La décision.** Le message de refus renvoie vers le parcours de récupération
+assistée de `F0.3`, qui existe déjà et qui instruit sur seuil de concordance.
+**Il n'y a pas de guichet humain nouveau.**
+
+**Pourquoi pas une adresse de contact dédiée.** `DP-05` a supprimé le
+back-office humain. Rouvrir un guichet `verification@jp.mg` — même petit — crée
+une file de travail qui n'a ni process, ni SLA, ni personne nommée. La
+récupération assistée a un mécanisme : `SYS` décide sur seuil de concordance,
+avec les points comparés journalisés.
+
+**Ce qu'on perd.** Un faux positif AML — un homonyme — ferme la boutique. Ce
+n'est pas parfait. Mais c'est cohérent avec la philosophie du produit : les
+règles automatiques décident, la réputation régule, les humains ne tranchent
+pas.
+
+---
+
+# DP-19 — Le parcours de vérification est en français en V1
+
+**Date** : 2026-09-16 · **Portée** `F0.6`, `R-V4`, `N4.1` · **Dette assumée**
+
+**Le parcours de vérification d'identité — capture de la pièce et du visage — se
+déroule en français.** C'est une exception au principe bilingue du produit
+*(`N4.1`)*, et elle est assumée.
+
+**Pourquoi.** Le parcours est hébergé par Didit. Le paramètre `language` de leur
+API accepte les codes ISO 639-1. Le malgache *(`mg`)* n'est pas dans la liste
+supportée.
+
+**Ce que ça coûte.** La seule étape du produit où l'on demande une pièce
+d'identité — moment de friction maximale — se déroule dans la langue seconde
+d'un locuteur qui parle malgache dans 83,6 % des cas. C'est un point de perte
+réel.
+
+**Pourquoi on l'accepte.** Les alternatives — capturer les pièces nous-mêmes, ou
+renoncer à la vérification — sont pires. La première nous rend dépositaires de
+pièces d'identité ; la seconde détruit la promesse du produit.
+
+**Ce que ça laisse ouvert.** Une localisation malgache reste possible si Didit
+ouvre `mg`, ou si un prestataire malgache apparaît. La dette est datée, pas
+permanente.
+
+---
+
 # La carte du chantier — ✅ terminée
 
 **53 fichiers modifiés · 3 fichiers supprimés · 3 864 insertions · 5 002 suppressions.**

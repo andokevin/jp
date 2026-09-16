@@ -30,3 +30,4 @@ livraison, le fonctionnel survit aux refontes. Les mélanger condamne le second 
 | Fonctionnalité | Fonctionnel | Technique |
 |---|---|---|
 | F0.2 — Connexion, session longue, multi-appareil | [`F0.2-session-fonctionnel.md`](F0.2-session-fonctionnel.md) | [`F0.2-session-technique.md`](F0.2-session-technique.md) |
+| F0.6 — Vérification boutique (KYC) | [`F0.6-verification-fonctionnel.md`](F0.6-verification-fonctionnel.md) | [`F0.6-verification-technique.md`](F0.6-verification-technique.md) |
