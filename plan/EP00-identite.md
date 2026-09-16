@@ -688,20 +688,38 @@ depend: [F0.1]
 
 ## F0.6 — Vérification boutique (KYC)
 
-`P1 · M · complet` — **Dépend de** F0.1, S3 · **Règles** R-V1 à R-V6 · **Recette** RB… (encaissement)
+`P1 · M · complet` — **Dépend de** F0.1, S3 · **Règles** R-V1 à R-V7 · **Décisions** `DP-17`, `DP-18`, `DP-19`
+
+> **Conception faite.** Le détail vit désormais dans
+> [`docs/specs/F0.6-verification-fonctionnel.md`](../docs/specs/F0.6-verification-fonctionnel.md)
+> et [`docs/specs/F0.6-verification-technique.md`](../docs/specs/F0.6-verification-technique.md).
+> Ce qui suit en est le résumé ; en cas de désaccord, ce sont les spécifications
+> qui font foi.
 
 ### 1. Conception
-Nom de boutique ou nom public → pièce d'identité recto/verso (CIN, permis, passeport) **ou NIF/STAT pour une entreprise** → photographie du visage → numéro mobile money **au même nom que la pièce** *(R-V2)* → adresse d'enlèvement → soumission.
+Numéro mobile money et **nom déclaré du titulaire** → puis, chez le prestataire, pièce d'identité recto/verso et photographie du visage → verdict.
 
-En statut *en cours*, la boutique **peut** préparer son catalogue, elle ne **peut** ni publier de contenu, ni diffuser, ni encaisser *(R-V1)*. Aucun encaissement sans vérification validée : c'est le mécanisme central de confiance du produit.
+**Deux des cinq écrans annoncés ne sont plus les nôtres** *(`DP-17`)* : le flux est hébergé par le prestataire, donc **aucune image ne traverse l'API JP**. Il se déroule en français *(`DP-19`)*.
 
-Refus **motivé, précis sur ce qui manque** *(R-V3)*. Moins de 18 ans : refus définitif *(R-V6, RB6)*.
+**Ce que le prestataire ne fait pas** : aucun recoupement avec un registre malgache, et **aucune vérification du titulaire réel d'un compte mobile money**. `R-V2` est donc ramenée à une concordance **déclarative** — le nom déclaré est confronté à la pièce, ce qui détecte une discordance sans prouver la propriété du compte.
+
+En statut *en cours*, la boutique **peut** préparer son catalogue, elle ne **peut** ni publier de contenu, ni diffuser, ni **mettre en vente** *(R-V1, `DP-07`)*.
+
+Refus **motivé, précis sur ce qui manque** *(R-V3)*. Moins de 18 ans : refus définitif *(R-V6, RB6)*. Un refus de filtrage AML renvoie vers la récupération assistée de `F0.3`, jamais vers un guichet neuf *(`DP-18`)*.
 
 ### 2. Structure de code
-`modules/identite/verification.ts` · `modules/identite/documents.ts` (chiffrement au repos, accès journalisé) · `apps/mobile/src/features/verification/ecrans/{Etape1Boutique,Etape2Piece,Etape3Selfie,Etape4MobileMoney,Etape5Adresse,EcranStatut}.tsx` · `apps/admin/src/pages/verifications/{File,Dossier}.tsx`.
+**Partagé** — `packages/contracts/src/verification.ts` *(les trois routes, les quatre statuts, les neuf motifs)* · `packages/identite/src/verification-{flow,api,labels,hook}.ts` *(transitions pures, client HTTP, libellés MG/FR, boucle de suivi)*.
+
+**Mobile** — `apps/mobile/src/features/verification/ecrans/{EcranVerification,EcranDepot,EcranPassageTemoin}.tsx` · `composants/{cadre,blocs}.tsx` *(dont `BanniereStudio`)* · `hooks/useVerification.ts` · route `app/verification.tsx` · `noyau/abonnements.ts` *(réseau et retour au premier plan, partagés avec F0.1)*.
+
+**Web** — `apps/web/src/features/verification/screens/RetourVerification.tsx`, la page d'atterrissage du navigateur.
+
+**API** *(à écrire)* — `modules/identite/verification.ts` · `accesDocument.ts` *(porte unique, journal avant lecture)* · `prestataire/didit.ts`.
 
 ### 3. Base de données
-`boutique.statut_verification`, `profil_createur.statut_verification`, table `document_identite` (`url_chiffree`, `empreinte`), `demande_verification` (statut, motif, décideur, horodatage). Accès aux documents journalisé dans `journal_audit` *(R-V5, N3.1)*.
+`shop.verification_status` · `verification_request` complétée *(msisdn et nom déclarés, refus définitif)* · **table `verification_session`** — une ligne par tentative chez le prestataire, avec son statut brut · **table `identity_fingerprint`** — HMAC du numéro de pièce, avec son propre `REVOKE UPDATE, DELETE`.
+
+**`identity_document` est supprimée** : elle décrivait un monde où JP détient les fichiers. Aucun champ lu sur la pièce n'entre en base — ni nom, ni date de naissance, ni numéro *(spec §D3)*. Les décisions automatiques et les accès aux pièces restent journalisés *(R-V5, N3.1)*.
 
 ### 4. Design
 Cinq pas, un par écran, progression visible et reprise possible. Cadre de capture avec repères pour la pièce. Écran de statut avec délai cible affiché *(R-V4)* et bannière permanente rappelant ce qui manque.
@@ -721,12 +739,20 @@ Also produce the same screen after capture: the photo as a thumbnail, a green
 ```
 
 ### 5. Backend
-`POST /boutique/verification` (multipart, chiffrement immédiat) · `GET /boutique/verification` · **décision automatique par `SYS` et le prestataire** *(`DP-05`, `UC-52`)*. **Blocage de la mise en vente** contrôlé dans la publication d'article **et** le démarrage de direct *(`DP-07`)* — plus dans le paiement : l'argent va directement à la boutique, il serait trop tard.
+`POST /boutique/verification` *(JSON : `{ msisdn, nomTitulaire }` — plus de multipart, il n'y a plus de fichier)* · `GET /boutique/verification` · `POST /boutique/verification/tentative` · **`POST /prestataires/didit/webhook`**, publique et signée.
 
-**Tests** : encaissement refusé en `en_cours` et en `refuse` ; catalogue autorisé en `en_cours` ; publication refusée ; discordance de nom → refus ; accès à un document journalisé ; mineur → refus définitif.
+**Le webhook n'est qu'un signal** : on ne lit jamais son corps, on relit `GET /decision/` à la source *(spec §D2)*. Signature vérifiée sur les **octets bruts** — donc un `addContentTypeParser` restreint à cette route. Transition en compare-and-swap sur `decided_at IS NULL`, promotion de la boutique dans la même transaction. Un balayage de réconciliation rattrape les webhooks perdus : Didit abandonne après deux réessais.
+
+**Blocage de la mise en vente** contrôlé dans la publication d'article **et** le démarrage de direct *(`DP-07`)* — plus dans le paiement : l'argent va directement à la boutique, il serait trop tard.
+
+**Tests** : signature invalide, horodatage hors fenêtre, environnement mélangé → 401 ; même événement deux fois → une seule transition ; `Approved` puis `In Review` en retard → la boutique reste vérifiée ; mineur → refus définitif et seconde soumission refusée ; pièce déjà liée à un autre compte → refus ; catalogue autorisé en `pending`, mise en vente refusée ; **aucun nom, aucune date de naissance, aucun numéro de pièce en base** après un cycle complet.
 
 ### 6. Frontend
-Capture avec compression avant envoi (le réseau est lent, les photos sont lourdes), reprise après interruption, statut visible en permanence dans le studio.
+**Fait.** Deux champs, un passage de témoin qui annonce la sortie de l'application et la langue, un écran de statut qui se met à jour seul. Pas de capture, donc pas de compression : il n'y a plus d'image à envoyer.
+
+Trois moments redemandent l'état, et aucun ne suffit seul — **retour au premier plan** *(le retour de navigateur)*, retour du réseau, et une boucle courte tant que le dossier est en cours *(5 s, 30 s en économie de données)*. Quatre statuts donnent **six vues** : l'écran change de phrase au-delà de cinq minutes sans que l'état produit change *(décision D8)*.
+
+Hors ligne, le dernier état connu reste affiché, grisé, sous le bandeau. L'URL du prestataire est un droit au porteur : elle ne survit pas à l'écran. `BanniereStudio` est livrée et attend le studio *(tranche 1)*.
 
 ```issues
 feature: F0.6
