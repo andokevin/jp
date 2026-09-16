@@ -246,6 +246,51 @@ describe('sessions — rotation, plafond, fenêtre de confiance (F0.2)', () => {
     expect(session.generation).toBe(2);
   });
 
+  it('DEUX rotations vraiment concurrentes rendent le MÊME jeton de rafraîchissement', async () => {
+    // L'idempotence de la rotation n'est pas un mécanisme qu'on maintient :
+    // c'est une propriété du modèle. Le secret ne change pas, et une seule des
+    // deux requêtes incrémente — donc les deux repartent avec la même chaîne.
+    //
+    // Les jetons d'ACCÈS, eux, sont distincts et tous deux valides. C'est
+    // précisément ce qu'une colonne unique écrasée rendait impossible : l'un
+    // des deux appelants serait reparti avec un jeton déjà mort (§6.3).
+    const id = await unUtilisateur();
+    const s = await ouvrirSession(base.prisma, { userId: id });
+
+    const [a, b] = await Promise.all([
+      rafraichirSession(base.prisma, s.jetonRafraichissement),
+      rafraichirSession(base.prisma, s.jetonRafraichissement),
+    ]);
+
+    expect(a.ok).toBe(true);
+    expect(b.ok).toBe(true);
+    if (!a.ok || !b.ok) return;
+
+    expect(a.secrets.jetonRafraichissement).toBe(b.secrets.jetonRafraichissement);
+    expect(a.secrets.jetonAcces).not.toBe(b.secrets.jetonAcces);
+    expect(await verifierJeton(base.prisma, a.secrets.jetonAcces)).not.toBeNull();
+    expect(await verifierJeton(base.prisma, b.secrets.jetonAcces)).not.toBeNull();
+
+    // Et surtout : personne n'a été déconnecté.
+    const session = await base.prisma.session.findUniqueOrThrow({ where: { id: s.sessionId } });
+    expect(session.revokedAt).toBeNull();
+    expect(session.generation).toBe(2);
+  });
+
+  it('une rotation gagnante est la SEULE à incrémenter, même à dix appelants', async () => {
+    const id = await unUtilisateur();
+    const s = await ouvrirSession(base.prisma, { userId: id });
+
+    const resultats = await Promise.all(
+      Array.from({ length: 10 }, () => rafraichirSession(base.prisma, s.jetonRafraichissement)),
+    );
+
+    expect(resultats.every((r) => r.ok)).toBe(true);
+    const session = await base.prisma.session.findUniqueOrThrow({ where: { id: s.sessionId } });
+    expect(session.generation).toBe(2);
+    expect(session.revokedAt).toBeNull();
+  });
+
   it('un rejeu HORS grâce révoque CETTE session, et elle seule', async () => {
     const id = await unUtilisateur();
     const a = await ouvrirSession(base.prisma, { userId: id });

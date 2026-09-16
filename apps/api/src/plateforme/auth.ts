@@ -396,6 +396,16 @@ export async function rafraichirSession(
   });
 
   if (count === 1) {
+    // On RELIT la génération au lieu de calculer `decoupe.generation + 1`, et
+    // ce n'est pas de la prudence gratuite : c'est le choix correct, pour une
+    // raison qui ne se voit pas.
+    //
+    // Entre notre UPDATE et cette lecture, une troisième requête peut avoir
+    // tourné à son tour. Si l'on rendait la valeur CALCULÉE, le client
+    // repartirait avec une génération déjà dépassée — et son prochain
+    // rafraîchissement, s'il tombe après les 60 s de grâce, serait lu comme une
+    // RÉUTILISATION et couperait sa session. En relisant, on rend toujours la
+    // génération courante, donc un jeton qui marche.
     const apres = await db.session.findUniqueOrThrow({
       where: { id: session.id },
       select: { generation: true, expiresAt: true, absoluteExpiresAt: true },
