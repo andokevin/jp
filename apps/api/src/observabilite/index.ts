@@ -20,14 +20,40 @@ import { contexte, masquerEmail } from '../plateforme/contexte.js';
  * un compte pendant un incident, sans constituer un annuaire *(R-C10)*.
  */
 const A_MASQUER = new Set(['email', 'courriel']);
-const A_SUPPRIMER = new Set([
-  'motDePasse',
-  'password',
+
+/**
+ * Les RACINES, cherchées en SOUS-CHAÎNE et sans égard à la casse.
+ *
+ * **C'est la correction du défaut D-B.** La version précédente comparait des
+ * noms de clés ENTIERS : `jeton` et `token` étaient retirés, mais
+ * `jetonRafraichissement`, `refreshToken`, `tokenHash` et `refreshSecretHash`
+ * passaient en clair. F0.2 fait circuler exactement ces noms-là.
+ *
+ * `cookie` y figure parce que le web range son jeton de rafraîchissement dans
+ * un cookie *(D7)* : `set-cookie` porte alors le secret en toutes lettres.
+ */
+const RACINES_A_SUPPRIMER = [
   'jeton',
   'token',
+  'secret',
+  'password',
+  'motdepasse',
   'authorization',
+  'cookie',
+];
+
+/**
+ * Les noms retirés en correspondance EXACTE, sur la clé mise en minuscules.
+ *
+ * **`code` doit rester exact**, et c'est tout l'intérêt de garder deux listes :
+ * en sous-chaîne, il emporterait `codeErreur`, `codeRetour`, `codePostal` — et
+ * un journal dont les codes d'erreur sont caviardés ne sert plus à rien.
+ * `coderetrait` est donc ajouté nommément : c'est un secret, lui.
+ */
+const EXACTS_A_SUPPRIMER = new Set([
   'code',
-  'codeOtp',
+  'codeotp',
+  'coderetrait',
   'cin',
   'nif',
   'stat',
@@ -35,8 +61,14 @@ const A_SUPPRIMER = new Set([
   'telephone',
   'phone',
   'adresse',
-  'jetonEmpreinte',
 ]);
+
+/** Une clé porte-t-elle un secret ? Exact d'abord, sous-chaîne ensuite. */
+function doitEtreRetiree(cle: string): boolean {
+  const bas = cle.toLowerCase();
+  if (EXACTS_A_SUPPRIMER.has(bas)) return true;
+  return RACINES_A_SUPPRIMER.some((racine) => bas.includes(racine));
+}
 
 /**
  * Nettoie un objet avant journalisation. Récursif : une donnée sensible
@@ -49,7 +81,7 @@ export function nettoyer(valeur: unknown, profondeur = 0): unknown {
 
   const sortie: Record<string, unknown> = {};
   for (const [cle, v] of Object.entries(valeur as Record<string, unknown>)) {
-    if (A_SUPPRIMER.has(cle)) sortie[cle] = '[retiré]';
+    if (doitEtreRetiree(cle)) sortie[cle] = '[retiré]';
     else if (A_MASQUER.has(cle) && typeof v === 'string') sortie[cle] = masquerEmail(v);
     else sortie[cle] = nettoyer(v, profondeur + 1);
   }
@@ -174,6 +206,13 @@ export const EVENEMENTS = {
   compteConnecte: 'compte.connecte',
   codeOtpEnvoye: 'code_otp.envoye',
   emailVerifie: 'email.verifie',
+
+  // ── Session longue et multi-appareil (F0.2) ───────────────────────────────
+  sessionRafraichie: 'session.rafraichie',
+  sessionRevoquee: 'session.revoquee',
+  sessionReutilisationDetectee: 'session.reutilisation_detectee',
+  sessionEvincee: 'session.evincee',
+  sessionReverifiee: 'session.reverifiee',
 } as const;
 
 export type NomEvenement = (typeof EVENEMENTS)[keyof typeof EVENEMENTS];

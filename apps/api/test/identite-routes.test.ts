@@ -15,7 +15,14 @@ import type { FastifyInstance } from 'fastify';
 import { creerServeur } from '../src/plateforme/serveur.js';
 import { enregistrerRoutes } from '../src/modules/identite/routes.js';
 import { demarrerBase, type BaseDeTest } from './conteneur.js';
-import { creerUtilisateur, poserOtp, unEmailNeuf as unEmailBrut } from './fixtures.js';
+import {
+  creerUtilisateur,
+  poserOtp,
+  unEmailNeuf as unEmailBrut,
+  ouvrirUneSession,
+  enTeteBearer,
+} from './fixtures.js';
+import { marquerReverifiee } from '../src/plateforme/auth.js';
 
 let base: BaseDeTest;
 let app: FastifyInstance;
@@ -346,5 +353,268 @@ describe('POST /identite/otp/emettre', () => {
       expect(rejeu.statusCode).toBe(200);
       expect(rejeu.json()).toEqual(premier.json());
     });
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// F0.2 — les cinq routes de session
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Un compte neuf, avec une session ouverte dessus. */
+async function unCompteConnecte(device = 'Tecno Spark 8') {
+  const utilisateur = await creerUtilisateur(base.prisma, unEmailNeuf());
+  const session = await ouvrirUneSession(base.prisma, utilisateur.id, device);
+  return { utilisateur, session };
+}
+
+describe('POST /identite/rafraichir', () => {
+  it('rend un couple neuf, et AUCUN profil', async () => {
+    const { session } = await unCompteConnecte();
+
+    const reponse = await app.inject({
+      method: 'POST',
+      url: '/identite/rafraichir',
+      payload: { jetonRafraichissement: session.jetonRafraichissement },
+    });
+
+    expect(reponse.statusCode).toBe(200);
+    const corps = reponse.json();
+    expect(corps.jetonRafraichissement.startsWith('v1.2.')).toBe(true);
+    expect(corps.sessionId).toBe(session.sessionId);
+    // Transporter le profil toutes les quinze minutes est un coût réseau pur
+    // sur une connexion lente (§8.1).
+    expect(corps.user).toBeUndefined();
+  });
+
+  it('un jeton mal formé rend 401 et NON 400', async () => {
+    // Un 400 dirait à un attaquant que sa chaîne n'a même pas la bonne forme.
+    const reponse = await app.inject({
+      method: 'POST',
+      url: '/identite/rafraichir',
+      payload: { jetonRafraichissement: 'pas-un-jeton' },
+    });
+    expect(reponse.statusCode).toBe(401);
+    expect(reponse.json().code).toBe('NON_AUTHENTIFIE');
+  });
+
+  it('un rejeu hors grâce rend 401 REJEU_DETECTE — le seul échec différencié', async () => {
+    const { session } = await unCompteConnecte();
+    await app.inject({
+      method: 'POST',
+      url: '/identite/rafraichir',
+      payload: { jetonRafraichissement: session.jetonRafraichissement },
+    });
+
+    await base.prisma.session.update({
+      where: { id: session.sessionId },
+      data: { graceUntil: new Date(Date.now() - 1000) },
+    });
+
+    const reponse = await app.inject({
+      method: 'POST',
+      url: '/identite/rafraichir',
+      payload: { jetonRafraichissement: session.jetonRafraichissement },
+    });
+    expect(reponse.statusCode).toBe(401);
+    expect(reponse.json().code).toBe('REJEU_DETECTE');
+  });
+});
+
+describe('GET /identite/sessions', () => {
+  it('liste les appareils, marque le courant, et n’expose AUCUNE adresse IP', async () => {
+    const { utilisateur, session } = await unCompteConnecte('Tecno Spark 8');
+    await ouvrirUneSession(base.prisma, utilisateur.id, 'Navigateur Chrome');
+
+    const reponse = await app.inject({
+      method: 'GET',
+      url: '/identite/sessions',
+      headers: enTeteBearer(session.jetonAcces),
+    });
+
+    expect(reponse.statusCode).toBe(200);
+    const { sessions } = reponse.json();
+    expect(sessions).toHaveLength(2);
+
+    // La courante d'abord (§8.2).
+    expect(sessions[0].courante).toBe(true);
+    expect(sessions[0].id).toBe(session.sessionId);
+    expect(sessions[0].appareil).toBe('Tecno Spark 8');
+
+    // RG-7 — l'adresse IP ne sort jamais.
+    for (const s of sessions) {
+      expect(Object.keys(s)).not.toContain('adresseIp');
+      expect(Object.keys(s)).not.toContain('ipAddress');
+    }
+  });
+
+  it('sans jeton, 401', async () => {
+    const reponse = await app.inject({ method: 'GET', url: '/identite/sessions' });
+    expect(reponse.statusCode).toBe(401);
+  });
+
+  it('ne montre QUE les sessions du compte connecté', async () => {
+    const a = await unCompteConnecte();
+    const b = await unCompteConnecte();
+
+    const reponse = await app.inject({
+      method: 'GET',
+      url: '/identite/sessions',
+      headers: enTeteBearer(a.session.jetonAcces),
+    });
+
+    const { sessions } = reponse.json();
+    expect(sessions.map((s: { id: string }) => s.id)).not.toContain(b.session.sessionId);
+  });
+});
+
+describe('DELETE /identite/sessions/:id', () => {
+  it('hors fenêtre de confiance : 403 REVERIFICATION_REQUISE, et ne révoque RIEN', async () => {
+    const { utilisateur, session } = await unCompteConnecte();
+    const autre = await ouvrirUneSession(base.prisma, utilisateur.id);
+
+    const reponse = await app.inject({
+      method: 'DELETE',
+      url: `/identite/sessions/${autre.sessionId}`,
+      headers: enTeteBearer(session.jetonAcces),
+    });
+
+    expect(reponse.statusCode).toBe(403);
+    expect(reponse.json().code).toBe('REVERIFICATION_REQUISE');
+
+    const intacte = await base.prisma.session.findUniqueOrThrow({
+      where: { id: autre.sessionId },
+    });
+    expect(intacte.revokedAt).toBeNull();
+  });
+
+  it('dans la fenêtre : 204, et l’appareil coupé ne passe plus', async () => {
+    const { utilisateur, session } = await unCompteConnecte();
+    const autre = await ouvrirUneSession(base.prisma, utilisateur.id);
+    await marquerReverifiee(base.prisma, session.sessionId);
+
+    const reponse = await app.inject({
+      method: 'DELETE',
+      url: `/identite/sessions/${autre.sessionId}`,
+      headers: enTeteBearer(session.jetonAcces),
+    });
+    expect(reponse.statusCode).toBe(204);
+
+    // Immédiat, sans attendre l'expiration d'un quelconque jeton (RG-5).
+    const apres = await app.inject({
+      method: 'GET',
+      url: '/identite/sessions',
+      headers: enTeteBearer(autre.jetonAcces),
+    });
+    expect(apres.statusCode).toBe(401);
+  });
+
+  it('la session d’un autre compte rend 404, pas 403', async () => {
+    // Un 403 confirmerait que l'identifiant existe (§8.4).
+    const a = await unCompteConnecte();
+    const b = await unCompteConnecte();
+    await marquerReverifiee(base.prisma, a.session.sessionId);
+
+    const reponse = await app.inject({
+      method: 'DELETE',
+      url: `/identite/sessions/${b.session.sessionId}`,
+      headers: enTeteBearer(a.session.jetonAcces),
+    });
+    expect(reponse.statusCode).toBe(404);
+  });
+});
+
+describe('DELETE /identite/sessions', () => {
+  it('épargne l’appareil courant et annonce le nombre coupé', async () => {
+    const { utilisateur, session } = await unCompteConnecte();
+    await ouvrirUneSession(base.prisma, utilisateur.id);
+    await ouvrirUneSession(base.prisma, utilisateur.id);
+    await marquerReverifiee(base.prisma, session.sessionId);
+
+    const reponse = await app.inject({
+      method: 'DELETE',
+      url: '/identite/sessions',
+      headers: enTeteBearer(session.jetonAcces),
+    });
+
+    expect(reponse.statusCode).toBe(200);
+    expect(reponse.json()).toEqual({ revoquees: 2 });
+
+    // RG-8 — purger ses vieux téléphones ne renvoie pas à l'écran de connexion.
+    const encore = await app.inject({
+      method: 'GET',
+      url: '/identite/sessions',
+      headers: enTeteBearer(session.jetonAcces),
+    });
+    expect(encore.statusCode).toBe(200);
+    expect(encore.json().sessions).toHaveLength(1);
+  });
+});
+
+describe('POST /identite/reverifier', () => {
+  it('un compte SANS mot de passe se re-vérifie par code', async () => {
+    // Le cas courant, pas l'exception : un compte ouvert par code ou par
+    // Google n'a jamais choisi de mot de passe (§5.8).
+    const utilisateur = await creerUtilisateur(base.prisma, unEmailNeuf());
+    const session = await ouvrirUneSession(base.prisma, utilisateur.id);
+    await poserOtp(base.prisma, utilisateur.email, '123456');
+
+    const reponse = await app.inject({
+      method: 'POST',
+      url: '/identite/reverifier',
+      headers: enTeteBearer(session.jetonAcces),
+      payload: { code: '123456' },
+    });
+
+    expect(reponse.statusCode).toBe(200);
+    expect(reponse.json().confianceJusquA).toBeGreaterThan(Date.now());
+  });
+
+  it('un mauvais code rend 401 IDENTIFIANTS_INCORRECTS', async () => {
+    const utilisateur = await creerUtilisateur(base.prisma, unEmailNeuf());
+    const session = await ouvrirUneSession(base.prisma, utilisateur.id);
+    await poserOtp(base.prisma, utilisateur.email, '123456');
+
+    const reponse = await app.inject({
+      method: 'POST',
+      url: '/identite/reverifier',
+      headers: enTeteBearer(session.jetonAcces),
+      payload: { code: '999999' },
+    });
+    expect(reponse.statusCode).toBe(401);
+    expect(reponse.json().code).toBe('IDENTIFIANTS_INCORRECTS');
+  });
+
+  it('la preuve n’est pas redemandée pour une seconde coupure faite dans la foulée', async () => {
+    const { utilisateur, session } = await unCompteConnecte();
+    const un = await ouvrirUneSession(base.prisma, utilisateur.id);
+    const deux = await ouvrirUneSession(base.prisma, utilisateur.id);
+    await poserOtp(base.prisma, utilisateur.email, '123456');
+
+    await app.inject({
+      method: 'POST',
+      url: '/identite/reverifier',
+      headers: enTeteBearer(session.jetonAcces),
+      payload: { code: '123456' },
+    });
+
+    for (const cible of [un, deux]) {
+      const reponse = await app.inject({
+        method: 'DELETE',
+        url: `/identite/sessions/${cible.sessionId}`,
+        headers: enTeteBearer(session.jetonAcces),
+      });
+      expect(reponse.statusCode).toBe(204);
+    }
+  });
+
+  it('refuse un corps qui porte À LA FOIS un mot de passe et un code', async () => {
+    const { session } = await unCompteConnecte();
+    const reponse = await app.inject({
+      method: 'POST',
+      url: '/identite/reverifier',
+      headers: enTeteBearer(session.jetonAcces),
+      payload: { motDePasse: 'motdepasse123', code: '123456' },
+    });
+    expect(reponse.statusCode).toBe(400);
   });
 });

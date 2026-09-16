@@ -114,4 +114,34 @@ export const depot = {
       data: { consumedAt: new Date() },
     });
   },
+  /**
+   * Les sessions VIVANTES d'un compte — l'écran « Appareils connectés ».
+   *
+   * Vivante = ni révoquée, ni expirée. Une session coupée ne doit pas
+   * réapparaître dans la liste : il n'existe aucune opération inverse à une
+   * révocation *(RG-9)*.
+   *
+   * `ipAddress` n'est PAS sélectionnée. Ce n'est pas un oubli : la colonne
+   * existe pour l'audit et ne doit jamais sortir *(RG-7)*. Ne pas la lire est
+   * plus sûr que de la lire et l'oublier en chemin.
+   */
+  async listerSessionsVivantes(db: PrismaClient, userId: string) {
+    return db.session.findMany({
+      where: { userId, revokedAt: null, expiresAt: { gt: new Date() } },
+      select: { id: true, device: true, lastUsedAt: true, createdAt: true, expiresAt: true },
+    });
+  },
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // F0.2 — le reste des requêtes de session vit dans `plateforme/auth.ts`
+  //
+  // La rotation, l'émission d'un jeton d'accès et la révocation sont de la
+  // PLATEFORME : `verifierJeton` les partage, et elle est appelée par le hook
+  // global de toute requête. Les séparer mettrait les mêmes invariants — format
+  // du jeton, empreinte, génération, grâce — de part et d'autre d'un mur
+  // qu'ESLint interdit de franchir.
+  //
+  // Ce dépôt ne porte donc que la LECTURE propre au module : la liste des
+  // appareils, qui est un besoin d'écran et non de mécanique.
+  // ═════════════════════════════════════════════════════════════════════════
 } as const;

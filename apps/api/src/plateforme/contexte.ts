@@ -20,6 +20,18 @@ export interface Contexte {
   readonly userId?: string;
   readonly ipAddress?: string;
   readonly economieDonnees: boolean;
+  /**
+   * Le libellé que l'appareil se donne — `X-Device-Label` *(F0.2, RG-6)*.
+   *
+   * Il voyage par le contexte comme `ipAddress`, et pour la même raison : c'est
+   * l'ouverture de session qui en a besoin, au fond du service, et la faire
+   * remonter en paramètre traverserait trois signatures pour une chaîne
+   * d'affichage.
+   *
+   * **Il est fourni par l'appareil, donc il n'est pas fiable.** Il est validé à
+   * l'entrée et rendu comme du CONTENU, jamais comme un texte de l'application.
+   */
+  readonly appareil?: string;
 }
 
 const stockage = new AsyncLocalStorage<Contexte>();

@@ -24,6 +24,8 @@ export const HEADERS = {
   language: 'Accept-Language',
   /** Le client demande des images dégradées et pas de préchargement vidéo. */
   dataSaver: 'X-Data-Saver',
+  /** Le libellé que l'appareil se donne — non fiable, borné à 64 caractères (RG-6). */
+  deviceLabel: 'X-Device-Label',
 } as const;
 
 export const languageSchema = z.enum(LANGUAGES);

@@ -65,11 +65,35 @@ Ensuite seulement, la **tranche 1** : la première vente réelle.
 - **Pagination par curseur** — un décalage saute des lignes sur un jeu qui bouge
 - **Tests dans les deux sens** — sans les cas qui doivent passer, une règle trop
   large paraît correcte
+- **Compare-and-swap** — `UPDATE … WHERE compteur = <valeur lue>` remplace un
+  verrou de ligne : une ligne touchée, j'ai gagné la course ; zéro, je relis et
+  je décide. C'est la base qui arbitre, pas l'application *(F0.2)*
+- **Un secret stable, un compteur qui tourne** — faire tourner le secret rendrait
+  un vieux jeton indiscernable d'un jeton inventé. L'empreinte authentifie, le
+  compteur se compare **après** *(F0.2, décision D2)*
+- **Une validité par jointure** — `access_token` n'a pas de `revoked_at` :
+  révoquer la session invalide tous ses jetons sans une seule écriture *(F0.2)*
+- **Un hook global ne doit jamais écrire** — `verifierJeton` révoquait sur
+  présentation d'un secret quelconque, sans authentification : un amplificateur
+  déclenchable par n'importe qui *(F0.2, défaut D-A)*
+- **Filtrer par sous-chaîne, pas par nom entier** — un nettoyeur de journaux qui
+  compare `token` laisse passer `refreshToken` *(F0.2, défaut D-B)*
 
 ## Points de vigilance connus
 
 - **`ALTER DEFAULT PRIVILEGES`** accorde `UPDATE`/`DELETE` aux tables futures.
-  `ecriture_financiere` *(migration n° 12)* devra porter son propre `REVOKE`.
+  Le piège a mordu deux fois : `ecriture_financiere` *(migration n° 12)*, puis
+  `access_token` *(F0.2)*. Toute table nouvelle qui ne doit pas bouger porte son
+  propre `REVOKE`, dans sa propre migration.
+- **Les noms d'index de `session` sont restés français** — l'anglicisation a
+  renommé les colonnes et pas les index : `session_famille_idx` et
+  `session_utilisateur_id_expire_le_idx` subsistent. Sans effet aujourd'hui,
+  aucun script ne comparant le schéma aux migrations ; à reprendre le jour d'un
+  `prisma migrate diff`. La dérive est probablement générale aux quatorze
+  migrations d'anglicisation.
+- **`family` survit à M1 et doit partir en M2** — avec une ligne par appareil,
+  elle vaut toujours `id`. Elle n'a été gardée que pour ne pas faire tomber une
+  API en place pendant la migration.
 - ~~**L'intégration continue n'a jamais tourné** sur GitHub.~~ Levé le
   06/09/2026 : les six vérifications sont passées au vert sur la première pull
   request *(#1479)*. Trois y ont échoué d'abord — format, couverture

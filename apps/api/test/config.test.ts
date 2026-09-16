@@ -1,0 +1,91 @@
+/**
+ * config.test.ts — F0.2
+ *
+ * Ce qui est éprouvé ici n'est pas « la fonction lit une variable », c'est
+ * qu'elle REFUSE ce qui provoquerait une panne muette. Une origine avec une
+ * barre oblique finale ne produit aucune erreur à l'exécution : le navigateur
+ * refuse la réponse, le serveur n'en journalise rien, et le web paraît
+ * simplement cassé.
+ */
+import { describe, expect, it } from 'vitest';
+import {
+  originesAutorisees,
+  dureeJetonAccesMs,
+  CLE_ORIGINES,
+  CLE_DUREE_JETON_ACCES,
+} from '../src/plateforme/config.js';
+import { auth } from '@jp/contracts';
+
+describe('originesAutorisees', () => {
+  it('découpe, taille les espaces et dédoublonne', () => {
+    const origines = originesAutorisees({
+      [CLE_ORIGINES]: 'https://jp.mg , http://localhost:5173,https://jp.mg,',
+    });
+    expect(origines).toEqual(['https://jp.mg', 'http://localhost:5173']);
+  });
+
+  it('accepte la liste VIDE — c’est un choix, pas une panne', () => {
+    // Elle dit « aucun navigateur ne lit de réponse », ce qui est la posture
+    // juste pour un service que seul le mobile appelle.
+    expect(originesAutorisees({ [CLE_ORIGINES]: '' })).toEqual([]);
+  });
+
+  it('refuse l’ABSENCE de la variable', () => {
+    // Un oubli et un choix délibéré ne doivent pas se ressembler.
+    expect(() => originesAutorisees({})).toThrow(CLE_ORIGINES);
+  });
+
+  it('refuse une barre oblique finale, un chemin, une origine sans schéma', () => {
+    for (const mauvaise of ['https://jp.mg/', 'https://jp.mg/app', 'jp.mg', 'ftp://jp.mg']) {
+      expect(() => originesAutorisees({ [CLE_ORIGINES]: mauvaise })).toThrow(mauvaise);
+    }
+  });
+
+  it('nomme l’origine fautive dans le message', () => {
+    // Le message sera cité dans la documentation d'exploitation : il doit
+    // dire QUELLE entrée est en cause, pas seulement qu'il y en a une.
+    expect(() =>
+      originesAutorisees({ [CLE_ORIGINES]: 'https://bon.mg,https://mauvais.mg/' }),
+    ).toThrow('https://mauvais.mg/');
+  });
+});
+
+describe('dureeJetonAccesMs', () => {
+  it('vaut 15 minutes par défaut', () => {
+    expect(dureeJetonAccesMs({})).toBe(auth.ACCESS_TTL_MS);
+    expect(dureeJetonAccesMs({ [CLE_DUREE_JETON_ACCES]: '  ' })).toBe(auth.ACCESS_TTL_MS);
+  });
+
+  it('accepte la valeur de transition à 90 jours', () => {
+    const quatreVingtDix = 90 * 24 * 60 * 60 * 1000;
+    expect(dureeJetonAccesMs({ [CLE_DUREE_JETON_ACCES]: String(quatreVingtDix) })).toBe(
+      quatreVingtDix,
+    );
+  });
+
+  it('refuse « 900 » — la faute de frappe qui arrivera', () => {
+    // Écrire 900 en pensant secondes là où la variable est en millisecondes.
+    // Sans le plancher, chaque requête déclencherait une rotation.
+    expect(() => dureeJetonAccesMs({ [CLE_DUREE_JETON_ACCES]: '900' })).toThrow('MILLISECONDES');
+  });
+
+  it('refuse ce qui dépasse le plafond absolu d’une session', () => {
+    expect(() =>
+      dureeJetonAccesMs({ [CLE_DUREE_JETON_ACCES]: String(auth.REFRESH_ABSOLUTE_TTL_MS + 1) }),
+    ).toThrow(CLE_DUREE_JETON_ACCES);
+  });
+
+  it('refuse ce qui n’est pas un entier — là où parseInt aurait accepté', () => {
+    // C'est la raison d'être de `Number` plutôt que `parseInt` :
+    // `parseInt('900000abc')` rend 900000 sans se plaindre.
+    for (const mauvais of ['900000abc', '900000.5', 'quinze minutes']) {
+      expect(() => dureeJetonAccesMs({ [CLE_DUREE_JETON_ACCES]: mauvais })).toThrow();
+    }
+  });
+
+  it('accepte la notation scientifique — `Number` la comprend, et c’est sans danger', () => {
+    // `9e5` vaut exactement 900000. Le refuser serait du zèle : la valeur est
+    // un entier de la bonne plage, seule son écriture est inhabituelle.
+    expect(dureeJetonAccesMs({ [CLE_DUREE_JETON_ACCES]: '9e5' })).toBe(900_000);
+  });
+});

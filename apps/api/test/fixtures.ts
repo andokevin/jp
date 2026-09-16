@@ -14,6 +14,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { PrismaClient } from '../src/genere/prisma/client.js';
+import { ouvrirSession, type SecretsSession } from '../src/plateforme/auth.js';
 
 /**
  * A fresh email per call. Tests share one database across the whole file,
@@ -39,9 +40,12 @@ export function hashOtp(code: string): string {
 /**
  * Minimal user row — no password, no profile. Enough for `demanderCode`
  * and `verifierCode` to branch on "exists / does not exist".
+ *
+ * Rend la ligne créée : F0.2 en a besoin pour ouvrir une session dessus. Les
+ * appelants F0.1 qui ignorent le retour continuent de fonctionner tels quels.
  */
-export async function creerUtilisateur(prisma: PrismaClient, email: string): Promise<void> {
-  await prisma.user.create({ data: { email } });
+export async function creerUtilisateur(prisma: PrismaClient, email: string) {
+  return prisma.user.create({ data: { email } });
 }
 
 /**
@@ -63,4 +67,24 @@ export async function poserOtp(
     data: { email, codeHash: hashOtp(code), expiresAt },
   });
   return otp.id;
+}
+
+/**
+ * Ouvre une session complète par le chemin réel — F0.2.
+ *
+ * Passe par `ouvrirSession` de la plateforme plutôt que d'insérer une ligne à
+ * la main : une session fabriquée en SQL n'aurait ni `absoluteExpiresAt` ni
+ * jeton d'accès, et les tests passeraient en éprouvant autre chose que le code.
+ */
+export async function ouvrirUneSession(
+  prisma: PrismaClient,
+  userId: string,
+  device?: string,
+): Promise<SecretsSession> {
+  return ouvrirSession(prisma, { userId, ...(device !== undefined ? { device } : {}) });
+}
+
+/** L'en-tête d'authentification, écrit une fois. */
+export function enTeteBearer(jetonAcces: string): Record<string, string> {
+  return { authorization: `Bearer ${jetonAcces}` };
 }

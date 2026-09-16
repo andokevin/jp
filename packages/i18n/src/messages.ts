@@ -52,6 +52,10 @@ const EN = {
   'error.invalid_credentials': 'Email or password is incorrect.',
   'error.invalid_external_token': 'The external token is invalid.',
   'error.email_unverified': 'Please verify your email before continuing.',
+
+  // ── Session longue et multi-appareil (F0.2) ───────────────────────────────
+  'error.token_replayed': 'For your security, this session was closed. Please sign in again.',
+  'error.reverification_required': 'Confirm your identity to continue.',
 } as const;
 
 type Messages = Record<keyof typeof EN, string>;
@@ -92,6 +96,10 @@ const FR: Messages = {
   'error.invalid_credentials': 'E-mail ou mot de passe incorrect.',
   'error.invalid_external_token': 'Le jeton externe est invalide.',
   'error.email_unverified': 'Vérifiez votre e-mail avant de continuer.',
+
+  // ── Session longue et multi-appareil (F0.2) ───────────────────────────────
+  'error.token_replayed': 'Par sécurité, cette session a été fermée. Reconnectez-vous.',
+  'error.reverification_required': 'Confirmez votre identité pour continuer.',
 };
 
 /**
@@ -137,6 +145,8 @@ const MG: Messages = {
   'error.invalid_credentials': 'Diso ny mailaka na ny tenimiafina.',
   'error.invalid_external_token': 'Tsy mety ny jeton ivelany.',
   'error.email_unverified': 'Hamarino aloha ny mailakao vao manohy.',
+  'error.token_replayed': 'Par sécurité, cette session a été fermée. Reconnectez-vous.',
+  'error.reverification_required': 'Confirmez votre identité pour continuer.',
 };
 
 export const CATALOGS: Record<Language, Messages> = { en: EN, fr: FR, mg: MG };

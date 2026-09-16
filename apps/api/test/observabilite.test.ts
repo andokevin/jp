@@ -42,6 +42,45 @@ describe('S10.1 — aucune donnée personnelle dans un journal', () => {
     expect(propre.email).not.toContain('miora@');
   });
 
+  it('retire les noms COMPOSÉS que F0.2 fait circuler — correction du défaut D-B', () => {
+    // La version précédente comparait des noms de clés ENTIERS : `jeton` et
+    // `token` étaient retirés, mais `jetonRafraichissement`, `refreshToken`,
+    // `tokenHash` et `refreshSecretHash` passaient en clair. Ce sont
+    // exactement les noms de F0.2.
+    const sale = {
+      jetonRafraichissement: 'v1.3.SECRET_A',
+      refreshToken: 'SECRET_B',
+      tokenHash: 'SECRET_C',
+      refreshSecretHash: 'SECRET_D',
+      accessToken: 'SECRET_E',
+      Authorization: 'Bearer SECRET_F',
+      cookie: 'jp_refresh=SECRET_G',
+      'set-cookie': 'jp_refresh=SECRET_H',
+      motDePasseActuel: 'SECRET_I',
+    };
+    const propre = JSON.stringify(nettoyer(sale));
+
+    for (const lettre of 'ABCDEFGHI') {
+      expect(propre).not.toContain(`SECRET_${lettre}`);
+    }
+  });
+
+  it('garde `codeErreur` lisible — c’est pourquoi `code` reste en correspondance EXACTE', () => {
+    // En sous-chaîne, `code` emporterait `codeErreur`, `codePostal`,
+    // `codeRetour` — et un journal dont les codes d'erreur sont caviardés ne
+    // sert plus à rien.
+    const propre = nettoyer({
+      codeErreur: 'REJEU_DETECTE',
+      code: '123456',
+      codeRetrait: '987654',
+    }) as Record<string, string>;
+
+    expect(propre.codeErreur).toBe('REJEU_DETECTE');
+    expect(propre.code).toBe('[retiré]');
+    // Un code de retrait EST un secret : il est ajouté nommément à la liste exacte.
+    expect(propre.codeRetrait).toBe('[retiré]');
+  });
+
   it('nettoie aussi dans les tableaux', () => {
     const propre = JSON.stringify(nettoyer({ liste: [{ token: 'secret' }] }));
     expect(propre).not.toContain('secret');

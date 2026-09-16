@@ -16,6 +16,7 @@
  */
 import { creerServeur, arretPropre } from './plateforme/serveur.js';
 import { db, fermerDb } from './plateforme/db.js';
+import { originesAutorisees, dureeJetonAcces } from './plateforme/config.js';
 import { enregistrerRoutes } from './modules/identite/routes.js';
 
 /**
@@ -51,8 +52,26 @@ const HOTE = process.env['HOST'] ?? '0.0.0.0';
 // c'est tout l'intérêt, la panne arrive avant qu'un client ne soit servi.
 const base = db();
 
+/**
+ * Les origines de navigateur autorisées *(D7, R-C18)*, et la durée du jeton
+ * d'accès *(spéc §9)*.
+ *
+ * Les deux sont lues ICI, au démarrage, et les deux LÈVENT sur une valeur
+ * fautive. C'est délibéré : une origine avec une barre oblique finale ne
+ * produit aucune erreur visible — le navigateur refuse la réponse, le serveur
+ * n'en journalise rien, et le web paraît cassé sans raison. Mieux vaut que le
+ * service refuse de démarrer sur une phrase qui nomme la variable.
+ *
+ * `dureeJetonAcces()` n'est pas appelée pour sa valeur mais pour son effet :
+ * elle valide et retient. Sans cet appel, une durée illisible ne se
+ * manifesterait qu'au premier rafraîchissement, des heures plus tard.
+ */
+const ORIGINES = originesAutorisees(process.env);
+dureeJetonAcces();
+
 const app = await creerServeur({
   db: base,
+  origines: ORIGINES,
   // Le point d'injection des routes métier. Aujourd'hui un module, demain
   // seize : cette fonction est l'unique endroit où la liste s'allonge.
   modules: (fastify, prisma) => {

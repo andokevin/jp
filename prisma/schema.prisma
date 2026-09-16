@@ -967,35 +967,104 @@ model IdempotencyKey {
   @@map("idempotency_key")
 }
 
-/// Une session ouverte, sur un appareil.
+/// Une session ouverte, sur un appareil. **Une ligne par appareil, et non une
+/// par rotation** : le secret est stable pour la vie de la session, seule la
+/// génération tourne *(F0.2, décision D2)*.
 ///
-/// Le jeton n'est **jamais** stocké en clair : seule son empreinte l'est. Une
-/// fuite de la base ne donne donc pas de session utilisable.
+/// Le secret n'est **jamais** stocké en clair : seule son empreinte SHA-256
+/// l'est. Une fuite de la base ne donne donc aucune session utilisable.
 ///
-/// `famille` porte la chaîne de rotation. Quand un jeton de rafraîchissement
-/// déjà consommé réapparaît, c'est le signe d'un vol : on révoque **toute la
-/// famille**, pas seulement le jeton présenté *(F0.2)*.
+/// `family` ne porte plus rien : avec une ligne par appareil, elle vaudrait
+/// toujours `id` — la famille EST la session. Elle survit à M1 pour que l'API
+/// en place ne tombe pas pendant la migration ; c'est M2 qui la retirera.
 model Session {
   id String @id @default(uuid(7)) @db.Uuid
 
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
   userId String @map("user_id") @db.Uuid
 
-  tokenHash String @unique @map("token_hash")
-  family    String @db.Uuid
+  /// L'empreinte du secret STABLE, et la clé de recherche du rafraîchissement.
+  /// Anciennement `tokenHash` : elle ne portait pas la même chose.
+  refreshSecretHash String @unique @map("refresh_secret_hash")
+
+  /// Le numéro de tour. Il augmente à chaque rotation gagnante, et c'est lui
+  /// qui rend un rejeu reconnaissable — sans lui, le serveur ne saurait pas
+  /// laquelle le client croit détenir.
+  generation Int @default(1)
+
+  /// Fin de la fenêtre de grâce de 60 s *(D3)*. Repoussée **uniquement** par
+  /// une rotation gagnante : sinon un client coincé en boucle prolongerait
+  /// indéfiniment sa propre tolérance.
+  graceUntil DateTime? @map("grace_until") @db.Timestamptz(6)
+
+  /// À déprécier — voir la docstring du modèle.
+  family String @db.Uuid
 
   device    String?
   ipAddress String? @map("ip_address") @db.Inet
 
-  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  /// Échéance **glissante** : repoussée à chaque rotation, bornée par
+  /// `absoluteExpiresAt`. Elle change de sens par rapport à F0.1, pas de type.
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+
+  /// Le plafond absolu depuis l'ouverture — ce qui empêche une session d'être
+  /// éternelle *(D4)*. Une vraie authentification est exigée au-delà, même sur
+  /// un appareil utilisé tous les jours.
+  absoluteExpiresAt DateTime @map("absolute_expires_at") @db.Timestamptz(6)
+
+  /// « Actif il y a 2 h ». Écrite **uniquement à la rotation**, donc d'une
+  /// granularité de quinze minutes : l'écrire à chaque requête ferait une
+  /// écriture en base par requête, sur la ligne la plus sollicitée du compte.
+  /// `null` = jamais rafraîchie, donc évincée en premier par le plafond *(D9)*.
+  lastUsedAt DateTime? @map("last_used_at") @db.Timestamptz(6)
+
   revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+
+  /// `utilisateur` · `partout` · `reutilisation` · `plafond` · `migration`.
+  /// Nourrit l'audit **et** le message affiché.
+  revokedReason String? @map("revoked_reason")
+
+  /// La fenêtre de confiance de dix minutes *(D10)*. Portée par la **session**
+  /// et jamais par le compte : prouver son identité sur un téléphone n'autorise
+  /// rien sur la tablette.
+  reverifiedAt DateTime? @map("reverified_at") @db.Timestamptz(6)
+
+  accessTokens AccessToken[]
 
   @@index([userId, expiresAt])
   @@index([family])
   @@map("session")
 }
 
+/// Un jeton d'accès — le laissez-passer présenté à **chaque** requête, 15 min.
+///
+/// **Pas de `revokedAt`, et c'est le cœur du dispositif** : la validité se lit
+/// par jointure sur la session *(invariant I-9)*. Révoquer une session invalide
+/// donc tous ses jetons d'accès **sans écriture supplémentaire et sans délai** —
+/// c'est ce qui rend tenable le choix d'un jeton opaque vérifié en base plutôt
+/// que d'un JWT signé, et ce qui permet à une boutique de couper l'appareil
+/// d'une employée maintenant, pas dans quinze minutes.
+///
+/// Un jeton d'accès ne se modifie **jamais** : la table porte son propre
+/// `REVOKE UPDATE`, parce que l'`ALTER DEFAULT PRIVILEGES` de la migration
+/// `socle` accorde tous les droits à `jp_app` sur toute table future.
+model AccessToken {
+  id String @id @default(uuid(7)) @db.Uuid
+
+  session   Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  sessionId String  @map("session_id") @db.Uuid
+
+  tokenHash String @unique @map("token_hash")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+
+  @@index([sessionId])
+  @@index([expiresAt])
+  @@map("access_token")
+}
 // ─────────────────────────────────────────────────────────────────────────
 // Les univers — JP Mode, JP Beauté, JP Tech
 // ─────────────────────────────────────────────────────────────────────────

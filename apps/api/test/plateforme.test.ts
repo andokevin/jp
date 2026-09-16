@@ -17,7 +17,12 @@ import {
   MagasinMemoire,
   ouvrirSession,
   projeterCommande,
-  revoquerFamille,
+  revoquerToutesLesSessions,
+  rafraichirSession,
+  appliquerPlafondSessions,
+  marquerReverifiee,
+  fenetreConfianceOuverte,
+  decouperJetonRafraichissement,
   revoquerSession,
   verifierJeton,
   type Acteur,
@@ -25,6 +30,9 @@ import {
 import { enPage, depuisCurseur } from '../src/plateforme/pagination.js';
 import { journaliser } from '../src/plateforme/audit.js';
 import { demarrerBase, type BaseDeTest } from './conteneur.js';
+
+/** PostgreSQL — droits insuffisants. Même constante que socle.test.ts. */
+const DROITS_REFUSES = '42501';
 
 let base: BaseDeTest;
 
@@ -129,43 +137,371 @@ describe('idempotence — RB10', () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
-describe('sessions', () => {
-  it('ne stocke JAMAIS le jeton en clair', async () => {
+describe('sessions — rotation, plafond, fenêtre de confiance (F0.2)', () => {
+  it('ne stocke JAMAIS un secret en clair, ni dans session ni dans access_token', async () => {
     const id = await unUtilisateur();
-    const { jeton } = await ouvrirSession(base.prisma, { userId: id });
+    const s = await ouvrirSession(base.prisma, { userId: id });
+    const { secret } = decouperJetonRafraichissement(s.jetonRafraichissement)!;
 
-    const { rows } = await base.proprietaire.query<{ n: string }>(
-      `SELECT count(*)::text AS n FROM session WHERE token_hash = $1`,
-      [jeton],
+    const session = await base.proprietaire.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM session WHERE refresh_secret_hash = $1`,
+      [secret],
     );
-    expect(rows[0]!.n).toBe('0'); // le jeton en clair n'apparaît nulle part
+    expect(session.rows[0]!.n).toBe('0');
+
+    const acces = await base.proprietaire.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM access_token WHERE token_hash = $1`,
+      [s.jetonAcces],
+    );
+    expect(acces.rows[0]!.n).toBe('0');
   });
 
-  it('reconnaît un jeton valide, refuse un inconnu', async () => {
+  it('un jeton d’accès RÉVOQUÉ qui réapparaît rend null et ne touche à AUCUNE autre session', async () => {
+    // NON-RÉGRESSION du défaut D-A. L'ancienne version révoquait toute la
+    // famille depuis le hook global NON AUTHENTIFIÉ : quiconque ramassait un
+    // jeton mort coupait toutes les sessions de la victime en une requête.
+    // `verifierJeton` est désormais une LECTURE PURE (invariant I-3).
     const id = await unUtilisateur();
-    const { jeton, sessionId } = await ouvrirSession(base.prisma, { userId: id });
-    expect(await verifierJeton(base.prisma, jeton)).toEqual({ userId: id, sessionId });
+    const a = await ouvrirSession(base.prisma, { userId: id });
+    const b = await ouvrirSession(base.prisma, { userId: id });
+
+    await revoquerSession(base.prisma, a.sessionId);
+    expect(await verifierJeton(base.prisma, a.jetonAcces)).toBeNull();
+
+    // b est intacte — c'est tout l'objet de ce test.
+    expect(await verifierJeton(base.prisma, b.jetonAcces)).toEqual({
+      userId: id,
+      sessionId: b.sessionId,
+    });
+
+    // Et la présentation du jeton mort n'a révoqué personne.
+    const vivantes = await base.prisma.session.count({
+      where: { userId: id, revokedAt: null },
+    });
+    expect(vivantes).toBe(1);
+  });
+
+  it('un MAUVAIS secret ne révoque rien, quelle que soit la génération', async () => {
+    // L'autre moitié de la preuve de D2 : aucune décision de révocation n'est
+    // prise avant que le secret soit authentifié (invariant I-4).
+    const id = await unUtilisateur();
+    const s = await ouvrirSession(base.prisma, { userId: id });
+
+    const invente = 'v1.9999.' + 'A'.repeat(43);
+    expect(await rafraichirSession(base.prisma, invente)).toEqual({
+      ok: false,
+      echec: { quoi: 'inconnu' },
+    });
+
+    const session = await base.prisma.session.findUniqueOrThrow({ where: { id: s.sessionId } });
+    expect(session.revokedAt).toBeNull();
+  });
+
+  it('reconnaît un jeton d’accès valide, refuse un inconnu', async () => {
+    const id = await unUtilisateur();
+    const s = await ouvrirSession(base.prisma, { userId: id });
+    expect(await verifierJeton(base.prisma, s.jetonAcces)).toEqual({
+      userId: id,
+      sessionId: s.sessionId,
+    });
     expect(await verifierJeton(base.prisma, 'jeton-inventé')).toBeNull();
   });
 
-  it('un jeton RÉVOQUÉ qui réapparaît fait tomber toute la family', async () => {
-    // Un jeton révoqué qui revient est le signe d'un vol (F0.2).
+  it('la rotation rend un couple neuf et fait avancer la génération', async () => {
     const id = await unUtilisateur();
-    const a = await ouvrirSession(base.prisma, { userId: id });
-    const b = await ouvrirSession(base.prisma, { userId: id, family: a.family });
+    const s = await ouvrirSession(base.prisma, { userId: id });
+    expect(s.jetonRafraichissement.startsWith('v1.1.')).toBe(true);
 
-    await revoquerSession(base.prisma, a.sessionId);
-    expect(await verifierJeton(base.prisma, a.jeton)).toBeNull();
+    const r = await rafraichirSession(base.prisma, s.jetonRafraichissement);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
 
-    // b appartenait à la même family : il tombe aussi.
-    expect(await verifierJeton(base.prisma, b.jeton)).toBeNull();
+    expect(r.secrets.jetonRafraichissement.startsWith('v1.2.')).toBe(true);
+    // Le SECRET est stable, seule la génération tourne (décision D2).
+    const avant = decouperJetonRafraichissement(s.jetonRafraichissement)!;
+    const apres = decouperJetonRafraichissement(r.secrets.jetonRafraichissement)!;
+    expect(apres.secret).toBe(avant.secret);
+    expect(apres.generation).toBe(avant.generation + 1);
+
+    // L'ancien jeton d'accès reste valide jusqu'à sa propre expiration.
+    expect(await verifierJeton(base.prisma, r.secrets.jetonAcces)).not.toBeNull();
   });
 
-  it('révoquer une family compte ce qu’elle a coupé', async () => {
+  it('un rejeu DANS la grâce ne révoque personne et rend la génération courante', async () => {
+    const id = await unUtilisateur();
+    const s = await ouvrirSession(base.prisma, { userId: id });
+
+    const premier = await rafraichirSession(base.prisma, s.jetonRafraichissement);
+    expect(premier.ok).toBe(true);
+
+    // Le même jeton, rejoué aussitôt : la réponse s'était perdue sur le réseau.
+    const rejeu = await rafraichirSession(base.prisma, s.jetonRafraichissement);
+    expect(rejeu.ok).toBe(true);
+    if (!rejeu.ok) return;
+
+    // Même génération rendue, sans incrément — et surtout aucune révocation.
+    expect(rejeu.secrets.jetonRafraichissement.startsWith('v1.2.')).toBe(true);
+    const session = await base.prisma.session.findUniqueOrThrow({ where: { id: s.sessionId } });
+    expect(session.revokedAt).toBeNull();
+    expect(session.generation).toBe(2);
+  });
+
+  it('DEUX rotations vraiment concurrentes rendent le MÊME jeton de rafraîchissement', async () => {
+    // L'idempotence de la rotation n'est pas un mécanisme qu'on maintient :
+    // c'est une propriété du modèle. Le secret ne change pas, et une seule des
+    // deux requêtes incrémente — donc les deux repartent avec la même chaîne.
+    //
+    // Les jetons d'ACCÈS, eux, sont distincts et tous deux valides. C'est
+    // précisément ce qu'une colonne unique écrasée rendait impossible : l'un
+    // des deux appelants serait reparti avec un jeton déjà mort (§6.3).
+    const id = await unUtilisateur();
+    const s = await ouvrirSession(base.prisma, { userId: id });
+
+    const [a, b] = await Promise.all([
+      rafraichirSession(base.prisma, s.jetonRafraichissement),
+      rafraichirSession(base.prisma, s.jetonRafraichissement),
+    ]);
+
+    expect(a.ok).toBe(true);
+    expect(b.ok).toBe(true);
+    if (!a.ok || !b.ok) return;
+
+    expect(a.secrets.jetonRafraichissement).toBe(b.secrets.jetonRafraichissement);
+    expect(a.secrets.jetonAcces).not.toBe(b.secrets.jetonAcces);
+    expect(await verifierJeton(base.prisma, a.secrets.jetonAcces)).not.toBeNull();
+    expect(await verifierJeton(base.prisma, b.secrets.jetonAcces)).not.toBeNull();
+
+    // Et surtout : personne n'a été déconnecté.
+    const session = await base.prisma.session.findUniqueOrThrow({ where: { id: s.sessionId } });
+    expect(session.revokedAt).toBeNull();
+    expect(session.generation).toBe(2);
+  });
+
+  it('une rotation gagnante est la SEULE à incrémenter, même à dix appelants', async () => {
+    const id = await unUtilisateur();
+    const s = await ouvrirSession(base.prisma, { userId: id });
+
+    const resultats = await Promise.all(
+      Array.from({ length: 10 }, () => rafraichirSession(base.prisma, s.jetonRafraichissement)),
+    );
+
+    expect(resultats.every((r) => r.ok)).toBe(true);
+    const session = await base.prisma.session.findUniqueOrThrow({ where: { id: s.sessionId } });
+    expect(session.generation).toBe(2);
+    expect(session.revokedAt).toBeNull();
+  });
+
+  it('un rejeu HORS grâce révoque CETTE session, et elle seule', async () => {
     const id = await unUtilisateur();
     const a = await ouvrirSession(base.prisma, { userId: id });
-    await ouvrirSession(base.prisma, { userId: id, family: a.family });
-    expect(await revoquerFamille(base.prisma, a.family)).toBe(2);
+    const b = await ouvrirSession(base.prisma, { userId: id });
+
+    await rafraichirSession(base.prisma, a.jetonRafraichissement);
+
+    // La base est notre horloge : on fait expirer la grâce plutôt que de
+    // simuler `Date`.
+    await base.prisma.session.update({
+      where: { id: a.sessionId },
+      data: { graceUntil: new Date(Date.now() - 1000) },
+    });
+
+    const rejeu = await rafraichirSession(base.prisma, a.jetonRafraichissement);
+    expect(rejeu.ok).toBe(false);
+    if (rejeu.ok) return;
+    expect(rejeu.echec.quoi).toBe('reutilisation');
+
+    const coupee = await base.prisma.session.findUniqueOrThrow({ where: { id: a.sessionId } });
+    expect(coupee.revokedReason).toBe('reutilisation');
+
+    // L'autre appareil n'est pas touché (invariant I-10).
+    const intacte = await base.prisma.session.findUniqueOrThrow({ where: { id: b.sessionId } });
+    expect(intacte.revokedAt).toBeNull();
+  });
+
+  it('une génération SUPÉRIEURE à la courante révoque la session', async () => {
+    // Sans cette règle, un voleur détenant le secret retrouverait la
+    // génération courante par dichotomie : une valeur trop haute ne coûterait
+    // rien, donc il ne franchirait jamais la courante par le bas.
+    const id = await unUtilisateur();
+    const s = await ouvrirSession(base.prisma, { userId: id });
+    const { secret } = decouperJetonRafraichissement(s.jetonRafraichissement)!;
+
+    const r = await rafraichirSession(base.prisma, `v1.500.${secret}`);
+    expect(r.ok).toBe(false);
+
+    const session = await base.prisma.session.findUniqueOrThrow({ where: { id: s.sessionId } });
+    expect(session.revokedAt).not.toBeNull();
+  });
+
+  it('le plafond absolu arrête une session même active', async () => {
+    const id = await unUtilisateur();
+    const s = await ouvrirSession(base.prisma, { userId: id });
+
+    await base.prisma.session.update({
+      where: { id: s.sessionId },
+      data: { absoluteExpiresAt: new Date(Date.now() - 1000) },
+    });
+
+    const r = await rafraichirSession(base.prisma, s.jetonRafraichissement);
+    expect(r).toEqual({ ok: false, echec: { quoi: 'expiree' } });
+  });
+
+  it('la sixième session coupe la moins récemment utilisée, et elle seule', async () => {
+    const id = await unUtilisateur();
+    const ouvertes = [];
+    for (let i = 0; i < 5; i += 1) {
+      ouvertes.push(await ouvrirSession(base.prisma, { userId: id, device: `appareil-${i}` }));
+    }
+
+    // On date les activités : la première est la plus ancienne.
+    for (let i = 0; i < 5; i += 1) {
+      await base.prisma.session.update({
+        where: { id: ouvertes[i]!.sessionId },
+        data: { lastUsedAt: new Date(Date.now() - (5 - i) * 60_000) },
+      });
+    }
+
+    await ouvrirSession(base.prisma, { userId: id, device: 'le-sixieme' });
+
+    const vivantes = await base.prisma.session.count({
+      where: { userId: id, revokedAt: null },
+    });
+    expect(vivantes).toBe(5);
+
+    const premiere = await base.prisma.session.findUniqueOrThrow({
+      where: { id: ouvertes[0]!.sessionId },
+    });
+    expect(premiere.revokedReason).toBe('plafond');
+
+    const deuxieme = await base.prisma.session.findUniqueOrThrow({
+      where: { id: ouvertes[1]!.sessionId },
+    });
+    expect(deuxieme.revokedAt).toBeNull();
+  });
+
+  it('une session sans lastUsedAt est évincée EN PREMIER', async () => {
+    const id = await unUtilisateur();
+    const jamaisServie = await ouvrirSession(base.prisma, { userId: id });
+
+    for (let i = 0; i < 4; i += 1) {
+      const s = await ouvrirSession(base.prisma, { userId: id });
+      await base.prisma.session.update({
+        where: { id: s.sessionId },
+        data: { lastUsedAt: new Date(Date.now() - 86_400_000) },
+      });
+    }
+
+    await ouvrirSession(base.prisma, { userId: id });
+
+    const coupee = await base.prisma.session.findUniqueOrThrow({
+      where: { id: jamaisServie.sessionId },
+    });
+    expect(coupee.revokedReason).toBe('plafond');
+  });
+
+  it('une session révoquée ne compte PAS dans le plafond', async () => {
+    const id = await unUtilisateur();
+    const s = await ouvrirSession(base.prisma, { userId: id });
+    await revoquerSession(base.prisma, s.sessionId);
+
+    // Quatre vivantes + une morte : rien à couper.
+    for (let i = 0; i < 4; i += 1) await ouvrirSession(base.prisma, { userId: id });
+    expect(await appliquerPlafondSessions(base.prisma, id)).toBe(0);
+  });
+
+  it('la rotation ne crée pas de session, donc n’applique pas le plafond', async () => {
+    const id = await unUtilisateur();
+    const ouvertes = [];
+    for (let i = 0; i < 5; i += 1) ouvertes.push(await ouvrirSession(base.prisma, { userId: id }));
+
+    await rafraichirSession(base.prisma, ouvertes[0]!.jetonRafraichissement);
+
+    const vivantes = await base.prisma.session.count({
+      where: { userId: id, revokedAt: null },
+    });
+    expect(vivantes).toBe(5);
+  });
+
+  it('« tout déconnecter » épargne la session courante', async () => {
+    const id = await unUtilisateur();
+    const courante = await ouvrirSession(base.prisma, { userId: id });
+    await ouvrirSession(base.prisma, { userId: id });
+    await ouvrirSession(base.prisma, { userId: id });
+
+    const coupees = await revoquerToutesLesSessions(base.prisma, id, {
+      saufSessionId: courante.sessionId,
+    });
+    expect(coupees).toBe(2);
+    expect(await verifierJeton(base.prisma, courante.jetonAcces)).not.toBeNull();
+  });
+
+  it('révoquer une session invalide ses jetons d’accès SANS écriture sur access_token', async () => {
+    const id = await unUtilisateur();
+    const s = await ouvrirSession(base.prisma, { userId: id });
+
+    const avant = await base.prisma.accessToken.count({ where: { sessionId: s.sessionId } });
+    await revoquerSession(base.prisma, s.sessionId);
+
+    expect(await verifierJeton(base.prisma, s.jetonAcces)).toBeNull();
+    // La ligne est toujours là : la validité se lit par JOINTURE (I-9).
+    const apres = await base.prisma.accessToken.count({ where: { sessionId: s.sessionId } });
+    expect(apres).toBe(avant);
+  });
+
+  it('jp_app ne peut PAS modifier un jeton d’accès', async () => {
+    const id = await unUtilisateur();
+    const s = await ouvrirSession(base.prisma, { userId: id });
+
+    await expect(
+      base.appli.query(`UPDATE access_token SET expires_at = now() WHERE session_id = $1`, [
+        s.sessionId,
+      ]),
+    ).rejects.toMatchObject({ code: DROITS_REFUSES });
+
+    // Contre-épreuve : c'est bien le RÔLE qui refuse, pas la requête.
+    await expect(
+      base.proprietaire.query(`UPDATE access_token SET expires_at = now() WHERE session_id = $1`, [
+        s.sessionId,
+      ]),
+    ).resolves.toBeDefined();
+  });
+
+  it('la fenêtre de confiance s’ouvre, et une rotation ne la PROLONGE pas', async () => {
+    const id = await unUtilisateur();
+    const s = await ouvrirSession(base.prisma, { userId: id });
+
+    expect(await fenetreConfianceOuverte(base.prisma, s.sessionId)).toBe(false);
+    await marquerReverifiee(base.prisma, s.sessionId);
+    expect(await fenetreConfianceOuverte(base.prisma, s.sessionId)).toBe(true);
+
+    // On vieillit la preuve de onze minutes, puis on fait tourner le jeton.
+    await base.prisma.session.update({
+      where: { id: s.sessionId },
+      data: { reverifiedAt: new Date(Date.now() - 11 * 60_000) },
+    });
+    await rafraichirSession(base.prisma, s.jetonRafraichissement);
+
+    // La rotation n'a pas touché `reverifiedAt` : la fenêtre reste fermée.
+    expect(await fenetreConfianceOuverte(base.prisma, s.sessionId)).toBe(false);
+  });
+
+  it('une fenêtre ouverte sur une session n’autorise RIEN sur une autre', async () => {
+    const id = await unUtilisateur();
+    const a = await ouvrirSession(base.prisma, { userId: id });
+    const b = await ouvrirSession(base.prisma, { userId: id });
+
+    await marquerReverifiee(base.prisma, a.sessionId);
+    expect(await fenetreConfianceOuverte(base.prisma, a.sessionId)).toBe(true);
+    expect(await fenetreConfianceOuverte(base.prisma, b.sessionId)).toBe(false);
+  });
+
+  it('refuse un jeton de rafraîchissement mal formé, sans écriture', async () => {
+    for (const mauvais of ['', 'abc', 'v2.1.xxx', 'v1.0.xxx', 'v1.01.xxx', 'v1.x.xxx']) {
+      expect(await rafraichirSession(base.prisma, mauvais)).toEqual({
+        ok: false,
+        echec: { quoi: 'inconnu' },
+      });
+    }
   });
 
   it('lit un en-tête Bearer', () => {
