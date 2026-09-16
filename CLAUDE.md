@@ -12,13 +12,8 @@ ce stade.
 Une fois le plan validé, Claude écrit le code lui-même, jusqu'au bout, sans découpage
 en étapes à valider.
 
-À chaque fin de sprint : tests, typecheck + lint, commit conventionnel et changeset.
-Puis un rapport en chat — les fonctions créées (fichier, ce qu'elles prennent et
-renvoient, rôle, d'où elles sont appelées), les variables et types introduits, le code
-supprimé, et l'ordre d'exécution pour tout mécanisme non trivial (session, cache,
-cycle de vie d'un composant). Il se termine par la recette : les décisions dans l'ordre
-et un squelette de quelques lignes pour refaire le même mécanisme ailleurs — un
-squelette, pas un rappel du code écrit.
+À chaque fin de sprint : tests, typecheck + lint, changeset, puis commit conventionnel.
+Pas de rapport en chat — la compréhension se joue dans le plan, en amont.
 
 Explications concrètes, pas d'analogies ni de paragraphes d'architecture.
 
