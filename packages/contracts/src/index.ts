@@ -35,3 +35,4 @@ export * as dispute from './dispute.js';
 export * as moderation from './moderation.js';
 export * as notification from './notification.js';
 export * as exploitation from './exploitation.js';
+export * as verification from './verification.js';
