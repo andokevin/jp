@@ -67,6 +67,7 @@ export type Action =
   | { readonly type: 'submitStarted' }
   | { readonly type: 'codeRequested'; readonly expiresInS: number; readonly now: number }
   | { readonly type: 'sessionOpened'; readonly session: auth.SessionResponse }
+  | { readonly type: 'profileUpdated'; readonly firstName: string }
   | { readonly type: 'failed'; readonly failure: Failure }
   | { readonly type: 'wentOffline' }
   | { readonly type: 'cameOnline' }
@@ -114,6 +115,22 @@ export function reduce(state: FlowState, action: Action): FlowState {
         // Le prénom n'est demandé qu'aux comptes qui n'en ont pas. Le
         // redemander à chaque connexion serait un péage sur le retour.
         step: action.session.user.firstName === null ? 'firstName' : 'done',
+      };
+
+    case 'profileUpdated':
+      // La session est déjà ouverte depuis `sessionOpened` : ce pas ne
+      // l'ouvre pas une seconde fois, il complète le profil. On recopie le
+      // prénom DANS la session pour que l'appelant reçoive un objet vrai —
+      // sinon `onSession` annoncerait un compte sans prénom que l'on vient
+      // justement de nommer.
+      return {
+        ...state,
+        step: 'done',
+        pending: false,
+        failure: null,
+        session: state.session
+          ? { ...state.session, user: { ...state.session.user, firstName: action.firstName } }
+          : null,
       };
 
     case 'failed':
