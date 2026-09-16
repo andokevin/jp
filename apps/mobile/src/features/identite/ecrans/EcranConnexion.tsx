@@ -30,7 +30,8 @@ import { reservationTimer } from '@jp/ui';
 import type { Language } from '@jp/i18n';
 import type { auth } from '@jp/contracts';
 
-import { CasesCode } from '../composants/CasesCode.js';
+import { CasesCode } from '../../../composants/CasesCode.js';
+import { EncartSecurite } from '../../../composants/bandeaux.js';
 import { PageAuth, Ressort } from '../composants/chrome.js';
 import {
   Aide,
@@ -40,9 +41,9 @@ import {
   MessageErreur,
   Soutien,
   Titre,
-} from '../composants/champs.js';
-import { IconeHorloge } from '../composants/icones.js';
-import { PALETTE } from '../theme.js';
+} from '../../../composants/champs.js';
+import { IconeHorloge } from '../../../composants/icones.js';
+import { PALETTE } from '../../../composants/theme.js';
 import { useAuthOtp } from '../hooks/useAuthOtp.js';
 import { langueDepuisEtiquettes } from '../../../noyau/langue.js';
 import { ordinaire } from '../../../noyau/stockage.js';
@@ -57,8 +58,19 @@ export function EcranConnexion(props: {
    * CONNAÎT, donc dans la language courante. Un texte passé par l'appelant
    * arriverait dans la language de l'appelant — c'est-à-dire en français, quoi
    * qu'affiche le reste de l'écran.
+   *
+   * **Deux motifs, et un seul explique** *(F0.2, spéc fonctionnelle §5.2)* :
+   *
+   *   · `session-expiree` couvre l'expiration, le plafond des 180 jours, la
+   *     coupure depuis un autre appareil et l'éviction par le plafond de cinq.
+   *     On ne les distingue pas : la distinction n'apprendrait rien à qui vient
+   *     de se faire couper volontairement, et renseignerait un attaquant.
+   *   · `session-fermee` est la réutilisation de jeton détectée. C'est le SEUL
+   *     cas où l'on dit pourquoi, parce qu'un retour muet à la connexion serait
+   *     lu comme un bug — et c'est le seul endroit où l'on préfère inquiéter un
+   *     peu plutôt que de laisser croire à une panne.
    */
-  readonly motif?: 'session-expiree';
+  readonly motif?: 'session-expiree' | 'session-fermee';
   readonly onSession?: (session: auth.SessionResponse) => void;
 }) {
   /*
@@ -114,12 +126,24 @@ export function EcranConnexion(props: {
                * L'avis PREND LA PLACE du soutien, il ne s'y ajoute pas. Les
                * deux ne sont jamais utiles ensemble : « nous vous enverrons un
                * code » dit ce qui va se passer, « votre session a expiré » dit
-               * pourquoi vous êtes là — et sous-entend la même suite. La boîte
-               * réserve déjà deux lignes, donc l'échange ne décale rien.
+               * pourquoi vous êtes là — et sous-entend la même suite.
+               *
+               * Quand il y a un motif, c'est un ENCART à hauteur fixe et non
+               * une ligne de texte : gris neutre, bouclier gris-bleu, jamais
+               * rouge. La personne n'a rien fait de mal, et l'inquiéter au
+               * moment où on lui redemande son adresse est le plus sûr moyen
+               * de la faire renoncer. La hauteur fixe, elle, garantit que les
+               * quatre états de l'écran se succèdent sans qu'un pixel bouge.
                */}
-              <Soutien>
-                {props.motif === 'session-expiree' ? t.sessionExpired : t.screen1Support}
-              </Soutien>
+              {props.motif ? (
+                <EncartSecurite
+                  texte={
+                    props.motif === 'session-fermee' ? t.sessionClosedForSecurity : t.sessionExpired
+                  }
+                />
+              ) : (
+                <Soutien>{t.screen1Support}</Soutien>
+              )}
               <ChampTexte
                 label={t.screen1Label}
                 exemple={t.screen1Example}

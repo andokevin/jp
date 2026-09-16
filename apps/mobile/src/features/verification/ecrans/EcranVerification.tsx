@@ -25,8 +25,8 @@ import {
 } from '@jp/identite';
 import type { Language } from '@jp/i18n';
 
-import { BoutonPrincipal, MessageErreur } from '../../identite/composants/champs.js';
-import { ESPACE, PALETTE } from '../../identite/theme.js';
+import { BoutonPrincipal, MessageErreur } from '../../../composants/champs.js';
+import { ESPACE, PALETTE } from '../../../composants/theme.js';
 import { langueDepuisEtiquettes } from '../../../noyau/langue.js';
 import { ordinaire } from '../../../noyau/stockage.js';
 import { BadgeVerifie } from '../../../design/BadgeVerifie.js';

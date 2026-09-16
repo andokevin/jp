@@ -118,8 +118,72 @@ describe('F0.1 — le client d’identité', () => {
     expect(appels[0]?.body).toEqual({
       email: 'hanta.r@gmail.com',
       code: '482153',
-      langue: 'fr',
+      language: 'fr',
     });
+  });
+
+  it('envoie les clés du CONTRAT — `firstName` et `language`, pas leurs cousines', async () => {
+    /*
+     * Ce test naît d'un défaut que l'ancienne version de ce fichier
+     * ENTÉRINAIT : le client envoyait `prenom` et `langue` là où
+     * `verifyOtpSchema` attend `firstName` et `language`. Zod ignore les
+     * champs inconnus, donc le serveur recevait une inscription sans prénom
+     * et l'écran suivant le redemandait à chaque connexion.
+     *
+     * La faute était des deux côtés à la fois — le hook passait déjà
+     * `firstName` à une signature qui lisait `prenom` — et c'est ce qui la
+     * rendait invisible : chaque moitié avait l'air cohérente avec l'autre.
+     */
+    const { f, appels } = fauxFetch([{ statut: 200, body: SESSION_NOUVELLE }]);
+    const client = new IdentityClient({ base: 'https://api.jp.mg', language: 'mg', fetch: f });
+
+    await client.verifyCode({ email: 'hanta.r@gmail.com', code: '482153', firstName: 'Hanta' });
+
+    expect(appels[0]?.body).toEqual({
+      email: 'hanta.r@gmail.com',
+      code: '482153',
+      language: 'mg',
+      firstName: 'Hanta',
+    });
+  });
+
+  it('demande un code de RE-VÉRIFICATION sous sa propre finalité', async () => {
+    // `reverify` ne pouvait pas réutiliser `login` : le débit et l'audit
+    // auraient mélangé « je me connecte » et « je prouve qui je suis », or
+    // c'est la seconde question qu'on pose après une coupure contestée.
+    const { f, appels } = fauxFetch([{ statut: 202, body: { ok: true, expiresInS: 600 } }]);
+    const client = new IdentityClient({ base: 'https://api.jp.mg', fetch: f });
+
+    await client.requestCode('hanta.r@gmail.com', 'reverify');
+
+    expect(appels[0]?.body).toEqual({ email: 'hanta.r@gmail.com', purpose: 'reverify' });
+  });
+
+  it('fait tourner le jeton SANS en-tête d’autorisation — règle T-1/T-2', async () => {
+    // Le secret voyage dans le CORPS : dans le cas nominal le jeton d'accès
+    // vient d'expirer, et un en-tête finit dans les journaux d'accès des
+    // mandataires.
+    const jeton = `v1.4.${'a'.repeat(43)}`;
+    const { f, appels } = fauxFetch([
+      {
+        statut: 200,
+        body: {
+          token: 'acces-2',
+          expiresAt: 1_800_000_900_000,
+          jetonRafraichissement: `v1.5.${'b'.repeat(43)}`,
+          rafraichissementExpireLe: 1_800_777_000_000,
+          sessionId: '0b8f4c1e-7c3a-4b1d-9f61-2a5e8c7d0a11',
+        },
+      },
+    ]);
+    const client = new IdentityClient({ base: 'https://api.jp.mg', fetch: f });
+
+    const r = await client.refresh(jeton);
+
+    expect(r.token).toBe('acces-2');
+    expect(appels[0]?.url).toBe('https://api.jp.mg/identite/rafraichir');
+    expect(appels[0]?.body).toEqual({ jetonRafraichissement: jeton });
+    expect(appels[0]?.headers['Authorization']).toBeUndefined();
   });
 });
 

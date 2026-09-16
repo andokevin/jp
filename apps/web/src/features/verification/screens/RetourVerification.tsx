@@ -27,7 +27,7 @@ import {
 } from '@jp/identite';
 import type { Language } from '@jp/i18n';
 
-import { styleRacine } from '../../identite/theme.js';
+import { styleRacine } from '../../../composants/theme.js';
 import '../verification.css';
 
 /** Le pictogramme de chaque état. Un caractère, pas une image à charger. */

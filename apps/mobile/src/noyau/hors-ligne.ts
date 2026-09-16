@@ -39,6 +39,45 @@ export interface MagasinFile {
   ecrire(file: readonly EcritureEnAttente[]): Promise<void>;
 }
 
+/**
+ * La file rangée sur l'appareil — F0.2
+ *
+ * **Le magasin ORDINAIRE, jamais le trousseau** : une file d'écritures n'est
+ * pas un secret, et elle dépasserait de toute façon les 2 048 octets d'une
+ * entrée de trousseau dès la troisième commande en attente.
+ *
+ * Une file illisible — JSON corrompu, format d'une version précédente — est
+ * traitée comme une file VIDE plutôt que comme une erreur. Le raisonnement
+ * tient en une phrase : on perd au pire quelques écritures non envoyées, là où
+ * lever ferait échouer le démarrage de l'application. Et ces écritures ne sont
+ * pas perdues silencieusement pour le serveur : elles n'ont jamais été
+ * envoyées, donc rien n'existe à moitié.
+ */
+export class MagasinFileAppareil implements MagasinFile {
+  constructor(
+    private readonly magasin: {
+      lire(cle: string): Promise<string | null>;
+      ecrire(cle: string, valeur: string): Promise<void>;
+    },
+    private readonly cle: string,
+  ) {}
+
+  async lire(): Promise<readonly EcritureEnAttente[]> {
+    const brut = await this.magasin.lire(this.cle);
+    if (!brut) return [];
+    try {
+      const lu: unknown = JSON.parse(brut);
+      return Array.isArray(lu) ? (lu as EcritureEnAttente[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async ecrire(file: readonly EcritureEnAttente[]): Promise<void> {
+    await this.magasin.ecrire(this.cle, JSON.stringify(file));
+  }
+}
+
 /** Magasin en mémoire. `apps/mobile` branchera le stockage de l'appareil. */
 export class MagasinMemoire implements MagasinFile {
   private file: readonly EcritureEnAttente[] = [];
@@ -98,7 +137,11 @@ export class FileEcritures {
         file.shift();
         envoyees++;
       } catch (e) {
-        if (e instanceof Error && e.name === 'HorsLigne') break; // toujours coupé
+        // `Offline` de `@jp/identite` — l'unique erreur de coupure depuis que
+        // le client API a quitté ce dossier. Comparer le NOM plutôt que la
+        // classe garde ce fichier libre de toute dépendance : il ne connaît ni
+        // le client, ni le réseau, et c'est ce qui le rend éprouvable seul.
+        if (e instanceof Error && e.name === 'Offline') break; // toujours coupé
         // Une erreur métier ne se répare pas en réessayant : on retire
         // l'écriture pour ne pas bloquer la file derrière elle.
         file.shift();

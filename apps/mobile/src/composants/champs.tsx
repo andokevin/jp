@@ -14,7 +14,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 
 import type { TextInputProps } from 'react-native';
 
 import { IconeAlerteCercle, IconeAlerteTriangle, IconeCadenas } from './icones.js';
-import { CASE, ESPACE, HAUTEUR_CONTROLE, PALETTE, RAYONS, SERIF } from '../theme.js';
+import { CASE, ESPACE, HAUTEUR_CONTROLE, PALETTE, RAYONS, SERIF } from './theme.js';
 
 export function Titre({ texte }: { readonly texte: string }) {
   return (
@@ -49,7 +49,16 @@ export function ChampTexte({
   readonly surSaisie: (valeur: string) => void;
 } & Pick<
   TextInputProps,
-  'keyboardType' | 'autoCapitalize' | 'autoComplete' | 'textContentType' | 'onSubmitEditing'
+  | 'keyboardType'
+  | 'autoCapitalize'
+  | 'autoComplete'
+  | 'textContentType'
+  | 'onSubmitEditing'
+  // F0.2 — le champ de mot de passe de l'écran de preuve d'identité. La liste
+  // reste une liste BLANCHE : ouvrir `TextInputProps` en entier laisserait
+  // passer `editable={false}` ou un `style` local, et la première dérogation
+  // est toujours celle qui casse la cohérence des écrans.
+  | 'secureTextEntry'
 >) {
   return (
     <View style={styles.bloc}>

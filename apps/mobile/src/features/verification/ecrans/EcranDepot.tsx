@@ -24,8 +24,8 @@ import {
   BoutonPrincipal,
   ChampTexte,
   MessageErreur,
-} from '../../identite/composants/champs.js';
-import { ESPACE, PALETTE } from '../../identite/theme.js';
+} from '../../../composants/champs.js';
+import { ESPACE, PALETTE } from '../../../composants/theme.js';
 import { CarteAvis } from '../composants/blocs.js';
 import { Ressort } from '../composants/cadre.js';
 
