@@ -44,6 +44,18 @@ export interface IdentityClientOptions {
    * to inherit from).
    */
   readonly dataSaver?: boolean;
+  /**
+   * Le nom que l'appareil se donne — en-tête `X-Device-Label` *(RG-6)*.
+   *
+   * **Il ne sert qu'une fois, et c'est ici qu'il faut le poser** : le serveur
+   * l'écrit sur la ligne `session` au moment où la session s'OUVRE, et ne le
+   * relit jamais ensuite. Un libellé envoyé par le client général, sur les
+   * requêtes suivantes, arrive trop tard et ne corrige rien.
+   *
+   * Sans lui, le serveur se rabat sur un dérivé du `User-Agent` : la liste des
+   * appareils affiche alors « Mozilla/5.0 », qui ne distingue rien de rien.
+   */
+  readonly deviceLabel?: string;
 }
 
 export class IdentityClient {
@@ -175,6 +187,7 @@ export class IdentityClient {
           'Content-Type': 'application/json',
           [HEADERS.language]: this.language,
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(this.options.deviceLabel ? { [HEADERS.deviceLabel]: this.options.deviceLabel } : {}),
           // La clé est posée ICI et nulle part ailleurs : un écran qui
           // l'oublierait ouvrirait un trou dans RB10, invisible jusqu'au jour
           // où un renvoi de code compterait double.

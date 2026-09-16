@@ -30,7 +30,9 @@ import type { Language } from '@jp/i18n';
 import { LoginScreen } from './features/identite/index.js';
 import { AppareilsConnectes } from './features/reglages/index.js';
 import { RetourVerification } from './features/verification/index.js';
+import { styleRacine } from './composants/theme.js';
 import { creerSessionMemoire } from './noyau/session-memoire.js';
+import './composants/jp.css';
 
 const BASE_API = import.meta.env['VITE_API_BASE'] ?? 'http://127.0.0.1:3000';
 const LANGUE: Language = 'mg';
@@ -116,19 +118,28 @@ function Application() {
  *
  * Il porte la seule entrée vers « Appareils connectés » : sans elle, l'écran
  * serait livré sans aucun chemin pour l'atteindre, recette comprise.
+ *
+ * Il réutilise le cadre de la carte d'authentification plutôt que d'inventer
+ * une mise en page pour un jalon : même wordmark, même carte centrée à 480px.
  */
 function Jalon({ surAppareils }: { readonly surAppareils: () => void }) {
   return (
-    <div className="jp-reglages">
-      <main className="jp-carte-reglages">
-        <h1 className="jp-titre-reglages">Session ouverte</h1>
-        <p className="jp-sous-titre">
-          Le jeton d’accès se renouvelle tout seul le temps de cet onglet. Recharger la page
-          déconnecte : la session web ne sera persistée que le jour où le serveur posera un cookie.
-        </p>
-        <button type="button" className="jp-reessayer" onClick={surAppareils}>
-          Appareils connectés
-        </button>
+    <div className="jp-auth">
+      <main className="jp-centre">
+        <div className="jp-marque">
+          JP<span> — Je prends</span>
+        </div>
+        <div className="jp-carte">
+          <h1 className="jp-titre-reglages">Session ouverte</h1>
+          <p className="jp-sous-titre">
+            Le jeton d’accès se renouvelle tout seul le temps de cet onglet. Recharger la page
+            déconnecte : la session web ne sera persistée que le jour où le serveur posera un
+            cookie.
+          </p>
+          <button type="button" className="jp-reessayer" onClick={surAppareils}>
+            Appareils connectés
+          </button>
+        </div>
       </main>
     </div>
   );
@@ -148,4 +159,18 @@ const page = window.location.pathname.startsWith('/verification/retour') ? (
   <Application />
 );
 
-createRoot(racine).render(<StrictMode>{page}</StrictMode>);
+/*
+ * Les variables du thème sont posées UNE FOIS, à la racine.
+ *
+ * Elles l'étaient jusqu'ici par chaque page — `PageAuth`, `PageReglages` — et
+ * le jalon, qui n'est ni l'une ni l'autre, s'est affiché sans aucun style :
+ * chaque `var(--jp-…)` était vide, donc plus de fond, plus de bordure, et un
+ * bouton retombé en texte nu. Une page ne peut plus oublier ce qu'elle n'a
+ * plus à fournir. Les cadres gardent le leur : ils sont exportés, et doivent
+ * rester autonomes hors de ce point de montage.
+ */
+createRoot(racine).render(
+  <StrictMode>
+    <div style={styleRacine()}>{page}</div>
+  </StrictMode>,
+);

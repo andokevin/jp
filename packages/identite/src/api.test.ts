@@ -182,6 +182,38 @@ describe('F0.1 — le client d’identité', () => {
     expect(appel.headers['Idempotency-Key']).toBe('k');
   });
 
+  it('annonce le nom de l’appareil À L’OUVERTURE de session, seul moment où il compte', async () => {
+    /*
+     * Le serveur écrit ce libellé sur la ligne `session` au moment où elle
+     * s'ouvre, et ne le relit jamais. Posé par le client général, sur les
+     * requêtes suivantes, il arrive après la ligne qu'il devait nommer — et la
+     * liste des appareils affiche « Mozilla/5.0 », le dérivé du `User-Agent`
+     * que le serveur utilise faute de mieux. Ce qui ne distingue rien de rien
+     * quand deux téléphones du stand sont connectés.
+     */
+    const { f, appels } = fauxFetch([{ statut: 200, body: SESSION_NOUVELLE }]);
+    const client = new IdentityClient({
+      base: 'https://api.jp.mg',
+      fetch: f,
+      deviceLabel: 'Navigateur Firefox',
+    });
+
+    await client.verifyCode({ email: 'hanta.r@gmail.com', code: '482153' });
+
+    expect(appels[0]?.headers['X-Device-Label']).toBe('Navigateur Firefox');
+  });
+
+  it('n’envoie PAS d’en-tête d’appareil quand personne n’en fournit', async () => {
+    // L'absence laisse le serveur se rabattre sur son dérivé. Un en-tête vide
+    // serait pire : il nommerait la session « ».
+    const { f, appels } = fauxFetch([{ statut: 202, body: { ok: true, expiresInS: 600 } }]);
+    const client = new IdentityClient({ base: 'https://api.jp.mg', fetch: f });
+
+    await client.requestCode('hanta.r@gmail.com');
+
+    expect(appels[0]?.headers['X-Device-Label']).toBeUndefined();
+  });
+
   it('demande un code de RE-VÉRIFICATION sous sa propre finalité', async () => {
     // `reverify` ne pouvait pas réutiliser `login` : le débit et l'audit
     // auraient mélangé « je me connecte » et « je prouve qui je suis », or
