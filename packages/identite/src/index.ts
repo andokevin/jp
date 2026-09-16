@@ -28,3 +28,12 @@ export * from './labels.js';
 export * from './api.js';
 export * from './hook.js';
 export * from './request-cache.js';
+
+// ── F0.2 — session longue, rotation, multi-appareil ─────────────────────────
+export * from './client.js';
+export * from './codes.js';
+export * from './appareil.js';
+export * from './reverify.js';
+export * from './reverify-hook.js';
+export * from './appareils.js';
+export * from './appareils-hook.js';

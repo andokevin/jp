@@ -12,7 +12,7 @@ import { contrast, MIN_CONTRAST } from '@jp/ui';
 
 import { ACTION, IDENTITE, VARIABLES_CSS } from './theme.js';
 
-const CSS = readFileSync(fileURLToPath(new URL('./auth.css', import.meta.url)), 'utf-8');
+const CSS = readFileSync(fileURLToPath(new URL('./jp.css', import.meta.url)), 'utf-8');
 
 describe('F0.1 — les variables du thème', () => {
   it('la feuille de style ne demande AUCUNE variable qui n’existe pas', () => {

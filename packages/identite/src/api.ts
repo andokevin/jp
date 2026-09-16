@@ -71,30 +71,68 @@ export class IdentityClient {
    *
    * **La réponse est la même que le compte existe ou non** *(R-C9)* : l'écran
    * ne doit donc jamais chercher à y lire l'existence d'un compte.
+   *
+   * `purpose` distingue les trois usages du même code. `reverify` est celui de
+   * F0.2 *(D10)* : prouver son identité pour couper un appareil. Il ne pouvait
+   * pas réutiliser `login` — le débit et l'audit auraient mélangé « je me
+   * connecte » et « je prouve qui je suis », or c'est la seconde question
+   * qu'on pose en premier après une coupure contestée.
    */
-  async requestCode(email: string): Promise<auth.OtpResponse> {
-    const brut = await this.post('/identite/otp/emettre', { email });
+  async requestCode(
+    email: string,
+    purpose?: 'signup' | 'login' | 'reverify',
+  ): Promise<auth.OtpResponse> {
+    const brut = await this.post('/identite/otp/emettre', {
+      email,
+      ...(purpose ? { purpose } : {}),
+    });
     return auth.OtpResponseSchema.parse(brut);
   }
 
   /**
    * Étape 2 — vérification du code, qui ouvre la session et crée le compte si
-   * l'adresse est inconnue. `prenom` n'est envoyé qu'à l'inscription.
+   * l'adresse est inconnue. `firstName` n'est envoyé qu'à l'inscription.
+   *
+   * ⚠️ **Les clés sont celles du CONTRAT, pas celles de la conversation.**
+   * Ces dix lignes envoyaient `prenom` et `langue` là où `verifyOtpSchema`
+   * attend `firstName` et `language` : Zod ignorait les deux champs inconnus,
+   * `firstName` restait `undefined`, et **le prénom était silencieusement
+   * perdu** — l'écran suivant le redemandait à chaque connexion. Le hook, lui,
+   * passait déjà `firstName` à une signature qui lisait `prenom` : la faute
+   * était des deux côtés, donc invisible aux deux.
    */
   async verifyCode(params: {
     readonly email: string;
     readonly code: string;
-    readonly prenom?: string;
+    readonly firstName?: string;
   }): Promise<auth.SessionResponse> {
     const body: Record<string, unknown> = {
       email: params.email,
       code: params.code,
-      langue: this.language,
+      language: this.language,
     };
-    if (params.prenom !== undefined) body['prenom'] = params.prenom;
+    if (params.firstName !== undefined) body['firstName'] = params.firstName;
 
     const brut = await this.post('/identite/otp/verifier', body);
     return auth.SessionResponseSchema.parse(brut);
+  }
+
+  /**
+   * F0.2 — la rotation du jeton de rafraîchissement.
+   *
+   * **Aucun en-tête `Authorization`** *(règle T-2)* : cette route
+   * s'authentifie elle-même, par le secret qui voyage dans le CORPS. Dans le
+   * cas nominal le jeton d'accès vient justement d'expirer — c'est le motif
+   * de l'appel. Et un en-tête finit dans les journaux d'accès des mandataires ;
+   * pas le corps.
+   *
+   * Elle ne passe pas par `ClientApi` : celui-ci rejoue sur 401 en appelant
+   * une rotation, et faire tourner la rotation par ce chemin-là la ferait
+   * s'appeler elle-même.
+   */
+  async refresh(jetonRafraichissement: string): Promise<auth.RefreshResponse> {
+    const brut = await this.post('/identite/rafraichir', { jetonRafraichissement });
+    return auth.RefreshResponseSchema.parse(brut);
   }
 
   private async post(path: string, body: unknown): Promise<unknown> {

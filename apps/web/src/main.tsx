@@ -1,26 +1,142 @@
 /**
- * Le point de montage — S9.2
+ * Le point de montage — S9.2, étendu par F0.2
  *
  * `apps/web` n'en avait aucun : le paquet ne servait jusqu'ici qu'à fabriquer
- * des balises d'aperçu de lien. Il porte désormais aussi le parcours
- * d'authentification web *(F0.1)*.
+ * des balises d'aperçu de lien. Il porte désormais le parcours d'identité
+ * *(F0.1)* et la gestion de ses appareils *(F0.2)*.
+ *
+ * **C'est ici que le client API est instancié pour le web**, avec sa rotation
+ * branchée sur une session EN MÉMOIRE — voir `noyau/session-memoire.ts` pour
+ * la décision et sa date de péremption. Aucun routeur : deux vues, un état.
+ * Une URL qui mémoriserait « je suis au milieu d'un code à usage unique » ne
+ * mènerait nulle part au rechargement.
  *
  * L'adresse de l'API vient de l'environnement de compilation. Le repli vise le
  * serveur local pour que `pnpm --filter @jp/web dev` marche sans configurer
  * quoi que ce soit.
  */
-import { StrictMode } from 'react';
+import { StrictMode, useCallback, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import {
+  ClientApi,
+  IdentityClient,
+  libelleDepuisUserAgent,
+  screenLanguage,
+} from '@jp/identite';
+import type { auth } from '@jp/contracts';
+import type { Language } from '@jp/i18n';
 
 import { LoginScreen } from './features/identite/index.js';
+import { AppareilsConnectes } from './features/reglages/index.js';
+import { creerSessionMemoire } from './noyau/session-memoire.js';
 
 const BASE_API = import.meta.env['VITE_API_BASE'] ?? 'http://127.0.0.1:3000';
+const LANGUE: Language = 'mg';
+
+/** Trois vues, un état. La quatrième — le catalogue — est la tranche 1. */
+type Vue =
+  | { readonly quoi: 'login'; readonly motif?: 'session-expiree' | 'session-fermee' }
+  | { readonly quoi: 'accueil' }
+  | { readonly quoi: 'appareils' };
+
+function Application() {
+  const [vue, setVue] = useState<Vue>({ quoi: 'login' });
+  const compte = useRef<{ email: string; aUnMotDePasse: boolean } | null>(null);
+
+  const { client, session } = useMemo(() => {
+    const identite = new IdentityClient({ base: BASE_API, language: LANGUE });
+    const memoire = creerSessionMemoire(identite);
+    return {
+      session: memoire,
+      client: new ClientApi({
+        base: BASE_API,
+        langue: LANGUE,
+        // Le libellé vient du navigateur, et il reste GROSSIER à dessein :
+        // « Navigateur Chrome » suffit à reconnaître une ligne dans une liste
+        // de trois. Plus précis servirait à reconnaître la personne, pas son
+        // appareil — ce que RG-7 refuse déjà pour l'adresse IP.
+        libelleAppareil: libelleDepuisUserAgent(globalThis.navigator?.userAgent),
+        session: memoire.jeton,
+        rafraichir: memoire.rafraichir,
+      }),
+    };
+  }, []);
+
+  const surSession = useCallback(
+    (reponse: auth.SessionResponse) => {
+      session.ouvrir(reponse);
+      compte.current = { email: reponse.user.email, aUnMotDePasse: reponse.user.hasPassword };
+      setVue({ quoi: 'accueil' });
+    },
+    [session],
+  );
+
+  const surSessionPerdue = useCallback(
+    (motif: 'perimee' | 'reutilisation') => {
+      session.fermer();
+      setVue({
+        quoi: 'login',
+        motif: motif === 'reutilisation' ? 'session-fermee' : 'session-expiree',
+      });
+    },
+    [session],
+  );
+
+  if (vue.quoi === 'appareils' && compte.current) {
+    return (
+      <AppareilsConnectes
+        client={client}
+        language={screenLanguage(LANGUE)}
+        email={compte.current.email}
+        aUnMotDePasse={compte.current.aUnMotDePasse}
+        surRetour={() => setVue({ quoi: 'accueil' })}
+        surSessionPerdue={surSessionPerdue}
+      />
+    );
+  }
+
+  if (vue.quoi === 'accueil') {
+    return <Jalon surAppareils={() => setVue({ quoi: 'appareils' })} />;
+  }
+
+  return (
+    <LoginScreen
+      base={BASE_API}
+      initialLanguage={LANGUE}
+      onSession={surSession}
+      {...(vue.quoi === 'login' && vue.motif ? { motif: vue.motif } : {})}
+    />
+  );
+}
+
+/**
+ * Ce qu'il y a APRÈS la connexion sur le web — pas encore écrit.
+ *
+ * Il porte la seule entrée vers « Appareils connectés » : sans elle, l'écran
+ * serait livré sans aucun chemin pour l'atteindre, recette comprise.
+ */
+function Jalon({ surAppareils }: { readonly surAppareils: () => void }) {
+  return (
+    <div className="jp-reglages">
+      <main className="jp-carte-reglages">
+        <h1 className="jp-titre-reglages">Session ouverte</h1>
+        <p className="jp-sous-titre">
+          Le jeton d’accès se renouvelle tout seul le temps de cet onglet. Recharger la page
+          déconnecte : la session web ne sera persistée que le jour où le serveur posera un cookie.
+        </p>
+        <button type="button" className="jp-reessayer" onClick={surAppareils}>
+          Appareils connectés
+        </button>
+      </main>
+    </div>
+  );
+}
 
 const racine = document.getElementById('racine');
 if (!racine) throw new Error('élément #racine introuvable');
 
 createRoot(racine).render(
   <StrictMode>
-    <LoginScreen base={BASE_API} initialLanguage="mg" />
+    <Application />
   </StrictMode>,
 );
