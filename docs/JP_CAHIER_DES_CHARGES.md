@@ -291,7 +291,7 @@ dossier à instruire, ni action possible. **On le lit, on n'y agit pas.**
 
 **Règles**
 - **R-V1** — En statut *en cours*, l'utilisateur PEUT créer son catalogue et préparer du contenu. Il ne PEUT **ni publier, ni diffuser en direct, ni mettre en vente**. Depuis `DP-07`, c'est **la mise en vente** que la vérification débloque, plus l'encaissement : l'argent partant directement à la boutique, vérifier après la vente n'aurait plus de sens.
-- **R-V2** — La concordance entre le nom de la pièce et le titulaire du compte mobile money DOIT être contrôlée. En cas de discordance, refus.
+- **R-V2** — La concordance entre le nom **déclaré** du titulaire du compte mobile money et le nom de la pièce d'identité DOIT être vérifiée. Un nom déclaré qui ne correspond pas à la pièce est refusé. *(Révisée par `DP-17` : la vérification du titulaire réel n'est pas techniquement possible à Madagascar, et la concordance déclarative ne conditionne pas la mise en vente.)*
 - **R-V3** — Le refus DOIT être motivé et indiquer précisément ce qui manque.
 - **R-V4** — Un délai cible de traitement DOIT être affiché à l'utilisateur. ⚠️ Valeur à arrêter. **La vérification est automatisée** *(`DP-05`)* : le délai est celui du prestataire, pas d'une file humaine.
 - **R-V7** *(neuve)* — **Un refus n'a plus d'instance de recours** *(`DP-05`)*. Le motif écrit est donc la **seule** voie de correction : il DOIT nommer la pièce ou le point de contrôle en défaut, jamais « document non conforme ».

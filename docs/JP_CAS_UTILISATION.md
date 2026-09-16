@@ -1152,7 +1152,7 @@ vérifier après la vente n'aurait plus de sens.
 
 **Scénario nominal**
 1. B dépose sa pièce d'identité et son selfie. → `document_identite` *(chiffré)*
-2. SYS transmet au prestataire, qui compare **pièce, selfie et titulaire du compte mobile money** *(R-V2)* — **les trois points séparément**, jamais une validation globale.
+2. SYS transmet au prestataire. **Trois points de contrôle, évalués séparément : authenticité du document, concordance du visage, filtrage AML.** *(Le troisième point de la rédaction précédente — « titulaire du compte mobile money » — n'est pas vérifiable à Madagascar ; voir `DP-17`.)*
 3. SYS **journalise tout accès aux documents** *(R-V5, N3.1)*.
 4. SYS décide, **motif écrit obligatoire**, et débloque la mise en vente + le badge *(F0.7)*.
 
