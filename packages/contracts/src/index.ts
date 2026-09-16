@@ -7,8 +7,19 @@
 
 export * from './common.js';
 export * from './universes.js';
+/**
+ * ⚠ `auth` EST le contrat du domaine `identite` — inscription, code à usage
+ * unique, session, rotation, profil, appareils connectés.
+ *
+ * Le nom ne correspond pas au domaine, et c'est une dette assumée : le
+ * namespace est utilisé dans vingt-cinq fichiers des trois applications, et le
+ * renommer coûterait plus qu'il ne clarifierait aujourd'hui.
+ *
+ * Il exista un `identity.ts` vide à côté, qui s'annonçait « Contrat — identite »
+ * sans rien contenir. Il a été supprimé : un fichier qui ment sur son contenu
+ * envoie chercher au mauvais endroit, ce qui est pire que son absence.
+ */
 export * as auth from './auth.js';
-export * as identity from './identity.js';
 export * as catalog from './catalog.js';
 export * as stock from './stock.js';
 export * as order from './order.js';
