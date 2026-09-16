@@ -135,14 +135,46 @@ export class IdentityClient {
     return auth.RefreshResponseSchema.parse(brut);
   }
 
-  private async post(path: string, body: unknown): Promise<unknown> {
+  /**
+   * Le prénom, posé APRÈS l'ouverture de session.
+   *
+   * ⚠️ **C'est la seule façon correcte de finir l'inscription**, et le parcours
+   * ne le faisait pas : il rappelait `verifyCode` avec le même code à usage
+   * unique, que le serveur venait de consommer. Résultat, toute création de
+   * compte se terminait sur « Ce code a expiré. Demandez-en un nouveau. » — un
+   * message faux, sur un écran où l'on n'avait rien fait de mal, et le compte
+   * restait sans prénom.
+   *
+   * Un code à usage unique est à usage unique : il ouvre la session, et tout ce
+   * qui suit se fait avec le JETON. D'où le `Bearer` ici, et la route de profil
+   * plutôt que celle de vérification.
+   */
+  async updateProfile(
+    token: string,
+    champs: { readonly firstName: string },
+  ): Promise<auth.ProfileResponse> {
+    const brut = await this.envoyer('PATCH', '/identite/profil', champs, token);
+    return auth.ProfileResponseSchema.parse(brut);
+  }
+
+  private post(path: string, body: unknown): Promise<unknown> {
+    return this.envoyer('POST', path, body);
+  }
+
+  private async envoyer(
+    methode: string,
+    path: string,
+    body: unknown,
+    token?: string,
+  ): Promise<unknown> {
     let response: Response;
     try {
       response = await this.f(`${this.options.base}${path}`, {
-        method: 'POST',
+        method: methode,
         headers: {
           'Content-Type': 'application/json',
           [HEADERS.language]: this.language,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
           // La clé est posée ICI et nulle part ailleurs : un écran qui
           // l'oublierait ouvrirait un trou dans RB10, invisible jusqu'au jour
           // où un renvoi de code compterait double.

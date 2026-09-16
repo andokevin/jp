@@ -147,6 +147,41 @@ describe('F0.1 — le client d’identité', () => {
     });
   });
 
+  it('pose le prénom avec le JETON, pas avec le code déjà consommé', async () => {
+    /*
+     * Le défaut que ce test ferme, et qui cassait TOUTE création de compte :
+     * l'écran du prénom rappelait `verifyCode` avec le code à usage unique que
+     * le serveur venait de consommer. Il répondait donc « Ce code a expiré.
+     * Demandez-en un nouveau. » — un message faux, sur un écran où l'on n'avait
+     * rien fait de mal, et le compte restait sans prénom.
+     *
+     * La session est déjà ouverte à ce stade : tout ce qui suit passe par le
+     * jeton, et par la route de profil.
+     */
+    const { f, appels } = fauxFetch([
+      {
+        statut: 200,
+        body: {
+          id: '0b8f4c1e-7c3a-4b1d-9f61-2a5e8c7d0a11',
+          email: 'hanta.r@gmail.com',
+          firstName: 'Hanta',
+          lastName: null,
+        },
+      },
+    ]);
+    const client = new IdentityClient({ base: 'https://api.jp.mg', fetch: f, newKey: () => 'k' });
+
+    const profil = await client.updateProfile('sess_9f2c', { firstName: 'Hanta' });
+
+    expect(profil.firstName).toBe('Hanta');
+    const appel = appels[0] as (typeof appels)[number];
+    expect(appel.url).toBe('https://api.jp.mg/identite/profil');
+    expect(appel.body).toEqual({ firstName: 'Hanta' });
+    expect(appel.headers['Authorization']).toBe('Bearer sess_9f2c');
+    // La route est une écriture : elle exige sa clé, comme les autres.
+    expect(appel.headers['Idempotency-Key']).toBe('k');
+  });
+
   it('demande un code de RE-VÉRIFICATION sous sa propre finalité', async () => {
     // `reverify` ne pouvait pas réutiliser `login` : le débit et l'audit
     // auraient mélangé « je me connecte » et « je prouve qui je suis », or
