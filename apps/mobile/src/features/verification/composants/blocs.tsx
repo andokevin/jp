@@ -14,21 +14,11 @@
  */
 import type { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { COLORS } from '@jp/ui';
 
 import { ESPACE, PALETTE } from '../../identite/theme.js';
+import { CIBLE, PUCE, TONS as COULEUR, VIGNETTE, VOILE, type Ton } from '../theme.js';
 
-export type Ton = 'preuve' | 'alerte' | 'succes' | 'neutre';
-
-const COULEUR: Readonly<Record<Ton, string>> = {
-  preuve: PALETTE.identite,
-  alerte: PALETTE.danger,
-  succes: COLORS.success,
-  neutre: PALETTE.texteSecondaire,
-};
-
-/** Le fond très pâle des pastilles. Calculé ? Non : `18` d'opacité en hexadécimal. */
-const VOILE = '1A';
+export type { Ton };
 
 /**
  * L'avis encadré — « Ce nom sera comparé à votre pièce ».
@@ -160,9 +150,9 @@ const styles = StyleSheet.create({
 
   etape: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginTop: 18 },
   puce: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    width: PUCE,
+    height: PUCE,
+    borderRadius: PUCE / 2,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: PALETTE.identite,
@@ -175,8 +165,8 @@ const styles = StyleSheet.create({
 
   bloc: { alignItems: 'center', marginTop: ESPACE.l, gap: 10 },
   vignette: {
-    width: 84,
-    height: 84,
+    width: VIGNETTE,
+    height: VIGNETTE,
     borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
@@ -202,6 +192,11 @@ const styles = StyleSheet.create({
   banniereTexte: { flex: 1, gap: 2 },
   banniereTitre: { fontSize: 14, fontWeight: '600' },
   banniereCorps: { fontSize: 13, lineHeight: 18, color: PALETTE.texteSecondaire },
-  banniereLien: { minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'flex-end' },
+  banniereLien: {
+    minHeight: CIBLE,
+    minWidth: CIBLE,
+    justifyContent: 'center',
+    alignItems: 'flex-end',
+  },
   banniereLienTexte: { fontSize: 14, fontWeight: '600' },
 });
