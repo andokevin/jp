@@ -16,6 +16,8 @@ import {
   configVerification,
   CLES_VERIFICATION as V,
 } from '../src/plateforme/config.js';
+import { METHODES_SERVIES } from '../src/plateforme/serveur.js';
+import { routes as routesIdentite } from '../src/modules/identite/routes.js';
 import { auth } from '@jp/contracts';
 
 describe('originesAutorisees', () => {
@@ -130,5 +132,37 @@ describe('configVerification — F0.6', () => {
     expect(c.cleApi).toBe('cle');
     expect(c.secretWebhook).toBe('secret-webhook');
     expect(c.urlBase).toBe('https://verification.didit.me');
+  });
+});
+
+/**
+ * Le préflight CORS et la réalité des routes — F0.2
+ *
+ * **Le défaut que ce test ferme a coûté une demi-journée de recette.**
+ * `@fastify/cors` n'autorise que `GET,HEAD,POST` par défaut : le navigateur se
+ * voyait donc refuser `PATCH /identite/profil` et les deux
+ * `DELETE /identite/sessions…`, que l'API sert pourtant. Et le symptôme ne
+ * ressemble à rien — `fetch` rejette avec un `TypeError`, comme un câble
+ * débranché, si bien que le client annonce « pas de connexion » à quelqu'un de
+ * parfaitement connecté.
+ *
+ * On ne compare donc pas la liste à une autre liste écrite à la main : on la
+ * compare à l'INVENTAIRE que le module déclare. Une route ajoutée avec une
+ * méthode nouvelle casse ici, et non dans un navigateur six semaines plus tard.
+ */
+describe('CORS — les méthodes servies sont toutes autorisées', () => {
+  it('couvre chaque méthode déclarée par le module identite', () => {
+    const declarees = [...new Set(routesIdentite.map((r) => r.methode))];
+    expect(declarees.length).toBeGreaterThan(0);
+    for (const methode of declarees) {
+      expect(METHODES_SERVIES, `${methode} est servie mais absente de la liste CORS`).toContain(
+        methode,
+      );
+    }
+  });
+
+  it('autorise nommément PATCH et DELETE — les deux que le défaut coupait', () => {
+    expect(METHODES_SERVIES).toContain('PATCH');
+    expect(METHODES_SERVIES).toContain('DELETE');
   });
 });
