@@ -17,6 +17,7 @@ import type { Language } from '@jp/i18n';
 import type { auth } from '@jp/contracts';
 
 import { ecouterReseau } from '../../../noyau/reseau-natif.js';
+import { libelleAppareil } from '../../../noyau/libelle-appareil.js';
 import { CLES, type MagasinLecture } from '../../../noyau/magasin.js';
 
 export interface NativeFlowOptions {
@@ -75,6 +76,10 @@ export function useAuthOtp(options: NativeFlowOptions) {
       new IdentityClient({
         base: options.base,
         language: options.language,
+        // Posé ICI parce que le serveur n'écrit ce libellé qu'à l'ouverture de
+        // la session. Envoyé plus tard, il arriverait après la ligne qu'il
+        // devait nommer.
+        deviceLabel: libelleAppareil(),
         dataSaver,
         ...(options.fetch ? { fetch: options.fetch } : {}),
       }),
