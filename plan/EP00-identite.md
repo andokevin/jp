@@ -704,21 +704,119 @@ Refus **motivé, précis sur ce qui manque** *(R-V3)*. Moins de 18 ans : refus d
 `boutique.statut_verification`, `profil_createur.statut_verification`, table `document_identite` (`url_chiffree`, `empreinte`), `demande_verification` (statut, motif, décideur, horodatage). Accès aux documents journalisé dans `journal_audit` *(R-V5, N3.1)*.
 
 ### 4. Design
-Cinq pas, un par écran, progression visible et reprise possible. Cadre de capture avec repères pour la pièce. Écran de statut avec délai cible affiché *(R-V4)* et bannière permanente rappelant ce qui manque.
 
-**Prompt Stitch** — préambule commun, puis :
+**Deux écrans de capture sur cinq ne sont plus les nôtres.** Le flux est hébergé par le prestataire *(`DP-17`, spec F0.6 §D1)* : la pièce et le visage se photographient chez lui, en français *(`DP-19`)*. Ce qui reste à dessiner, c'est **le tour du trou** — et c'est plus délicat que la capture, parce qu'il faut sortir de l'application et y revenir sans que personne ne se demande où elle est.
+
+| | Écran | Où | Qui le dessine |
+|---|---|---|---|
+| 1 | Dépôt — numéro Mobile Money et nom du titulaire | `apps/mobile` | **nous** |
+| 2 | Passage de témoin — « vous allez sortir de l'application » | `apps/mobile` | **nous** |
+| — | Capture pièce recto/verso, capture du visage | navigateur | *prestataire* |
+| 3 | Statut — attente, reprise, verdict | `apps/mobile` | **nous** |
+| 4 | Bannière permanente du studio | `apps/mobile` | **nous** |
+| 5 | Retour de vérification *(le navigateur revient ici)* | `apps/web` | **nous** |
+| 6 | Consultation motivée d'une pièce | `apps/admin` | **nous** |
+
+**Trois contraintes qui ne se négocient pas** : cibles tactiles **≥ 48 dp**, contraste **≥ 4,5:1**, et **les quatre états** — chargement, vide, erreur, **hors ligne** *(`packages/ui/src/states.ts`)*. Le préambule de `PLAN_SOCLE §8` n'en demande que trois à Stitch *(default, loading, empty, error)* : **le hors ligne est à réclamer explicitement dans le corps du prompt**, sinon il ne sort jamais. Sur ce parcours, c'est l'état qui compte le plus — on sort de l'application avec un réseau lent, et on y revient sans savoir ce qui s'est passé.
+
+> **Le malgache est ~30 % plus long.** Deux endroits casseront en premier : le motif de refus *(deux lignes en français, trois en malgache)*, sous une bannière et au-dessus de deux boutons ; et « Reprendre la vérification » / « Manohy ny fanamarinana » sur un bouton pleine largeur d'un écran de 5 pouces.
+
+**Prompt Stitch — mobile, écrans 1 et 2** : préambule commun de [PLAN_SOCLE §8](PLAN_SOCLE.md), puis :
+
 ```
-Screen — KYC step 2 of 5, "Votre pièce d'identité".
-Vertical order: back arrow, title, a five-segment progress bar with segment 2
-filled; instruction line "Photographiez le recto de votre CIN"; a large camera
-viewport with a bright rectangular guide frame and corner marks, and a small
-overlay hint "Placez la carte dans le cadre"; three checklist lines below with
-grey check icons: "Photo nette", "Pas de reflet", "Les 4 coins visibles";
-full-width primary button "Prendre la photo" and a secondary text link
-"Choisir dans la galerie".
-Also produce the same screen after capture: the photo as a thumbnail, a green
-"Recto ajouté" row, and the primary button now reading "Photographier le verso".
+Screen A — "Vérifier ma boutique", step 1 of 2.
+Vertical order: back arrow, title "Vérifier ma boutique", one explanatory line
+"Une seule étape chez nous, le reste se fait avec notre partenaire."; a
+two-segment progress bar with segment 1 filled; a text input labelled "Numéro
+Mobile Money" with numeric keypad, placeholder "034 12 345 67" and helper text
+"Le numéro qui recevra vos ventes"; a text input labelled "Nom du titulaire du
+compte", value "Rasoa Voahangy", helper text "Exactement le nom qui figure sur
+votre pièce d'identité"; an information card with a violet left border reading
+"Ce nom sera comparé à votre pièce. S'ils diffèrent, la vérification est
+refusée."; full-width primary button "Continuer" pinned to the bottom.
+
+Screen B — handoff, "Munissez-vous de votre CIN".
+Vertical order: back arrow, title, an illustration of a hand holding an ID card;
+three numbered rows: "1. Photographiez votre pièce, recto et verso",
+"2. Photographiez votre visage", "3. Vous revenez ici automatiquement"; a small
+grey line "Cette étape se déroule en français chez notre partenaire de
+vérification."; full-width primary button "Commencer la vérification"; a
+secondary text link "Plus tard".
+
+Also produce Screen B in the offline state: the same layout with the primary
+button disabled, and a grey banner at the top reading "Pas de connexion. La
+vérification demande du réseau."
 ```
+
+**Prompt Stitch — mobile, écran 3 (statut) et écran 4 (bannière)** : préambule commun, puis :
+
+```
+Screen C — verification status, five variants of the same screen.
+Shared layout, vertical order: back arrow, title "Ma vérification", a large
+status illustration, a status title, one explanatory line, then a full-width
+button area at the bottom.
+
+Variant 1 "En cours, moins de 5 minutes": violet hourglass, title
+"Vérification en cours", line "Réponse en général en moins de deux minutes.";
+no button, a thin indeterminate progress bar.
+Variant 2 "En cours, au-delà de 5 minutes": same, line "Votre dossier demande un
+contrôle supplémentaire. Nous revenons vers vous dès qu'il est terminé."
+Variant 3 "Reprise possible": orange circle-arrow, title "Vérification
+interrompue", line "Vous avez fermé la fenêtre avant la fin. Rien n'est perdu.",
+full-width primary button "Reprendre".
+Variant 4 "Refusée": red outlined card — NOT a full red background — title
+"Vérification refusée", then the reason in two lines: "Le nom du compte Mobile
+Money que vous avez indiqué (Rasoa Voahangy) ne correspond pas au nom de votre
+pièce.", then a bulleted action line "Corrigez le nom, ou utilisez un compte à
+votre nom."; full-width primary button "Recommencer".
+Variant 5 "Vérifiée": green check, title "Boutique vérifiée", line "Vous pouvez
+mettre vos articles en vente.", a violet "Boutique vérifiée" badge pill, and a
+full-width primary button "Mettre un article en vente".
+
+Also produce the loading state (skeleton of the same layout), the error state
+(title "Impossible d'afficher votre vérification", body "Réessayez dans un
+instant.", button "Réessayer"), and the OFFLINE state (grey banner "Pas de
+connexion — dernier état connu", the last known status shown behind it, greyed).
+
+Screen D — a permanent banner shown at the top of the shop studio: violet left
+border, shield icon, text "Vérification en cours — vous pouvez préparer votre
+catalogue, pas encore vendre.", and a trailing text link "Voir". Produce the
+same banner in its refused variant: red left border, "Vérification refusée —
+votre pièce n'a pas pu être lue.", link "Corriger".
+```
+
+**Prompt Stitch — web** *(`apps/web`, page de retour)* : préambule commun, **ces trois lignes remplacées** — `Desktop and mobile web page, 1280px and 375px frames. No bottom-pinned button: the primary action sits under the content. Same colors, same typography.` — puis :
+
+```
+Page — "Retour de vérification", the page the browser lands on when the
+verification flow ends.
+Vertical order: the JP logo, a violet check-in-shield illustration, title
+"Merci, nous avons reçu votre vérification", one line "Le résultat s'affiche
+dans l'application JP, sur votre téléphone."; a primary button "Ouvrir
+l'application JP"; below it, a small grey line "Vous pouvez fermer cette page."
+Produce three variants of this page: received, "flow interrupted" (title
+"Vérification interrompue", button "Reprendre dans l'application"), and error
+(title "Ce lien n'est plus valide", body "Rouvrez la vérification depuis
+l'application JP.").
+Keep it to one screen height, no navigation bar, no footer links.
+```
+
+**Prompt Stitch — admin** *(`apps/admin`, consultation motivée d'une pièce, spec F0.6 §9)* : préambule commun, mêmes trois lignes remplacées, puis :
+
+```
+Page — "Consulter une pièce d'identité", an internal back-office page.
+Vertical order: breadcrumb "Vérifications / Dossier 0f2c…", title, a red
+warning card reading "Chaque consultation est journalisée : qui, quand, et
+pourquoi. Le motif est obligatoire."; a radio-free multiline text field labelled
+"Motif de la consultation" with placeholder "Ex. : réquisition judiciaire du
+12/09/2026, référence…"; a disabled primary button "Afficher la pièce" that only
+becomes enabled once the reason is non-empty; below, a table of the previous
+accesses with columns "Date", "Compte", "Motif".
+Produce a second frame after the button is pressed: the document displayed with
+a countdown chip "Lien valable 2 minutes", and no download button.
+```
+
+**Ce que Stitch ne doit pas inventer.** Pas de cadre de capture, pas de viseur d'appareil photo, pas de barre de progression à cinq segments : **ces écrans ne nous appartiennent plus.** Si une maquette en fait sortir un, c'est le signe que le prompt a été repris de l'ancienne rédaction.
 
 ### 5. Backend
 `POST /boutique/verification` (multipart, chiffrement immédiat) · `GET /boutique/verification` · **décision automatique par `SYS` et le prestataire** *(`DP-05`, `UC-52`)*. **Blocage de la mise en vente** contrôlé dans la publication d'article **et** le démarrage de direct *(`DP-07`)* — plus dans le paiement : l'argent va directement à la boutique, il serait trop tard.
