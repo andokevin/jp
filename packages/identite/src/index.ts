@@ -28,3 +28,13 @@ export * from './labels.js';
 export * from './api.js';
 export * from './hook.js';
 export * from './request-cache.js';
+
+/**
+ * F0.6 — la vérification de boutique. Même frontière que ci-dessus : les
+ * transitions, les libellés et le client HTTP ici, le rendu dans chaque
+ * application.
+ */
+export * from './verification-flow.js';
+export * from './verification-api.js';
+export * from './verification-labels.js';
+export * from './verification-hook.js';

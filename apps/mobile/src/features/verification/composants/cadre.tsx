@@ -1,0 +1,103 @@
+/**
+ * L'ossature des écrans de vérification — bandeau, retour, titre
+ *
+ * **Ce n'est pas `PageAuth` de l'identité, et la différence tient en une
+ * ligne** : ici on est DANS l'application, donc il y a un retour et pas de
+ * wordmark. Le wordmark sert à dire « vous êtes chez JP » à quelqu'un qui
+ * arrive d'un lien ; quelqu'un qui vient du studio le sait déjà, et la place
+ * vaut mieux pour le contenu.
+ *
+ * Le bandeau hors ligne, lui, est identique et au même endroit — au-dessus de
+ * tout. Hors ligne prime sur erreur *(les quatre états de `@jp/ui`)*, et une
+ * information qui prime se lit en premier.
+ */
+import type { ReactNode } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { IconeSansReseau } from '../../identite/composants/icones.js';
+import { ESPACE, PALETTE, SERIF } from '../../identite/theme.js';
+
+export function PageVerification({
+  titre,
+  horsLigne,
+  texteHorsLigne,
+  surRetour,
+  children,
+}: {
+  readonly titre: string;
+  readonly horsLigne: boolean;
+  readonly texteHorsLigne: string;
+  readonly surRetour?: () => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <SafeAreaView style={styles.page} edges={['top', 'bottom']}>
+      {horsLigne ? (
+        <View style={styles.bandeau} accessibilityLiveRegion="polite" accessibilityRole="alert">
+          <IconeSansReseau taille={16} couleur={PALETTE.texte} />
+          <Text style={styles.bandeauTexte}>{texteHorsLigne}</Text>
+        </View>
+      ) : null}
+
+      <View style={styles.contenu}>
+        {surRetour ? (
+          <Pressable
+            onPress={surRetour}
+            accessibilityRole="button"
+            accessibilityLabel="Retour"
+            // 48 dp de cible pour une flèche de 10 dp : la zone touchable est
+            // ce qui compte, pas le dessin *(C1)*.
+            style={styles.retour}
+          >
+            <Text style={styles.chevron}>‹</Text>
+          </Pressable>
+        ) : null}
+        <ScrollView
+          contentContainerStyle={styles.defilement}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
+          <Text style={styles.titre} accessibilityRole="header">
+            {titre}
+          </Text>
+          {children}
+        </ScrollView>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+/** Le ressort qui colle le bouton en bas, sous le pouce. */
+export function Ressort() {
+  return <View style={styles.ressort} />;
+}
+
+const styles = StyleSheet.create({
+  page: { flex: 1, backgroundColor: PALETTE.fond },
+  bandeau: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: ESPACE.s,
+    minHeight: 38,
+    paddingVertical: 6,
+    paddingHorizontal: ESPACE.m,
+    backgroundColor: PALETTE.fondBandeau,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: PALETTE.bordure,
+  },
+  bandeauTexte: { flexShrink: 1, fontSize: 13.5, fontWeight: '500', color: PALETTE.texte },
+  contenu: { flex: 1, paddingHorizontal: ESPACE.m },
+  retour: { width: 48, height: 48, justifyContent: 'center' },
+  chevron: { fontSize: 30, lineHeight: 34, color: PALETTE.texte },
+  defilement: { flexGrow: 1, paddingBottom: ESPACE.m },
+  titre: {
+    fontFamily: SERIF,
+    fontSize: 27,
+    lineHeight: 34,
+    fontWeight: '500',
+    color: PALETTE.texte,
+  },
+  ressort: { flex: 1, minHeight: ESPACE.m },
+});

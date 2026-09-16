@@ -6,49 +6,18 @@
  * autres — transitions, décompte, auto-vérification au sixième chiffre — sont
  * dans `@jp/identite` et n'existent qu'une fois.
  *
- * Ne restent ici que les deux choses proprement natives : le client HTTP
- * construit sur l'URL de base, et l'écoute du réseau par NetInfo.
+ * Ne reste ici que ce qui est proprement natif : le client HTTP construit sur
+ * l'URL de base, et la préférence « économie de données » lue dans le magasin
+ * de l'appareil. L'écoute du réseau, elle, sert aussi à F0.6 : elle vit
+ * désormais dans `noyau/abonnements.ts`.
  */
 import { useEffect, useMemo, useState } from 'react';
-import NetInfo from '@react-native-community/netinfo';
 import { IdentityClient, useAuthOtp as useFlow, type NetworkSubscription } from '@jp/identite';
 import type { Language } from '@jp/i18n';
 import type { auth } from '@jp/contracts';
 
-import { estEnLigne } from '../../../noyau/reseau.js';
+import { ecouterReseau } from '../../../noyau/abonnements.js';
 import { CLES, type MagasinLecture } from '../../../noyau/magasin.js';
-
-/**
- * L'écoute du réseau, version native.
- *
- * Déclarée au niveau du MODULE, donc stable d'un rendu à l'autre. Écrite en
- * ligne dans l'appel du hook, elle serait un objet neuf à chaque frappe.
- *
- * Deux pièges de NetInfo, tous deux résolus ici :
- *
- *   1. **`isInternetReachable` peut valoir `null`** — « je suis en train de
- *      vérifier ». La règle est dans `noyau/reseau.ts`, sortie d'ici pour
- *      qu'un test la tienne : le doute n'est pas une coupure.
- *   2. **L'abonnement émet aussitôt l'état courant**, puis à chaque
- *      changement. C'est ce qui couvre l'application ouverte alors que le
- *      réseau est DÉJÀ tombé — le cas que le web doit rattraper à la main
- *      avec `navigator.onLine`, parce qu'aucun événement `offline` ne
- *      viendra jamais l'annoncer.
- *
- * La comparaison avec l'état précédent évite de réémettre la même transition
- * à chaque battement de NetInfo : une action `coupure` répétée reconstruirait
- * l'état à l'identique, mais rendrait l'écran pour rien.
- */
-const listenNetInfo: NetworkSubscription = ({ onOffline, onOnline }) => {
-  let precedent: boolean | null = null;
-  return NetInfo.addEventListener((etat) => {
-    const enLigne = estEnLigne(etat);
-    if (enLigne === precedent) return;
-    precedent = enLigne;
-    if (enLigne) onOnline();
-    else onOffline();
-  });
-};
 
 export interface NativeFlowOptions {
   readonly base: string;
@@ -114,7 +83,7 @@ export function useAuthOtp(options: NativeFlowOptions) {
 
   return useFlow({
     client,
-    subscribeNetwork: options.subscribeNetwork ?? listenNetInfo,
+    subscribeNetwork: options.subscribeNetwork ?? ecouterReseau,
     // Data-saving désactive l'auto-verify au sixième chiffre : un appel de
     // moins par tentative. Le bouton reste, l'utilisatrice valide elle-même.
     autoVerifyOnComplete: !dataSaver,
