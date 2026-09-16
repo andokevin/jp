@@ -267,6 +267,77 @@ describe('les motifs de refus', () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
+// Les libellés — et le malgache, 30 % plus long
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Deux budgets, tous deux estimés, et l'estimation est dite.
+ *
+ * Sur le plus étroit des écrans visés — 360 dp, moins 2 × 16 de marge, soit
+ * 328 dp utiles — une serif à 27 px avance d'environ 13,5 dp par caractère,
+ * donc ~24 par ligne et ~48 sur les deux lignes du titre. Un libellé de bouton,
+ * en sans à 16 px, avance d'environ 9 dp : ~36 caractères sur une ligne, et on
+ * garde une marge pour l'icône et le tourniquet.
+ *
+ * Ce n'est pas un moteur de rendu. Il ne dira pas qu'un titre est joli ; il
+ * dira qu'un titre de soixante caractères déborde — et c'est toujours le
+ * malgache qui déborde en premier.
+ */
+const BUDGET_TITRE = 48;
+const BUDGET_BOUTON = 34;
+
+describe('les libellés tiennent dans les deux langues', () => {
+  it('aucune chaîne n’est vide', () => {
+    for (const langue of ['fr', 'mg'] as const) {
+      for (const [cle, valeur] of Object.entries(VERIFICATION_LABELS[langue])) {
+        expect(valeur.trim().length, `${langue}.${cle}`).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it.each([
+    'depositTitle',
+    'handoffTitle',
+    'statusTitle',
+    'waitingTitle',
+    'resumeTitle',
+    'refusedTitle',
+    'verifiedTitle',
+    'errorTitle',
+    'returnReceivedTitle',
+    'returnInterruptedTitle',
+    'returnInvalidTitle',
+  ] as const)('le titre %s tient sur deux lignes', (cle) => {
+    expect(VERIFICATION_LABELS.fr[cle].length, `fr.${cle}`).toBeLessThanOrEqual(BUDGET_TITRE);
+    expect(VERIFICATION_LABELS.mg[cle].length, `mg.${cle}`).toBeLessThanOrEqual(BUDGET_TITRE);
+  });
+
+  it.each([
+    'depositButton',
+    'handoffButton',
+    'resumeButton',
+    'retryButton',
+    'verifiedButton',
+    'errorButton',
+    'refreshButton',
+    'returnOpenApp',
+    'returnResumeApp',
+    'waiting',
+  ] as const)('le bouton %s ne tronque pas', (cle) => {
+    expect(VERIFICATION_LABELS.fr[cle].length, `fr.${cle}`).toBeLessThanOrEqual(BUDGET_BOUTON);
+    expect(VERIFICATION_LABELS.mg[cle].length, `mg.${cle}`).toBeLessThanOrEqual(BUDGET_BOUTON);
+  });
+
+  it('dit la langue du prestataire — sans elle, on l’apprend sur place', () => {
+    // `DP-19` est une dette assumée, pas un détail d'intégration : la seule
+    // étape en français d'un produit bilingue doit être annoncée AVANT le
+    // départ, sur l'écran de passage de témoin.
+    expect(VERIFICATION_LABELS.fr.handoffLanguageNotice.toLowerCase()).toContain('français');
+    expect(VERIFICATION_LABELS.mg.handoffLanguageNotice.toLowerCase()).toContain('frantsay');
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
 // Le client HTTP
 // ═══════════════════════════════════════════════════════════════════════════
 

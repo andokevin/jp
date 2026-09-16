@@ -56,6 +56,14 @@ const EN = {
   // ── Session longue et multi-appareil (F0.2) ───────────────────────────────
   'error.token_replayed': 'For your security, this session was closed. Please sign in again.',
   'error.reverification_required': 'Confirm your identity to continue.',
+
+  // ── Vérification de boutique (F0.6) ───────────────────────────────────────
+  'error.verification_already_approved': 'Your shop is already verified.',
+  'error.verification_final_refusal': 'This verification cannot be submitted again.',
+  'error.verification_msisdn_invalid':
+    'This Mobile Money number is not valid. Ten digits, starting with 0.',
+  'error.verification_provider_unavailable':
+    'Verification is briefly unavailable. Try again in a few minutes — nothing was lost.',
 } as const;
 
 type Messages = Record<keyof typeof EN, string>;
@@ -100,6 +108,14 @@ const FR: Messages = {
   // ── Session longue et multi-appareil (F0.2) ───────────────────────────────
   'error.token_replayed': 'Par sécurité, cette session a été fermée. Reconnectez-vous.',
   'error.reverification_required': 'Confirmez votre identité pour continuer.',
+
+  // ── Vérification de boutique (F0.6) ───────────────────────────────────────
+  'error.verification_already_approved': 'Votre boutique est déjà vérifiée.',
+  'error.verification_final_refusal': 'Cette vérification ne peut pas être resoumise.',
+  'error.verification_msisdn_invalid':
+    'Ce numéro Mobile Money n’est pas valide. Dix chiffres, commençant par 0.',
+  'error.verification_provider_unavailable':
+    'La vérification est indisponible un instant. Réessayez dans quelques minutes — rien n’est perdu.',
 };
 
 /**
@@ -147,6 +163,14 @@ const MG: Messages = {
   'error.email_unverified': 'Hamarino aloha ny mailakao vao manohy.',
   'error.token_replayed': 'Par sécurité, cette session a été fermée. Reconnectez-vous.',
   'error.reverification_required': 'Confirmez votre identité pour continuer.',
+
+  // ── Vérification de boutique (F0.6) ───────────────────────────────────────
+  'error.verification_already_approved': 'Efa voamarina ny fivarotanao.',
+  'error.verification_final_refusal': 'Tsy azo alefa indray ity fanamarinana ity.',
+  'error.verification_msisdn_invalid':
+    'Tsy mety ity laharana Mobile Money ity. Isa folo, manomboka amin’ny 0.',
+  'error.verification_provider_unavailable':
+    'Tsy misy ny fanamarinana vetivety. Andramo indray afaka minitra vitsivitsy — tsy misy very.',
 };
 
 export const CATALOGS: Record<Language, Messages> = { en: EN, fr: FR, mg: MG };
