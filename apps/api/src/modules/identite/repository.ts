@@ -114,19 +114,34 @@ export const depot = {
       data: { consumedAt: new Date() },
     });
   },
+  /**
+   * Les sessions VIVANTES d'un compte — l'écran « Appareils connectés ».
+   *
+   * Vivante = ni révoquée, ni expirée. Une session coupée ne doit pas
+   * réapparaître dans la liste : il n'existe aucune opération inverse à une
+   * révocation *(RG-9)*.
+   *
+   * `ipAddress` n'est PAS sélectionnée. Ce n'est pas un oubli : la colonne
+   * existe pour l'audit et ne doit jamais sortir *(RG-7)*. Ne pas la lire est
+   * plus sûr que de la lire et l'oublier en chemin.
+   */
+  async listerSessionsVivantes(db: PrismaClient, userId: string) {
+    return db.session.findMany({
+      where: { userId, revokedAt: null, expiresAt: { gt: new Date() } },
+      select: { id: true, device: true, lastUsedAt: true, createdAt: true, expiresAt: true },
+    });
+  },
+
   // ═════════════════════════════════════════════════════════════════════════
-  // F0.2 — RIEN ICI, ET C'EST VOLONTAIRE
+  // F0.2 — le reste des requêtes de session vit dans `plateforme/auth.ts`
   //
-  // Les requêtes de session arrivent à l'étape `bdd`, après la migration M1.
-  // Écrire ne serait-ce qu'une signature qui touche `db.accessToken` ou
-  // `session.generation` ferait échouer `tsc` : le client Prisma est généré
-  // depuis le schéma, et ces champs n'existent pas encore.
+  // La rotation, l'émission d'un jeton d'accès et la révocation sont de la
+  // PLATEFORME : `verifierJeton` les partage, et elle est appelée par le hook
+  // global de toute requête. Les séparer mettrait les mêmes invariants — format
+  // du jeton, empreinte, génération, grâce — de part et d'autre d'un mur
+  // qu'ESLint interdit de franchir.
   //
-  // Ce que M1 ouvrira, pour que l'étape `bdd` n'ait pas à relire la spéc :
-  //   · trouverSessionParEmpreinteSecret  — la clé de recherche du rafraîchissement
-  //   · tenterRotation                    — l'UPDATE conditionnel de §6.2, LE cœur
-  //   · relireSessionApresEchec           — l'arbitrage des quatre issues de §5.5
-  //   · listerSessionsVivantes            — l'écran « Appareils connectés »
-  //   · creerJetonAcces / purgerJetonsExpires — la table `access_token` et §7
+  // Ce dépôt ne porte donc que la LECTURE propre au module : la liste des
+  // appareils, qui est un besoin d'écran et non de mécanique.
   // ═════════════════════════════════════════════════════════════════════════
 } as const;

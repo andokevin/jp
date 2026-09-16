@@ -136,7 +136,18 @@ export const refreshToken = z.string().regex(/^v1\.[1-9][0-9]*\.[A-Za-z0-9_-]{43
 
 export const requestOtpSchema = z.object({
   email,
-  purpose: z.enum(['signup', 'login']).optional().default('signup'),
+  /**
+   * `reverify` est la troisième finalité, ajoutée par F0.2 *(D10)* : prouver
+   * son identité pour couper un appareil.
+   *
+   * **Elle ne pouvait pas réutiliser `login`.** Le débit et l'audit auraient
+   * alors mélangé « je me connecte » et « je prouve qui je suis » — or c'est
+   * cette seconde question qu'on posera en premier après une coupure
+   * contestée. Et l'anti-énumération de `demanderCode` traite `signup` et
+   * `login` différemment : `reverify` s'aligne sur `login`, puisque le compte
+   * existe forcément — la personne est déjà authentifiée.
+   */
+  purpose: z.enum(['signup', 'login', 'reverify']).optional().default('signup'),
 });
 export type RequestOtpSchema = z.infer<typeof requestOtpSchema>;
 

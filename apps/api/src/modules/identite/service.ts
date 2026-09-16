@@ -8,8 +8,16 @@ import { createHash, randomInt } from 'node:crypto';
 import type { PrismaClient } from '../../genere/prisma/client.js';
 import { depot } from './repository.js';
 import { ERREURS } from './erreurs.js';
-import { ouvrirSession, type Identite } from '../../plateforme/auth.js'; // Déjà implémenté en S3
-import { journaliser } from '../../plateforme/audit.js';
+import {
+  ouvrirSession,
+  rafraichirSession,
+  revoquerSession,
+  revoquerToutesLesSessions,
+  marquerReverifiee,
+  type Identite,
+} from '../../plateforme/auth.js';
+import { erreurs as erreursPlateforme } from '../../plateforme/erreurs.js';
+import { journaliser, ACTIONS } from '../../plateforme/audit.js';
 import { contexte } from '../../plateforme/contexte.js';
 import { EVENEMENTS, mesurer } from '../../observabilite/index.js';
 import { EMIS } from './events.js';
@@ -25,27 +33,26 @@ function hashOtp(code: string): string {
   return createHash('sha256').update(code).digest('hex');
 }
 
-/**
- * Marque un chemin que l'étape `backend` doit écrire.
- *
- * Jumelle de celle de `plateforme/auth.ts`. Les deux disparaissent ensemble
- * à l'étape `backend` — on ne factorise pas un échafaudage.
- */
-function nonImplemente(quoi: string): never {
-  throw new Error(`F0.2 — ${quoi} n'est pas encore implémenté (étape backend).`);
-}
-
 export const service = {
   /** Étape 1 : Demande d'envoi d'un code OTP. (R-C9 : réponse identique) */
-  async demanderCode(db: PrismaClient, params: { email: string; purpose?: 'signup' | 'login' }) {
+  async demanderCode(
+    db: PrismaClient,
+    params: { email: string; purpose?: 'signup' | 'login' | 'reverify' },
+  ) {
     const email = params.email.toLowerCase();
     const utilisateurExistant = await depot.trouverParEmail(db, email);
 
     const purpose = params.purpose ?? 'signup';
 
+    // R-C9 — la réponse est identique que le compte existe ou non. On sort
+    // en silence quand la demande n'a pas de sens : inscrire une adresse déjà
+    // prise, ou envoyer un code de connexion à une adresse inconnue.
+    //
+    // `reverify` s'aligne sur `login` : la personne est déjà authentifiée,
+    // donc son compte existe forcément.
     if (
       (purpose === 'signup' && utilisateurExistant) ||
-      (purpose === 'login' && !utilisateurExistant)
+      (purpose !== 'signup' && !utilisateurExistant)
     ) {
       return { ok: true, expiresInS: auth.OTP_TTL_SECONDS };
     }
@@ -116,6 +123,7 @@ export const service = {
     const session = await ouvrirSession(db, {
       userId: utilisateur.id,
       ...(ctx?.ipAddress ? { ipAddress: ctx.ipAddress } : {}),
+      ...(ctx?.appareil ? { device: ctx.appareil } : {}),
     });
 
     await journaliser(db, {
@@ -125,8 +133,14 @@ export const service = {
     });
 
     return {
-      token: session.jeton,
-      expiresAt: Date.now() + auth.SESSION_TTL_MS,
+      // F0.2 — l'ouverture rend désormais LE COUPLE. Les trois champs de
+      // rafraîchissement sont optionnels au contrat : un client F0.1 lit
+      // `token`, ignore le reste, et rien ne casse (spéc §9).
+      token: session.jetonAcces,
+      expiresAt: session.expireLe,
+      jetonRafraichissement: session.jetonRafraichissement,
+      rafraichissementExpireLe: session.rafraichissementExpireLe,
+      sessionId: session.sessionId,
       user: {
         id: utilisateur.id,
         email: utilisateur.email,
@@ -184,6 +198,7 @@ export const service = {
     const session = await ouvrirSession(db, {
       userId: utilisateur.id,
       ...(ctx?.ipAddress ? { ipAddress: ctx.ipAddress } : {}),
+      ...(ctx?.appareil ? { device: ctx.appareil } : {}),
     });
 
     await journaliser(db, {
@@ -193,8 +208,11 @@ export const service = {
     });
 
     return {
-      token: session.jeton,
-      expiresAt: Date.now() + auth.SESSION_TTL_MS,
+      token: session.jetonAcces,
+      expiresAt: session.expireLe,
+      jetonRafraichissement: session.jetonRafraichissement,
+      rafraichissementExpireLe: session.rafraichissementExpireLe,
+      sessionId: session.sessionId,
       user: {
         id: utilisateur.id,
         email: utilisateur.email,
@@ -204,67 +222,142 @@ export const service = {
       },
     };
   },
+
   // ═════════════════════════════════════════════════════════════════════════
-  // F0.2 — session longue et multi-appareil · SQUELETTE
-  //
-  // ⚠ Rien n'est implémentable ici avant la migration M1 : `Session` n'a ni
-  //   `generation`, ni `graceUntil`, ni `absoluteExpiresAt`, ni
-  //   `refreshSecretHash`, et `AccessToken` n'existe pas. Une requête écrite
-  //   maintenant ne compilerait pas — c'est la raison d'être de l'ordre
-  //   `squelette` → `bdd` → `backend`.
+  // F0.2 — session longue et multi-appareil
   // ═════════════════════════════════════════════════════════════════════════
 
   /**
    * `POST /identite/rafraichir` — la rotation *(§8.1)*.
    *
-   * Le service ne fait ici qu'un travail d'aiguillage : `rafraichirSession`
-   * porte la mécanique, et lui traduit les trois issues d'échec en erreurs du
-   * domaine — `inconnu` et `expiree` vers `NON_AUTHENTIFIE`, `reutilisation`
-   * vers `REJEU_DETECTE`.
+   * Le service n'aiguille pas : il TRADUIT. `rafraichirSession` porte la
+   * mécanique et rend une union discriminée ; ici on la convertit en erreurs du
+   * domaine, et on émet les effets.
    *
-   * **Les échecs sont indifférenciés à dessein**, sauf le rejeu : lui seul
-   * change le message affiché. Les autres mènent au même écran, et les
-   * distinguer renseignerait un attaquant.
-   *
-   * Émet `session.rafraichie` — et `session.reutilisation_detectee` avec son
-   * entrée d'audit quand le rejeu est avéré. **Jamais le secret ni son
-   * empreinte dans l'un ou l'autre** *(I-2)*.
+   * **Les échecs sont indifférenciés, sauf le rejeu.** `inconnu` et `expiree`
+   * rendent tous deux `NON_AUTHENTIFIE` : les distinguer dirait à un attaquant
+   * si le secret qu'il présente existe. Seul `REJEU_DETECTE` se démarque, parce
+   * qu'il change ce que la personne LIT — un retour muet à la connexion serait
+   * pris pour un bug.
    */
-  rafraichir(
-    _db: PrismaClient,
-    _params: { readonly jetonRafraichissement: string; readonly appareil?: string },
+  async rafraichir(
+    db: PrismaClient,
+    params: { readonly jetonRafraichissement: string },
   ): Promise<auth.RefreshResponse> {
-    return nonImplemente('service.rafraichir');
+    const resultat = await rafraichirSession(db, params.jetonRafraichissement);
+
+    if (!resultat.ok) {
+      if (resultat.echec.quoi === 'reutilisation') {
+        // L'audit et la mesure portent l'identifiant de session, JAMAIS le
+        // secret ni son empreinte (I-2).
+        mesurer(EVENEMENTS.sessionReutilisationDetectee, { sessionId: resultat.echec.sessionId });
+        await journaliser(db, {
+          action: ACTIONS.sessionReutilisationDetectee,
+          cibleType: 'session',
+          targetId: resultat.echec.sessionId,
+          actorId: resultat.echec.userId,
+        });
+        throw ERREURS.REJEU_DETECTE();
+      }
+      throw erreursPlateforme.nonAuthentifie();
+    }
+
+    mesurer(EVENEMENTS.sessionRafraichie, { sessionId: resultat.secrets.sessionId });
+    return {
+      token: resultat.secrets.jetonAcces,
+      expiresAt: resultat.secrets.expireLe,
+      jetonRafraichissement: resultat.secrets.jetonRafraichissement,
+      rafraichissementExpireLe: resultat.secrets.rafraichissementExpireLe,
+      sessionId: resultat.secrets.sessionId,
+    };
   },
 
   /**
    * `GET /identite/sessions` — la liste des appareils *(§8.2)*.
    *
-   * La courante d'abord, puis par dernière activité décroissante.
-   * **Aucune adresse IP** *(RG-7)*, et l'appartenance se lit dans l'identité,
-   * jamais dans la requête *(RG-10)*.
+   * La courante d'abord, puis par dernière activité décroissante. L'ordre n'est
+   * pas cosmétique : l'appareil qu'on tient doit être identifiable sans lire.
+   *
+   * **Aucune adresse IP** *(RG-7)* — elle est conservée en base pour l'audit,
+   * jamais rendue. Une IP mobile change tous les jours, n'aide personne à
+   * reconnaître son téléphone, et fuit à la première capture d'écran partagée.
+   *
+   * L'appartenance est lue dans l'identité, jamais dans la requête *(RG-10)*.
    */
-  listerSessions(_db: PrismaClient, _identite: Identite): Promise<auth.SessionsResponse> {
-    return nonImplemente('service.listerSessions');
+  async listerSessions(db: PrismaClient, identite: Identite): Promise<auth.SessionsResponse> {
+    const lignes = await depot.listerSessionsVivantes(db, identite.userId);
+
+    const sessions = lignes.map((s) => ({
+      id: s.id,
+      appareil: s.device ?? 'Appareil inconnu',
+      courante: s.id === identite.sessionId,
+      derniereActivite: s.lastUsedAt?.getTime() ?? null,
+      creeLe: s.createdAt.getTime(),
+      expireLe: s.expiresAt.getTime(),
+    }));
+
+    sessions.sort((a, b) => {
+      if (a.courante !== b.courante) return a.courante ? -1 : 1;
+      return (b.derniereActivite ?? 0) - (a.derniereActivite ?? 0);
+    });
+
+    return { sessions };
   },
 
   /**
    * `POST /identite/reverifier` — la preuve d'identité *(§8.3, D10)*.
    *
-   * Deux chemins : le mot de passe s'il en existe un, sinon un code reçu par
-   * courriel. `passwordFingerprint` est **nullable** — un compte ouvert par
-   * code ou par Google n'en a jamais choisi, et c'est le cas courant, pas
-   * l'exception.
+   * Deux chemins, au choix du compte : le mot de passe s'il en existe un, sinon
+   * un code reçu par courriel. `passwordFingerprint` est **nullable** — un
+   * compte ouvert par code ou par Google n'en a jamais choisi, et c'est le cas
+   * courant, pas l'exception. Exiger un mot de passe aurait mis dehors la
+   * majorité des comptes.
    *
    * Échec → `IDENTIFIANTS_INCORRECTS`, **indifférencié** entre un mauvais mot
-   * de passe et un mauvais code.
+   * de passe et un mauvais code : c'est un oracle, il ne doit rien apprendre.
    */
-  reverifier(
-    _db: PrismaClient,
-    _identite: Identite,
-    _preuve: auth.ReverifySchema,
+  async reverifier(
+    db: PrismaClient,
+    identite: Identite,
+    preuve: auth.ReverifySchema,
   ): Promise<auth.ReverifyResponse> {
-    return nonImplemente('service.reverifier');
+    const utilisateur = await db.user.findUniqueOrThrow({
+      where: { id: identite.userId },
+      select: { email: true, passwordFingerprint: true },
+    });
+
+    let prouve = false;
+
+    if ('motDePasse' in preuve) {
+      prouve =
+        utilisateur.passwordFingerprint !== null &&
+        utilisateur.passwordFingerprint === hashMotDePasse(preuve.motDePasse);
+    } else {
+      const otp = await depot.trouverDernierOtp(db, utilisateur.email);
+      if (otp && otp.attempts < auth.OTP_MAX_ATTEMPTS && otp.codeHash === hashOtp(preuve.code)) {
+        await depot.consommerOtp(db, otp.id);
+        prouve = true;
+      } else if (otp) {
+        await depot.incrementerTentativeOtp(db, otp.id);
+      }
+    }
+
+    if (!prouve) throw ERREURS.IDENTIFIANTS_INCORRECTS();
+
+    const confianceJusquA = await marquerReverifiee(db, identite.sessionId);
+
+    mesurer(EVENEMENTS.sessionReverifiee, { sessionId: identite.sessionId });
+    // Cette entrée d'audit mérite d'exister : elle répond à « qui a prouvé son
+    // identité, quand, et depuis quel appareil » — la première question qu'on
+    // posera après une coupure contestée.
+    await journaliser(db, {
+      action: ACTIONS.sessionReverifiee,
+      cibleType: 'session',
+      targetId: identite.sessionId,
+      actorId: identite.userId,
+    });
+
+    return { confianceJusquA };
   },
 
   /**
@@ -275,12 +368,26 @@ export const service = {
    *
    * Naturellement idempotente — couper un appareil déjà coupé rend le même
    * résultat. D'où l'absence de clé d'idempotence : celle-ci est réservée aux
-   * opérations à effet non rejouable, un courriel envoyé, un paiement.
+   * opérations à effet NON REJOUABLE, un courriel envoyé, un paiement.
    *
    * **Couper sa propre session EST la déconnexion.** Pas de route dédiée.
    */
-  couperAppareil(_db: PrismaClient, _identite: Identite, _sessionId: string): Promise<void> {
-    return nonImplemente('service.couperAppareil');
+  async couperAppareil(db: PrismaClient, identite: Identite, sessionId: string): Promise<void> {
+    const cible = await db.session.findUnique({
+      where: { id: sessionId },
+      select: { userId: true },
+    });
+    if (!cible || cible.userId !== identite.userId) throw erreursPlateforme.introuvable();
+
+    await revoquerSession(db, sessionId, 'utilisateur');
+
+    mesurer(EVENEMENTS.sessionRevoquee, { sessionId });
+    await journaliser(db, {
+      action: ACTIONS.sessionRevoquee,
+      cibleType: 'session',
+      targetId: sessionId,
+      actorId: identite.userId,
+    });
   },
 
   /**
@@ -292,10 +399,24 @@ export const service = {
    * Rend le nombre coupé parce que l'écran l'annonce — sans lui, le bouton ne
    * donne aucun retour visible quand il n'y avait rien à couper.
    */
-  couperLesAutresAppareils(
-    _db: PrismaClient,
-    _identite: Identite,
+  async couperLesAutresAppareils(
+    db: PrismaClient,
+    identite: Identite,
   ): Promise<auth.RevokeAllResponse> {
-    return nonImplemente('service.couperLesAutresAppareils');
+    const revoquees = await revoquerToutesLesSessions(db, identite.userId, {
+      saufSessionId: identite.sessionId,
+      motif: 'partout',
+    });
+
+    mesurer(EVENEMENTS.sessionRevoquee, { revoquees });
+    await journaliser(db, {
+      action: ACTIONS.sessionsToutesRevoquees,
+      cibleType: 'utilisateur',
+      targetId: identite.userId,
+      actorId: identite.userId,
+      apres: { revoquees },
+    });
+
+    return { revoquees };
   },
 } as const;

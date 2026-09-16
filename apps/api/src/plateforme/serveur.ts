@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
-import { HEADERS } from '@jp/contracts';
+import { HEADERS, auth } from '@jp/contracts';
 import { languageFromHeader } from '@jp/i18n';
 import { avecContexte, type Contexte } from './contexte.js';
 import { ErreurMetier, erreurInterne } from './erreurs.js';
@@ -26,16 +26,80 @@ declare module 'fastify' {
   }
 }
 
+/**
+ * Le libellé d'appareil, dans l'ordre de préférence *(F0.2, §8.2)*.
+ *
+ *   1. `X-Device-Label`, validé par le contrat — 64 caractères, pas de
+ *      caractère de contrôle ni de format ;
+ *   2. à défaut, un dérivé GROSSIER du `User-Agent` : son premier segment,
+ *      celui qui porte « Mozilla/5.0 » ou le nom d'une application ;
+ *   3. à défaut, « Appareil inconnu ».
+ *
+ * **Un en-tête invalide ne fait pas échouer la requête** : il est simplement
+ * ignoré au profit du repli. Refuser une connexion parce qu'un téléphone se
+ * nomme mal serait disproportionné — le libellé est une aide à la lecture,
+ * pas une donnée dont dépend l'authentification.
+ */
+function libelleAppareil(enTetes: Record<string, unknown>): string {
+  const brut = enTetes[HEADERS.deviceLabel.toLowerCase()];
+  if (typeof brut === 'string') {
+    const valide = auth.deviceLabel.safeParse(brut);
+    if (valide.success) return valide.data;
+  }
+
+  const ua = enTetes['user-agent'];
+  if (typeof ua === 'string' && ua.trim().length > 0) {
+    const segment = ua.split(' ')[0]?.trim();
+    if (segment) return segment.slice(0, auth.DEVICE_LABEL_MAX_LENGTH);
+  }
+
+  return 'Appareil inconnu';
+}
+
 export interface OptionsServeur {
   readonly db: PrismaClient;
   readonly limiteur?: Limiteur;
   readonly journaux?: boolean;
   readonly modules?: (app: FastifyInstance, db: PrismaClient) => void;
+  /**
+   * Les origines de navigateur autorisées à LIRE une réponse *(D7, R-C18)*.
+   *
+   * Omise, elle vaut liste vide : aucun navigateur n'est servi. C'est le bon
+   * défaut pour les tests, qui passent par `app.inject` — lequel court-circuite
+   * la pile HTTP, donc CORS ne s'y applique jamais. Le défaut permissif serait
+   * l'inverse : une protection qu'on croit posée et qui ne l'est pas.
+   *
+   * `main.ts` la remplit depuis `config.originesAutorisees(process.env)`.
+   */
+  readonly origines?: readonly string[];
 }
 
 export async function creerServeur(options: OptionsServeur): Promise<FastifyInstance> {
   const app = Fastify({
-    logger: options.journaux === false ? false : { level: process.env['LOG_LEVEL'] ?? 'info' },
+    logger:
+      options.journaux === false
+        ? false
+        : {
+            level: process.env['LOG_LEVEL'] ?? 'info',
+            // Défense de profondeur. Le sérialiseur `req` de Fastify 5 ne rend
+            // aujourd'hui que method, url, host et adresse — pas les en-têtes,
+            // donc rien ne fuit par ce chemin. Mais `req.log.error({ err })`
+            // du gestionnaire d'erreurs sérialise l'objet entier, et il
+            // suffira qu'on ajoute un sérialiseur maison pour que ces chemins
+            // deviennent réels. Une liste posée d'avance coûte zéro ;
+            // découvrir la fuite dans un journal exporté coûte un incident.
+            redact: {
+              paths: [
+                'req.headers.authorization',
+                'req.headers.cookie',
+                'res.headers["set-cookie"]',
+                'req.body.jetonRafraichissement',
+                'req.body.motDePasse',
+                'req.body.password',
+              ],
+              censor: '[retiré]',
+            },
+          },
     // Fastify fabrique son propre identifiant ; on impose le nôtre, qui
     // vient de l'en-tête s'il existe. C'est ce qui permet de suivre une
     // requête depuis l'application mobile jusqu'à la file asynchrone.
@@ -45,7 +109,17 @@ export async function creerServeur(options: OptionsServeur): Promise<FastifyInst
   });
 
   await app.register(helmet, { contentSecurityPolicy: false });
-  await app.register(cors, { origin: true, credentials: true });
+
+  // `origin: true` renvoyait l'origine appelante quelle qu'elle soit, ET avec
+  // `credentials` — soit « n'importe quel site peut lire nos réponses au nom de
+  // la personne connectée ». Tant que le jeton voyageait dans un en-tête posé
+  // par notre seul code, c'était mou sans être exploitable : un site tiers ne
+  // connaît pas le jeton. Un COOKIE, lui, le navigateur l'envoie tout seul —
+  // et F0.2 en pose un côté web. D'où la liste explicite, avant tout cookie.
+  //
+  // Liste vide = aucune origine servie. Ce n'est pas une panne : l'application
+  // mobile n'envoie aucune origine, CORS ne la concerne pas (D7, R-C18).
+  await app.register(cors, { origin: [...(options.origines ?? [])], credentials: true });
 
   const limiteur = options.limiteur ?? new Limiteur();
   app.decorate('limiteur', limiteur);
@@ -54,6 +128,7 @@ export async function creerServeur(options: OptionsServeur): Promise<FastifyInst
   app.addHook('onRequest', async (req, reply) => {
     const jeton = jetonDepuisEnTete(req.headers.authorization);
     const identite = jeton ? await verifierJeton(options.db, jeton) : null;
+    const appareil = libelleAppareil(req.headers);
 
     const contexte: Contexte = {
       correlation: String(req.id),
@@ -61,6 +136,8 @@ export async function creerServeur(options: OptionsServeur): Promise<FastifyInst
       ...(identite ? { userId: identite.userId } : {}),
       ...(req.ip ? { ipAddress: req.ip } : {}),
       economieDonnees: req.headers[HEADERS.dataSaver.toLowerCase()] === '1',
+      // Toujours défini : `libelleAppareil` se rabat sur « Appareil inconnu ».
+      appareil,
     };
 
     req.contexte = contexte;

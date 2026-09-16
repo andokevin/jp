@@ -16,7 +16,8 @@ import { service } from './service.js';
 import { Limiteur, REGLES } from '../../plateforme/debit.js';
 import { erreurs } from '../../plateforme/erreurs.js';
 import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
-import { exigerIdentite } from '../../plateforme/auth.js';
+import { exigerIdentite, fenetreConfianceOuverte, type Identite } from '../../plateforme/auth.js';
+import { ERREURS } from './erreurs.js';
 
 export const routes = [
   {
@@ -38,6 +39,31 @@ export const routes = [
     methode: 'PATCH',
     chemin: '/identite/profil',
     quoi: 'Mise à jour du profil de l’utilisateur connecté',
+  },
+  {
+    methode: 'POST',
+    chemin: '/identite/rafraichir',
+    quoi: 'Rotation du jeton de rafraîchissement (F0.2)',
+  },
+  {
+    methode: 'POST',
+    chemin: '/identite/reverifier',
+    quoi: 'Preuve d’identité récente — ouvre dix minutes de confiance (F0.2)',
+  },
+  {
+    methode: 'GET',
+    chemin: '/identite/sessions',
+    quoi: 'Les appareils connectés du compte (F0.2)',
+  },
+  {
+    methode: 'DELETE',
+    chemin: '/identite/sessions/:id',
+    quoi: 'Couper un appareil (F0.2)',
+  },
+  {
+    methode: 'DELETE',
+    chemin: '/identite/sessions',
+    quoi: 'Couper tous les autres appareils (F0.2)',
   },
 ] as const;
 
@@ -166,4 +192,115 @@ export function enregistrerRoutes(app: FastifyInstance, db: PrismaClient) {
     reply.code(resultat.status);
     return resultat.corps;
   });
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // F0.2 — session longue et multi-appareil
+  //
+  // AUCUNE de ces routes ne passe par `executerUneSeuleFois` (invariant I-7).
+  // Trois raisons, et la première suffit : elle écrit la RÉPONSE EN CLAIR en
+  // base pour 24 h, dans une table que rien ne purge — donc le secret. Elle
+  // rend aussi 409 sur deux requêtes simultanées de même clé, ce qui
+  // transformerait une concurrence bénigne en déconnexion. Et la grâce de 60 s
+  // fait déjà ce travail, sur le bon critère : le jeton présenté, pas une clé
+  // que le client fabrique.
+  // ═════════════════════════════════════════════════════════════════════════
+
+  // 5. Rotation du jeton de rafraîchissement
+  app.post('/identite/rafraichir', async (req, reply) => {
+    // ── Premier compteur : par ADRESSE IP, AVANT toute recherche en base ────
+    //
+    // Il garde la base elle-même : sans lui, une recherche par empreinte est
+    // déclenchable à volonté par n'importe qui. Tolérant au NAT et aux
+    // cybercafés — d'où un plafond large. Un client sain fait quatre rotations
+    // par heure.
+    const ip = req.ip || 'inconnue';
+    const parIp = await limiteur.verifier(`rafraichir-ip:${ip}`, { max: 60, fenetreMs: 600_000 });
+    if (!parIp.autorise) throw erreurs.debitDepasse(`${parIp.attendreS}s`);
+
+    const parse = auth.refreshSchema.safeParse(req.body);
+    // Un jeton mal formé rend 401 INDIFFÉRENCIÉ, pas 400 : la spéc §5.1 range
+    // « mal formé » et « secret inconnu » dans la même issue. Un 400 dirait à
+    // un attaquant que sa chaîne n'a même pas la bonne forme.
+    if (!parse.success) throw erreurs.nonAuthentifie();
+
+    const reponse = await service.rafraichir(db, parse.data);
+
+    // ── Second compteur : par SESSION, APRÈS authentification ───────────────
+    //
+    // Il garde le compte. Placé ici, il ne peut pas être déclenché par un
+    // inconnu — on ne connaît la session qu'une fois le secret authentifié.
+    const parSession = await limiteur.verifier(`rafraichir-session:${reponse.sessionId}`, {
+      max: 20,
+      fenetreMs: 600_000,
+    });
+    if (!parSession.autorise) throw erreurs.debitDepasse(`${parSession.attendreS}s`);
+
+    return reply.code(200).send(reponse);
+  });
+
+  // 6. Preuve d'identité — ouvre la fenêtre de confiance (R-C17, D10)
+  app.post('/identite/reverifier', async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+
+    // Plus strict que l'écriture ordinaire : c'est un ORACLE À MOT DE PASSE,
+    // il ne doit pas pouvoir être interrogé en boucle.
+    const verdict = await limiteur.verifier(`reverifier:${identite.userId}`, {
+      max: 5,
+      fenetreMs: 600_000,
+    });
+    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+
+    const parse = auth.reverifySchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide();
+
+    const reponse = await service.reverifier(db, identite, parse.data);
+    return reply.code(200).send(reponse);
+  });
+
+  // 7. Les appareils connectés
+  app.get('/identite/sessions', async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const reponse = await service.listerSessions(db, identite);
+    return reply.code(200).send(reponse);
+  });
+
+  // 8. Couper UN appareil
+  app.delete('/identite/sessions/:id', async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+
+    const parse = auth.sessionIdParamSchema.safeParse(req.params);
+    // 404 et non 400 : un identifiant mal formé ne doit pas se distinguer d'un
+    // identifiant qui n'existe pas. Les deux réponses disent « rien à voir ici ».
+    if (!parse.success) throw erreurs.introuvable();
+
+    await exigerFenetreDeConfiance(db, identite);
+    await service.couperAppareil(db, identite, parse.data.id);
+    return reply.code(204).send();
+  });
+
+  // 9. Couper TOUS LES AUTRES appareils (RG-8)
+  app.delete('/identite/sessions', async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    await exigerFenetreDeConfiance(db, identite);
+    const reponse = await service.couperLesAutresAppareils(db, identite);
+    return reply.code(200).send(reponse);
+  });
+}
+
+/**
+ * Exige une preuve d'identité récente avant de couper *(R-C17, D10)*.
+ *
+ * **Elle garde la coupure d'UN SEUL appareil autant que « tout déconnecter »**,
+ * et ce n'est pas de la symétrie décorative : sans elle, un voleur détenant une
+ * session couperait la propriétaire ligne par ligne et arriverait exactement au
+ * même résultat.
+ *
+ * 403 et non 401 — le compte EST authentifié. Un 401 renverrait le client à
+ * l'écran de connexion et lui ferait perdre sa session ; il manque une preuve
+ * supplémentaire, pas une session. Le client traduit ce code en écran de
+ * preuve, puis rejoue la requête.
+ */
+async function exigerFenetreDeConfiance(db: PrismaClient, identite: Identite): Promise<void> {
+  const ouverte = await fenetreConfianceOuverte(db, identite.sessionId);
+  if (!ouverte) throw ERREURS.REVERIFICATION_REQUISE();
 }
