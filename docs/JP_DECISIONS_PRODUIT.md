@@ -942,6 +942,68 @@ permanente.
 
 ---
 
+# DP-20 — On se branche sur Facebook, on ne lui dispute pas l'audience
+
+**Date** : 2026-09-17 · **Portée** `F2.21`, `F2.23`, `F14.17`, `F14.22`, `F14.23`, CDC §7.1 · **Ferme** la décision ouverte n° 5
+
+**Le direct reste dans JP. Facebook reçoit la vidéo et les petites publications ;
+JP prend la commande, le paiement, la livraison et l'historique.**
+
+Le produit ne demande pas à une boutique de déplacer son audience. Il lui demande
+un geste — coller un lien — et lui rend ce que Facebook ne sait pas faire : une
+commande écrite, un paiement tracé, une frise de livraison, une facture.
+
+## Ce que ça change
+
+| | Avant | Après |
+|---|---|---|
+| `F2.21` **rediffusion** | `P2 · cadre`, décision ouverte, objection du débit montant | `P1 · complet`. Le téléphone envoie **une seule fois** vers JP ; c'est le prestataire qui republie vers Facebook Live. L'audience regarde sur Facebook, elle n'ouvre JP que pour acheter. |
+| `F2.23` **annonce** 🆕 | rien ne prévient l'audience Facebook qu'un direct commence | visuel et légende exportables, à la programmation **et au démarrage** |
+| `F14.22` **export** 🆕 | `F7.11` partage une adresse ; le fil Facebook enterre les liens sortants | la vidéo sort en **fichier**, composée **sur le téléphone** |
+| `F14.23` **mesure** 🆕 | l'entonnoir `F14.17` s'arrête à la frontière de JP, sans le dire | section « hors de JP » : visites et ventes par canal, **jamais additionnées** aux vues internes |
+
+## Les trois invariants
+
+**Le montage et le rendu se font sur l'appareil.** La source vidéo y est déjà.
+Un fichier transcodé renvoyé par le serveur ferait payer deux fois le volume à
+une boutique qui achète ses données à l'unité. C'est la raison pour laquelle le
+**direct pré-enregistré hébergé par JP a été écarté** : il cumulait le double
+transfert, le stockage et le transcodage, pour un résultat commercial inférieur
+au direct qu'il remplaçait.
+
+**Le direct JP est la source de vérité.** Une rediffusion qui échoue n'interrompt
+jamais le direct, et son erreur ne doit jamais ressembler à une erreur de direct.
+
+**On ne compte que ce qu'on voit.** Les vues d'un clip publié sur Facebook sont
+chez Facebook. JP compte les visites sur son lien et les commandes **payées**.
+Un chiffre étroit et vrai vaut mieux qu'un entonnoir complet et faux.
+
+## Ce qui reste hors périmètre, et pourquoi
+
+**Publier automatiquement sur la page Facebook** — API Graph,
+`pages_manage_posts`, App Review Meta, OAuth de page par boutique. C'est un
+chantier, pas une case à cocher. Il ne devient justifiable qu'une fois que
+`F14.23` aura montré que le canal convertit.
+
+**Récupérer les commentaires Facebook.** Une commande annoncée en commentaire
+**n'est pas une commande JP**, et le produit ne doit pas laisser croire le
+contraire.
+
+## Ce que ça ajoute au choix du prestataire vidéo
+
+**« Sait relayer un flux vers une destination RTMPS externe »** devient un
+critère de sélection en J0 *(CDC §7.1)*, au même rang que le transcodage. Sans
+lui, `F2.21` redevient le chantier qu'elle était.
+
+## La contrepartie, non négociable
+
+`F14.23` n'est pas un confort de tableau de bord. **Sans mesure, la stratégie
+n'est ni pilotable ni réfutable** — c'est le reproche que le backlog faisait déjà
+à `F2.21` quand elle était une décision ouverte. Elle est livrée avec `F14.22`,
+pas après.
+
+---
+
 # La carte du chantier — ✅ terminée
 
 **53 fichiers modifiés · 3 fichiers supprimés · 3 864 insertions · 5 002 suppressions.**

@@ -829,12 +829,15 @@ POST   /webhooks/paiement/:prestataire  signature vérifiée, idempotent
 | **Direct** | Diffusion depuis un téléphone modeste, latence compatible avec l'interaction, qualité adaptative, reprise sous 2 min *(R-D3)* |
 | **Clips et stories** | Enregistrement, transcodage en plusieurs qualités, diffusion, expiration à 24 h pour les stories |
 | **Enregistrement du direct** | Conservation en vue du replay achetable (phase 2) et de l'instruction des litiges *(R-X9)* |
+| **Relais vers Facebook** | Republication du flux vers une **destination RTMPS externe**, faite par le prestataire — le téléphone n'envoie qu'une fois *(`F2.21`, `DP-20`)* |
 
 ## 7.2 Recommandation
 
 **Service géré en V1.** Construire une chaîne d'ingest, de transcodage et de diffusion en interne est un projet en soi, et le budget de lancement n'est pas un budget d'infrastructure. Le surcoût unitaire d'un service géré est très inférieur au coût de construction et d'exploitation d'une chaîne propre à ce stade.
 
 **Mais** : l'abstraction derrière une interface interne dès le premier jour est obligatoire, pour pouvoir internaliser plus tard sans réécrire l'application.
+
+**Critère de sélection ajouté par `DP-20`** : le service doit savoir relayer un direct vers une destination RTMPS externe — « simulcast target », « live output », le nom varie. C'est ce qui rend `F2.21` réalisable sans chantier vidéo : sans lui, la boutique devrait diffuser deux fois depuis son téléphone, ce qui est impossible sur les réseaux visés. **À vérifier au même titre que le transcodage**, pas après.
 
 ## 7.3 Contraintes de coût
 

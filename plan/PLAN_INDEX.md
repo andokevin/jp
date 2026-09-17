@@ -1,10 +1,11 @@
-# PLAN_INDEX — carte des 266 fonctionnalités
+# PLAN_INDEX — carte des 269 fonctionnalités
 
 > **Amont normatif** : [`JP_DECISIONS_PRODUIT.md`](../docs/JP_DECISIONS_PRODUIT.md).
-> **32 fonctionnalités sont supprimées** *(barrées ci-dessous)*, **3 sont neuves**
-> *(`F2.22`, `F4.14`, `F5.11`, `F19.13`)* et **4 sont rétablies** *(`F11.6`,
-> `F11.9`, `F19.7`, `F4.9`)*. Les identifiants supprimés **ne sont pas
-> réattribués** : ils sont cités dans six autres documents.
+> **32 fonctionnalités sont supprimées** *(barrées ci-dessous)*, **7 sont neuves**
+> *(`F2.22`, `F2.23`, `F4.14`, `F5.11`, `F14.22`, `F14.23`, `F19.13`)*, **4 sont
+> rétablies** *(`F11.6`, `F11.9`, `F19.7`, `F4.9`)* et **une est relevée de rang**
+> *(`F2.21`, `P2 · cadre` → `P1 · complet`, `DP-20`)*. Les identifiants supprimés
+> **ne sont pas réattribués** : ils sont cités dans six autres documents.
 
 > **Le plan de réalisation, fonctionnalité par fonctionnalité.** Chaque fonctionnalité du backlog a son mini-plan complet — conception, squelette de code, base de données, design et prompt Stitch, backend, frontend — dans le fichier d'épique correspondant.
 >
@@ -25,7 +26,7 @@ Chaque fonctionnalité suit la même structure à six sections :
 | 5 | **Backend** | Endpoints, logique métier, effets asynchrones, tests |
 | 6 | **Frontend** | Composants, écrans, état et cache, intégration API, tests |
 
-**Niveau de détail** — gradué pour que 266 mini-plans restent lisibles :
+**Niveau de détail** — gradué pour que 269 mini-plans restent lisibles :
 
 - **complet** — les six sections développées. Les 37 fonctionnalités nouvelles ou refondues (★) et toutes les `P1/M`.
 - **moyen** — conception, base de données, endpoints, prompt Stitch, arborescence resserrée. Les `P1/S`, `P1/C`, `P2/M`, `P2/S`.
@@ -33,9 +34,9 @@ Chaque fonctionnalité suit la même structure à six sections :
 
 | Niveau | Fonctionnalités |
 |---|---|
-| complet | 127 |
+| complet | 131 |
 | moyen | 96 |
-| cadre | 43 |
+| cadre | 42 |
 
 ---
 
@@ -63,7 +64,7 @@ Chaque fonctionnalité suit la même structure à six sections :
 |---|---|---|---|
 | 0 — Compte, identité, vérification | [EP00-identite](EP00-identite.md) | 16 | 1 |
 | 1 — Catalogue, articles, stock, **vente hors direct** | [EP01-catalogue](EP01-catalogue.md) | 20 | 1 |
-| 2 — Le direct | [EP02-direct](EP02-direct.md) | 21 | 2 |
+| 2 — Le direct | [EP02-direct](EP02-direct.md) | 22 | 2 |
 | 3 — Panier et commande | [EP03-commande](EP03-commande.md) | 15 | 1 |
 | 4 — Paiement et argent | [EP04-paiement](EP04-paiement.md) | 13 | 2 |
 | 5 — Livraison | [EP05-livraison](EP05-livraison.md) | 10 | 2 |
@@ -75,7 +76,7 @@ Chaque fonctionnalité suit la même structure à six sections :
 | 11 — Back-office JP | [EP11-backoffice](EP11-backoffice.md) | 11 | 2 |
 | 12 — Assistant de la boutique | [EP12-assistant](EP12-assistant.md) | 5 | 3 |
 | 13 — Socle technique et non fonctionnel | [EP13-socle](EP13-socle.md) | 10 | 2 |
-| 14 — Contenu et fil social | [EP14-contenu](EP14-contenu.md) | 21 | 2 |
+| 14 — Contenu et fil social | [EP14-contenu](EP14-contenu.md) | 23 | 2 |
 | 15 — Créatrices, affiliation, précommande | [EP15-createurs](EP15-createurs.md) | 13 | 2 |
 | 16 — Cadeau, panier partagé, diaspora | [EP16-cadeau](EP16-cadeau.md) | 10 | 2 |
 | 17 — Gamification, habitude, dressing | [EP17-habitude](EP17-habitude.md) | 13 | 2 |
@@ -85,7 +86,7 @@ Chaque fonctionnalité suit la même structure à six sections :
 
 ---
 
-## Les 266 fonctionnalités
+## Les 269 fonctionnalités
 
 ★ = nouvelle ou refondue dans la vague « auth, vente hors direct, social, fidélisation, promotions, événements ».
 
@@ -148,7 +149,8 @@ Chaque fonctionnalité suit la même structure à six sections :
 | `F2.18` | Vente flash à compte à rebours | P3 | W | [EP02-direct](EP02-direct.md) | cadre |
 | `F2.19` | Enchère en direct | P3 | W | [EP02-direct](EP02-direct.md) | cadre |
 | `F2.20` | Épingler un message dans le chat | P1 | C | [EP02-direct](EP02-direct.md) | moyen |
-| `F2.21` | Rediffusion simultanée vers Facebook ⚠️ | P2 | S | [EP02-direct](EP02-direct.md) | moyen |
+| `F2.21` ♻️ | **Rediffusion simultanée vers Facebook** *(`DP-20`)* | P1 | S | [EP02-direct](EP02-direct.md) | **complet** |
+| **`F2.23`** | 🆕 **Annonce de direct exportable vers Facebook** *(`DP-20`)* | P1 | S | [EP02-direct](EP02-direct.md) | **complet** |
 | `F3.1` | Panier multi-articles et multi-boutiques | P1 | M | [EP03-commande](EP03-commande.md) | **complet** |
 | `F3.2` | Récapitulatif : sous-total, livraison, remise, total | P1 | M | [EP03-commande](EP03-commande.md) | **complet** |
 | `F3.3` | Carnet d'adresses de livraison | P1 | M | [EP03-commande](EP03-commande.md) | **complet** |
@@ -293,6 +295,8 @@ Chaque fonctionnalité suit la même structure à six sections :
 | `F14.19` | Contenu épinglé sur le profil | P2 | C | [EP14-contenu](EP14-contenu.md) | cadre |
 | `F14.20` | Téléversement depuis la galerie | P1 | M | [EP14-contenu](EP14-contenu.md) | **complet** |
 | `F14.21` | Sous-titres automatiques | P2 | S | [EP14-contenu](EP14-contenu.md) | moyen |
+| **`F14.22`** | 🆕 **Export d'un clip ou d'une story hors JP** *(`DP-20`)* | P1 | M | [EP14-contenu](EP14-contenu.md) | **complet** |
+| **`F14.23`** | 🆕 **Lien traçable par publication externe** *(`DP-20`)* | P1 | S | [EP14-contenu](EP14-contenu.md) | **complet** |
 | `F15.1` | Statut créatrice et vérification | P1 | M | [EP15-createurs](EP15-createurs.md) | **complet** |
 | `F15.2` | Profil créatrice public | P1 | M | [EP15-createurs](EP15-createurs.md) | **complet** |
 | `F15.3` | « Ma sélection » — vitrine d'articles d'autres boutiques | P1 | M | [EP15-createurs](EP15-createurs.md) | **complet** |
