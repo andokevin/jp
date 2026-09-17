@@ -388,6 +388,8 @@ Slide 14.
 | F4.1 | Paiement MVola / Orange Money / Airtel Money ⚠️ | P1 | M |
 | F4.2 | Paiement par carte bancaire (agrégateur) ⚠️ | P1 | S |
 | F4.14 | **Éclatement du paiement** *(`DP-16`)* | P1 | M |
+| F4.15 | 🆕 **Capacités de prestataire et routage** *(`DP-21`)* | P1 | M |
+| F4.16 | 🆕 **Versement différé, chemin dormant** *(`DP-21`)* | P1 | S |
 | F4.9 | ♻️ **Relevé des commissions** *(`DP-15`)* | P1 | S |
 | F4.10 | Reprise après échec de paiement, **et rejeu des pattes secondaires** | P1 | M |
 | F4.11 | Facture PDF horodatée, des deux côtés | P1 | M |
@@ -424,6 +426,25 @@ Slide 14.
 > ⚠️ **`PO-11` est la question la plus importante du projet.** Si aucun
 > bénéficiaire tiers n'est possible, l'argent devra transiter par JP — **et
 > l'exposition juridique reviendra**.
+
+### F4.15 — Capacités de prestataire et routage 🆕 *(`DP-21`)*
+**Le plan disait « mode atomique si disponible » sans jamais dire qui répond à « disponible ». Tant que ce mot n'est pas une donnée, le code le devine — en production, sur un paiement réel.**
+- **Trois familles, et le produit tient avec n'importe laquelle** : **API opérateur directe** (MVola, Orange Money) — un seul opérateur, éclatement improbable ; **agrégateur** (GoalPay `goalpay.pro`, Papi `papi.mg`) — plusieurs opérateurs en un contrat, versement souvent disponible ; **carte** — la diaspora (`F16.4`).
+- **Chaque adaptateur déclare** : opérateurs couverts, `eclatement` (atomique / séquentiel / aucun), `beneficiairesTiers`, `versement`, `interrogation`, type de rappel, devises. **Une capacité non déclarée est une capacité absente** — la valeur par défaut est toujours la plus dégradée.
+- **Trois conséquences qui ne se négocient pas** : sans éclatement **ni** bénéficiaire tiers → seul le mode abonnement reste ouvert (`DP-15`), ou le versement (`F4.16`) · sans interrogation → **aucun rejeu** (`R-M7`), donc le prestataire ne sert que sur la patte pivot · sans rappel → le délai d'attente affiché est lu depuis la capacité, pas codé en dur.
+- **OP** : route `(moyen, opérateur) → préféré + replis` depuis le tableau de bord interne, en **double validation** (`F11.6`). Changer de prestataire un dimanche soir de panne ne doit pas demander un déploiement.
+- **A** : ne voit que les moyens réellement couverts. Aucun moyen grisé sans explication.
+- **Le prestataire est figé sur le paiement.** Un rappel qui arrive trois jours plus tard, après un changement de routage, est traité par l'adaptateur qui a émis la référence — sinon la signature ne vérifie plus et le paiement reste orphelin.
+
+### F4.16 — Versement différé, chemin dormant 🆕 *(`DP-21`)*
+**`DP-16` pose trois réponses à `PO-11` et n'en conçoit que deux. La troisième — aucun prestataire ne sait créditer un bénéficiaire tiers — y est redoutée, pas écrite. Un chemin non conçu est un chemin qu'on découvre sous contrainte.**
+- **Le chemin** : collecte vers un compte JP → **dette portée, datée, alertable** → versements sortants vers la boutique et la créatrice.
+- **Ce que ça change** : JP **détient des fonds** entre la collecte et le versement · le pivot devient la collecte, plus la patte boutique · un secondaire qui échoue devient **une dette**, pas seulement une somme non versée · **`A-03` est rouvert** — loi 2016-056, art. 79-80.
+- **Trois verrous d'activation simultanés** : un prestataire déclarant `versement` **et** `interrogation` · un paramètre Admin en double validation (`F11.6`) · **une décision produit datée** qui rouvre `A-03` en connaissance de cause. Sans la troisième, le paramètre refuse la valeur.
+- **`R-M13`** : en mode versement, la commande passe `PAYEE` **à la collecte confirmée**, pas aux versements. Faire dépendre l'expédition d'un virement sortant punirait la boutique pour quelque chose qu'elle ne contrôle pas.
+- **OP** : voit « sommes collectées non versées », avec l'âge de chaque dette et un seuil d'alerte (`F11.7`). Le bandeau rappelle chaque jour le régime dans lequel le produit se trouve.
+- **Invisible des deux côtés** : l'acheteuse paie pareil, la boutique reçoit pareil — plus tard, et c'est le seul écart.
+- **Pourquoi l'écrire maintenant** : une colonne, un énuméré, un compte de journal, une table et un interrupteur. Écrit en urgence, c'est une migration sur des paiements en cours.
 
 ### F4.9 — Relevé des commissions ♻️ *(`DP-15`)*
 

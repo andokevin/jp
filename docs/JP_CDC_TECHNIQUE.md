@@ -199,7 +199,7 @@ mouvement_stock
   quantite_delta · reference · auteur_id · cree_le
 ```
 
-## 3.3 Commande et paiement *(`DP-07` — plus de séquestre)*
+## 3.3 Commande et paiement *(`DP-07` — plus de séquestre · `DP-21` — prestataire réversible)*
 
 ```
 commande
@@ -225,33 +225,59 @@ ligne_commande
 
 paiement
   id PK · commande_id FK
-  moyen(mvola|orange|airtel|carte|especes)
+  moyen(mvola|orange|airtel|carte)
+  rang(pivot|secondaire)                         -- R-M4, R-M5
+  beneficiaire_type(boutique|jp|createur) · beneficiaire_id
+  msisdn_destination                             -- FIGÉ, jamais saisissable (DP-16)
+  prestataire                                    -- FIGÉ à l'initiation (DP-21)
+  -- c'est lui qui route le rappel et autorise le rejeu : un changement de
+  -- routage ne doit pas rendre orphelin un rappel arrivé trois jours plus tard
+  nature(collecte|versement) DEFAULT 'collecte'  -- F4.16, dormant
   montant · statut(voir §4.2)
   reference_externe · cle_idempotence UQ         -- R-M2
+  nb_rejeux · prochain_rejeu_le
   payeur_utilisateur_id null · payeur_pays null  -- diaspora F16.4
   cree_le · confirme_le
+  IDX(commande_id, rang) · IDX(prestataire, statut)
 
-sequestre                         -- R-E1
-  id PK · commande_id FK
-  montant_retenu · statut(retenu|libere|rembourse|partiel)
-  liberable_le                    -- calculé à la livraison (R-E4)
-  libere_le · motif_liberation(confirmation|automatique|arbitrage)
+~~sequestre~~                     -- ❌ SUPPRIMÉE (DP-07) : JP ne retient rien
 
 ecriture_financiere               -- journal inaltérable, C4
-  id PK · type · reference · montant · sens(debit|credit)
-  compte(sequestre|portefeuille_vendeur|portefeuille_createur|commission_jp|especes)
+  id PK · paiement_id FK null
+  type · reference · montant · sens(debit|credit)
+  compte(boutique|createur|portefeuille|commission_jp|abonnement_jp|jp_collecte)
   titulaire_id · cree_le
   -- APPEND ONLY : aucune modification, aucune suppression
   -- toute correction est une écriture inverse
+  -- en mode éclatement, ce journal ne tient AUCUN solde : il trace un
+  -- mouvement qui a eu lieu ailleurs. `jp_collecte` n'est mouvementé que
+  -- par le chemin dormant (F4.16), et c'est le seul cas où il porte un solde
 
-portefeuille
+-- ─── Le chemin dormant (F4.16, DP-21) ────────────────────────────────────
+-- Écrit, non activé. Trois verrous : un prestataire déclarant `versement`
+-- ET `interrogation`, un paramètre Admin en double validation (F11.6), et
+-- une décision produit datée rouvrant A-03 (loi 2016-056, art. 79-80).
+-- Tant que le mode nominal est l'éclatement, R-M9 reste vraie : aucun fonds
+-- détenu, et rien ci-dessous n'est écrit.
+
+dette                             -- R-M12 : une dette ne s'efface pas, elle se solde
+  id PK · commande_id FK
+  beneficiaire_type · beneficiaire_id · montant CHECK(> 0)
+  solde_le null · cree_le
+  IDX(cree_le) WHERE solde_le IS NULL      -- l'âge est un indicateur (F11.7)
+  -- AJOUT SEUL sauf solde_le : REVOKE DELETE dans sa propre migration
+  -- ⚠️ ALTER DEFAULT PRIVILEGES accorde UPDATE/DELETE aux tables futures —
+  --    le piège a déjà mordu deux fois (ecriture_financiere, access_token)
+
+portefeuille                      -- dormant : solde JP par bénéficiaire
   id PK · titulaire_id FK · type(boutique|createur)
-  solde_en_attente · solde_disponible          -- R-E6, distincts
+  solde_en_attente · solde_disponible
   -- dérivés du journal, jamais saisis directement
 
-retrait
+retrait                           -- dormant : un versement sortant
   id PK · portefeuille_id FK · montant · msisdn_destination
   statut · reference_externe · cle_idempotence UQ
+  -- clé par (commande_id, beneficiaire), PAS par tentative
 
 facture
   id PK · commande_id FK UQ · numero UQ
