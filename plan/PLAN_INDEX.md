@@ -1,8 +1,9 @@
-# PLAN_INDEX — carte des 269 fonctionnalités
+# PLAN_INDEX — carte des 271 fonctionnalités
 
 > **Amont normatif** : [`JP_DECISIONS_PRODUIT.md`](../docs/JP_DECISIONS_PRODUIT.md).
-> **32 fonctionnalités sont supprimées** *(barrées ci-dessous)*, **7 sont neuves**
-> *(`F2.22`, `F2.23`, `F4.14`, `F5.11`, `F14.22`, `F14.23`, `F19.13`)*, **4 sont
+> **32 fonctionnalités sont supprimées** *(barrées ci-dessous)*, **9 sont neuves**
+> *(`F2.22`, `F2.23`, `F4.14`, `F4.15`, `F4.16`, `F5.11`, `F14.22`, `F14.23`,
+> `F19.13`)*, **4 sont
 > rétablies** *(`F11.6`, `F11.9`, `F19.7`, `F4.9`)* et **une est relevée de rang**
 > *(`F2.21`, `P2 · cadre` → `P1 · complet`, `DP-20`)*. Les identifiants supprimés
 > **ne sont pas réattribués** : ils sont cités dans six autres documents.
@@ -26,7 +27,7 @@ Chaque fonctionnalité suit la même structure à six sections :
 | 5 | **Backend** | Endpoints, logique métier, effets asynchrones, tests |
 | 6 | **Frontend** | Composants, écrans, état et cache, intégration API, tests |
 
-**Niveau de détail** — gradué pour que 269 mini-plans restent lisibles :
+**Niveau de détail** — gradué pour que 271 mini-plans restent lisibles :
 
 - **complet** — les six sections développées. Les 37 fonctionnalités nouvelles ou refondues (★) et toutes les `P1/M`.
 - **moyen** — conception, base de données, endpoints, prompt Stitch, arborescence resserrée. Les `P1/S`, `P1/C`, `P2/M`, `P2/S`.
@@ -34,7 +35,7 @@ Chaque fonctionnalité suit la même structure à six sections :
 
 | Niveau | Fonctionnalités |
 |---|---|
-| complet | 131 |
+| complet | 133 |
 | moyen | 96 |
 | cadre | 42 |
 
@@ -66,7 +67,7 @@ Chaque fonctionnalité suit la même structure à six sections :
 | 1 — Catalogue, articles, stock, **vente hors direct** | [EP01-catalogue](EP01-catalogue.md) | 20 | 1 |
 | 2 — Le direct | [EP02-direct](EP02-direct.md) | 22 | 2 |
 | 3 — Panier et commande | [EP03-commande](EP03-commande.md) | 15 | 1 |
-| 4 — Paiement et argent | [EP04-paiement](EP04-paiement.md) | 13 | 2 |
+| 4 — Paiement et argent | [EP04-paiement](EP04-paiement.md) | 15 | 2 |
 | 5 — Livraison | [EP05-livraison](EP05-livraison.md) | 10 | 2 |
 | 6 — Confiance, avis, litiges | [EP06-confiance](EP06-confiance.md) | 10 | 2 |
 | 7 — Communauté, **abonnements, fidélité, promotions** | [EP07-communaute](EP07-communaute.md) | 24 | 1 |
@@ -86,7 +87,7 @@ Chaque fonctionnalité suit la même structure à six sections :
 
 ---
 
-## Les 269 fonctionnalités
+## Les 271 fonctionnalités
 
 ★ = nouvelle ou refondue dans la vague « auth, vente hors direct, social, fidélisation, promotions, événements ».
 
@@ -176,6 +177,8 @@ Chaque fonctionnalité suit la même structure à six sections :
 | ~~`F4.8`~~ | ~~Portefeuille boutique et retrait vers mobile money~~ ❌ **supprimée** *(`DP-07`)* | — | — | — | — |
 | `F4.9` | ♻️ **Relevé des commissions prélevées** *(`DP-15`)* | P1 | S | [EP04-paiement](EP04-paiement.md) | moyen |
 | `F4.14` | **Éclatement du paiement** *(`DP-16`)* | P1 | M | [EP04-paiement](EP04-paiement.md) | **complet** |
+| **`F4.15`** | 🆕 **Capacités de prestataire et routage** *(`DP-21`)* | P1 | M | [EP04-paiement](EP04-paiement.md) | **complet** |
+| **`F4.16`** | 🆕 **Versement différé, chemin dormant** *(`DP-21`)* | P1 | S | [EP04-paiement](EP04-paiement.md) | **complet** |
 | `F4.10` | Reprise après échec de paiement | P1 | M | [EP04-paiement](EP04-paiement.md) | **complet** |
 | `F4.11` | Facture PDF horodatée, des deux côtés | P1 | M | [EP04-paiement](EP04-paiement.md) | **complet** |
 | ~~`F4.12`~~ | ~~Acompte + solde à la livraison ⚠️~~ ❌ **supprimée** *(`DP-04`)* | — | — | — | — |
