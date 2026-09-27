@@ -42,3 +42,6 @@ export function dependancesVerification(cfg: ConfigVerification): DependancesVer
 // ── F0.7 — le résumé de boutique, la seule porte de sortie d'une boutique ──
 export { SELECT_RESUME_BOUTIQUE, resumeBoutique } from './resume-boutique.js';
 export type { LigneResumeBoutique } from './resume-boutique.js';
+
+// ── F0.11 — le compte ───────────────────────────────────────────────────────
+export { compte, STATUTS_VISIBLES } from './compte.js';

@@ -48,6 +48,19 @@ export type AccountStatusResponse = z.infer<typeof AccountStatusResponseSchema>;
 /** Les mots de confirmation acceptés, un par langue d'écran. */
 export const CONFIRMATION_WORDS = ['SUPPRIMER', 'FAFAO'] as const;
 
+/**
+ * Casse ignorée, espaces retirés : « supprimer » et « SUPPRIMER » se valent.
+ * Écrite UNE fois, ici : le client désactive le bouton avec la même règle que
+ * le serveur applique — deux règles finiraient par diverger.
+ */
+export function normaliserConfirmation(saisie: string): string {
+  return saisie.replace(/\s+/g, '').toUpperCase();
+}
+
+export function confirmationValide(saisie: string): boolean {
+  return (CONFIRMATION_WORDS as readonly string[]).includes(normaliserConfirmation(saisie));
+}
+
 export const DeletionRequestSchema = z.object({ confirmation: z.string().max(40) });
 export type DeletionRequest = z.infer<typeof DeletionRequestSchema>;
 

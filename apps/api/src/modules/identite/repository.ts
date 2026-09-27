@@ -395,3 +395,212 @@ export const depotVerification = {
     return r.count;
   },
 } as const;
+
+// ═══════════════════════════════════════════════════════════════════════════
+// F0.11 — le compte : désactivation, suppression, anonymisation
+//
+// **En SQL écrit à la main, et c'est délibéré.** L'anonymisation touche seize
+// tables, dont plusieurs dont le schéma Prisma a divergé de la base à
+// l'anglicisation (`address.label`, `wallet.balance`…) : un appel Prisma sur
+// l'une d'elles échouerait au moment où il ne faut pas. Le SQL nomme les
+// colonnes réelles ; les tests le jouent sur la base réelle, sous `jp_app`.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Les statuts d'une commande « en cours » : ni brouillon, ni close (spec F0.11 §3). */
+export const STATUTS_COMMANDE_EN_COURS = [
+  'paid',
+  'awaiting_threshold',
+  'preparing',
+  'shipped',
+  'delivered',
+] as const;
+
+export interface LigneCompte {
+  readonly id: string;
+  readonly email: string;
+  readonly status: 'active' | 'deactivated' | 'suspended' | 'deleted';
+  readonly deactivated_at: Date | null;
+  readonly deletion_requested_at: Date | null;
+}
+
+export const depotCompte = {
+  async lire(db: Tx, userId: string): Promise<LigneCompte | null> {
+    const lignes = await db.$queryRaw<LigneCompte[]>`
+      SELECT id, email, status::text AS status, deactivated_at, deletion_requested_at
+        FROM app_user WHERE id = ${userId}::uuid`;
+    return lignes[0] ?? null;
+  },
+
+  /** Verrouille la ligne du compte le temps de la transaction. */
+  async lireVerrouille(db: Prisma.TransactionClient, userId: string): Promise<LigneCompte | null> {
+    const lignes = await db.$queryRaw<LigneCompte[]>`
+      SELECT id, email, status::text AS status, deactivated_at, deletion_requested_at
+        FROM app_user WHERE id = ${userId}::uuid FOR UPDATE`;
+    return lignes[0] ?? null;
+  },
+
+  /** Les commandes en cours comme ACHETEUSE — rend leurs identifiants. */
+  async commandesAchatEnCours(db: Tx, userId: string): Promise<string[]> {
+    const lignes = await db.$queryRaw<{ id: string }[]>`
+      SELECT id FROM sales_order
+       WHERE buyer_id = ${userId}::uuid
+         AND status::text = ANY(${[...STATUTS_COMMANDE_EN_COURS]}::text[])
+       ORDER BY created_at`;
+    return lignes.map((l) => l.id);
+  },
+
+  /** Les commandes en cours qui contiennent une ligne de SA boutique. */
+  async commandesVenteEnCours(db: Tx, userId: string): Promise<number> {
+    const [l] = await db.$queryRaw<{ n: bigint }[]>`
+      SELECT count(DISTINCT o.id) AS n
+        FROM sales_order o
+        JOIN order_line ol ON ol.order_id = o.id
+        JOIN shop s ON s.id = ol.shop_id
+       WHERE s.user_id = ${userId}::uuid
+         AND o.status::text = ANY(${[...STATUTS_COMMANDE_EN_COURS]}::text[])`;
+    return Number(l?.n ?? 0);
+  },
+
+  async consequences(db: Tx, userId: string) {
+    const [l] = await db.$queryRaw<
+      { cagnotte: number | null; commandes: bigint; avis: bigint; boutique: boolean }[]
+    >`
+      SELECT
+        (SELECT balance FROM wallet WHERE user_id = ${userId}::uuid) AS cagnotte,
+        (SELECT count(*) FROM sales_order
+          WHERE buyer_id = ${userId}::uuid AND status::text <> 'draft') AS commandes,
+        (SELECT count(*) FROM review WHERE author_id = ${userId}::uuid) AS avis,
+        EXISTS (SELECT 1 FROM shop WHERE user_id = ${userId}::uuid AND deleted_at IS NULL) AS boutique`;
+    return {
+      cagnotte: Math.max(0, l?.cagnotte ?? 0),
+      commandesPassees: Number(l?.commandes ?? 0),
+      avis: Number(l?.avis ?? 0),
+      boutique: l?.boutique ?? false,
+    };
+  },
+
+  async desactiver(db: Tx, userId: string, maintenant: Date) {
+    await db.$executeRaw`
+      UPDATE app_user SET status = 'deactivated', deactivated_at = ${maintenant}
+       WHERE id = ${userId}::uuid AND status = 'active'`;
+  },
+
+  /** Réactiver annule aussi une suppression programmée : on revient, on reste. */
+  async reactiver(db: Tx, userId: string) {
+    await db.$executeRaw`
+      UPDATE app_user SET status = 'active', deactivated_at = NULL, deletion_requested_at = NULL
+       WHERE id = ${userId}::uuid AND status = 'deactivated'`;
+  },
+
+  /** Un compte actif passe désactivé ; un compte suspendu le reste (la sanction ne s'efface pas). */
+  async programmerSuppression(db: Tx, userId: string, maintenant: Date) {
+    await db.$executeRaw`
+      UPDATE app_user SET
+        status = CASE WHEN status = 'active' THEN 'deactivated'::user_status ELSE status END,
+        deactivated_at = CASE WHEN status = 'active' THEN ${maintenant} ELSE deactivated_at END,
+        deletion_requested_at = ${maintenant}
+       WHERE id = ${userId}::uuid AND status IN ('active', 'deactivated', 'suspended')`;
+  },
+
+  async annulerSuppression(db: Tx, userId: string) {
+    await db.$executeRaw`
+      UPDATE app_user SET
+        status = CASE WHEN status = 'deactivated' THEN 'active'::user_status ELSE status END,
+        deactivated_at = CASE WHEN status = 'deactivated' THEN NULL ELSE deactivated_at END,
+        deletion_requested_at = NULL
+       WHERE id = ${userId}::uuid AND deletion_requested_at IS NOT NULL`;
+  },
+
+  /**
+   * Une page de comptes échus, les plus anciens d'abord, APRÈS le curseur.
+   * La pagination par curseur n'est pas un luxe : avec un simple `LIMIT`,
+   * cent comptes reportés (commande en cours) en tête de liste bloqueraient
+   * pour toujours tous ceux qui les suivent.
+   */
+  async echus(
+    db: Tx,
+    avant: Date,
+    apres: { readonly le: Date; readonly id: string } | null,
+    limite = 100,
+  ): Promise<{ id: string; le: Date }[]> {
+    return apres
+      ? db.$queryRaw<{ id: string; le: Date }[]>`
+          SELECT id, deletion_requested_at AS le FROM app_user
+           WHERE deletion_requested_at IS NOT NULL AND deletion_requested_at <= ${avant}
+             AND (deletion_requested_at, id) > (${apres.le}, ${apres.id}::uuid)
+           ORDER BY deletion_requested_at, id LIMIT ${limite}`
+      : db.$queryRaw<{ id: string; le: Date }[]>`
+          SELECT id, deletion_requested_at AS le FROM app_user
+           WHERE deletion_requested_at IS NOT NULL AND deletion_requested_at <= ${avant}
+           ORDER BY deletion_requested_at, id LIMIT ${limite}`;
+  },
+
+  /**
+   * L'anonymisation, table par table — spec F0.11 §4. L'ordre compte : les
+   * lignes qui en référencent d'autres partent d'abord, la ligne `app_user`
+   * en dernier (la contrainte « supprimé ⇒ anonyme » la vérifie).
+   */
+  async anonymiser(
+    db: Prisma.TransactionClient,
+    userId: string,
+    emailActuel: string,
+    maintenant: Date,
+  ) {
+    const u = userId;
+    // Plus aucun appareil connecté.
+    await db.$executeRaw`DELETE FROM access_token WHERE session_id IN (SELECT id FROM session WHERE user_id = ${u}::uuid)`;
+    await db.$executeRaw`DELETE FROM session WHERE user_id = ${u}::uuid`;
+    // Ce qui désigne la personne ou porte son adresse en clair.
+    await db.$executeRaw`DELETE FROM external_identity WHERE user_id = ${u}::uuid`;
+    await db.$executeRaw`DELETE FROM otp_code WHERE email = ${emailActuel}`;
+    await db.$executeRaw`DELETE FROM email_change_request WHERE user_id = ${u}::uuid`;
+    // Préférences et intentions, sans valeur de preuve.
+    await db.$executeRaw`DELETE FROM buyer_profile WHERE user_id = ${u}::uuid`;
+    await db.$executeRaw`DELETE FROM notification_preference WHERE user_id = ${u}::uuid`;
+    await db.$executeRaw`DELETE FROM stock_alert WHERE user_id = ${u}::uuid`;
+    await db.$executeRaw`DELETE FROM event_reminder WHERE user_id = ${u}::uuid`;
+    await db.$executeRaw`DELETE FROM cart_line WHERE cart_id IN (SELECT id FROM cart WHERE user_id = ${u}::uuid)`;
+    await db.$executeRaw`DELETE FROM cart WHERE user_id = ${u}::uuid`;
+    // Les listes d'abonnés restent justes (US-SOCIAL-04) : compteurs d'abord.
+    // Le TYPE d'abonnement dit quel compteur baisse : suivre une personne
+    // comme créatrice ne compte pas pour sa boutique, et inversement.
+    await db.$executeRaw`
+      UPDATE shop SET followers_count = GREATEST(0, followers_count - 1)
+       WHERE deleted_at IS NULL AND user_id IN (
+         SELECT followed_id FROM follow WHERE follower_id = ${u}::uuid AND type = 'shop')`;
+    await db.$executeRaw`
+      UPDATE creator_profile SET followers_count = GREATEST(0, followers_count - 1)
+       WHERE user_id IN (
+         SELECT followed_id FROM follow WHERE follower_id = ${u}::uuid AND type = 'creator')`;
+    await db.$executeRaw`DELETE FROM follow WHERE follower_id = ${u}::uuid OR followed_id = ${u}::uuid`;
+    // La liste de clientes d'une boutique ne garde pas une personne partie (US-FID-03).
+    await db.$executeRaw`DELETE FROM customer_rank WHERE user_id = ${u}::uuid`;
+    await db.$executeRaw`DELETE FROM customer_note WHERE user_id = ${u}::uuid`;
+    await db.$executeRaw`DELETE FROM club_membership WHERE user_id = ${u}::uuid`;
+    // Référencées par les commandes (RESTRICT) : la ligne reste, l'adresse part.
+    await db.$executeRaw`
+      UPDATE address SET label = '', neighborhood = '', landmarks = NULL, recipient_phone = NULL,
+             deleted_at = COALESCE(deleted_at, ${maintenant})
+       WHERE user_id = ${u}::uuid`;
+    // La boutique disparaît ; ses commandes, factures et avis restent.
+    await db.$executeRaw`
+      UPDATE shop SET deleted_at = COALESCE(deleted_at, ${maintenant}), mobile_money_msisdn = NULL
+       WHERE user_id = ${u}::uuid`;
+    // Les valeurs DÉCLARÉES de la vérification ; le verdict reste (F0.6).
+    await db.$executeRaw`
+      UPDATE verification_request SET declared_msisdn = NULL, declared_holder_name = NULL
+       WHERE requester_id = ${u}::uuid
+         AND (declared_msisdn IS NOT NULL OR declared_holder_name IS NOT NULL)`;
+    // Retirés de la vue, conservés pour un éventuel signalement (R-X9).
+    await db.$executeRaw`
+      UPDATE content SET deleted_at = ${maintenant} WHERE author_id = ${u}::uuid AND deleted_at IS NULL`;
+    // Enfin l'identité elle-même.
+    await db.$executeRaw`
+      UPDATE app_user SET
+        status = 'deleted', email = 'supprime+' || id || '@jp.invalid',
+        first_name = NULL, last_name = NULL, phone = NULL, photo_url = NULL,
+        birth_date = NULL, gender = NULL, password_fingerprint = NULL,
+        deactivated_at = NULL, deletion_requested_at = NULL, deleted_at = ${maintenant}
+       WHERE id = ${u}::uuid`;
+  },
+} as const;

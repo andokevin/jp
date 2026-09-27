@@ -66,6 +66,12 @@ const EN = {
   'verification.prestataire_indisponible':
     'Verification is briefly unavailable. Nothing was lost: try again in a few minutes.',
   'verification.motif_obligatoire': 'Write down why you need to see this document.',
+
+  // ── Compte : désactivation et suppression (F0.11) ────────────────────────
+  'compte.confirmation_invalide': 'Type the requested word exactly to confirm.',
+  'compte.suppression_bloquee': 'Your account cannot be deleted yet. See what to settle first.',
+  'compte.suppression_absente': 'There is no deletion to cancel.',
+  'compte.suspendu': 'Your account was suspended by JP: you cannot change it yourself.',
 } as const;
 
 type Messages = Record<keyof typeof EN, string>;
@@ -120,6 +126,13 @@ const FR: Messages = {
   'verification.prestataire_indisponible':
     'La vérification est momentanément indisponible. Rien n’est perdu : réessayez dans quelques minutes.',
   'verification.motif_obligatoire': 'Écrivez pourquoi vous devez consulter cette pièce.',
+
+  // ── Compte : désactivation et suppression (F0.11) ────────────────────────
+  'compte.confirmation_invalide': 'Tapez exactement le mot demandé pour confirmer.',
+  'compte.suppression_bloquee':
+    'Suppression impossible pour l’instant. Voyez ce qu’il reste à régler.',
+  'compte.suppression_absente': 'Il n’y a aucune suppression à annuler.',
+  'compte.suspendu': 'Votre compte est suspendu par JP : vous ne pouvez pas le modifier.',
 };
 
 /**
@@ -177,6 +190,13 @@ const MG: Messages = {
   'verification.prestataire_indisponible':
     'Tsy azo atao vetivety ny fanamarinana. Tsy misy very : andramo indray afaka minitra vitsy.',
   'verification.motif_obligatoire': 'Soraty ny antony tokony hijerenao ity taratasy ity.',
+
+  // ── Kaonty : fampiatoana sy famafana (F0.11) — à faire relire ────────────
+  'compte.confirmation_invalide': 'Soraty tsara ilay teny angatahina hanamafisana.',
+  'compte.suppression_bloquee':
+    'Tsy azo fafana aloha ny kaontinao. Jereo izay mbola tokony havaha.',
+  'compte.suppression_absente': 'Tsy misy famafana hofoanana.',
+  'compte.suspendu': 'Nampiatoin’ny JP ny kaontinao : tsy azonao ovaina irery.',
 };
 
 export const CATALOGS: Record<Language, Messages> = { en: EN, fr: FR, mg: MG };

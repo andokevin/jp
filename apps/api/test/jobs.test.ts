@@ -30,8 +30,8 @@ afterAll(async () => {
 const attendre = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe('les files', () => {
-  it('déclare les sept files du projet', () => {
-    expect(Object.keys(FILES)).toHaveLength(7);
+  it('déclare les huit files du projet', () => {
+    expect(Object.keys(FILES)).toHaveLength(8);
     expect(FILES).toHaveProperty('expiration-reservation');
   });
 
