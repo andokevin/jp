@@ -627,8 +627,9 @@ model User {
   firstName String? @map("first_name")
   lastName  String? @map("last_name")
   photoUrl  String?  @map("photo_url")
-  /// Français par défaut : c'est la language écrite courante à Madagascar.
-  language  Language @default(fr)
+  /// Malgache par défaut (F0.8, RL-2) : la langue parlée. Seul le défaut a changé,
+  /// aucune ligne n’a été réécrite. `en` reste une langue du serveur, pas un choix d’écran.
+  language  Language @default(mg)
 
   /// Oriente le fil de découverte. Jamais affiché publiquement, jamais
   /// obligatoire — une case imposée à l'inscription fait fuir.
