@@ -47,3 +47,6 @@ export * from './reverify.js';
 export * from './reverify-hook.js';
 export * from './appareils.js';
 export * from './appareils-hook.js';
+
+// ── F0.11 — « Mon compte » : désactivation, suppression programmée ──────────
+export * from './account-flow.js';
