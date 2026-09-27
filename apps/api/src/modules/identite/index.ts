@@ -48,3 +48,6 @@ export { compte, STATUTS_VISIBLES } from './compte.js';
 
 // ── F0.5 — le profil acheteur, la porte des futurs lecteurs (fil, filtre, « Je prends »)
 export { profilAcheteur } from './profil.js';
+
+// ── F0.8 — la langue du compte, pour le futur module notification ──────────
+export { langueCompte } from './langue.js';

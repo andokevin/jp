@@ -17,6 +17,7 @@ import {
   HEADERS,
   idempotencyKeySchema,
   profile,
+  settings,
   verification as contratVerification,
 } from '@jp/contracts';
 import { service } from './service.js';
@@ -28,6 +29,7 @@ import { ERREURS } from './erreurs.js';
 import { verification, type DependancesVerification } from './verification.js';
 import { compte, SuppressionBloquee } from './compte.js';
 import { profilAcheteur } from './profil.js';
+import { langueCompte } from './langue.js';
 import { recevoirWebhook } from './webhook-didit.js';
 import { PRESTATAIRE_ABSENT } from './prestataire/didit.js';
 import { journal, mesures } from '../../observabilite/index.js';
@@ -113,6 +115,11 @@ export const routes = [
     quoi: 'Remplacer le profil acheteur — tailles, budget, styles (F0.5)',
   },
   {
+    methode: 'PUT',
+    chemin: settings.PATHS.langue,
+    quoi: 'Choisir la langue du compte — notifications, factures (F0.8)',
+  },
+  {
     methode: 'POST',
     chemin: '/prestataires/didit/webhook',
     quoi: 'Signal de changement de statut du prestataire de vérification (F0.6)',
@@ -171,6 +178,7 @@ export function enregistrerRoutes(
   enregistrerRoutesVerification(app, db, limiteur, optionsVerification);
   enregistrerRoutesCompte(app, db, limiteur);
   enregistrerRoutesProfil(app, db, limiteur);
+  enregistrerRoutesLangue(app, db, limiteur);
 
   // 1. Send an OTP
   app.post('/identite/otp/emettre', async (req, reply) => {
@@ -560,6 +568,21 @@ function enregistrerRoutesProfil(app: FastifyInstance, db: PrismaClient, limiteu
     const parse = profile.BuyerProfileSchema.safeParse(req.body);
     if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
     return reply.code(200).send(await profilAcheteur.remplacer(db, identite.userId, parse.data));
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// F0.8 — la langue du compte
+// ═══════════════════════════════════════════════════════════════════════════
+
+function enregistrerRoutesLangue(app: FastifyInstance, db: PrismaClient, limiteur: Limiteur) {
+  app.put(settings.PATHS.langue, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const verdict = await limiteur.verifier(`langue:${identite.userId}`, REGLES.ecriture);
+    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+    const parse = settings.LanguageRequestSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return reply.code(200).send(await langueCompte.definir(db, identite.userId, parse.data.langue));
   });
 }
 

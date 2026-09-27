@@ -161,7 +161,8 @@ export const verifyOtpSchema = z.object({
   gender: gender.optional(),
   // Dérivé de `LANGUAGES` (@jp/i18n) : une langue ajoutée là-bas vaut ici sans
   // qu'on ait à y penser. Une énumération recopiée finit toujours par diverger.
-  language: languageSchema.default('fr'),
+  // Malgache par défaut (F0.8, RL-2), comme la colonne en base.
+  language: languageSchema.default('mg'),
   birthDate: birthDate.optional(),
   phone: phone.optional(),
   photoUrl: photoUrl,
