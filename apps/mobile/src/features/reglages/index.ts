@@ -31,3 +31,4 @@ export { EcranCompte } from './ecrans/EcranCompte.js';
 export { EcranDesactivation } from './ecrans/EcranDesactivation.js';
 export { EcranSuppression } from './ecrans/EcranSuppression.js';
 export { EcranSuppressionProgrammee } from './ecrans/EcranSuppressionProgrammee.js';
+export { EcranLangue } from './ecrans/EcranLangue.js';

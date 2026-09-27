@@ -183,21 +183,23 @@ export function Echantillons({
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Les lignes à choix unique — budget
+// Les lignes à choix unique — budget, langue (F0.8)
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function LignesRadio({
+export function LignesRadio<K extends string>({
   groupe,
   lignes,
   surAppui,
 }: {
   readonly groupe: string;
   readonly lignes: readonly {
-    readonly cle: string;
+    readonly cle: K;
     readonly libelle: string;
     readonly coche: boolean;
+    /** F0.8 — la langue DU LIBELLÉ (« Malagasy » se lit en malagasy), iOS seulement. */
+    readonly langue?: string;
   }[];
-  readonly surAppui: (cle: string) => void;
+  readonly surAppui: (cle: K) => void;
 }) {
   return (
     <View accessibilityRole="radiogroup" accessibilityLabel={groupe}>
@@ -205,6 +207,7 @@ export function LignesRadio({
         <Pressable
           key={l.cle}
           onPress={() => surAppui(l.cle)}
+          {...(l.langue ? { accessibilityLanguage: l.langue } : {})}
           accessibilityRole="radio"
           accessibilityState={{ checked: l.coche }}
           style={styles.ligneRadio}

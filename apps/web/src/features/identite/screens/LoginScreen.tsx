@@ -29,6 +29,7 @@ import { OtpInputForm } from '../../../composants/OtpInputForm.js';
 import { PageAuth } from '../components/chrome.js';
 import { withTime, screenLanguage, LABELS, type ScreenLanguage } from '@jp/identite';
 import { useAuthOtp } from '../hooks/useAuthOtp.js';
+import { memoriserLangue } from '../../../langue.js';
 
 const ID_ERREUR = 'jp-error-auth';
 const ID_AIDE = 'jp-aide-auth';
@@ -72,7 +73,16 @@ export function LoginScreen(props: {
   };
 
   return (
-    <PageAuth language={language} offline={state.offline} onLanguage={setLanguage}>
+    <PageAuth
+      language={language}
+      offline={state.offline}
+      onLanguage={(l) => {
+        // F0.8 : la bascule est MÉMORISÉE — le prochain passage s'ouvre dans
+        // la langue choisie, pas dans celle du navigateur.
+        memoriserLangue(l);
+        setLanguage(l);
+      }}
+    >
       <form onSubmit={soumettre} noValidate>
         {state.step === 'email' || state.step === 'done' ? (
           <>

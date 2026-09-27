@@ -12,10 +12,15 @@
  * La bascule n'offre que MG et FR. Une personne arrivée en anglais lit le
  * français — la langue écrite courante à Madagascar.
  */
+import { settings } from '@jp/contracts';
 import type { Language } from '@jp/i18n';
 
-export const SCREEN_LANGUAGES = ['mg', 'fr'] as const;
-export type ScreenLanguage = (typeof SCREEN_LANGUAGES)[number];
+/**
+ * Les langues de l'écran. Depuis F0.8, la liste vient du contrat
+ * (`settings.APP_LANGUAGES`) : c'est aussi ce que `PUT /moi/langue` accepte.
+ */
+export const SCREEN_LANGUAGES = settings.APP_LANGUAGES;
+export type ScreenLanguage = settings.AppLanguage;
 
 export function screenLanguage(language: Language): ScreenLanguage {
   return language === 'mg' ? 'mg' : 'fr';

@@ -27,10 +27,12 @@ import { AppareilsConnectes } from './features/reglages/index.js';
 import { RetourVerification } from './features/verification/index.js';
 import { styleRacine } from './composants/theme.js';
 import { creerSessionMemoire } from './noyau/session-memoire.js';
+import { langueAuDemarrage } from './langue.js';
 import './composants/jp.css';
 
 const BASE_API = import.meta.env['VITE_API_BASE'] ?? 'http://127.0.0.1:3000';
-const LANGUE: Language = 'mg';
+// F0.8 : le choix mémorisé, sinon le navigateur, sinon le malgache (RL-2, RL-3).
+const LANGUE: Language = langueAuDemarrage();
 
 /** Trois vues, un état. La quatrième — le catalogue — est la tranche 1. */
 type Vue =

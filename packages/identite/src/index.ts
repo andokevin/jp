@@ -62,3 +62,7 @@ export * from './profile-labels.js';
 export * from './profile-api.js';
 export * from './profile-flow.js';
 export * from './profile-hook.js';
+
+/** F0.8 — le choix de langue : la décision au lancement, l'envoi au compte. */
+export * from './language-labels.js';
+export * from './language.js';

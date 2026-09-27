@@ -53,6 +53,10 @@ export const CLES = {
   universVus: 'jp.univers.vus',
   fileEcritures: 'jp.hors-ligne.file',
   economieDonnees: 'jp.preference.economie',
+  /** La langue CHOISIE sur cet appareil (F0.8, RL-3) — absente tant qu'aucun choix explicite. */
+  langue: 'jp.preference.langue',
+  /** `'1'` : le dernier choix attend d'être envoyé au compte (hors ligne, échec). */
+  langueEnvoi: 'jp.preference.langue.envoi',
 } as const;
 
 /**

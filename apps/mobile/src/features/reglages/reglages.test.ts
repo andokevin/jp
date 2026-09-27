@@ -59,3 +59,25 @@ describe('F0.11 — les écrans du compte', () => {
     }
   });
 });
+
+describe('F0.8 — une seule source de la langue', () => {
+  const APP = fileURLToPath(new URL('../../../app', import.meta.url));
+  const routes = (dossier: string): string[] =>
+    readdirSync(dossier, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory() ? routes(join(dossier, e.name)) : [join(dossier, e.name)],
+    );
+
+  it('la racine monte le fournisseur de langue', () => {
+    expect(readFileSync(join(APP, '_layout.tsx'), 'utf8')).toContain('<FournisseurLangue');
+  });
+
+  it('aucune route ne relit la langue de l’appareil : elle passe par useLangue', () => {
+    for (const f of routes(APP)) {
+      expect(readFileSync(f, 'utf8'), f).not.toMatch(/getLocales|langueDepuisEtiquettes/);
+    }
+  });
+
+  it('l’écran « Langue » n’a pas de bouton « Enregistrer » (design D-2)', () => {
+    expect(code('ecrans/EcranLangue.tsx')).not.toMatch(/BoutonPrincipal|BoutonDestructif/);
+  });
+});
