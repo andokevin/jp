@@ -1,0 +1,61 @@
+/**
+ * F0.11 — ce qui peut casser sans bruit dans les écrans du compte
+ *
+ * Le mobile n'a pas de moteur de rendu de test *(voir `design/badge.test.ts`)*.
+ * Les règles du parcours sont testées dans `@jp/identite` ; ce fichier garde
+ * les quatre règles du DESIGN qui vivent dans le rendu et qu'une retouche
+ * ferait tomber sans qu'aucun test du paquet ne bronche.
+ */
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { ACCOUNT_LABELS } from '@jp/identite';
+
+const ICI = fileURLToPath(new URL('.', import.meta.url));
+const lire = (chemin: string) => readFileSync(join(ICI, chemin), 'utf8');
+/** Le code sans ses commentaires : un commentaire peut citer un libellé, le rendu non. */
+const code = (chemin: string) =>
+  lire(chemin)
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '');
+const ECRANS = ['ecrans', 'composants'].flatMap((d) =>
+  readdirSync(join(ICI, d)).map((f) => `${d}/${f}`),
+);
+
+describe('F0.11 — les écrans du compte', () => {
+  it('« Entrée » ferme le clavier et n’envoie JAMAIS la suppression (design §5)', () => {
+    const c = lire('ecrans/EcranSuppression.tsx');
+    expect(c).toContain('returnKeyType="done"');
+    expect(c).not.toContain('onSubmitEditing');
+  });
+
+  it('le bouton destructif n’est jamais framboise (D-22) et fonce pressé (D-10)', () => {
+    const b = lire('composants/blocs.tsx');
+    const bloc = b.slice(b.indexOf('destructif: {'), b.indexOf('destructifTexteEteint:'));
+    expect(bloc).not.toMatch(/action/i);
+    expect(bloc).toContain('COLORS.dangerPressed');
+  });
+
+  it('la règle du mot n’est jamais réécrite dans un écran : elle vient du contrat', () => {
+    for (const f of ECRANS) {
+      const c = code(f);
+      expect(c, f).not.toMatch(/toUpperCase|SUPPRIMER|FAFAO/);
+    }
+  });
+
+  it('aucun libellé du compte n’est écrit en dur hors d’ACCOUNT_LABELS', () => {
+    const phrases = Object.values(ACCOUNT_LABELS.fr).filter((v) => v.length > 12);
+    for (const f of ECRANS) {
+      const c = code(f);
+      for (const p of phrases) expect(c.includes(p), `${f} : « ${p} »`).toBe(false);
+    }
+  });
+
+  it('l’ambre ne porte jamais de texte : 4,48:1 sur le gris des cartes (design §4)', () => {
+    for (const f of ECRANS) {
+      const c = lire(f);
+      expect(c, f).not.toMatch(/color:\s*COLORS\.warning/);
+    }
+  });
+});

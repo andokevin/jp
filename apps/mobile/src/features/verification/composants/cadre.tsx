@@ -11,7 +11,7 @@
  * tout. Hors ligne prime sur erreur *(les quatre états de `@jp/ui`)*, et une
  * information qui prime se lit en premier.
  */
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -23,12 +23,15 @@ export function PageVerification({
   horsLigne,
   texteHorsLigne,
   surRetour,
+  defilement,
   children,
 }: {
   readonly titre: string;
   readonly horsLigne: boolean;
   readonly texteHorsLigne: string;
   readonly surRetour?: () => void;
+  /** Pour remonter en haut de l'écran depuis l'appelant *(F0.11 : un 409 reçu)*. */
+  readonly defilement?: RefObject<ScrollView | null>;
   readonly children: ReactNode;
 }) {
   return (
@@ -54,6 +57,7 @@ export function PageVerification({
           </Pressable>
         ) : null}
         <ScrollView
+          {...(defilement ? { ref: defilement } : {})}
           contentContainerStyle={styles.defilement}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"

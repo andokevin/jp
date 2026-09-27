@@ -22,12 +22,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { router, useFocusEffect } from 'expo-router';
 import { getLocales } from 'expo-localization';
-import { ClientApi, IdentityClient, screenLanguage, type JetonEnCours } from '@jp/identite';
+import {
+  ACCOUNT_LABELS,
+  ClientApi,
+  IdentityClient,
+  screenLanguage,
+  type JetonEnCours,
+} from '@jp/identite';
 import type { auth } from '@jp/contracts';
+import type { Language } from '@jp/i18n';
 
 import { EcranConnexion } from '../src/features/identite/index.js';
-import { AppareilsConnectes } from '../src/features/reglages/index.js';
+import {
+  AppareilsConnectes,
+  BandeauCompte,
+  FournisseurCompte,
+  useContexteCompte,
+} from '../src/features/reglages/index.js';
 import { PALETTE, SERIF } from '../src/composants/theme.js';
 import { baseApi } from '../src/noyau/config.js';
 import { langueDepuisEtiquettes } from '../src/noyau/langue.js';
@@ -163,11 +176,21 @@ export default function Accueil() {
 
   if (vue.quoi === 'lecture') return <Attente />;
 
+  /** Le jeton est relu à chaque requête : la rotation F0.2 le remplace en place. */
+  const accueil = (surAppareils: () => void) => (
+    <AccueilProvisoire
+      langue={langue}
+      token={() => jeton.current?.token ?? null}
+      email={compte?.email ?? null}
+      surAppareils={surAppareils}
+    />
+  );
+
   if (vue.quoi === 'appareils') {
     // Sans compte mémorisé, l'écran de preuve ne saurait ni quoi proposer ni
     // où envoyer un code : on ne l'ouvre pas. Le cas ne se produit qu'après
     // une réinstallation partielle, et le repli est celui qui ne ment pas.
-    if (!compte) return <AccueilProvisoire surAppareils={() => setVue({ quoi: 'accueil' })} />;
+    if (!compte) return accueil(() => setVue({ quoi: 'accueil' }));
     return (
       <AppareilsConnectes
         client={client}
@@ -180,9 +203,7 @@ export default function Accueil() {
     );
   }
 
-  if (vue.quoi === 'accueil') {
-    return <AccueilProvisoire surAppareils={() => setVue({ quoi: 'appareils' })} />;
-  }
+  if (vue.quoi === 'accueil') return accueil(() => setVue({ quoi: 'appareils' }));
 
   return (
     <EcranConnexion
@@ -220,23 +241,82 @@ function Attente() {
  * Ce qu'il y a APRÈS la connexion — pas encore écrit.
  *
  * Cet écran est un jalon, pas un début d'accueil : la vitrine, le catalogue et
- * le panier sont la tranche 1 *(F1.x)*. Il porte en attendant la seule entrée
- * vers « Appareils connectés » : la navigation par onglets n'existe pas encore,
+ * le panier sont la tranche 1 *(F1.x)*. Il porte en attendant les entrées vers
+ * « Mon compte » et « Appareils connectés » : la navigation par onglets n'existe pas encore,
  * et un écran livré sans aucun chemin pour l'atteindre est un écran que
  * personne ne verra jamais — recette comprise.
  */
-function AccueilProvisoire({ surAppareils }: { readonly surAppareils: () => void }) {
+function AccueilProvisoire({
+  langue,
+  token,
+  email,
+  surAppareils,
+}: {
+  readonly langue: Language;
+  readonly token: () => string | null;
+  readonly email: string | null;
+  readonly surAppareils: () => void;
+}) {
   return (
-    <View style={styles.jalon}>
-      <Text style={styles.jalonTitre}>Session ouverte</Text>
-      <Text style={styles.jalonTexte}>
-        L’accueil arrive avec la tranche 1. Les deux secrets sont rangés dans le trousseau de
-        l’appareil, et le jeton d’accès se renouvelle tout seul.
-      </Text>
-      <Pressable onPress={surAppareils} accessibilityRole="button" style={styles.jalonBouton}>
-        <Text style={styles.jalonBoutonTexte}>Appareils connectés</Text>
-      </Pressable>
-    </View>
+    // Le bandeau « compte désactivé » (F0.11) est posé ici, au-dessus du
+    // contenu, en attendant les onglets de la tranche 1 : il devra alors
+    // monter au-dessus de CHAQUE onglet (design D-12).
+    <FournisseurCompte base={BASE} language={langue} token={token} email={email}>
+      <SafeAreaView style={styles.page} edges={['top']}>
+        <RechargerAuRetour />
+        <BandeauCompte surAnnuler={() => router.push('/compte/programmee')} />
+        <View style={styles.jalon}>
+          <Text style={styles.jalonTitre}>Session ouverte</Text>
+          <Text style={styles.jalonTexte}>
+            L’accueil arrive avec la tranche 1. Les deux secrets sont rangés dans le trousseau de
+            l’appareil, et le jeton d’accès se renouvelle tout seul.
+          </Text>
+          <LienCompte langue={langue} />
+          <Pressable onPress={surAppareils} accessibilityRole="button" style={styles.jalonBouton}>
+            <Text style={styles.jalonBoutonTexte}>Appareils connectés</Text>
+          </Pressable>
+        </View>
+      </SafeAreaView>
+    </FournisseurCompte>
+  );
+}
+
+/**
+ * Relit l'état du compte quand l'accueil reprend le focus.
+ *
+ * L'accueil a SON fournisseur, la pile `compte/` le sien : une désactivation
+ * faite là-bas n'est pas vue ici. Relire au retour suffit tant qu'il n'y a que
+ * ces deux arbres ; le jour des onglets, un seul fournisseur au-dessus des deux
+ * remplacera ce composant. Le premier focus est sauté : le montage vient de
+ * charger.
+ */
+function RechargerAuRetour() {
+  const { compte } = useContexteCompte();
+  const premier = useRef(true);
+  const { reload } = compte;
+  useFocusEffect(
+    useCallback(() => {
+      if (premier.current) {
+        premier.current = false;
+        return;
+      }
+      void reload();
+    }, [reload]),
+  );
+  return null;
+}
+
+/** L'entrée vers « Mon compte », en attendant l'écran Réglages. */
+function LienCompte({ langue }: { readonly langue: Language }) {
+  const titre = ACCOUNT_LABELS[screenLanguage(langue)].accountTitle;
+  return (
+    <Pressable
+      onPress={() => router.push('/compte')}
+      accessibilityRole="link"
+      style={styles.lienCompte}
+    >
+      <Text style={styles.lienCompteTexte}>{titre}</Text>
+    </Pressable>
   );
 }
 
@@ -252,6 +332,9 @@ const styles = StyleSheet.create({
   },
   marque: { fontFamily: SERIF, fontSize: 19, fontWeight: '600', color: PALETTE.identite },
   marqueSuite: { fontWeight: '400' },
+  page: { flex: 1, backgroundColor: PALETTE.fond },
+  lienCompte: { minHeight: 48, justifyContent: 'center' },
+  lienCompteTexte: { fontSize: 16, color: PALETTE.action, textDecorationLine: 'underline' },
   jalon: {
     flex: 1,
     alignItems: 'center',

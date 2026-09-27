@@ -54,6 +54,7 @@ describe('S7.1 — les jetons, vérifiés par test et non par relecture', () => 
       ['identité sur fond', COLORS.identity, COLORS.background],
       ['text inverse sur succès', COLORS.textInverse, COLORS.success],
       ['text inverse sur danger', COLORS.textInverse, COLORS.danger],
+      ['text inverse sur danger pressé', COLORS.textInverse, COLORS.dangerPressed],
       ['text inverse sur attention', COLORS.textInverse, COLORS.warning],
       ['amount sur fond', COLORS.amount, COLORS.background],
     ];

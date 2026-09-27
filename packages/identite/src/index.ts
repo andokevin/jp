@@ -49,4 +49,8 @@ export * from './appareils.js';
 export * from './appareils-hook.js';
 
 // ── F0.11 — « Mon compte » : désactivation, suppression programmée ──────────
+// Même frontière : l'état et ses règles ici, les quatre écrans dans l'application.
+export * from './account-labels.js';
+export * from './account-api.js';
 export * from './account-flow.js';
+export * from './account-hook.js';
