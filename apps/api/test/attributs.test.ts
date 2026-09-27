@@ -338,10 +338,15 @@ describe('suppression douce — le REVOKE, pas le commentaire', () => {
     });
   });
 
-  it('marquer un compte supprimé passe, lui', async () => {
+  it('marquer un compte supprimé passe, lui — anonymisé (F0.11)', async () => {
+    // Depuis F0.11, « supprimé » exige l'anonymat (contrainte
+    // app_user_supprime_anonyme) : on marque comme le fait le service.
     const moi = await creerUtilisateur();
     const { rowCount } = await base.appli.query(
-      `UPDATE app_user SET status = 'deleted' WHERE id = $1`,
+      `UPDATE app_user SET status = 'deleted', email = 'supprime+' || id || '@jp.invalid',
+         first_name = NULL, last_name = NULL, phone = NULL, photo_url = NULL, birth_date = NULL,
+         gender = NULL, password_fingerprint = NULL, deleted_at = now()
+       WHERE id = $1`,
       [moi],
     );
     expect(rowCount).toBe(1);

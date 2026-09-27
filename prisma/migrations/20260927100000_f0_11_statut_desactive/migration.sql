@@ -1,0 +1,12 @@
+-- F0.11 — la valeur `deactivated` de `user_status`.
+--
+-- Seule dans sa migration, exprès : PostgreSQL refuse d'UTILISER une valeur
+-- d'énumération dans la transaction qui l'a créée (« unsafe use of new
+-- value »). Les contraintes qui la citent sont dans la migration suivante.
+--
+-- `suspended` reste la sanction de la plateforme (F6.8) ; `deactivated` est le
+-- choix de la personne, et elle seule peut le défaire.
+--
+-- Irréversible sans recréer le type : PostgreSQL ne sait pas retirer une
+-- valeur d'énumération. Voir `down.sql` de la migration suivante.
+ALTER TYPE "user_status" ADD VALUE IF NOT EXISTS 'deactivated' BEFORE 'suspended';
