@@ -53,6 +53,10 @@ const EN = {
   'recovery.rejected':
     'The information you gave does not match the history of this account closely enough.',
   'error.invalid_credentials': 'Email or password is incorrect.',
+  // F0.15 — changement d'adresse email.
+  'error.email_change_absent': 'This request is no longer valid. Start again.',
+  'error.email_unavailable': 'This address cannot be used. Choose another one.',
+  'error.contest_invalid': 'This link is no longer valid. Recover your account instead.',
   'error.invalid_external_token': 'The external token is invalid.',
   'error.email_unverified': 'Please verify your email before continuing.',
 
@@ -115,6 +119,9 @@ const FR: Messages = {
   'recovery.rejected':
     'Les informations fournies ne correspondent pas assez à l’historique de ce compte.',
   'error.invalid_credentials': 'E-mail ou mot de passe incorrect.',
+  'error.email_change_absent': 'Cette demande n’est plus valable. Recommencez.',
+  'error.email_unavailable': 'Adresse inutilisable. Choisissez-en une autre.',
+  'error.contest_invalid': 'Ce lien n’est plus valable. Récupérez plutôt votre compte.',
   'error.invalid_external_token': 'Le jeton externe est invalide.',
   'error.email_unverified': 'Vérifiez votre e-mail avant de continuer.',
 
@@ -182,6 +189,9 @@ const MG: Messages = {
   'error.email_already_used': 'Efa ampiasaina io adiresy mailaka io.',
   'recovery.rejected': 'Tsy mifanaraka tsara amin’ny tantaran’ity kaonty ity ny zavatra nomenao.',
   'error.invalid_credentials': 'Diso ny mailaka na ny tenimiafina.',
+  'error.email_change_absent': 'Tsy manan-kery intsony ity fangatahana ity. Avereno.',
+  'error.email_unavailable': 'Tsy azo ampiasaina io adiresy io. Misafidiana hafa.',
+  'error.contest_invalid': 'Tsy manan-kery intsony ity rohy ity. Averenoy ny kaontinao.',
   'error.invalid_external_token': 'Tsy mety ny jeton ivelany.',
   'error.email_unverified': 'Hamarino aloha ny mailakao vao manohy.',
   'error.token_replayed': 'Par sécurité, cette session a été fermée. Reconnectez-vous.',
