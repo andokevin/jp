@@ -20,6 +20,7 @@ import { erreurs as erreursPlateforme } from '../../plateforme/erreurs.js';
 import { rattacherInvite } from '../../plateforme/invite.js';
 import { parametresOtp } from './parametres-otp.js';
 import { recuperation } from './recuperation.js';
+import { adresseReservee } from './changementEmail.js';
 import { journaliser, ACTIONS } from '../../plateforme/audit.js';
 import { contexte } from '../../plateforme/contexte.js';
 import { EVENEMENTS, mesurer } from '../../observabilite/index.js';
@@ -142,10 +143,15 @@ export const service = {
       throw ERREURS.OTP_INVALIDE(maxTentatives - otp.attempts - 1);
     }
 
-    await depot.consommerOtp(db, otp.id);
-
     let utilisateur = await depot.trouverParEmail(db, email);
     const estNouveau = !utilisateur;
+
+    // F0.15 (revue B2) — l'ancienne adresse d'une bascule récente reste
+    // réservée à son compte tant qu'elle peut être contestée. Vérifié AVANT de
+    // consommer le code : le refus ne coûte rien à qui le reçoit.
+    if (estNouveau && (await adresseReservee(db, email))) throw ERREURS.EMAIL_INDISPONIBLE();
+
+    await depot.consommerOtp(db, otp.id);
 
     // ⬇️ Si nouveau compte, on crée TOUT : utilisateur + profil acheteur
     if (!utilisateur) {

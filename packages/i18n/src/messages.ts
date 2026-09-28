@@ -54,6 +54,9 @@ const EN = {
     'The information you gave does not match the history of this account closely enough.',
   'error.invalid_credentials': 'Email or password is incorrect.',
   // F0.15 — changement d'adresse email.
+  'notification.email_change.title': 'Your JP email address was changed',
+  'notification.email_change.body':
+    'Your account now uses {email}. Not you? Restore your address within 7 days with the link below.',
   'error.email_change_absent': 'This request is no longer valid. Start again.',
   'error.email_unavailable': 'This address cannot be used. Choose another one.',
   'error.contest_invalid': 'This link is no longer valid. Recover your account instead.',
@@ -120,6 +123,9 @@ const FR: Messages = {
     'Les informations fournies ne correspondent pas assez à l’historique de ce compte.',
   'error.invalid_credentials': 'E-mail ou mot de passe incorrect.',
   'error.email_change_absent': 'Cette demande n’est plus valable. Recommencez.',
+  'notification.email_change.title': 'L’adresse de votre compte JP a changé',
+  'notification.email_change.body':
+    'Votre compte utilise maintenant {email}. Pas vous ? Remettez votre adresse sous 7 jours par le lien ci-dessous.',
   'error.email_unavailable': 'Adresse inutilisable. Choisissez-en une autre.',
   'error.contest_invalid': 'Ce lien n’est plus valable. Récupérez plutôt votre compte.',
   'error.invalid_external_token': 'Le jeton externe est invalide.',
@@ -190,6 +196,9 @@ const MG: Messages = {
   'recovery.rejected': 'Tsy mifanaraka tsara amin’ny tantaran’ity kaonty ity ny zavatra nomenao.',
   'error.invalid_credentials': 'Diso ny mailaka na ny tenimiafina.',
   'error.email_change_absent': 'Tsy manan-kery intsony ity fangatahana ity. Avereno.',
+  'notification.email_change.title': 'Niova ny adiresin’ny kaonty JP-nao',
+  'notification.email_change.body':
+    '{email} no ampiasain’ny kaontinao izao. Tsy ianao ? Avereno ao anatin’ny 7 andro amin’ny rohy eto ambany.',
   'error.email_unavailable': 'Tsy azo ampiasaina io adiresy io. Misafidiana hafa.',
   'error.contest_invalid': 'Tsy manan-kery intsony ity rohy ity. Averenoy ny kaontinao.',
   'error.invalid_external_token': 'Tsy mety ny jeton ivelany.',

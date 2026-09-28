@@ -9,7 +9,7 @@
  *   3. acceptée : `envoyerCode` à la NOUVELLE adresse, puis `confirmer` fait
  *      passer le compte à cette adresse, coupe ses sessions, en ouvre une.
  */
-import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { recovery, type auth } from '@jp/contracts';
 import { translate, type Language } from '@jp/i18n';
 import type { PrismaClient } from '../../genere/prisma/client.js';
@@ -19,7 +19,8 @@ import { contexte } from '../../plateforme/contexte.js';
 import { erreurs } from '../../plateforme/erreurs.js';
 import { concordance, type Historique, type Points } from './concordance.js';
 import { ERREURS } from './erreurs.js';
-import { parametresOtp } from './parametres-otp.js';
+import { consommerCode, emettreCode, verifierCode } from './codes.js';
+import { adresseReservee, fermerChangements } from './changementEmail.js';
 
 const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
@@ -32,8 +33,6 @@ export function nouveauNumero(): string {
   for (let i = 7; i >= 0; i -= 1) s += BASE32[Number((bits >> BigInt(i * 5)) & 31n)];
   return `REC-${s}`;
 }
-
-const hacher = (code: string) => createHash('sha256').update(code).digest('hex');
 
 /**
  * La clé sous laquelle le code de récupération est rangé dans `otp_code`.
@@ -269,21 +268,8 @@ export const recuperation = {
     maintenant: number = Date.now(),
   ): Promise<{ readonly expiresInS: number }> {
     const d = await acceptee(db, numero, maintenant);
-    const { ttlS } = await parametresOtp(db);
-    // `randomInt` exclut la borne haute : 1 000 000 pour que 999 999 existe.
-    const code = randomInt(100000, 1000000).toString();
-    await db.otpCode.create({
-      data: {
-        email: cleCodeRecuperation(numero),
-        codeHash: hacher(code),
-        expiresAt: new Date(maintenant + ttlS * 1000),
-      },
-    });
-    // ⚠️ DÉVELOPPEMENT UNIQUEMENT — même garde que `demanderCode` (F0.1).
-    if (process.env['OTP_EN_CLAIR'] === '1') {
-      console.warn(`⚠️  [DEV] code de récupération pour ${d.emailNouveau} : ${code}`);
-    }
-    return { expiresInS: ttlS };
+    // F0.15 (D9) — l'émission sous une clé est commune (`codes.ts`).
+    return emettreCode(db, cleCodeRecuperation(numero), d.emailNouveau, maintenant);
   },
 
   /** RR-7 — code juste : adresse changée, sessions coupées, session ouverte. */
@@ -294,21 +280,7 @@ export const recuperation = {
     maintenant: number = Date.now(),
   ): Promise<auth.SessionResponse> {
     const d = await acceptee(db, numero, maintenant);
-    const { maxTentatives } = await parametresOtp(db);
-    const otp = await db.otpCode.findFirst({
-      where: {
-        email: cleCodeRecuperation(numero),
-        consumedAt: null,
-        expiresAt: { gt: new Date(maintenant) },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-    if (!otp) throw ERREURS.OTP_EXPIRE();
-    if (otp.attempts >= maxTentatives) throw ERREURS.OTP_TENTATIVES_DEPASSEES();
-    if (otp.codeHash !== hacher(code)) {
-      await db.otpCode.update({ where: { id: otp.id }, data: { attempts: { increment: 1 } } });
-      throw ERREURS.OTP_INVALIDE(maxTentatives - otp.attempts - 1);
-    }
+    const otpId = await verifierCode(db, cleCodeRecuperation(numero), code, maintenant);
 
     const userId = d.userTargetId;
     // UNE transaction (RR-7) : la demande relue VERROUILLÉE (deux
@@ -344,10 +316,11 @@ export const recuperation = {
           select: { id: true },
         });
         if (prise && prise.id !== userId) throw ERREURS.EMAIL_DEJA_UTILISE();
-        await tx.otpCode.update({
-          where: { id: otp.id },
-          data: { consumedAt: new Date(maintenant) },
-        });
+        // F0.15 (revue B2) — ni une adresse réservée par la contestation d'un autre compte.
+        if (await adresseReservee(tx, d.emailNouveau, maintenant, userId)) {
+          throw ERREURS.EMAIL_DEJA_UTILISE();
+        }
+        await consommerCode(tx, otpId, maintenant);
         await tx.passwordRecoveryRequest.update({
           where: { id: d.id },
           data: { statut: 'confirmed', confirmeLe: new Date(maintenant) },
@@ -356,11 +329,16 @@ export const recuperation = {
           where: { userId, revokedAt: null },
           data: { revokedAt: new Date(maintenant), revokedReason: 'recuperation' },
         });
-        return tx.user.update({
+        const compte = await tx.user.update({
           where: { id: userId },
           data: { email: d.emailNouveau, emailVerifiedAt: new Date(maintenant) },
           select: { id: true, email: true, firstName: true, passwordFingerprint: true },
         });
+        // F0.15 (revue B1) — la récupération fait autorité : aucun changement
+        // d'adresse en cours, ni lien de contestation, ne ramènera le compte
+        // à une adresse abandonnée.
+        await fermerChangements(tx, userId, maintenant);
+        return compte;
       });
     } catch (e) {
       // Un autre compte a pris l'adresse entre la vérification et l'écriture :

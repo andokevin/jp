@@ -245,6 +245,10 @@ export const EVENEMENTS = {
   // ── Blocage (F0.12) — le nombre, jamais qui a bloqué qui ─────────────────
   blocagePose: 'blocage.pose',
   blocageRetire: 'blocage.retire',
+
+  // ── Changement d'adresse email (F0.15) — jamais les adresses ─────────────
+  emailChange: 'email.change',
+  emailConteste: 'email.conteste',
 } as const;
 
 export type NomEvenement = (typeof EVENEMENTS)[keyof typeof EVENEMENTS];

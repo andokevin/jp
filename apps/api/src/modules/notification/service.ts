@@ -24,10 +24,23 @@ export interface CourrielSecurite {
 export const service = {
   /**
    * Écrit un courriel de sécurité EN ATTENTE, dans la transaction de
-   * l'appelant. Ni plafond ni préférence : un avertissement de sécurité ne
-   * se désactive pas (R-U4 ne s'applique qu'aux notifications d'usage).
+   * l'appelant : l'avertissement et l'opération qu'il annonce sont validés
+   * ensemble, ou pas du tout. Ni plafond ni préférence : un avertissement de
+   * sécurité ne se désactive pas (R-U4 ne vise que les notifications d'usage).
+   *
+   * Aucun envoyeur n'existe encore : la ligne attend en `pending`, avec
+   * l'adresse dans `data.adresse` — c'est là que l'envoyeur la lira.
    */
-  async courrielSecurite(_tx: Prisma.TransactionClient, _c: CourrielSecurite): Promise<void> {
-    throw new Error('F0.15 — à écrire à l’étape backend (#561)');
+  async courrielSecurite(tx: Prisma.TransactionClient, c: CourrielSecurite): Promise<void> {
+    await tx.notification.create({
+      data: {
+        recipientId: c.destinataireId,
+        type: c.type,
+        channel: 'email',
+        title: c.titre,
+        body: c.corps,
+        data: { ...(c.donnees ?? {}), adresse: c.adresse } as Prisma.InputJsonValue,
+      },
+    });
   },
 } as const;
