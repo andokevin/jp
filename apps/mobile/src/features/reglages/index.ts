@@ -34,3 +34,5 @@ export { EcranSuppressionProgrammee } from './ecrans/EcranSuppressionProgrammee.
 export { EcranLangue } from './ecrans/EcranLangue.js';
 export { EcranEconomie } from './ecrans/EcranEconomie.js';
 export { BandeauEconomie } from './composants/BandeauEconomie.js';
+export { EcranBlocages } from './ecrans/EcranBlocages.js';
+export { useBlocages } from './hooks/useBlocages.js';

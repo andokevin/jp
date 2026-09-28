@@ -10,7 +10,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { ACCOUNT_LABELS } from '@jp/identite';
+import { ACCOUNT_LABELS, BLOCK_LABELS } from '@jp/identite';
 
 const ICI = fileURLToPath(new URL('.', import.meta.url));
 const lire = (chemin: string) => readFileSync(join(ICI, chemin), 'utf8');
@@ -106,5 +106,33 @@ describe('F0.9 — l’économie de données', () => {
   it('le bandeau « Connexion lente » s’affiche sous celui du compte', () => {
     const accueil = readFileSync(join(APP, 'index.tsx'), 'utf8');
     expect(accueil.indexOf('<BandeauCompte')).toBeLessThan(accueil.indexOf('<BandeauEconomie'));
+  });
+});
+
+describe('F0.12 — « Personnes bloquées »', () => {
+  it('aucun libellé du blocage n’est écrit en dur dans l’écran', () => {
+    const c = code('ecrans/EcranBlocages.tsx');
+    for (const l of ['fr', 'mg'] as const) {
+      for (const v of Object.values(BLOCK_LABELS[l])) {
+        if (typeof v === 'string') expect(c).not.toContain(v);
+      }
+    }
+  });
+
+  it('chaque « Débloquer » dit QUI il débloque au lecteur d’écran', () => {
+    expect(code('ecrans/EcranBlocages.tsx')).toContain(
+      'accessibilityLabel={`${t.unblock} — ${nom}`}',
+    );
+  });
+
+  it('hors ligne, « Débloquer » est désactivé, pas caché (spec §6)', () => {
+    const c = code('ecrans/EcranBlocages.tsx');
+    expect(c).toContain('accessibilityState={{ disabled: !actif }}');
+    expect(c).toContain('canUnblock(state)');
+  });
+
+  it('la route existe et l’accueil connecté y mène', () => {
+    expect(lire('../../../app/blocages.tsx')).toContain('<EcranBlocages');
+    expect(code('../../../app/index.tsx')).toContain("router.push('/blocages')");
   });
 });
