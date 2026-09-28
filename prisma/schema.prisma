@@ -98,8 +98,11 @@ enum RequestState {
 }
 
 enum EmailChangeStep {
+  requested
   old_verified
   completed
+  contested
+  abandoned
 
   @@map("email_change_step")
 }
@@ -1638,9 +1641,20 @@ model EmailChangeRequest {
   user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
   userId String @map("user_id") @db.Uuid
 
-  nouvelEmail String          @map("new_email")
-  etape       EmailChangeStep @default(old_verified)
+  /// F0.15 (D3) — gardée pour pouvoir y revenir (RE-5).
+  ancienEmail String          @map("old_email")
+  /// F0.15 — inconnue au premier pas.
+  nouvelEmail String?         @map("new_email")
+  // F0.15 — la colonne s'appelle `step` depuis l'étape 8 ; sans ce `@map`,
+  // Prisma cherchait une colonne `etape` qui n'existe plus.
+  etape       EmailChangeStep @default(requested) @map("step")
   expireLe    DateTime        @map("expires_at") @db.Timestamptz(6)
+
+  basculeLe            DateTime? @map("completed_at") @db.Timestamptz(6)
+  /// F0.15 (D4) — l'empreinte SHA-256 du lien, jamais le lien.
+  empreinteContestation String?  @unique(map: "email_change_contest_token_key") @map("contest_token_hash")
+  contestationJusquau  DateTime? @map("contest_expires_at") @db.Timestamptz(6)
+  contesteLe           DateTime? @map("contested_at") @db.Timestamptz(6)
 
   creeLe DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 

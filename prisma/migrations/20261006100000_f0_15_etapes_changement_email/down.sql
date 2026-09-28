@@ -1,0 +1,12 @@
+-- Inverse de 20261006100000_f0_15_etapes_changement_email/migration.sql.
+-- PostgreSQL ne sait pas retirer une valeur d'un énuméré : à jouer à la main
+-- après le down de 20261006100100, seulement si aucune ligne ne les porte.
+--   ALTER TYPE "email_change_step" RENAME TO "email_change_step_ancien";
+--   (valeurs retirées : requested, contested, abandoned)
+--   CREATE TYPE "email_change_step" AS ENUM ('old_verified', 'completed');
+--   ALTER TABLE "email_change_request" ALTER COLUMN "step" DROP DEFAULT,
+--     ALTER COLUMN "step" TYPE "email_change_step" USING "step"::text::"email_change_step",
+--     ALTER COLUMN "step" SET DEFAULT 'old_verified';
+--   DROP TYPE "email_change_step_ancien";
+--   DELETE FROM _prisma_migrations WHERE migration_name = '20261006100000_f0_15_etapes_changement_email';
+SELECT 1;

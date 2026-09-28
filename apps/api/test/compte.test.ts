@@ -544,9 +544,10 @@ describe('compte.anonymiserEchus — ce qui est vidé, ce qui est gardé', () =>
       );
     }
     await sql(
-      `INSERT INTO email_change_request (id, user_id, new_email, expires_at)
-       VALUES (gen_random_uuid(), $1, $2, now() + interval '1 day')`,
-      [u.id, `nouvelle-${randomUUID()}@jp.test`],
+      // F0.15 — l'ancienne adresse est gardée sur la demande.
+      `INSERT INTO email_change_request (id, user_id, old_email, new_email, step, expires_at)
+       VALUES (gen_random_uuid(), $1, $3, $2, 'old_verified', now() + interval '1 day')`,
+      [u.id, `nouvelle-${randomUUID()}@jp.test`, `ancienne-${randomUUID()}@jp.test`],
     );
     // F0.5 — mesures et morphologie comprises : la ligne entière doit partir.
     await sql(
