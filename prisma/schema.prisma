@@ -902,8 +902,10 @@ model IdentityFingerprint {
 /// délais, plafonds. Modifiables sans déploiement — sinon aucun essai n'a
 /// lieu pendant le pilote.
 model Setting {
-  cle         String        @id
-  valeur      String
+  /// `@map` : les colonnes ont été renommées à l'étape 8 (`key`, `value`)
+  /// sans que le modèle suive — toute lecture Prisma échouait (F0.14).
+  cle         String        @id @map("key")
+  valeur      String        @map("value")
   type        SettingType
   description String
 
@@ -920,12 +922,12 @@ model Setting {
 /// Personne ne change seul un taux de commission.
 model ParametreModification {
   id  String @id @default(uuid(7)) @db.Uuid
-  cle String
+  cle String @map("setting_key")
 
   parametre      Setting @relation(fields: [cle], references: [cle], onDelete: Cascade)
-  ancienneValeur String    @map("ancienne_valeur")
-  nouvelleValeur String    @map("nouvelle_valeur")
-  motif          String
+  ancienneValeur String    @map("old_value")
+  nouvelleValeur String    @map("new_value")
+  motif          String    @map("reason")
 
   proposePar   User     @relation("propose", fields: [proposeParId], references: [id])
   proposeParId String   @map("proposed_by_id") @db.Uuid
