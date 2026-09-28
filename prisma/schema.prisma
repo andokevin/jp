@@ -683,6 +683,7 @@ model User {
   participationsDecidees  EventParticipation[] @relation("decideur_participation")
   rappelsEvenement        EventReminder[]
   reservations            Reservation[]
+  guestSessionsAttached   GuestSession[]
   commandes               SalesOrder[]               @relation("acheteur")
   commandesGenerees       SalesOrder[]               @relation("createur_attribue")
   promotionsNominatives   PromotionBeneficiary[]
@@ -2077,7 +2078,8 @@ model Reservation {
   /// compte, sinon la création de compte s'intercale au pire moment.
   user           User?   @relation(fields: [userId], references: [id], onDelete: Restrict)
   userId         String? @map("user_id") @db.Uuid
-  guestSessionId String? @map("guest_session_id") @db.Uuid
+  guestSession   GuestSession? @relation(fields: [guestSessionId], references: [id], onDelete: Restrict)
+  guestSessionId String?       @map("guest_session_id") @db.Uuid
 
   quantity Int @default(1)
 
@@ -2101,6 +2103,29 @@ model Reservation {
   @@index([variantId, status])
   @@index([userId, status])
   @@map("reservation")
+}
+
+/// F0.10 — la session d'un invité qui a appuyé sur « Je prends » avant d'avoir
+/// un compte *(docs/specs/F0.10-invite.md, D1)*. Créée au premier « Je prends »,
+/// jamais à la simple consultation (RI-2) ; vit 24 h ; rattachée une seule
+/// fois au compte ouvert ensuite (RI-4).
+model GuestSession {
+  id String @id @default(uuid(7)) @db.Uuid
+
+  /// SHA-256 du jeton remis au client — jamais le jeton lui-même.
+  tokenHash String @unique @map("token_hash")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+
+  /// Posés ensemble au rattachement (CHECK `guest_session_rattachement_complet`).
+  attachedUser   User?     @relation(fields: [attachedUserId], references: [id], onDelete: Restrict)
+  attachedUserId String?   @map("attached_user_id") @db.Uuid
+  attachedAt     DateTime? @map("attached_at") @db.Timestamptz(6)
+
+  reservations Reservation[]
+
+  @@map("guest_session")
 }
 
 // ─────────────────────────────────────────────────────────────────────────
