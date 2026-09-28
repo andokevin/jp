@@ -24,6 +24,8 @@ export interface Failure {
   readonly code: string;
   /** Déjà traduit par le serveur, dans la langue annoncée à l'envoi. */
   readonly message: string;
+  /** F0.14 (RD-3, RD-6) — `Retry-After` d'un 429, en secondes. */
+  readonly retryAfterS?: number;
 }
 
 export interface FlowState {

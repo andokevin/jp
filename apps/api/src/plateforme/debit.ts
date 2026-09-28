@@ -28,6 +28,36 @@ export interface Verdict {
 export interface MagasinDebit {
   incrementer(cle: string, fenetreMs: number): Promise<{ compte: number; expireDansMs: number }>;
   reinitialiser(cle: string): Promise<void>;
+  /**
+   * F0.14 (D1, D3) — fenêtre GLISSANTE, tout ou rien : vérifie chaque entrée
+   * dans l'ordre, rend l'indice de la première refusée et son attente ; si
+   * aucune ne l'est, enregistre l'instant dans toutes. Atomique.
+   */
+  consommer(
+    entrees: readonly EntreeDebit[],
+    maintenant: number,
+  ): Promise<{ readonly refusee: number | null; readonly attendreMs: number }>;
+}
+
+/** Une clé et sa règle, telles que le magasin les voit. */
+export interface EntreeDebit {
+  readonly cle: string;
+  readonly max: number;
+  readonly fenetreMs: number;
+}
+
+/** Une règle nommée : le nom dit QUELLE barrière a refusé (`ip`, `jour`…). */
+export interface RegleNommee {
+  readonly nom: string;
+  readonly cle: string;
+  readonly regle: RegleDebit;
+}
+
+export interface VerdictNomme {
+  readonly autorise: boolean;
+  readonly attendreS: number;
+  /** Le nom de la règle qui a refusé, `null` si tout est passé. */
+  readonly refusePar: string | null;
 }
 
 /** Magasin en mémoire. Remplacé par Redis à `S5`. */
@@ -48,6 +78,13 @@ export class MagasinMemoire implements MagasinDebit {
 
   async reinitialiser(cle: string) {
     this.compteurs.delete(cle);
+  }
+
+  async consommer(
+    _entrees: readonly EntreeDebit[],
+    _maintenant: number,
+  ): Promise<{ readonly refusee: number | null; readonly attendreMs: number }> {
+    throw new Error('F0.14 — fenêtre glissante : issue #33');
   }
 
   /** Retire les entrées expirées. Sans ça, la carte grossit indéfiniment. */
@@ -82,6 +119,17 @@ export class Limiteur {
   }
 
   /** Après une réussite, on remet le compteur à zéro : la personne est légitime. */
+  /**
+   * F0.14 (D3) — plusieurs règles, tout ou rien, dans l'ordre donné : la
+   * première qui refuse est rendue ; si aucune ne refuse, toutes enregistrent.
+   */
+  async consommer(
+    _regles: readonly RegleNommee[],
+    _maintenant: number = Date.now(),
+  ): Promise<VerdictNomme> {
+    throw new Error('F0.14 — consommer : issue #33');
+  }
+
   async reussi(cle: string): Promise<void> {
     await this.magasin.reinitialiser(cle);
   }
