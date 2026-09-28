@@ -45,6 +45,11 @@ export const ERREURS = {
   CONTESTATION_INVALIDE: () =>
     new ErreurMetier('CONTESTATION_INVALIDE', 400, 'error.contest_invalid'),
 
+  // ── Téléphone en contact de livraison (F0.16) ─────────────────────────────
+
+  /** Un code à vérifier alors qu'aucun numéro n'est enregistré. */
+  TELEPHONE_ABSENT: () => new ErreurMetier('TELEPHONE_ABSENT', 409, 'error.phone_absent'),
+
   TOKEN_EXTERNE_INVALIDE: () =>
     new ErreurMetier('TOKEN_EXTERNE_INVALIDE', 401, 'error.invalid_external_token'),
 

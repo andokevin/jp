@@ -53,6 +53,9 @@ const EN = {
   'recovery.rejected':
     'The information you gave does not match the history of this account closely enough.',
   'error.invalid_credentials': 'Email or password is incorrect.',
+  // F0.16 — téléphone.
+  'error.phone_absent': 'Enter your phone number first.',
+  'sms.phone_code': 'JP: your code is {code}. It expires in {minutes} min.',
   // F0.15 — changement d'adresse email.
   'notification.email_change.title': 'Your JP email address was changed',
   'notification.email_change.body':
@@ -122,6 +125,8 @@ const FR: Messages = {
   'recovery.rejected':
     'Les informations fournies ne correspondent pas assez à l’historique de ce compte.',
   'error.invalid_credentials': 'E-mail ou mot de passe incorrect.',
+  'error.phone_absent': 'Saisissez d’abord votre numéro.',
+  'sms.phone_code': 'JP : votre code est {code}. Il expire dans {minutes} min.',
   'error.email_change_absent': 'Cette demande n’est plus valable. Recommencez.',
   'notification.email_change.title': 'L’adresse de votre compte JP a changé',
   'notification.email_change.body':
@@ -195,6 +200,8 @@ const MG: Messages = {
   'error.email_already_used': 'Efa ampiasaina io adiresy mailaka io.',
   'recovery.rejected': 'Tsy mifanaraka tsara amin’ny tantaran’ity kaonty ity ny zavatra nomenao.',
   'error.invalid_credentials': 'Diso ny mailaka na ny tenimiafina.',
+  'error.phone_absent': 'Ampidiro aloha ny laharanao.',
+  'sms.phone_code': 'JP : {code} no kaodinao. Lany afaka {minutes} min.',
   'error.email_change_absent': 'Tsy manan-kery intsony ity fangatahana ity. Avereno.',
   'notification.email_change.title': 'Niova ny adiresin’ny kaonty JP-nao',
   'notification.email_change.body':
