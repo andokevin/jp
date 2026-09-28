@@ -20,6 +20,7 @@ import {
   guest,
   paginationSchema,
   profile,
+  recovery,
   settings,
   verification as contratVerification,
 } from '@jp/contracts';
@@ -37,12 +38,31 @@ import { profilAcheteur } from './profil.js';
 import { langueCompte } from './langue.js';
 import { economieCompte } from './economie.js';
 import { blocages } from './blocages.js';
-import { delaiLisible, parametresOtp, reglesOtp } from './parametres-otp.js';
+import { recuperation } from './recuperation.js';
+import {
+  delaiLisible,
+  empreinteAdresse,
+  parametresOtp,
+  reglesOtp,
+  reseauIp,
+} from './parametres-otp.js';
 import { recevoirWebhook } from './webhook-didit.js';
 import { PRESTATAIRE_ABSENT } from './prestataire/didit.js';
 import { EVENEMENTS, journal, mesurer, mesures } from '../../observabilite/index.js';
 
 export const routes = [
+  { methode: 'POST', chemin: '/identite/recuperation', quoi: 'Demande de récupération (F0.3)' },
+  { methode: 'GET', chemin: '/identite/recuperation/:numero', quoi: 'Suivi d’une demande (F0.3)' },
+  {
+    methode: 'POST',
+    chemin: '/identite/recuperation/:numero/code',
+    quoi: 'Code à la nouvelle adresse (F0.3)',
+  },
+  {
+    methode: 'POST',
+    chemin: '/identite/recuperation/:numero/confirmer',
+    quoi: 'Confirmation : l’adresse du compte change (F0.3)',
+  },
   { methode: 'PUT', chemin: '/moi/blocages/:userId', quoi: 'Bloquer une personne (F0.12)' },
   {
     methode: 'DELETE',
@@ -211,6 +231,7 @@ export function enregistrerRoutes(
   enregistrerRoutesReglages(app, db, limiteur);
   enregistrerRoutesInvite(app, db, limiteur);
   enregistrerRoutesBlocages(app, db, limiteur);
+  enregistrerRoutesRecuperation(app, db, limiteur);
 
   // 1. Send an OTP
   app.post('/identite/otp/emettre', PUBLIQUE, async (req, reply) => {
@@ -678,6 +699,85 @@ function enregistrerRoutesBlocages(app: FastifyInstance, db: PrismaClient, limit
     const parse = paginationSchema.safeParse(req.query);
     if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
     return reply.code(200).send(await blocages.lister(db, identite.userId, parse.data));
+  });
+}
+
+/** F0.3 (D5) — les plafonds de `POST /identite/recuperation`. */
+export const PLAFONDS_RECUPERATION = {
+  ip: { max: 5, fenetreMs: 3_600_000 },
+  adresse: { max: 3, fenetreMs: 86_400_000 },
+} as const;
+
+/**
+ * F0.3 — `/identite/recuperation`. Toutes PUBLIQUES : la personne n'a plus de
+ * session. Ce qui protège : le débit, l'échéance d'une heure (RR-4), et le
+ * code envoyé à la nouvelle adresse (RR-7).
+ */
+function enregistrerRoutesRecuperation(app: FastifyInstance, db: PrismaClient, limiteur: Limiteur) {
+  const dossier = (req: FastifyRequest) => {
+    const parse = recovery.RecoveryParamsSchema.safeParse(req.params);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return parse.data.numero;
+  };
+  const refuser = (reply: { header: (k: string, v: string) => unknown }, attendreS: number) => {
+    reply.header('retry-after', String(attendreS));
+    return erreurs.debitDepasse(delaiLisible(attendreS));
+  };
+
+  app.post(recovery.PATHS.recuperation, PUBLIQUE, async (req, reply) => {
+    const parse = recovery.RecoveryRequestSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    const verdict = await limiteur.consommer([
+      {
+        nom: 'ip',
+        cle: `recuperation:ip:${reseauIp(req.ip || 'inconnue')}`,
+        regle: PLAFONDS_RECUPERATION.ip,
+      },
+      {
+        nom: 'adresse',
+        cle: `recuperation:adresse:${empreinteAdresse(parse.data.oldEmail)}`,
+        regle: PLAFONDS_RECUPERATION.adresse,
+      },
+    ]);
+    if (!verdict.autorise) throw refuser(reply, verdict.attendreS);
+    return reply.code(202).send(await recuperation.demander(db, parse.data));
+  });
+
+  app.get(recovery.PATHS.dossier, PUBLIQUE, async (req, reply) => {
+    const numero = dossier(req);
+    const verdict = await limiteur.verifier(
+      `recuperation-lecture:${reseauIp(req.ip || 'inconnue')}`,
+      REGLES.lecture,
+    );
+    if (!verdict.autorise) throw refuser(reply, verdict.attendreS);
+    return reply.code(200).send(await recuperation.lire(db, numero, req.contexte.language));
+  });
+
+  app.post(recovery.PATHS.code, PUBLIQUE, async (req, reply) => {
+    const numero = dossier(req);
+    // Le même débit qu'un code ordinaire (F0.14), porté par le dossier.
+    const verdict = await limiteur.consommer([
+      { nom: 'minute', cle: `recuperation-code:${numero}`, regle: { max: 1, fenetreMs: 60_000 } },
+      {
+        nom: 'heure',
+        cle: `recuperation-code-h:${numero}`,
+        regle: { max: 5, fenetreMs: 3_600_000 },
+      },
+    ]);
+    if (!verdict.autorise) throw refuser(reply, verdict.attendreS);
+    return reply.code(202).send(await recuperation.envoyerCode(db, numero));
+  });
+
+  app.post(recovery.PATHS.confirmer, PUBLIQUE, async (req, reply) => {
+    const numero = dossier(req);
+    const parse = recovery.RecoveryConfirmSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    const verdict = await limiteur.verifier(`recuperation-confirmer:${numero}`, {
+      max: 5,
+      fenetreMs: 600_000,
+    });
+    if (!verdict.autorise) throw refuser(reply, verdict.attendreS);
+    return reply.code(200).send(await recuperation.confirmer(db, numero, parse.data.code));
   });
 }
 

@@ -12,6 +12,9 @@ import { emailSchema, phoneSchema } from './common.js';
 /** RR-4 — la décision est calculée tout de suite, lisible une heure après. */
 export const RECOVERY_ANSWER_DELAY_MS = 60 * 60 * 1000;
 
+/** RR-10 — une acceptation jamais confirmée expire 72 h après l'échéance. */
+export const RECOVERY_ACCEPTANCE_TTL_MS = 72 * 60 * 60 * 1000;
+
 /** RR-5 — trois refus sur un même compte, puis trente jours de fermeture. */
 export const RECOVERY_MAX_REJECTIONS = 3;
 export const RECOVERY_LOCK_MS = 30 * 24 * 60 * 60 * 1000;
@@ -45,12 +48,17 @@ export const RecoveryAcceptedSchema = z.object({
 });
 export type RecoveryAccepted = z.infer<typeof RecoveryAcceptedSchema>;
 
+/**
+ * Ce que le client voit. Pas d'« annulée » : une demande annulée par la
+ * connexion de la propriétaire (RR-9) se lit `rejected` — l'annulation seule
+ * dirait que les réponses étaient justes (défaut trouvé en revue).
+ */
 export const RECOVERY_STATUSES = [
   'pending',
   'accepted',
   'rejected',
   'confirmed',
-  'cancelled',
+  'expired',
 ] as const;
 export type RecoveryStatus = (typeof RECOVERY_STATUSES)[number];
 
