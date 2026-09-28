@@ -125,6 +125,7 @@ carte SIM, première cause historique de perte de compte.
 | `telephone_verifie_le` | `timestamp` | — |
 | `prenom`, `photo_url` | `string` | Affichage |
 | `langue` | `enum` | `en` \| `fr` \| `mg`, **défaut `mg`** *(F0.8)*. L'interface ne propose que `mg` et `fr` ; notifications et factures liront cette valeur, jamais la langue de l'appareil |
+| `economie_donnees` (`data_saver`) | `bool` | **F0.9** — copie du mode économie de données de l'appareil, défaut `false`. L'appareil reste la source ; les notifications la liront |
 | `date_naissance` | `date` | **Requise pour publier une vidéo** *(RB6)*. Vide tant qu'on ne publie pas |
 | `statut` | `enum` | `actif` \| `suspendu` \| `supprime`. **Un compte se ferme par ce champ, jamais par `DELETE`** |
 | `classements_publics` | `bool` | Consentement à apparaître dans les classements |
