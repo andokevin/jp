@@ -41,3 +41,4 @@ export * as account from './account.js';
 export * as profile from './profile.js';
 export * as settings from './settings.js';
 export * as guest from './guest.js';
+export * as block from './block.js';

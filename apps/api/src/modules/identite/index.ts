@@ -54,3 +54,8 @@ export { langueCompte } from './langue.js';
 
 // ── F0.9 — le mode économie de données du compte ────────────────────────────
 export { economieCompte } from './economie.js';
+
+// ── F0.12 — le blocage : `relation` et `exclus` pour les modules SOCIAUX ────
+// (commentaires, questions, chat de direct, abonnés, fil). ⛔ Jamais les
+// modules commerciaux — RB-2 : un blocage n'arrête pas une commande.
+export { blocages } from './blocages.js';
