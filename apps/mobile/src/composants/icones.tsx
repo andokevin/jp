@@ -136,6 +136,19 @@ export function IconeCoche({ taille, couleur }: ProprietesIcone) {
   );
 }
 
+/**
+ * La croix — F0.9 (fermer le bandeau « Connexion lente ») et F0.11 (les
+ * conséquences d'une suppression). Un `×` typographique changerait de dessin et
+ * de graisse selon la police du système ; ce tracé ne change pas.
+ */
+export function IconeCroix({ taille, couleur }: ProprietesIcone) {
+  return (
+    <Svg width={taille} height={taille} viewBox="0 0 24 24">
+      <Path {...TRAIT} stroke={couleur} d="M6 6l12 12M18 6 6 18" />
+    </Svg>
+  );
+}
+
 export function IconeTelephone({ taille, couleur }: ProprietesIcone) {
   return (
     <Svg width={taille} height={taille} viewBox="0 0 24 24">

@@ -10,7 +10,7 @@
  * dans le trousseau**, les deux abonnements de l'appareil, et l'ouverture du
  * navigateur système.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Linking } from 'react-native';
 import {
   useVerification as useParcours,
@@ -21,7 +21,7 @@ import {
 import type { Language } from '@jp/i18n';
 
 import { ecouterPremierPlan, ecouterReseau } from '../../../noyau/abonnements.js';
-import { CLES, type MagasinLecture } from '../../../noyau/magasin.js';
+import { useEconomie } from '../../../noyau/EconomieContexte.js';
 
 export interface OptionsVerificationNative {
   readonly base: string;
@@ -37,25 +37,12 @@ export interface OptionsVerificationNative {
   readonly subscribeNetwork?: Parameters<typeof useParcours>[0]['subscribeNetwork'];
   readonly subscribeForeground?: Parameters<typeof useParcours>[0]['subscribeForeground'];
   readonly openProvider?: (url: string) => void;
-  /** Voir `useAuthOtp` : on LIT la préférence, on ne l'écrit jamais d'ici. */
-  readonly magasin?: MagasinLecture;
 }
 
 export function useVerification(options: OptionsVerificationNative) {
-  // Même lecture asynchrone qu'en F0.1, et pour la même raison : tant que le
-  // magasin n'a pas répondu, on part sur le défaut historique.
-  const [economieDonnees, setEconomieDonnees] = useState(false);
-  useEffect(() => {
-    if (!options.magasin) return undefined;
-    let annule = false;
-    void options.magasin.lire(CLES.economieDonnees).then((valeur) => {
-      if (annule) return;
-      setEconomieDonnees(valeur === 'true');
-    });
-    return () => {
-      annule = true;
-    };
-  }, [options.magasin]);
+  // F0.9 — la préférence vient du fournisseur (une seule source) : une
+  // bascule vaut tout de suite, le client est reconstruit avec le nouvel en-tête.
+  const economieDonnees = useEconomie().actif;
 
   const client = useMemo(
     () =>

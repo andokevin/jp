@@ -32,3 +32,5 @@ export { EcranDesactivation } from './ecrans/EcranDesactivation.js';
 export { EcranSuppression } from './ecrans/EcranSuppression.js';
 export { EcranSuppressionProgrammee } from './ecrans/EcranSuppressionProgrammee.js';
 export { EcranLangue } from './ecrans/EcranLangue.js';
+export { EcranEconomie } from './ecrans/EcranEconomie.js';
+export { BandeauEconomie } from './composants/BandeauEconomie.js';

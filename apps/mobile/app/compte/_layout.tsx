@@ -19,6 +19,7 @@ import { FournisseurCompte } from '../../src/features/reglages/index.js';
 import { PALETTE } from '../../src/composants/theme.js';
 import { baseApi } from '../../src/noyau/config.js';
 import { creerClientApi } from '../../src/noyau/client-api.js';
+import { useEconomie } from '../../src/noyau/EconomieContexte.js';
 import { useLangue } from '../../src/noyau/LangueContexte.js';
 import { compteLocal, etatSession, type CompteLocal } from '../../src/noyau/session.js';
 import { ordinaire, secret } from '../../src/noyau/stockage.js';
@@ -30,7 +31,12 @@ export default function PileCompte() {
   const [compte, setCompte] = useState<CompteLocal | null>(null);
   const [pret, setPret] = useState(false);
   const { langue } = useLangue();
-  const client = useMemo(() => creerClientApi({ base: BASE, langue, jeton }), [langue]);
+  // F0.9 — le client est reconstruit quand le mode change : l'en-tête suit.
+  const { actif: economieDonnees } = useEconomie();
+  const client = useMemo(
+    () => creerClientApi({ base: BASE, langue, economieDonnees, jeton }),
+    [langue, economieDonnees],
+  );
 
   useEffect(() => {
     let vivant = true;

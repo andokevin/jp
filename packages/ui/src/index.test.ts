@@ -33,6 +33,7 @@ import {
   universeSelector,
   universeHeader,
   universePill,
+  dataSaverPolicy,
 } from './index.js';
 
 describe('S7.1 — les jetons, vérifiés par test et non par relecture', () => {
@@ -333,5 +334,28 @@ describe('les univers dans l’interface — les décisions UX', () => {
     // Un univers fermé garde ses règles ET son identité visuelle : l'ouvrir
     // ne doit pas demander de travail de design.
     expect(Object.keys(ACCENTS).sort()).toEqual(['beaute', 'mode', 'tech']);
+  });
+});
+
+describe('F0.9 — dataSaverPolicy', () => {
+  it('en économie : placeholder, vidéo basse, pas de lecture auto, un seul préchargement', () => {
+    expect(dataSaverPolicy(true)).toEqual({
+      listImages: 'placeholder',
+      videoQuality: 'low',
+      autoplay: false,
+      prefetchCount: 1,
+    });
+  });
+
+  it('en normal : vignette, jamais la pleine résolution dans une liste (RE-1)', () => {
+    const p = dataSaverPolicy(false);
+    expect(p.listImages).toBe('thumbnail');
+    expect(p.autoplay).toBe(true);
+    expect(p.prefetchCount).toBeGreaterThan(1);
+  });
+
+  it('la règle d’image concorde avec progressiveImage', () => {
+    const img = progressiveImage({ url: 'u', placeholder: 'p', dataSaver: true });
+    expect(dataSaverPolicy(true).listImages === 'placeholder').toBe(img.show === 'p');
   });
 });

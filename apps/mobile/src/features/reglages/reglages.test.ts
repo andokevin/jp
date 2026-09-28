@@ -81,3 +81,30 @@ describe('F0.8 — une seule source de la langue', () => {
     expect(code('ecrans/EcranLangue.tsx')).not.toMatch(/BoutonPrincipal|BoutonDestructif/);
   });
 });
+
+describe('F0.9 — l’économie de données', () => {
+  const APP = fileURLToPath(new URL('../../../app', import.meta.url));
+  const SRC = fileURLToPath(new URL('../..', import.meta.url));
+
+  it('la racine monte le fournisseur d’économie, sous celui de la langue', () => {
+    const racine = readFileSync(join(APP, '_layout.tsx'), 'utf8');
+    expect(racine.indexOf('<FournisseurLangue')).toBeLessThan(
+      racine.indexOf('<FournisseurEconomie'),
+    );
+  });
+
+  it('l’écran n’a pas de bouton, et la bascule n’est pas le Switch natif (design §2)', () => {
+    expect(code('ecrans/EcranEconomie.tsx')).not.toMatch(/BoutonPrincipal|Switch\b/);
+    expect(code('composants/blocs.tsx')).not.toMatch(/\bSwitch\b[^R]/);
+  });
+
+  it('l’image de liste passe par la règle partagée, jamais une décision locale', () => {
+    const img = readFileSync(join(SRC, 'design/ImageAdaptee.tsx'), 'utf8');
+    expect(img).toContain('progressiveImage');
+  });
+
+  it('le bandeau « Connexion lente » s’affiche sous celui du compte', () => {
+    const accueil = readFileSync(join(APP, 'index.tsx'), 'utf8');
+    expect(accueil.indexOf('<BandeauCompte')).toBeLessThan(accueil.indexOf('<BandeauEconomie'));
+  });
+});
