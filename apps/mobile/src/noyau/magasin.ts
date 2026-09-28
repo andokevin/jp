@@ -61,6 +61,13 @@ export const CLES = {
   langue: 'jp.preference.langue',
   /** `'1'` : le dernier choix attend d'être envoyé au compte (hors ligne, échec). */
   langueEnvoi: 'jp.preference.langue.envoi',
+  /**
+   * F0.10 — le jeton de session invitée et son échéance, en JSON. Au
+   * TROUSSEAU : il porte des réservations, c'est un secret (D1).
+   */
+  inviteJeton: 'jp.invite.jeton',
+  /** F0.10 (RI-7) — l'intention de reprise après inscription, en JSON. */
+  inviteIntention: 'jp.invite.intention',
 } as const;
 
 /**

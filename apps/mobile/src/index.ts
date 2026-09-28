@@ -25,6 +25,7 @@
  */
 export * from './noyau/config.js';
 export * from './noyau/hors-ligne.js';
+export * from './noyau/invite.js';
 export * from './noyau/langue.js';
 export * from './noyau/magasin.js';
 export * from './noyau/rafraichissement.js';

@@ -19,7 +19,15 @@
  * dans les libellés.
  */
 import { useMemo } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { getLocales } from 'expo-localization';
 import {
   screenLanguage,
@@ -74,6 +82,19 @@ export function EcranConnexion(props: {
   readonly onSession?: (session: auth.SessionResponse) => void;
   /** La bascule MG / FR (F0.8). Absente : pas de bascule. */
   readonly onLanguage?: (l: ScreenLanguage) => void;
+  /**
+   * F0.10 (RI-4) — le jeton invité à joindre à la vérification, lu au moment
+   * de l'envoi. Absent : rien à reprendre.
+   */
+  readonly guestToken?: () => string | null;
+  /** F0.10 (RI-6) — le code est vérifié : le jeton invité envoyé est consommé. */
+  readonly onCodeVerified?: (session: auth.SessionResponse) => void;
+  /**
+   * F0.10 — le lien sous « Recevoir le code » : « Continuer sans compte » au
+   * premier lancement, « Retour » quand l'écran vient de l'accueil invité
+   * (design §2). Absent : pas de lien.
+   */
+  readonly lienInvite?: { readonly libelle: string; readonly surAppui: () => void };
 }) {
   /*
    * `getLocales()` est synchrone et rend les locales DANS L'ORDRE de
@@ -99,6 +120,8 @@ export function EcranConnexion(props: {
     base: props.base,
     language,
     ...(props.onSession ? { onSession: props.onSession } : {}),
+    ...(props.guestToken ? { guestToken: props.guestToken } : {}),
+    ...(props.onCodeVerified ? { onCodeVerified: props.onCodeVerified } : {}),
   });
   const { state, dispatch } = flow;
   const t = LABELS[language];
@@ -175,6 +198,17 @@ export function EcranConnexion(props: {
                 actif={flow.canSubmit}
                 surAppui={flow.submit}
               />
+              {props.lienInvite ? (
+                // Un LIEN, pas un second bouton (design §2) : deux boutons de
+                // même poids diraient que les deux chemins se valent.
+                <Pressable
+                  onPress={props.lienInvite.surAppui}
+                  accessibilityRole="link"
+                  style={styles.lienInvite}
+                >
+                  <Text style={styles.lienInviteTexte}>{props.lienInvite.libelle}</Text>
+                </Pressable>
+              ) : null}
             </>
           ) : null}
 
@@ -301,4 +335,6 @@ const styles = StyleSheet.create({
   modifier: { color: PALETTE.action, textDecorationLine: 'underline' },
   timer: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 14 },
   timerText: { fontSize: 13, lineHeight: 17 },
+  lienInvite: { minHeight: 48, marginTop: 24, alignItems: 'center', justifyContent: 'center' },
+  lienInviteTexte: { fontSize: 16, color: PALETTE.action, textDecorationLine: 'underline' },
 });

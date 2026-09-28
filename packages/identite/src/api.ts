@@ -117,6 +117,8 @@ export class IdentityClient {
     readonly email: string;
     readonly code: string;
     readonly firstName?: string;
+    /** F0.10 (RI-4) — la session invitée que ce compte reprend. */
+    readonly guestToken?: string;
   }): Promise<auth.SessionResponse> {
     const body: Record<string, unknown> = {
       email: params.email,
@@ -124,6 +126,7 @@ export class IdentityClient {
       language: this.language,
     };
     if (params.firstName !== undefined) body['firstName'] = params.firstName;
+    if (params.guestToken !== undefined) body['guestToken'] = params.guestToken;
 
     const brut = await this.post('/identite/otp/verifier', body);
     return auth.SessionResponseSchema.parse(brut);

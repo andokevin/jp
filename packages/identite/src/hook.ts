@@ -80,6 +80,19 @@ export interface FlowOptions {
    * available so the user can still validate herself.
    */
   readonly autoVerifyOnComplete?: boolean;
+  /**
+   * F0.10 (RI-4) — le jeton invité à joindre à la vérification du code, lu AU
+   * MOMENT de l'envoi : un « Je prends » fait pendant que l'écran était ouvert
+   * doit être repris aussi. `null` : rien à reprendre.
+   */
+  readonly guestToken?: () => string | null;
+  /**
+   * F0.10 — appelé dès que le code est vérifié, AVANT l'étape prénom. Le
+   * serveur a alors consommé le jeton invité : l'appareil doit l'oublier
+   * même si la personne quitte l'application sur l'écran prénom, où
+   * `onSession` n'est jamais appelé (défaut trouvé en revue).
+   */
+  readonly onCodeVerified?: (session: auth.SessionResponse) => void;
 }
 
 export function useAuthOtp(options: FlowOptions) {
@@ -148,11 +161,14 @@ export function useAuthOtp(options: FlowOptions) {
   const verifyCode = useCallback(async () => {
     dispatch({ type: 'submitStarted' });
     try {
+      const guestToken = ref.current.guestToken?.() ?? null;
       const session = await ref.current.client.verifyCode({
         email: state.email.trim(),
         code: assembledCode(state.boxes),
+        ...(guestToken !== null ? { guestToken } : {}),
       });
       dispatch({ type: 'sessionOpened', session });
+      ref.current.onCodeVerified?.(session);
       if (session.user.firstName !== null) ref.current.onSession?.(session);
     } catch (error) {
       if (error instanceof Offline) dispatch({ type: 'wentOffline' });

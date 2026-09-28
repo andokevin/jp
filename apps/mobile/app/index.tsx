@@ -20,22 +20,27 @@
  * première requête en accusant le réseau de la personne.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import {
   ACCOUNT_LABELS,
   DATA_SAVER_LABELS,
+  GUEST_LABELS,
+  guestTokenToAttach,
   LANGUAGE_LABELS,
   PROFILE_LABELS,
   screenLanguage,
+  shouldForgetGuestToken,
   type ClientApi,
   type JetonEnCours,
+  type StoredGuest,
 } from '@jp/identite';
 import type { auth } from '@jp/contracts';
 import type { Language } from '@jp/i18n';
 
 import { EcranConnexion } from '../src/features/identite/index.js';
+import { AccueilInvite } from '../src/features/invite/index.js';
 import {
   AppareilsConnectes,
   BandeauCompte,
@@ -63,12 +68,23 @@ import {
 } from '../src/noyau/session.js';
 import { brancherSynchronisation } from '../src/noyau/synchronisation.js';
 import { ordinaire, secret } from '../src/noyau/stockage.js';
+import { jetonInviteRange, oublierJetonInvite, reprendreIntention } from '../src/noyau/invite.js';
 
 const BASE = baseApi(process.env);
 
-/** Quatre destinations : on lit le trousseau, on se connecte, on est entrée, on gère ses appareils. */
+/**
+ * Les destinations de la route « / ».
+ *
+ * - `lecture` : on n'a pas encore lu le trousseau ;
+ * - `invite` : F0.10, l'accueil sans compte (RI-1) ;
+ * - `connexion-invite` : l'écran de connexion ouvert DEPUIS l'accueil invité
+ *   — son lien devient « Retour » (design §2) ;
+ * - `login`, `accueil`, `appareils` : se connecter, être entrée, gérer ses appareils.
+ */
 type Vue =
   | { readonly quoi: 'lecture' }
+  | { readonly quoi: 'invite' }
+  | { readonly quoi: 'connexion-invite' }
   | { readonly quoi: 'login'; readonly motif: 'aucune' | 'perimee' | 'fermee' }
   | { readonly quoi: 'accueil' }
   | { readonly quoi: 'appareils' };
@@ -76,6 +92,17 @@ type Vue =
 export default function Accueil() {
   const [vue, setVue] = useState<Vue>({ quoi: 'lecture' });
   const [compte, setCompte] = useState<CompteLocal | null>(null);
+  /**
+   * F0.10 — le jeton invité, gardé en référence : l'écran de connexion le lit
+   * de façon SYNCHRONE au moment d'envoyer le code, et le trousseau ne se lit
+   * qu'en asynchrone. Relu à chaque ouverture de l'écran de connexion — un
+   * « Je prends » (F1.10) a pu en créer un entre-temps.
+   */
+  const jetonInvite = useRef<StoredGuest | null>(null);
+  const lireJetonInvite = useCallback(
+    () => guestTokenToAttach(jetonInvite.current, Date.now()),
+    [],
+  );
 
   // La langue vient du fournisseur (F0.8) : basculer sur l'écran de connexion
   // la mémorise sur l'appareil, avant même qu'un compte existe (RL-3).
@@ -109,7 +136,9 @@ export default function Accueil() {
      */
     let vivant = true;
     void (async () => {
-      const suite = departDepuis(await etatSession(secret));
+      const [session, invite] = await Promise.all([etatSession(secret), jetonInviteRange(secret)]);
+      jetonInvite.current = invite;
+      const suite = departDepuis(session);
       /*
        * Le nettoyage AVANT l'affichage. Une session périmée laisse des secrets
        * morts dans le trousseau ; rien ne les relira jamais, puisque
@@ -122,9 +151,12 @@ export default function Accueil() {
         setCompte(await compteLocal(ordinaire));
       }
       if (!vivant) return;
-      setVue(
-        suite.quoi === 'accueil' ? { quoi: 'accueil' } : { quoi: 'login', motif: suite.motif },
-      );
+      // F0.10 (RI-1) — sans session, on OUVRE sur l'accueil invité : aucun mur
+      // de connexion. Une session PÉRIMÉE ou FERMÉE, elle, garde l'écran de
+      // connexion et sa phrase : cette personne a un compte, elle veut y revenir.
+      if (suite.quoi === 'accueil') setVue({ quoi: 'accueil' });
+      else if (suite.motif === 'aucune') setVue({ quoi: 'invite' });
+      else setVue({ quoi: 'login', motif: suite.motif });
     })();
     return () => {
       vivant = false;
@@ -154,6 +186,44 @@ export default function Accueil() {
     void ouvrirSession(secretsDepuisReponse(session), secret);
     void memoriserCompte(infos, ordinaire);
     setVue({ quoi: 'accueil' });
+    // RI-7 — retour EXACT sur l'écran du « Je prends », si le compte a repris
+    // la réservation. Après `setVue` : l'accueil est la page sous la fiche, le
+    // retour arrière y mène.
+    void reprendreIntention(ordinaire, Date.now(), session.guestReservationsAttached).then(
+      (cible) => {
+        if (cible) router.push(cible);
+      },
+    );
+  }, []);
+
+  /*
+   * F0.10 (RI-6) — dès le code vérifié, AVANT l'écran prénom : le serveur a
+   * consommé le jeton. Attendre `surSession` le laisserait au trousseau si la
+   * personne quitte sur l'écran prénom, et chaque « Je prends » suivant
+   * prendrait un 401 pendant 24 h.
+   */
+  const surCodeVerifie = useCallback((session: auth.SessionResponse) => {
+    if (!shouldForgetGuestToken(session)) return;
+    jetonInvite.current = null;
+    void oublierJetonInvite(secret);
+  }, []);
+
+  // Le bouton retour d'Android fait ce que fait « Retour » (design §2) : sans
+  // lui, il quitterait l'application au lieu de revenir à l'accueil invité.
+  useEffect(() => {
+    if (vue.quoi !== 'connexion-invite') return undefined;
+    const abonnement = BackHandler.addEventListener('hardwareBackPress', () => {
+      setVue({ quoi: 'invite' });
+      return true;
+    });
+    return () => abonnement.remove();
+  }, [vue.quoi]);
+
+  const ouvrirConnexionDepuisInvite = useCallback(() => {
+    void jetonInviteRange(secret).then((j) => {
+      jetonInvite.current = j;
+    });
+    setVue({ quoi: 'connexion-invite' });
   }, []);
 
   /**
@@ -200,15 +270,34 @@ export default function Accueil() {
 
   if (vue.quoi === 'accueil') return accueil(() => setVue({ quoi: 'appareils' }));
 
+  if (vue.quoi === 'invite') {
+    return (
+      <AccueilInvite
+        langue={screenLanguage(langue)}
+        surCreerCompte={ouvrirConnexionDepuisInvite}
+        surLangue={() => router.push('/langue')}
+        surEconomie={() => router.push('/economie')}
+      />
+    );
+  }
+
+  const libellesInvite = GUEST_LABELS[screenLanguage(langue)];
   return (
     <EcranConnexion
       base={BASE}
       initialLanguage={langue}
       onLanguage={choisirLangue}
       onSession={surSession}
-      {...(vue.motif === 'perimee'
+      onCodeVerified={surCodeVerifie}
+      guestToken={lireJetonInvite}
+      lienInvite={
+        vue.quoi === 'connexion-invite'
+          ? { libelle: libellesInvite.back, surAppui: () => setVue({ quoi: 'invite' }) }
+          : { libelle: libellesInvite.continueAsGuest, surAppui: () => setVue({ quoi: 'invite' }) }
+      }
+      {...(vue.quoi === 'login' && vue.motif === 'perimee'
         ? ({ motif: 'session-expiree' } as const)
-        : vue.motif === 'fermee'
+        : vue.quoi === 'login' && vue.motif === 'fermee'
           ? ({ motif: 'session-fermee' } as const)
           : {})}
     />
