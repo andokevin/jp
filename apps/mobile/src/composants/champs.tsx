@@ -65,6 +65,10 @@ export function ChampTexte({
   // F0.5 — les mesures du profil : l'erreur s'affiche au départ du champ,
   // pas pendant la frappe.
   | 'onBlur'
+  // F0.3 — le formulaire de récupération enchaîne six champs (« Suivant » sur
+  // le clavier) et le code de confirmation est borné à six chiffres.
+  | 'returnKeyType'
+  | 'maxLength'
 >) {
   return (
     <View style={styles.bloc}>
@@ -82,7 +86,9 @@ export function ChampTexte({
           // rouge et le triangle ne lui parviennent pas.
           accessibilityState={{ disabled: false }}
           aria-invalid={enErreur}
-          returnKeyType="go"
+          // « Valider » par défaut (un champ seul) ; un formulaire à plusieurs
+          // champs passe « Suivant » (F0.3).
+          returnKeyType={reste.returnKeyType ?? 'go'}
         />
         {unite ? <Text style={styles.unite}>{unite}</Text> : null}
         {enErreur ? <IconeAlerteTriangle taille={20} couleur={PALETTE.danger} /> : null}

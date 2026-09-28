@@ -80,3 +80,8 @@ export * from './block-api.js';
 export * from './block-flow.js';
 export * from './block-hook.js';
 export * from './block-labels.js';
+
+// F0.3 — récupération de compte
+export * from './recovery-api.js';
+export * from './recovery-flow.js';
+export * from './recovery-labels.js';

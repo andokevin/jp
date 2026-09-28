@@ -37,6 +37,7 @@ import {
   initialScreenLanguage,
   remainingWait,
   showNoCodeHelp,
+  RECOVERY_LABELS,
   waitLabel,
 } from '@jp/identite';
 import { reservationTimer } from '@jp/ui';
@@ -100,6 +101,14 @@ export function EcranConnexion(props: {
    * (design §2). Absent : pas de lien.
    */
   readonly lienInvite?: { readonly libelle: string; readonly surAppui: () => void };
+  /**
+   * F0.3 — « Je n'ai plus accès à cette adresse », et « Suivre ma demande »
+   * quand un dossier est rangé sur l'appareil.
+   */
+  readonly recuperation?: {
+    readonly surEntree: () => void;
+    readonly surSuivi: (() => void) | null;
+  };
 }) {
   /*
    * `getLocales()` est synchrone et rend les locales DANS L'ORDRE de
@@ -221,6 +230,30 @@ export function EcranConnexion(props: {
                 >
                   <Text style={styles.lienInviteTexte}>{props.lienInvite.libelle}</Text>
                 </Pressable>
+              ) : null}
+              {props.recuperation ? (
+                <>
+                  <Pressable
+                    onPress={props.recuperation.surEntree}
+                    accessibilityRole="link"
+                    style={styles.lienRecuperation}
+                  >
+                    <Text style={styles.lienRecuperationTexte}>
+                      {RECOVERY_LABELS[language].entry}
+                    </Text>
+                  </Pressable>
+                  {props.recuperation.surSuivi ? (
+                    <Pressable
+                      onPress={props.recuperation.surSuivi}
+                      accessibilityRole="link"
+                      style={styles.lienRecuperation}
+                    >
+                      <Text style={styles.lienRecuperationTexte}>
+                        {RECOVERY_LABELS[language].follow}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </>
               ) : null}
             </>
           ) : null}
@@ -376,4 +409,10 @@ const styles = StyleSheet.create({
   timerText: { fontSize: 13, lineHeight: 17 },
   lienInvite: { minHeight: 48, marginTop: 24, alignItems: 'center', justifyContent: 'center' },
   lienInviteTexte: { fontSize: 16, color: PALETTE.action, textDecorationLine: 'underline' },
+  lienRecuperation: { minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  lienRecuperationTexte: {
+    fontSize: 14,
+    color: PALETTE.texteSecondaire,
+    textDecorationLine: 'underline',
+  },
 });

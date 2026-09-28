@@ -70,6 +70,7 @@ import {
 import { brancherSynchronisation } from '../src/noyau/synchronisation.js';
 import { ordinaire, secret } from '../src/noyau/stockage.js';
 import { jetonInviteRange, oublierJetonInvite, reprendreIntention } from '../src/noyau/invite.js';
+import { lireDossier } from '../src/noyau/dossier.js';
 
 const BASE = baseApi(process.env);
 
@@ -100,6 +101,15 @@ export default function Accueil() {
    * « Je prends » (F1.10) a pu en créer un entre-temps.
    */
   const jetonInvite = useRef<StoredGuest | null>(null);
+  // F0.3 — un dossier de récupération rangé : « Suivre ma demande ».
+  // Relu à CHAQUE retour sur « / » : au retour de /recuperation, le lien doit
+  // apparaître ; après un état final, disparaître.
+  const [dossier, setDossier] = useState<string | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      void lireDossier(ordinaire).then((d) => setDossier(d?.numero ?? null));
+    }, []),
+  );
   const lireJetonInvite = useCallback(
     () => guestTokenToAttach(jetonInvite.current, Date.now()),
     [],
@@ -291,6 +301,10 @@ export default function Accueil() {
       onSession={surSession}
       onCodeVerified={surCodeVerifie}
       guestToken={lireJetonInvite}
+      recuperation={{
+        surEntree: () => router.push('/recuperation'),
+        surSuivi: dossier ? () => router.push(`/recuperation/${dossier}`) : null,
+      }}
       lienInvite={
         vue.quoi === 'connexion-invite'
           ? { libelle: libellesInvite.back, surAppui: () => setVue({ quoi: 'invite' }) }
