@@ -50,6 +50,9 @@ export const ERREURS = {
   /** Un code à vérifier alors qu'aucun numéro n'est enregistré. */
   TELEPHONE_ABSENT: () => new ErreurMetier('TELEPHONE_ABSENT', 409, 'error.phone_absent'),
 
+  /** Le fournisseur SMS a refusé ou ne répond pas. Le client propose de continuer (R-C16). */
+  SMS_INDISPONIBLE: () => new ErreurMetier('SMS_INDISPONIBLE', 503, 'error.sms_unavailable'),
+
   TOKEN_EXTERNE_INVALIDE: () =>
     new ErreurMetier('TOKEN_EXTERNE_INVALIDE', 401, 'error.invalid_external_token'),
 

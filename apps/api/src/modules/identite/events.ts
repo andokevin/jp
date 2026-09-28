@@ -27,6 +27,10 @@ export const EMIS = [
   // ── F0.15 ──
   EVENEMENTS.emailChange,
   EVENEMENTS.emailConteste,
+  // ── F0.16 ──
+  EVENEMENTS.telephoneVerifie,
+  EVENEMENTS.smsEnvoye,
+  EVENEMENTS.smsEchec,
 ] as const;
 
 export const CONSOMMES = [] as const;

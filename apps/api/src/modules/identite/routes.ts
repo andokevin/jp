@@ -20,6 +20,7 @@ import {
   guest,
   paginationSchema,
   emailChange,
+  phone as contratTelephone,
   profile,
   recovery,
   settings,
@@ -41,6 +42,8 @@ import { economieCompte } from './economie.js';
 import { blocages } from './blocages.js';
 import { recuperation } from './recuperation.js';
 import { changementEmail } from './changementEmail.js';
+import { telephone } from './telephone.js';
+import { FOURNISSEUR_SMS_DEV, type FournisseurSms } from '../notification/index.js';
 import {
   delaiLisible,
   empreinteAdresse,
@@ -95,6 +98,13 @@ export const routes = [
     chemin: '/identite/email/contester',
     quoi: 'Contester un changement d’adresse depuis l’ancienne (F0.15)',
   },
+  { methode: 'GET', chemin: '/moi/telephone', quoi: 'Mon téléphone de livraison (F0.16)' },
+  {
+    methode: 'POST',
+    chemin: '/moi/telephone',
+    quoi: 'Donner mon numéro : code par SMS (F0.16)',
+  },
+  { methode: 'POST', chemin: '/moi/telephone/verifier', quoi: 'Vérifier mon numéro (F0.16)' },
   { methode: 'PUT', chemin: '/moi/blocages/:userId', quoi: 'Bloquer une personne (F0.12)' },
   {
     methode: 'DELETE',
@@ -256,6 +266,8 @@ export function enregistrerRoutes(
    * mémoire : tests et développement.
    */
   limiteur: Limiteur = new Limiteur(),
+  /** F0.16 (D3) — le fournisseur SMS. Défaut : celui de développement, qui n'envoie rien. */
+  sms: FournisseurSms = FOURNISSEUR_SMS_DEV,
 ) {
   enregistrerRoutesVerification(app, db, limiteur, optionsVerification);
   enregistrerRoutesCompte(app, db, limiteur);
@@ -265,6 +277,7 @@ export function enregistrerRoutes(
   enregistrerRoutesBlocages(app, db, limiteur);
   enregistrerRoutesRecuperation(app, db, limiteur);
   enregistrerRoutesChangementEmail(app, db, limiteur);
+  enregistrerRoutesTelephone(app, db, limiteur, sms);
 
   // 1. Send an OTP
   app.post('/identite/otp/emettre', PUBLIQUE, async (req, reply) => {
@@ -919,6 +932,86 @@ function enregistrerRoutesChangementEmail(
     );
     if (!verdict.autorise) throw refuser(reply, verdict.attendreS);
     return reply.code(200).send(await changementEmail.contester(db, parse.data.token));
+  });
+}
+
+/**
+ * F0.16 (RT-7) — le SMS coûte et peut harceler. Par compte : le débit d'un
+ * code courriel (F0.14). Par NUMÉRO, quel que soit le compte : 3 par jour —
+ * sinon n'importe qui ferait sonner le téléphone d'un tiers à nos frais.
+ */
+export const PLAFONDS_TELEPHONE = {
+  minute: { max: 1, fenetreMs: 60_000 },
+  heure: { max: 5, fenetreMs: 3_600_000 },
+  numeroJour: { max: 3, fenetreMs: 86_400_000 },
+  saisie: { max: 5, fenetreMs: 600_000 },
+} as const;
+
+/** F0.16 — `/moi/telephone`. Rien ici n'est lu par le paiement (R-C16). */
+function enregistrerRoutesTelephone(
+  app: FastifyInstance,
+  db: PrismaClient,
+  limiteur: Limiteur,
+  sms: FournisseurSms,
+) {
+  const refuser = (reply: { header: (k: string, v: string) => unknown }, attendreS: number) => {
+    reply.header('retry-after', String(attendreS));
+    return erreurs.debitDepasse(delaiLisible(attendreS));
+  };
+
+  app.get(contratTelephone.PATHS.telephone, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    return reply.code(200).send(await telephone.lire(db, identite.userId));
+  });
+
+  app.post(contratTelephone.PATHS.telephone, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const parse = contratTelephone.PhoneInputSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    const numero = parse.data.phone;
+    // RT-6 — un numéro déjà vérifié ne coûte rien : pas de débit consommé.
+    const etat = await telephone.lire(db, identite.userId);
+    if (!(etat.verified && etat.phone === numero)) {
+      const verdict = await limiteur.consommer([
+        {
+          nom: 'minute',
+          cle: `telephone:m:${identite.userId}`,
+          regle: PLAFONDS_TELEPHONE.minute,
+        },
+        { nom: 'heure', cle: `telephone:h:${identite.userId}`, regle: PLAFONDS_TELEPHONE.heure },
+        { nom: 'numero', cle: `telephone:numero:${numero}`, regle: PLAFONDS_TELEPHONE.numeroJour },
+      ]);
+      // Le compte abuse : refus. Le NUMÉRO a reçu ses trois SMS du jour :
+      // enregistré quand même, sans SMS (revue, R-C16).
+      if (!verdict.autorise && verdict.refusePar !== 'numero') {
+        throw refuser(reply, verdict.attendreS);
+      }
+      if (!verdict.autorise) {
+        const corps = await telephone.enregistrer(
+          db,
+          sms,
+          identite.userId,
+          numero,
+          Date.now(),
+          true,
+        );
+        return reply.code(200).send(corps);
+      }
+    }
+    const corps = await telephone.enregistrer(db, sms, identite.userId, numero);
+    return reply.code(corps.expiresInS === null ? 200 : 202).send(corps);
+  });
+
+  app.post(contratTelephone.PATHS.verifier, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const parse = contratTelephone.PhoneCodeSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    const verdict = await limiteur.verifier(
+      `telephone:saisie:${identite.userId}`,
+      PLAFONDS_TELEPHONE.saisie,
+    );
+    if (!verdict.autorise) throw refuser(reply, verdict.attendreS);
+    return reply.code(200).send(await telephone.verifier(db, identite.userId, parse.data.code));
   });
 }
 

@@ -59,3 +59,7 @@ export { economieCompte } from './economie.js';
 // (commentaires, questions, chat de direct, abonnés, fil). ⛔ Jamais les
 // modules commerciaux — RB-2 : un blocage n'arrête pas une commande.
 export { blocages } from './blocages.js';
+
+// ── F0.16 — téléphone ───────────────────────────────────────────────────────
+// La future expédition (F3.3) fige `verified_phone` par ici.
+export { telephoneVerifie } from './telephone.js';

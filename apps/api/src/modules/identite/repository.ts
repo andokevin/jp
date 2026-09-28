@@ -70,17 +70,32 @@ export const depot = {
    * le seul prénom sans effacer le téléphone.
    */
   async mettreAJourProfil(db: PrismaClient, userId: string, champs: auth.UpdateProfileSchema) {
-    return db.user.update({
-      where: { id: userId },
-      data: {
-        ...(champs.firstName !== undefined ? { firstName: champs.firstName } : {}),
-        ...(champs.lastName !== undefined ? { lastName: champs.lastName } : {}),
-        ...(champs.phone !== undefined ? { phone: champs.phone } : {}),
-        ...(champs.photoUrl !== undefined ? { photoUrl: champs.photoUrl } : {}),
-        ...(champs.language !== undefined ? { language: champs.language } : {}),
-        ...(champs.gender !== undefined ? { gender: champs.gender as never } : {}),
-        ...(champs.birthDate !== undefined ? { birthDate: champs.birthDate } : {}),
-      },
+    // F0.16 (RT-5) — un AUTRE numéro n'est plus vérifié. Le même, redonné,
+    // garde sa vérification : relu avant l'écriture.
+    //
+    // Revue : lu SOUS VERROU, dans la transaction de l'écriture. Sans lui, une
+    // vérification d'un autre numéro glissée entre la lecture et l'écriture
+    // laissait passer pour vérifié un numéro qui ne l'a jamais été.
+    return db.$transaction(async (tx) => {
+      let effacerVerification = false;
+      if (champs.phone !== undefined) {
+        const lignes = await tx.$queryRaw<{ phone: string | null }[]>`
+          SELECT phone FROM app_user WHERE id = ${userId}::uuid FOR UPDATE`;
+        effacerVerification = lignes[0]?.phone !== champs.phone;
+      }
+      return tx.user.update({
+        where: { id: userId },
+        data: {
+          ...(effacerVerification ? { phoneVerifiedAt: null } : {}),
+          ...(champs.firstName !== undefined ? { firstName: champs.firstName } : {}),
+          ...(champs.lastName !== undefined ? { lastName: champs.lastName } : {}),
+          ...(champs.phone !== undefined ? { phone: champs.phone } : {}),
+          ...(champs.photoUrl !== undefined ? { photoUrl: champs.photoUrl } : {}),
+          ...(champs.language !== undefined ? { language: champs.language } : {}),
+          ...(champs.gender !== undefined ? { gender: champs.gender as never } : {}),
+          ...(champs.birthDate !== undefined ? { birthDate: champs.birthDate } : {}),
+        },
+      });
     });
   },
 
@@ -622,8 +637,8 @@ export const depotCompte = {
     await db.$executeRaw`
       UPDATE app_user SET
         status = 'deleted', email = 'supprime+' || id || '@jp.invalid',
-        first_name = NULL, last_name = NULL, phone = NULL, photo_url = NULL,
-        birth_date = NULL, gender = NULL, password_fingerprint = NULL,
+        first_name = NULL, last_name = NULL, phone = NULL, phone_verified_at = NULL,
+        photo_url = NULL, birth_date = NULL, gender = NULL, password_fingerprint = NULL,
         deactivated_at = NULL, deletion_requested_at = NULL, deleted_at = ${maintenant}
        WHERE id = ${u}::uuid`;
   },

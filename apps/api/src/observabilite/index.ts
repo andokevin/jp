@@ -249,6 +249,13 @@ export const EVENEMENTS = {
   // ── Changement d'adresse email (F0.15) — jamais les adresses ─────────────
   emailChange: 'email.change',
   emailConteste: 'email.conteste',
+
+  // ── Téléphone (F0.16) — jamais le numéro ─────────────────────────────────
+  telephoneVerifie: 'telephone.verifie',
+  /** `{ cout }` en ariary : le SMS est la seule dépense par acheteuse. */
+  smsEnvoye: 'sms.envoye',
+  /** `{ operateur }` — fournisseur en panne, ou délai dépassé. */
+  smsEchec: 'sms.echec',
 } as const;
 
 export type NomEvenement = (typeof EVENEMENTS)[keyof typeof EVENEMENTS];

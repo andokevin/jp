@@ -13,6 +13,8 @@
  */
 
 export { service } from './service.js';
+export { envoyerSms, EchecSms, FOURNISSEUR_SMS_DEV, masquerMsisdn } from './sms.js';
+export type { FournisseurSms, EnvoiSms } from './sms.js';
 export { routes } from './routes.js';
 export { ERREURS } from './erreurs.js';
 export type { CodeErreur } from './erreurs.js';

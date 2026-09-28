@@ -33,6 +33,12 @@ export async function emettreCode(
   cle: string,
   destinataire: string,
   maintenant: number = Date.now(),
+  /**
+   * F0.16 — remet le code en clair à un canal (le SMS). Appelé APRÈS
+   * l'écriture de l'empreinte : un code livré est toujours vérifiable. S'il
+   * lève, l'erreur remonte ; le code rangé ne sert à personne et expire seul.
+   */
+  livrer?: (code: string, ttlS: number) => Promise<void>,
 ): Promise<CodeEmis> {
   const { ttlS } = await parametresOtp(db);
   // `randomInt` exclut la borne haute : 1 000 000 pour que 999 999 existe.
@@ -44,6 +50,7 @@ export async function emettreCode(
       expiresAt: new Date(maintenant + ttlS * 1000),
     },
   });
+  if (livrer) await livrer(code, ttlS);
   // ⚠️ DÉVELOPPEMENT UNIQUEMENT — même garde que `demanderCode` (F0.1) :
   // aucun courriel ne part encore.
   if (process.env['OTP_EN_CLAIR'] === '1') {

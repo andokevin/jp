@@ -102,6 +102,12 @@ const verification: OptionsVerification | undefined = cfgVerification
 // refuse de démarrer plutôt que d'envoyer des liens de contestation morts.
 urlWeb(process.env);
 
+// F0.16 — aucun fournisseur SMS n'est encore branché : en production, le dire
+// fort. L'écran annoncerait « code envoyé » et rien ne partirait.
+if (process.env['NODE_ENV'] === 'production') {
+  console.error('⚠️  Aucun fournisseur SMS configuré : les codes de téléphone ne partent pas.');
+}
+
 // F0.14 (D2) — le débit sur Redis quand il est là : toutes les instances de
 // l'API partagent alors les mêmes compteurs, et un redémarrage ne les remet
 // pas à zéro. Sans REDIS_URL (développement), en mémoire — et on le dit.
