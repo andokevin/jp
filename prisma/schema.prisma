@@ -87,6 +87,12 @@ enum RequestState {
   in_progress
   accepted
   rejected
+  /// F0.3 — acceptée ET nouvelle adresse vérifiée (RR-7).
+  confirmed
+  /// F0.3 — annulée par une connexion de la propriétaire (RR-9).
+  cancelled
+  /// F0.3 — acceptée mais jamais confirmée dans les 72 h (RR-10).
+  expired
 
   @@map("request_state")
 }
@@ -624,15 +630,15 @@ model User {
   phone           String?
   phoneVerifiedAt DateTime? @map("phone_verified_at") @db.Timestamptz(6)
 
-  firstName String? @map("first_name")
-  lastName  String? @map("last_name")
-  photoUrl  String?  @map("photo_url")
+  firstName       String?  @map("first_name")
+  lastName        String?  @map("last_name")
+  photoUrl        String?  @map("photo_url")
   /// Malgache par défaut (F0.8, RL-2) : la langue parlée. Seul le défaut a changé,
   /// aucune ligne n’a été réécrite. `en` reste une langue du serveur, pas un choix d’écran.
-  language  Language @default(mg)
+  language        Language @default(mg)
   /// F0.9 — copie du réglage de l'appareil (RE-6). L'appareil reste la source :
   /// cette valeur n'est jamais réécrite dans un téléphone.
-  economieDonnees Boolean @default(false) @map("data_saver")
+  economieDonnees Boolean  @default(false) @map("data_saver")
 
   /// Oriente le fil de découverte. Jamais affiché publiquement, jamais
   /// obligatoire — une case imposée à l'inscription fait fuir.
@@ -675,31 +681,31 @@ model User {
   paniers                 Cart[]
   questionsPosees         ArticleQuestion[]
   alertesStock            StockAlert[]
-  abonnementsSuivis       Follow[]             @relation("suiveur")
-  abonnes                 Follow[]             @relation("suivi")
+  abonnementsSuivis       Follow[]                  @relation("suiveur")
+  abonnes                 Follow[]                  @relation("suivi")
   messagesDirect          LiveStreamMessage[]
-  evenementsPossedes      Event[]              @relation("proprietaire_evenement")
-  participations          EventParticipation[] @relation("participant")
-  participationsDecidees  EventParticipation[] @relation("decideur_participation")
+  evenementsPossedes      Event[]                   @relation("proprietaire_evenement")
+  participations          EventParticipation[]      @relation("participant")
+  participationsDecidees  EventParticipation[]      @relation("decideur_participation")
   rappelsEvenement        EventReminder[]
   reservations            Reservation[]
   guestSessionsAttached   GuestSession[]
-  commandes               SalesOrder[]               @relation("acheteur")
-  commandesGenerees       SalesOrder[]               @relation("createur_attribue")
+  commandes               SalesOrder[]              @relation("acheteur")
+  commandesGenerees       SalesOrder[]              @relation("createur_attribue")
   promotionsNominatives   PromotionBeneficiary[]
   evenementsLivraison     ShipmentEvent[]
   contenus                Content[]
   interactions            Interaction[]
-  signalementsCommande    OrderDispute[]    @relation("ouvreur_signalement")
+  signalementsCommande    OrderDispute[]            @relation("ouvreur_signalement")
   messagesLitige          DisputeMessage[]
   avisEcrits              Review[]
-  signalementsEmis        Report[]            @relation("signaleur")
-  signalementsAffectes    Report[]            @relation("affecte_signalement")
-  signalementsTraites     Report[]            @relation("traiteur_signalement")
-  sanctionsSubies         Sanction[]               @relation("sanctionne")
-  sanctionsAppliquees     Sanction[]               @relation("applicateur_sanction")
-  blocagesEmis            UserBlock[]                @relation("bloqueur")
-  blocagesSubis           UserBlock[]                @relation("bloque")
+  signalementsEmis        Report[]                  @relation("signaleur")
+  signalementsAffectes    Report[]                  @relation("affecte_signalement")
+  signalementsTraites     Report[]                  @relation("traiteur_signalement")
+  sanctionsSubies         Sanction[]                @relation("sanctionne")
+  sanctionsAppliquees     Sanction[]                @relation("applicateur_sanction")
+  blocagesEmis            UserBlock[]               @relation("bloqueur")
+  blocagesSubis           UserBlock[]               @relation("bloque")
   motsBloques             BlockedWord[]
   clicsAffiliation        AffiliateClick[]
   rangsClient             CustomerRank[]
@@ -709,7 +715,7 @@ model User {
   mouvementsCagnotte      WalletMovement[]
   piecesDressing          WardrobeItem[]
   looks                   Look[]
-  paniersCadeauComposes   GiftCart[]           @relation("compositrice")
+  paniersCadeauComposes   GiftCart[]                @relation("compositrice")
   notifications           Notification[]
   compteursNotification   NotificationCounter[]
   preferencesNotification NotificationPreference[]
@@ -720,16 +726,16 @@ model User {
   creatorProfile          CreatorProfile?
   membresEquipe           TeamMember[]
   adresses                Address[]
-  demandesVerification    VerificationRequest[]    @relation("demandeur")
-  verificationsDecidees   VerificationRequest[]    @relation("decideur_verification")
-  recuperationsCiblees    PasswordRecoveryRequest[]    @relation("cible_recuperation")
-  recuperationsDecidees   PasswordRecoveryRequest[]    @relation("decideur_recuperation")
+  demandesVerification    VerificationRequest[]     @relation("demandeur")
+  verificationsDecidees   VerificationRequest[]     @relation("decideur_verification")
+  recuperationsCiblees    PasswordRecoveryRequest[] @relation("cible_recuperation")
+  recuperationsDecidees   PasswordRecoveryRequest[] @relation("decideur_recuperation")
   demandesChangementEmail EmailChangeRequest[]
   sessions                Session[]
   journauxAudit           AuditLog[]
   parametresModifies      Setting[]
-  modificationsProposees  ParametreModification[]  @relation("propose")
-  modificationsConfirmees ParametreModification[]  @relation("confirme")
+  modificationsProposees  ParametreModification[]   @relation("propose")
+  modificationsConfirmees ParametreModification[]   @relation("confirme")
 
   @@map("app_user")
 }
@@ -904,8 +910,8 @@ model IdentityFingerprint {
 model Setting {
   /// `@map` : les colonnes ont été renommées à l'étape 8 (`key`, `value`)
   /// sans que le modèle suive — toute lecture Prisma échouait (F0.14).
-  cle         String        @id @map("key")
-  valeur      String        @map("value")
+  cle         String      @id @map("key")
+  valeur      String      @map("value")
   type        SettingType
   description String
 
@@ -925,9 +931,9 @@ model ParametreModification {
   cle String @map("setting_key")
 
   parametre      Setting @relation(fields: [cle], references: [cle], onDelete: Cascade)
-  ancienneValeur String    @map("old_value")
-  nouvelleValeur String    @map("new_value")
-  motif          String    @map("reason")
+  ancienneValeur String  @map("old_value")
+  nouvelleValeur String  @map("new_value")
+  motif          String  @map("reason")
 
   proposePar   User     @relation("propose", fields: [proposeParId], references: [id])
   proposeParId String   @map("proposed_by_id") @db.Uuid
@@ -1105,6 +1111,7 @@ model AccessToken {
   @@index([expiresAt])
   @@map("access_token")
 }
+
 // ─────────────────────────────────────────────────────────────────────────
 // Les univers — JP Mode, JP Beauté, JP Tech
 // ─────────────────────────────────────────────────────────────────────────
@@ -1168,8 +1175,8 @@ model Universe {
 model Article {
   id String @id @default(uuid(7)) @db.Uuid
 
-  shop       Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
-  shopId String   @map("shop_id") @db.Uuid
+  shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  shopId String @map("shop_id") @db.Uuid
 
   /// **Immuable** (R-Y1) : changer l'univers changerait les règles de litige et
   /// la commission APRÈS une commande.
@@ -1195,9 +1202,9 @@ model Article {
   clothingCondition ClothingCondition? @map("clothing_condition")
   /// Épaules, poitrine, taille, longueur (R-H4). **Sans essayage, les mesures
   /// remplacent le fait de toucher le vêtement.**
-  measurements    Json?              @map("measurements")
+  measurements      Json?              @map("measurements")
   /// Dénormalisé : sert le tri par pertinence, sans lire le JSON.
-  hasMeasurements Boolean            @default(false) @map("has_measurements")
+  hasMeasurements   Boolean            @default(false) @map("has_measurements")
 
   category   Category? @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   categoryId String?   @map("category_id") @db.Uuid
@@ -1238,7 +1245,7 @@ model Article {
   clics          AffiliateClick[]
   precommande    Preorder?
   piecesDressing WardrobeItem[]
-  aLecranDans    LiveStream[]           @relation("article_a_lecran")
+  aLecranDans    LiveStream[]        @relation("article_a_lecran")
 
   @@index([shopId, status])
   @@index([expiryDate])
@@ -1348,8 +1355,8 @@ model CartLine {
 model ShopSnippet {
   id String @id @default(uuid(7)) @db.Uuid
 
-  shop       Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
-  shopId String   @map("shop_id") @db.Uuid
+  shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  shopId String @map("shop_id") @db.Uuid
 
   type    SnippetType @default(excerpt)
   titre   String?
@@ -1365,7 +1372,7 @@ model ShopSnippet {
   /// Le direct annoncé, s'il y en a un. **Facultatif** : l'extrait existe
   /// avant lui, et il survit s'il est annulé.
   direct   LiveStream? @relation(fields: [directId], references: [id], onDelete: SetNull)
-  directId String? @map("live_stream_id") @db.Uuid
+  directId String?     @map("live_stream_id") @db.Uuid
 
   publieLe   DateTime? @map("published_at") @db.Timestamptz(6)
   supprimeLe DateTime? @map("deleted_at") @db.Timestamptz(6)
@@ -1462,8 +1469,8 @@ model CreatorProfile {
 model TeamMember {
   id String @id @default(uuid(7)) @db.Uuid
 
-  shop       Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
-  shopId String   @map("shop_id") @db.Uuid
+  shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  shopId String @map("shop_id") @db.Uuid
 
   user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
   userId String @map("user_id") @db.Uuid
@@ -1580,19 +1587,40 @@ model VerificationSession {
 ///
 /// `numero` est **lisible et prononçable** : la personne le donne au support
 /// par téléphone, souvent depuis un autre appareil que le sien.
+/// F0.3 — une demande de récupération d'un compte dont on a perdu la boîte
+/// mail *(docs/specs/F0.3-recuperation.md)*. Le nom de table est hérité (il
+/// n'y a pas de mot de passe) ; le renommer n'apporterait qu'une migration.
 model PasswordRecoveryRequest {
   id     String @id @default(uuid(7)) @db.Uuid
-  numero String @unique
+  /// `@map` : colonne renommée à l'étape 8 (`number`) sans que le modèle suive.
+  numero String @unique @map("number")
 
-  userTarget   User   @relation("cible_recuperation", fields: [userTargetId], references: [id], onDelete: Restrict)
-  userTargetId String @map("target_user_id") @db.Uuid
+  /// `NULL` pour une adresse sans compte : la demande s'enregistre quand même,
+  /// pour que la réponse ne dise rien (RR-2).
+  userTarget   User?   @relation("cible_recuperation", fields: [userTargetId], references: [id], onDelete: Restrict)
+  userTargetId String? @map("target_user_id") @db.Uuid
 
-  emailAncien   String      @map("old_email")
-  emailNouveau  String      @map("new_email")
-  statut        RequestState @default(pending)
-  motifDecision String?     @map("decision_reason")
+  emailAncien   String       @map("old_email")
+  emailNouveau  String       @map("new_email")
+  statut        RequestState @default(pending) @map("state")
+  motifDecision String?      @map("decision_reason")
 
-  decidePar   User?     @relation("decideur_recuperation", fields: [decideParId], references: [id], onDelete: Restrict)
+  /// RR-1 — les déclarations, telles que saisies.
+  prenomDeclare        String    @map("declared_first_name")
+  derniereCommandeDecl String?   @map("declared_last_order")
+  montantDeclare       Int?      @map("declared_amount")
+  telephoneDeclare     String?   @map("declared_phone")
+  /// RR-3 — le score et les points comparés (concorde ou non, jamais les
+  /// valeurs réelles du compte).
+  score                Int       @default(0) @db.SmallInt
+  points               Json      @default("{}")
+  /// RR-4 — la décision est lisible à partir de cet instant.
+  reponseLe            DateTime  @default(now()) @map("answer_at") @db.Timestamptz(6)
+  /// RR-7 — la nouvelle adresse a été vérifiée par code.
+  confirmeLe           DateTime? @map("confirmed_at") @db.Timestamptz(6)
+  ipAddress            String?   @map("ip_address") @db.Inet
+
+  decidePar   User?     @relation("decideur_recuperation", fields: [decideParId], references: [id], onDelete: Restrict, map: "demande_recuperation_decide_par_id_fkey")
   decideParId String?   @map("decided_by_id") @db.Uuid
   decideLe    DateTime? @map("decided_at") @db.Timestamptz(6)
 
@@ -1680,9 +1708,9 @@ model StockMovement {
 
   type          StockMovementType
   /// Signé : négatif pour une vente, positif pour une entrée.
-  quantityDelta Int                @map("quantity_delta")
+  quantityDelta Int               @map("quantity_delta")
   reference     String?
-  authorId      String?            @map("author_id") @db.Uuid
+  authorId      String?           @map("author_id") @db.Uuid
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
@@ -1743,7 +1771,7 @@ model Follow {
   type               SubscriptionType
   /// Réglage **par boutique** et non global (R-Q6) : couper les promotions
   /// d'une boutique bavarde ne doit pas couper celles des autres.
-  promoNotifications Boolean @default(true) @map("promo_notifications")
+  promoNotifications Boolean          @default(true) @map("promo_notifications")
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
@@ -1756,8 +1784,8 @@ model Follow {
 model LiveStream {
   id String @id @default(uuid(7)) @db.Uuid
 
-  shop       Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
-  shopId String   @map("shop_id") @db.Uuid
+  shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  shopId String @map("shop_id") @db.Uuid
 
   title     String
   posterUrl String?    @map("poster_url")
@@ -1837,14 +1865,14 @@ model LiveStreamReport {
   liveStream   LiveStream @relation(fields: [liveStreamId], references: [id], onDelete: Restrict)
   liveStreamId String     @id @map("live_stream_id") @db.Uuid
 
-  durationS       Int     @default(0) @map("duration_s")
-  uniqueViewers   Int     @default(0) @map("unique_viewers")
-  peakAudience    Int     @default(0) @map("peak_audience")
-  soldCount       Int     @default(0) @map("sold_count")
-  revenue         Int     @default(0)
-  conversionRate  Decimal @default(0) @map("conversion_rate") @db.Decimal(5, 4)
-  expiredCount    Int     @default(0) @map("expired_count")
-  unsoldArticles  Json?   @map("unsold_articles")
+  durationS      Int     @default(0) @map("duration_s")
+  uniqueViewers  Int     @default(0) @map("unique_viewers")
+  peakAudience   Int     @default(0) @map("peak_audience")
+  soldCount      Int     @default(0) @map("sold_count")
+  revenue        Int     @default(0)
+  conversionRate Decimal @default(0) @map("conversion_rate") @db.Decimal(5, 4)
+  expiredCount   Int     @default(0) @map("expired_count")
+  unsoldArticles Json?   @map("unsold_articles")
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
@@ -1873,8 +1901,8 @@ model Event {
   startsAt DateTime @map("starts_at") @db.Timestamptz(6)
   endsAt   DateTime @map("ends_at") @db.Timestamptz(6)
 
-  status            EventStatus @default(draft)
-  applicationsOpen  Boolean     @default(false) @map("applications_open")
+  status           EventStatus @default(draft)
+  applicationsOpen Boolean     @default(false) @map("applications_open")
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -1963,13 +1991,13 @@ model EventReport {
 
   participantId String? @map("participant_id") @db.Uuid
 
-  articlesSoldCount     Int @default(0) @map("articles_sold_count")
-  revenueAriary         Int @default(0) @map("revenue_ariary")
+  articlesSoldCount      Int @default(0) @map("articles_sold_count")
+  revenueAriary          Int @default(0) @map("revenue_ariary")
   /// La période équivalente hors événement. Sans elle, un chiffre d'affaires
   /// ne dit pas si l'événement a servi à quelque chose.
   referenceRevenueAriary Int @default(0) @map("reference_revenue_ariary")
-  newFollowers          Int @default(0) @map("new_followers")
-  pageTraffic           Int @default(0) @map("page_traffic")
+  newFollowers           Int @default(0) @map("new_followers")
+  pageTraffic            Int @default(0) @map("page_traffic")
 
   computedAt DateTime @default(now()) @map("computed_at") @db.Timestamptz(6)
 
@@ -1984,8 +2012,8 @@ model EventReport {
 model LoyaltyTier {
   id String @id @default(uuid(7)) @db.Uuid
 
-  shop       Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
-  shopId String   @map("shop_id") @db.Uuid
+  shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  shopId String @map("shop_id") @db.Uuid
 
   name      String
   rankOrder Int    @map("rank_order")
@@ -1997,7 +2025,7 @@ model LoyaltyTier {
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  promotionsReservees Promotion[]  @relation("palier_min")
+  promotionsReservees Promotion[]    @relation("palier_min")
   rangsClient         CustomerRank[]
 
   @@unique([shopId, rankOrder])
@@ -2007,8 +2035,8 @@ model LoyaltyTier {
 model Promotion {
   id String @id @default(uuid(7)) @db.Uuid
 
-  shop       Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
-  shopId String   @map("shop_id") @db.Uuid
+  shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  shopId String @map("shop_id") @db.Uuid
 
   event   Event?  @relation(fields: [eventId], references: [id], onDelete: SetNull)
   eventId String? @map("event_id") @db.Uuid
@@ -2078,8 +2106,8 @@ model Reservation {
 
   /// `NULL` pour une session invitée : on peut réserver avant d'avoir un
   /// compte, sinon la création de compte s'intercale au pire moment.
-  user           User?   @relation(fields: [userId], references: [id], onDelete: Restrict)
-  userId         String? @map("user_id") @db.Uuid
+  user           User?         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  userId         String?       @map("user_id") @db.Uuid
   guestSession   GuestSession? @relation(fields: [guestSessionId], references: [id], onDelete: Restrict)
   guestSessionId String?       @map("guest_session_id") @db.Uuid
 
@@ -2089,15 +2117,15 @@ model Reservation {
   origin SaleOrigin        @default(catalogue)
 
   direct   LiveStream? @relation(fields: [directId], references: [id], onDelete: SetNull)
-  directId String? @map("live_stream_id") @db.Uuid
+  directId String?     @map("live_stream_id") @db.Uuid
 
   /// Le rang dans la file d'attente (R-S7). Quand une réservation expire, c'est
   /// le suivant qui est prévenu — pas tout le monde en même temps.
   rank Int @default(0)
 
-  expiresAt       DateTime  @map("expires_at") @db.Timestamptz(6)
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(6)
   /// Suspension pendant un incident réseau (R-S5) : le temps ne court plus.
-  suspendedSince  DateTime? @map("suspended_since") @db.Timestamptz(6)
+  suspendedSince DateTime? @map("suspended_since") @db.Timestamptz(6)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -2151,8 +2179,8 @@ model DeliveryZone {
 /// **Le tarif est fixé par la boutique** (`DP-04`), pas par JP. Clé primaire
 /// composite : un tarif par boutique et par zone, sans doublon possible.
 model DeliveryRate {
-  shop       Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
-  shopId String   @map("shop_id") @db.Uuid
+  shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  shopId String @map("shop_id") @db.Uuid
 
   zone   DeliveryZone @relation(fields: [zoneId], references: [id], onDelete: Restrict)
   zoneId String       @map("zone_id") @db.Uuid
@@ -2184,11 +2212,11 @@ model SalesOrder {
   attributedCreator   User?   @relation("createur_attribue", fields: [attributedCreatorId], references: [id], onDelete: Restrict)
   attributedCreatorId String? @map("attributed_creator_id") @db.Uuid
 
-  evenement   Event? @relation(fields: [eventId], references: [id], onDelete: SetNull)
-  eventId String?    @map("event_id") @db.Uuid
+  evenement Event?  @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  eventId   String? @map("event_id") @db.Uuid
 
   direct   LiveStream? @relation(fields: [directId], references: [id], onDelete: SetNull)
-  directId String? @map("live_stream_id") @db.Uuid
+  directId String?     @map("live_stream_id") @db.Uuid
 
   /// La commande cadeau (RB8). **Une référence, pas une clé étrangère** : le
   /// donateur ne doit jamais pouvoir remonter à l'adresse de livraison.
@@ -2212,12 +2240,12 @@ model SalesOrder {
   promoCode String? @map("promo_code")
 
   /// **Entiers en Ariary** (D6).
-  subtotal          Int @map("subtotal")
-  shippingFee       Int @default(0) @map("shipping_fee")
-  discount          Int @default(0)
-  shippingDiscount  Int @default(0) @map("shipping_discount")
-  walletCreditUsed  Int @default(0) @map("wallet_credit_used")
-  total             Int
+  subtotal         Int @map("subtotal")
+  shippingFee      Int @default(0) @map("shipping_fee")
+  discount         Int @default(0)
+  shippingDiscount Int @default(0) @map("shipping_discount")
+  walletCreditUsed Int @default(0) @map("wallet_credit_used")
+  total            Int
 
   buyerNote String? @map("buyer_note")
 
@@ -2253,8 +2281,8 @@ model OrderLine {
   variant   Variant @relation(fields: [variantId], references: [id], onDelete: Restrict)
   variantId String  @map("variant_id") @db.Uuid
 
-  shop       Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
-  shopId String   @map("shop_id") @db.Uuid
+  shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  shopId String @map("shop_id") @db.Uuid
 
   quantity     Int
   /// **FIGÉ à la commande.**
@@ -2334,15 +2362,15 @@ model Payment {
   idempotencyKey    String  @unique @map("idempotency_key")
   failureReason     String? @map("failure_reason")
 
-  retryCount   Int       @default(0) @map("retry_count")
-  nextRetryAt  DateTime? @map("next_retry_at") @db.Timestamptz(6)
+  retryCount  Int       @default(0) @map("retry_count")
+  nextRetryAt DateTime? @map("next_retry_at") @db.Timestamptz(6)
 
   /// La diaspora paie depuis l'étranger : on garde ce qu'elle a réellement vu.
-  payerUserId           String?  @map("payer_user_id") @db.Uuid
-  payerCountry          String?  @map("payer_country")
-  amountSourceCurrency  Int?     @map("amount_source_currency")
-  sourceCurrency        String?  @map("source_currency")
-  indicativeRate        Decimal? @map("indicative_rate") @db.Decimal(12, 6)
+  payerUserId          String?  @map("payer_user_id") @db.Uuid
+  payerCountry         String?  @map("payer_country")
+  amountSourceCurrency Int?     @map("amount_source_currency")
+  sourceCurrency       String?  @map("source_currency")
+  indicativeRate       Decimal? @map("indicative_rate") @db.Decimal(12, 6)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -2408,15 +2436,15 @@ model Shipment {
   order   SalesOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
   orderId String     @unique @map("order_id") @db.Uuid
 
-  shop       Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
-  shopId String   @map("shop_id") @db.Uuid
+  shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  shopId String @map("shop_id") @db.Uuid
 
-  status          ShipmentStatus @default(preparing)
+  status         ShipmentStatus @default(preparing)
   /// `coursier`, `transporteur`, `main propre` — **non vérifié**.
-  declaredMethod  String?        @map("declared_method")
+  declaredMethod String?        @map("declared_method")
   /// Figé à la création : savoir après coup si le numéro était vérifié change
   /// la lecture d'un litige.
-  verifiedPhone   Boolean        @default(false) @map("verified_phone")
+  verifiedPhone  Boolean        @default(false) @map("verified_phone")
 
   attemptCount  Int     @default(0) @map("attempt_count")
   failureReason String? @map("failure_reason")
@@ -2461,11 +2489,11 @@ model HandoverThread {
   order   SalesOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
   orderId String     @unique @map("order_id") @db.Uuid
 
-  participants    Json
-  agreedLocation  String?   @map("agreed_location")
-  agreedTime      DateTime? @map("agreed_time") @db.Timestamptz(6)
+  participants   Json
+  agreedLocation String?   @map("agreed_location")
+  agreedTime     DateTime? @map("agreed_time") @db.Timestamptz(6)
   /// Débloque le paiement du cadeau (`DP-10`).
-  agreedAt        DateTime? @map("agreed_at") @db.Timestamptz(6)
+  agreedAt       DateTime? @map("agreed_at") @db.Timestamptz(6)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
@@ -2488,10 +2516,10 @@ model Content {
   author   User   @relation(fields: [authorId], references: [id], onDelete: Restrict)
   authorId String @map("author_id") @db.Uuid
 
-  type          ContentType
-  mediaUrl      String       @map("media_url")
-  thumbnailUrl  String?      @map("thumbnail_url")
-  durationS     Int?         @map("duration_s")
+  type         ContentType
+  mediaUrl     String      @map("media_url")
+  thumbnailUrl String?     @map("thumbnail_url")
+  durationS    Int?        @map("duration_s")
 
   status ContentStatus @default(draft)
 
@@ -2560,12 +2588,12 @@ model ContentStatistic {
   content   Content @relation(fields: [contentId], references: [id], onDelete: Restrict)
   contentId String  @id @map("content_id") @db.Uuid
 
-  views          Int @default(0)
-  avgDurationS   Int @default(0) @map("avg_duration_s")
-  articleClicks  Int @default(0) @map("article_clicks")
-  takeItClicks   Int @default(0) @map("take_it_clicks")
-  sales          Int @default(0)
-  earnings       Int @default(0)
+  views         Int @default(0)
+  avgDurationS  Int @default(0) @map("avg_duration_s")
+  articleClicks Int @default(0) @map("article_clicks")
+  takeItClicks  Int @default(0) @map("take_it_clicks")
+  sales         Int @default(0)
+  earnings      Int @default(0)
 
   computedAt DateTime @default(now()) @map("computed_at") @db.Timestamptz(6)
 
@@ -2691,8 +2719,8 @@ model Review {
   author   User   @relation(fields: [authorId], references: [id], onDelete: Restrict)
   authorId String @map("author_id") @db.Uuid
 
-  shop       Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
-  shopId String   @map("shop_id") @db.Uuid
+  shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  shopId String @map("shop_id") @db.Uuid
 
   article   Article? @relation(fields: [articleId], references: [id], onDelete: Restrict)
   articleId String?  @map("article_id") @db.Uuid
@@ -2724,15 +2752,15 @@ model Review {
 /// chaque composante (R-T10) : un score qu'on ne peut pas expliquer à la
 /// boutique concernée est un score qu'elle contestera.
 model TrustScore {
-  shop       Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
-  shopId String   @id @map("shop_id") @db.Uuid
+  shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  shopId String @id @map("shop_id") @db.Uuid
 
-  score                  Decimal @default(0) @db.Decimal(4, 2)
-  honoredSalesCount      Int     @default(0) @map("honored_sales_count")
-  actualShippingDelayH   Int?    @map("actual_shipping_delay_h")
-  cancellationRate       Decimal @default(0) @map("cancellation_rate") @db.Decimal(5, 4)
-  disputeRate            Decimal @default(0) @map("dispute_rate") @db.Decimal(5, 4)
-  breakdown              Json?
+  score                Decimal @default(0) @db.Decimal(4, 2)
+  honoredSalesCount    Int     @default(0) @map("honored_sales_count")
+  actualShippingDelayH Int?    @map("actual_shipping_delay_h")
+  cancellationRate     Decimal @default(0) @map("cancellation_rate") @db.Decimal(5, 4)
+  disputeRate          Decimal @default(0) @map("dispute_rate") @db.Decimal(5, 4)
+  breakdown            Json?
 
   computedAt DateTime @default(now()) @map("computed_at") @db.Timestamptz(6)
 
@@ -2781,17 +2809,17 @@ model Sanction {
   user   User   @relation("sanctionne", fields: [userId], references: [id], onDelete: Restrict)
   userId String @map("user_id") @db.Uuid
 
-  type        SanctionType
-  reasonText  String       @map("reason_text")
+  type       SanctionType
+  reasonText String       @map("reason_text")
   /// En jours. `NULL` = définitive.
-  duration    Int?
+  duration   Int?
 
   appliedBy   User   @relation("applicateur_sanction", fields: [appliedById], references: [id], onDelete: Restrict)
   appliedById String @map("applied_by_id") @db.Uuid
 
-  contested            Boolean @default(false)
-  contestationOutcome  String? @map("contestation_outcome")
-  investigatedById     String? @map("investigated_by_id") @db.Uuid
+  contested           Boolean @default(false)
+  contestationOutcome String? @map("contestation_outcome")
+  investigatedById    String? @map("investigated_by_id") @db.Uuid
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
@@ -2926,8 +2954,8 @@ model Preorder {
 
   /// Paramétré (R-N9) : la part libérée avant livraison, pour que la créatrice
   /// puisse produire.
-  releasedAdvance  Int      @default(0) @map("released_advance")
-  maxShippingDate  DateTime @map("max_shipping_date") @db.Timestamptz(6)
+  releasedAdvance Int      @default(0) @map("released_advance")
+  maxShippingDate DateTime @map("max_shipping_date") @db.Timestamptz(6)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -2968,8 +2996,8 @@ model PreorderCommitment {
 model ConfirmedSaleLog {
   id String @id @default(uuid(7)) @db.Uuid
 
-  shop       Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
-  shopId String   @map("shop_id") @db.Uuid
+  shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  shopId String @map("shop_id") @db.Uuid
 
   user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
   userId String @map("user_id") @db.Uuid
@@ -2987,8 +3015,8 @@ model ConfirmedSaleLog {
 model CustomerRank {
   id String @id @default(uuid(7)) @db.Uuid
 
-  shop       Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
-  shopId String   @map("shop_id") @db.Uuid
+  shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  shopId String @map("shop_id") @db.Uuid
 
   user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
   userId String @map("user_id") @db.Uuid
@@ -2996,13 +3024,13 @@ model CustomerRank {
   tier   LoyaltyTier? @relation(fields: [tierId], references: [id], onDelete: SetNull)
   tierId String?      @map("tier_id") @db.Uuid
 
-  score        Int @default(0)
-  totalAmount  Int @default(0) @map("total_amount")
-  orderCount   Int @default(0) @map("order_count")
+  score       Int @default(0)
+  totalAmount Int @default(0) @map("total_amount")
+  orderCount  Int @default(0) @map("order_count")
 
-  lastOrderAt         DateTime? @map("last_order_at") @db.Timestamptz(6)
-  lostDisputesCount   Int       @default(0) @map("lost_disputes_count")
-  cancellationsCount  Int       @default(0) @map("cancellations_count")
+  lastOrderAt        DateTime? @map("last_order_at") @db.Timestamptz(6)
+  lostDisputesCount  Int       @default(0) @map("lost_disputes_count")
+  cancellationsCount Int       @default(0) @map("cancellations_count")
 
   computedAt DateTime @default(now()) @map("computed_at") @db.Timestamptz(6)
 
@@ -3015,8 +3043,8 @@ model CustomerRank {
 /// **Jamais visible du client.** C'est une note interne de boutique ; la rendre
 /// visible transformerait un outil de suivi en insulte publique.
 model CustomerNote {
-  shop       Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
-  shopId String   @map("shop_id") @db.Uuid
+  shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  shopId String @map("shop_id") @db.Uuid
 
   user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
   userId String @map("user_id") @db.Uuid
@@ -3074,7 +3102,7 @@ model WardrobeItem {
   origine WardrobeItemOrigin @default(manual)
 
   commande   SalesOrder? @relation(fields: [commandeId], references: [id], onDelete: Restrict)
-  commandeId String?   @map("sales_order_id") @db.Uuid
+  commandeId String?     @map("sales_order_id") @db.Uuid
 
   article   Article? @relation(fields: [articleId], references: [id], onDelete: Restrict)
   articleId String?  @map("article_id") @db.Uuid
@@ -3112,7 +3140,7 @@ model LookPiece {
   lookId String @map("look_id") @db.Uuid
 
   piece   WardrobeItem @relation(fields: [pieceId], references: [id], onDelete: Restrict)
-  pieceId String        @map("wardrobe_item_id") @db.Uuid
+  pieceId String       @map("wardrobe_item_id") @db.Uuid
 
   /// La position dans la composition visuelle.
   position Json?
@@ -3135,9 +3163,9 @@ model GiftCart {
   compositriceId String @map("composer_id") @db.Uuid
 
   commande   SalesOrder? @relation(fields: [commandeId], references: [id], onDelete: Restrict)
-  commandeId String?   @unique @map("sales_order_id") @db.Uuid
+  commandeId String?     @unique @map("sales_order_id") @db.Uuid
 
-  lienPartage String             @unique @map("share_link")
+  lienPartage String         @unique @map("share_link")
   statut      GiftCartStatus @default(composed)
   message     String?
 
@@ -3158,8 +3186,8 @@ model GiftCart {
 model ShopSubscription {
   id String @id @default(uuid(7)) @db.Uuid
 
-  shop       Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
-  shopId String   @map("shop_id") @db.Uuid
+  shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  shopId String @map("shop_id") @db.Uuid
 
   tier   SubscriptionTier       @default(free)
   status ShopSubscriptionStatus @default(active)
@@ -3203,8 +3231,8 @@ model ClubMembership {
 model Featured {
   id String @id @default(uuid(7)) @db.Uuid
 
-  shop       Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
-  shopId String   @map("shop_id") @db.Uuid
+  shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  shopId String @map("shop_id") @db.Uuid
 
   type       FeaturedType
   targetType String       @map("target_type")
@@ -3273,7 +3301,7 @@ model Notification {
 
   type    String
   channel NotificationChannel
-  status  NotificationStatus @default(pending)
+  status  NotificationStatus  @default(pending)
 
   title String
   body  String
@@ -3373,7 +3401,7 @@ model Discrepancy {
   referenceExterne String? @map("external_reference")
   paiementId       String? @map("paiement_id") @db.Uuid
 
-  montantEcart Int         @map("discrepancy_amount")
+  montantEcart Int               @map("discrepancy_amount")
   statut       DiscrepancyStatus @default(open)
   commentaire  String?
 
@@ -3421,10 +3449,10 @@ model DailyAggregate {
 /// Statistiques de boutique par jour **et par origine** : sans l'origine, on ne
 /// sait pas si c'est le direct ou le catalogue qui vend, donc où investir.
 model ShopAggregate {
-  shop       Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
-  shopId String   @map("shop_id") @db.Uuid
+  shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  shopId String @map("shop_id") @db.Uuid
 
-  jour    DateTime     @db.Date
+  jour    DateTime   @db.Date
   origine SaleOrigin
 
   vues            Int @default(0)
