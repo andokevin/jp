@@ -42,3 +42,4 @@ export * as profile from './profile.js';
 export * as settings from './settings.js';
 export * as guest from './guest.js';
 export * as block from './block.js';
+export * as recovery from './recovery.js';
