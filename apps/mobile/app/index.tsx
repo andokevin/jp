@@ -29,6 +29,7 @@ import {
   EMAIL_CHANGE_LABELS,
   DATA_SAVER_LABELS,
   GUEST_LABELS,
+  PHONE_LABELS,
   guestTokenToAttach,
   LANGUAGE_LABELS,
   PROFILE_LABELS,
@@ -399,6 +400,7 @@ function AccueilProvisoire({
           <LienEconomie langue={langue} />
           <LienBlocages langue={langue} />
           <LienChangementEmail langue={langue} />
+          <LienTelephone langue={langue} />
           <Pressable onPress={surAppareils} accessibilityRole="button" style={styles.jalonBouton}>
             <Text style={styles.jalonBoutonTexte}>Appareils connectés</Text>
           </Pressable>
@@ -491,6 +493,19 @@ function LienChangementEmail({ langue }: { readonly langue: Language }) {
       <Text style={styles.lienCompteTexte}>
         {EMAIL_CHANGE_LABELS[screenLanguage(langue)].entry}
       </Text>
+    </Pressable>
+  );
+}
+
+/** L'entrée vers « Mon téléphone » (F0.16), en attendant la commande (F3.3). */
+function LienTelephone({ langue }: { readonly langue: Language }) {
+  return (
+    <Pressable
+      onPress={() => router.push('/telephone')}
+      accessibilityRole="link"
+      style={styles.lienCompte}
+    >
+      <Text style={styles.lienCompteTexte}>{PHONE_LABELS[screenLanguage(langue)].entry}</Text>
     </Pressable>
   );
 }

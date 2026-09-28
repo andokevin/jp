@@ -91,3 +91,9 @@ export * from './email-change-api.js';
 export * from './email-change-flow.js';
 export * from './email-change-hook.js';
 export * from './email-change-labels.js';
+
+// F0.16 — téléphone en contact de livraison
+export * from './phone-api.js';
+export * from './phone-flow.js';
+export * from './phone-hook.js';
+export * from './phone-labels.js';
