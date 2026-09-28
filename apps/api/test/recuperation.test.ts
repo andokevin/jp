@@ -125,7 +125,7 @@ async function compteAvecHistorique() {
   n += 1;
   const email = unEmailNeuf('recup');
   const u = await base.prisma.user.create({
-    data: { email, firstName: 'Hanta', phone: '+261349999999' },
+    data: { email, firstName: 'Hanta', phone: '0349999999' },
   });
   // Le téléphone qui compte : celui d'une adresse de livraison (RR-3).
   await base.appli.query(

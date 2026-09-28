@@ -174,7 +174,8 @@ describe('PUT /moi/profil — remplacer', () => {
     const { utilisateur } = await unCompteConnecte();
     await base.proprietaire.query(
       `UPDATE app_user SET status = 'deleted', email = 'supprime+' || id || '@jp.invalid',
-         first_name = NULL, last_name = NULL, phone = NULL, photo_url = NULL, birth_date = NULL,
+         first_name = NULL, last_name = NULL, phone = NULL, phone_verified_at = NULL,
+         photo_url = NULL, birth_date = NULL,
          gender = NULL, password_fingerprint = NULL, deleted_at = now()
        WHERE id = $1`,
       [utilisateur.id],
