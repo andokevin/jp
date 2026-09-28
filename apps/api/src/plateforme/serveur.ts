@@ -89,6 +89,13 @@ export interface OptionsServeur {
    * `main.ts` la remplit depuis `config.originesAutorisees(process.env)`.
    */
   readonly origines?: readonly string[];
+  /**
+   * F0.14 — combien de relais (répartiteur, CDN) précèdent l'API. `req.ip`
+   * est lu à cette profondeur dans `X-Forwarded-For` ; `true` (le défaut
+   * historique) croit l'adresse la plus à gauche, que le client écrit
+   * lui-même — et le plafond OTP par IP se contourne alors.
+   */
+  readonly confianceProxy?: boolean | number;
 }
 
 export async function creerServeur(options: OptionsServeur): Promise<FastifyInstance> {
@@ -124,7 +131,15 @@ export async function creerServeur(options: OptionsServeur): Promise<FastifyInst
     // requête depuis l'application mobile jusqu'à la file asynchrone.
     genReqId: (req) => (req.headers[HEADERS.correlation.toLowerCase()] as string) ?? randomUUID(),
     disableRequestLogging: false,
-    trustProxy: true,
+    // Un nombre N : on croit les N relais les plus proches (`hop < N`). Écrit
+    // en fonction : les types de Fastify n'acceptent pas le nombre directement.
+    trustProxy:
+      typeof options.confianceProxy === 'number'
+        ? (
+            (n: number) => (_adresse: string, saut: number) =>
+              saut < n
+          )(options.confianceProxy)
+        : (options.confianceProxy ?? true),
   });
 
   await app.register(helmet, { contentSecurityPolicy: false });
@@ -160,6 +175,10 @@ export async function creerServeur(options: OptionsServeur): Promise<FastifyInst
     // Vingt-quatre heures de cache, c'est le plafond que Chrome applique de
     // toute façon ; Firefox s'arrête à 24 h lui aussi.
     maxAge: 86_400,
+    // `exposedHeaders` : sans lui, un navigateur cache `Retry-After` au code de
+    // la page (ce n'est pas un en-tête « simple » pour CORS) — et le web ne
+    // pourrait pas afficher le décompte d'un refus de débit (F0.14 RD-3).
+    exposedHeaders: ['Retry-After'],
   });
 
   const limiteur = options.limiteur ?? new Limiteur();

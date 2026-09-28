@@ -224,6 +224,8 @@ export const EVENEMENTS = {
   compteConnecte: 'compte.connecte',
   codeOtpEnvoye: 'code_otp.envoye',
   emailVerifie: 'email.verifie',
+  /** F0.14 (D6) — avec la portée du refus (`ip`, `jour`, `heure`, `minute`), jamais l'adresse. */
+  otpDebitDepasse: 'otp.debit_depasse',
 
   // ── Session longue et multi-appareil (F0.2) ───────────────────────────────
   sessionRafraichie: 'session.rafraichie',

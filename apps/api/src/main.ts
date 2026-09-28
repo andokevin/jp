@@ -20,6 +20,10 @@ import { originesAutorisees, dureeJetonAcces, configVerification } from './plate
 import { enregistrerRoutes } from './modules/identite/routes.js';
 import { dependancesVerification, type OptionsVerification } from './modules/identite/index.js';
 import { empilerDecision } from './jobs/verification.js';
+import { Redis } from 'ioredis';
+import { Limiteur } from './plateforme/debit.js';
+import { MagasinDebitRedis } from './plateforme/debit-redis.js';
+import { mesures } from './observabilite/index.js';
 
 /**
  * Le port. 3000 par défaut, et ce n'est pas un choix libre : `apps/web`
@@ -89,13 +93,42 @@ const verification: OptionsVerification | undefined = cfgVerification
     }
   : undefined;
 
+// F0.14 (D2) — le débit sur Redis quand il est là : toutes les instances de
+// l'API partagent alors les mêmes compteurs, et un redémarrage ne les remet
+// pas à zéro. Sans REDIS_URL (développement), en mémoire — et on le dit.
+const URL_REDIS = process.env['REDIS_URL'];
+const redisDebit = URL_REDIS ? new Redis(URL_REDIS, { maxRetriesPerRequest: 2 }) : null;
+// Sans écouteur, ioredis rend chaque erreur de connexion « non gérée » et
+// remplit les journaux ; la panne, elle, est comptée par `surPanne`.
+redisDebit?.on('error', () => undefined);
+const limiteur = redisDebit
+  ? new Limiteur(
+      new MagasinDebitRedis(redisDebit, 'jp:debit:', () =>
+        mesures.compter('debit.redis_indisponible'),
+      ),
+    )
+  : new Limiteur();
+if (!redisDebit) console.warn('REDIS_URL absent : le débit est tenu en mémoire de ce processus.');
+
+// F0.14 — le nombre de relais devant l'API (TRUST_PROXY=1 derrière un seul
+// répartiteur). Absent : le comportement historique, à fixer au déploiement.
+const confiance = process.env['TRUST_PROXY'];
+const CONFIANCE_PROXY =
+  confiance === undefined
+    ? undefined
+    : /^\d+$/.test(confiance)
+      ? Number(confiance)
+      : confiance === 'true';
+
 const app = await creerServeur({
   db: base,
   origines: ORIGINES,
+  limiteur,
+  ...(CONFIANCE_PROXY !== undefined ? { confianceProxy: CONFIANCE_PROXY } : {}),
   // Le point d'injection des routes métier. Aujourd'hui un module, demain
   // seize : cette fonction est l'unique endroit où la liste s'allonge.
   modules: (fastify, prisma) => {
-    enregistrerRoutes(fastify, prisma, verification);
+    enregistrerRoutes(fastify, prisma, verification, limiteur);
   },
 });
 

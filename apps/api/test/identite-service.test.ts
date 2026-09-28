@@ -45,7 +45,11 @@ describe('service.demanderCode', () => {
     expect(codes).toHaveLength(1);
   });
 
-  it('signup + existing account : returns the same shape but writes NOTHING (R-C9)', async () => {
+  // F0.14 RD-4 — the no-op branches now do the SAME WORK as a real request
+  // (one OTP row), because skipping the write made them measurably faster and
+  // leaked the account's existence through timing. The row is born consumed :
+  // nobody knows that code and the verifier never reads consumed rows.
+  it('signup + existing account : same shape, and only a row BORN CONSUMED (R-C9, RD-4)', async () => {
     const email = unEmailNeuf();
     await creerUtilisateur(base.prisma, email);
 
@@ -54,13 +58,12 @@ describe('service.demanderCode', () => {
     // Response identical to the "unknown email" case — that IS the invariant.
     expect(reponse).toEqual({ ok: true, expiresInS: auth.OTP_TTL_SECONDS });
 
-    // No OTP row must exist : the whole point is to avoid signalling
-    // "this address is already known" through side effects.
     const codes = await base.prisma.otpCode.findMany({ where: { email } });
-    expect(codes).toHaveLength(0);
+    expect(codes).toHaveLength(1);
+    expect(codes[0]!.consumedAt).toBeInstanceOf(Date);
   });
 
-  it('login + unknown email : returns the same shape but writes NOTHING (R-C9)', async () => {
+  it('login + unknown email : same shape, and only a row BORN CONSUMED (R-C9, RD-4)', async () => {
     const email = unEmailNeuf();
 
     const reponse = await service.demanderCode(base.prisma, { email, purpose: 'login' });
@@ -68,7 +71,8 @@ describe('service.demanderCode', () => {
     expect(reponse).toEqual({ ok: true, expiresInS: auth.OTP_TTL_SECONDS });
 
     const codes = await base.prisma.otpCode.findMany({ where: { email } });
-    expect(codes).toHaveLength(0);
+    expect(codes).toHaveLength(1);
+    expect(codes[0]!.consumedAt).toBeInstanceOf(Date);
   });
 
   it('login + existing account : stores an OTP', async () => {
@@ -97,14 +101,17 @@ describe('service.demanderCode', () => {
   it('email is normalised to lowercase before lookup AND storage', async () => {
     // Direction 1 — the LOOKUP lowercases. Create the user in lowercase, ask
     // in mixed case : the service must recognise them as the same person and
-    // take the signup-with-existing-account branch (= no OTP).
+    // take the signup-with-existing-account branch (= no USABLE OTP : F0.14
+    // writes a row born consumed).
     const email = unEmailNeuf();
     await creerUtilisateur(base.prisma, email);
     await service.demanderCode(base.prisma, {
       email: email.toUpperCase(),
       purpose: 'signup',
     });
-    expect(await base.prisma.otpCode.findMany({ where: { email } })).toHaveLength(0);
+    expect(await base.prisma.otpCode.findMany({ where: { email, consumedAt: null } })).toHaveLength(
+      0,
+    );
 
     // Direction 2 — STORAGE lowercases. On a genuinely new mixed-case address,
     // the OTP row must land under the lowercase form — otherwise the verifier

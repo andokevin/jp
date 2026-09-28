@@ -85,9 +85,26 @@ export const depot = {
   },
 
   /** Enregistre un code OTP haché. */
-  async enregistrerCodeOtp(db: PrismaClient, email: string, codeHash: string, expiresAt: Date) {
+  /**
+   * `consumedAt` renseigné : la ligne naît consommée — F0.14 RD-4, la demande
+   * sans objet fait le même travail qu'une vraie, sans laisser de code
+   * utilisable.
+   */
+  async enregistrerCodeOtp(
+    db: PrismaClient,
+    email: string,
+    codeHash: string,
+    expiresAt: Date,
+    options: { readonly consumedAt?: Date; readonly ipAddress?: string } = {},
+  ) {
     return db.otpCode.create({
-      data: { email, codeHash, expiresAt },
+      data: {
+        email,
+        codeHash,
+        expiresAt,
+        ...(options.consumedAt ? { consumedAt: options.consumedAt } : {}),
+        ...(options.ipAddress ? { ipAddress: options.ipAddress } : {}),
+      },
     });
   },
 

@@ -37,6 +37,7 @@ import { profilAcheteur } from './profil.js';
 import { langueCompte } from './langue.js';
 import { economieCompte } from './economie.js';
 import { blocages } from './blocages.js';
+import { delaiLisible, parametresOtp, reglesOtp } from './parametres-otp.js';
 import { recevoirWebhook } from './webhook-didit.js';
 import { PRESTATAIRE_ABSENT } from './prestataire/didit.js';
 import { EVENEMENTS, journal, mesurer, mesures } from '../../observabilite/index.js';
@@ -197,8 +198,13 @@ export function enregistrerRoutes(
   app: FastifyInstance,
   db: PrismaClient,
   optionsVerification: OptionsVerification = VERIFICATION_ABSENTE,
+  /**
+   * F0.14 (D2) — injecté par `main.ts` : sur Redis en production, pour que
+   * toutes les instances de l'API partagent les mêmes compteurs. Défaut en
+   * mémoire : tests et développement.
+   */
+  limiteur: Limiteur = new Limiteur(),
 ) {
-  const limiteur = new Limiteur();
   enregistrerRoutesVerification(app, db, limiteur, optionsVerification);
   enregistrerRoutesCompte(app, db, limiteur);
   enregistrerRoutesProfil(app, db, limiteur);
@@ -234,9 +240,19 @@ export function enregistrerRoutes(
           purpose: parse.data.purpose ?? ('signup' as const),
         };
 
-        const cleLimiteur = `otp:${donnees.email}`;
-        const verdict = await limiteur.verifier(cleLimiteur, REGLES.ecriture);
-        if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+        // F0.14 — les quatre barrières, tout ou rien, dans l'ordre IP → jour →
+        // heure → minute (RD-2). APRÈS la validation du corps : une adresse
+        // mal formée n'use aucun quota. Le refus sort en 429 avec
+        // `Retry-After` et un délai lisible (RD-3).
+        const reglages = await parametresOtp(db);
+        const verdict = await limiteur.consommer(
+          reglesOtp(reglages, donnees.email, req.ip || 'inconnue'),
+        );
+        if (!verdict.autorise) {
+          mesurer(EVENEMENTS.otpDebitDepasse, { portee: verdict.refusePar });
+          reply.header('retry-after', String(verdict.attendreS));
+          throw ERREURS.OTP_DEBIT_DEPASSE(delaiLisible(verdict.attendreS));
+        }
 
         const corps = await service.demanderCode(db, donnees);
         return { status: 202, corps };

@@ -80,20 +80,60 @@ export class MagasinMemoire implements MagasinDebit {
     this.compteurs.delete(cle);
   }
 
+  /**
+   * F0.14 (D1) — les instants des demandes ACCEPTÉES, par clé, avec la
+   * fenêtre (pour le nettoyage). Un tableau trié : on n'y ajoute que
+   * `maintenant`, qui ne recule pas.
+   */
+  private readonly journaux = new Map<string, { fenetreMs: number; instants: number[] }>();
+
   async consommer(
-    _entrees: readonly EntreeDebit[],
-    _maintenant: number,
+    entrees: readonly EntreeDebit[],
+    maintenant: number,
   ): Promise<{ readonly refusee: number | null; readonly attendreMs: number }> {
-    throw new Error('F0.14 — fenêtre glissante : issue #33');
+    // Phase 1 — vérifier, sans rien écrire. Une seule boucle synchrone : rien
+    // ne s'intercale entre la vérification et l'enregistrement (pas d'await).
+    const journaux = entrees.map((e) => this.purger(e, maintenant));
+    for (let i = 0; i < entrees.length; i += 1) {
+      const { max, fenetreMs } = entrees[i]!;
+      const instants = journaux[i]!;
+      if (instants.length >= max) {
+        // Il faut voir sortir assez d'instants pour repasser SOUS le plafond :
+        // le (n − max + 1)ᵉ plus ancien, d'indice n − max.
+        const libere = instants[instants.length - max]! + fenetreMs;
+        return { refusee: i, attendreMs: Math.max(0, libere - maintenant) };
+      }
+    }
+    // Phase 2 — tout est passé : enregistrer partout.
+    for (const instants of journaux) instants.push(maintenant);
+    return { refusee: null, attendreMs: 0 };
   }
 
-  /** Retire les entrées expirées. Sans ça, la carte grossit indéfiniment. */
+  /** Le journal de la clé, débarrassé des instants sortis de la fenêtre. */
+  private purger(e: EntreeDebit, maintenant: number): number[] {
+    const journal = this.journaux.get(e.cle) ?? { fenetreMs: e.fenetreMs, instants: [] };
+    journal.fenetreMs = e.fenetreMs;
+    const debut = maintenant - e.fenetreMs;
+    let n = 0;
+    while (n < journal.instants.length && journal.instants[n]! <= debut) n += 1;
+    if (n > 0) journal.instants.splice(0, n);
+    this.journaux.set(e.cle, journal);
+    return journal.instants;
+  }
+
   nettoyer(): number {
     const maintenant = Date.now();
     let retirees = 0;
     for (const [cle, v] of this.compteurs) {
       if (v.expiresAt <= maintenant) {
         this.compteurs.delete(cle);
+        retirees++;
+      }
+    }
+    for (const [cle, j] of this.journaux) {
+      const dernier = j.instants[j.instants.length - 1];
+      if (dernier === undefined || dernier <= maintenant - j.fenetreMs) {
+        this.journaux.delete(cle);
         retirees++;
       }
     }
@@ -118,18 +158,36 @@ export class Limiteur {
     };
   }
 
-  /** Après une réussite, on remet le compteur à zéro : la personne est légitime. */
   /**
    * F0.14 (D3) — plusieurs règles, tout ou rien, dans l'ordre donné : la
    * première qui refuse est rendue ; si aucune ne refuse, toutes enregistrent.
    */
   async consommer(
-    _regles: readonly RegleNommee[],
-    _maintenant: number = Date.now(),
+    regles: readonly RegleNommee[],
+    maintenant: number = Date.now(),
   ): Promise<VerdictNomme> {
-    throw new Error('F0.14 — consommer : issue #33');
+    const r = await this.magasin.consommer(
+      // `max` au moins 1 : un plafond nul donnerait NaN ici et une erreur Lua
+      // dans Redis. Le CHECK de `setting` l'interdit déjà ; ceci le rend
+      // impossible quel que soit l'appelant.
+      regles.map(({ cle, regle }) => ({
+        cle,
+        max: Math.max(1, regle.max),
+        fenetreMs: regle.fenetreMs,
+      })),
+      maintenant,
+    );
+    if (r.refusee === null) return { autorise: true, attendreS: 0, refusePar: null };
+    return {
+      autorise: false,
+      // Au moins une seconde : « réessayez dans 0 s » serait un refus sans
+      // délai, exactement ce que R-C8 interdit.
+      attendreS: Math.max(1, Math.ceil(r.attendreMs / 1000)),
+      refusePar: regles[r.refusee]?.nom ?? null,
+    };
   }
 
+  /** Après une réussite, on remet le compteur à zéro : la personne est légitime. */
   async reussi(cle: string): Promise<void> {
     await this.magasin.reinitialiser(cle);
   }
