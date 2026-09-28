@@ -30,6 +30,7 @@ import { verification, type DependancesVerification } from './verification.js';
 import { compte, SuppressionBloquee } from './compte.js';
 import { profilAcheteur } from './profil.js';
 import { langueCompte } from './langue.js';
+import { economieCompte } from './economie.js';
 import { recevoirWebhook } from './webhook-didit.js';
 import { PRESTATAIRE_ABSENT } from './prestataire/didit.js';
 import { journal, mesures } from '../../observabilite/index.js';
@@ -120,6 +121,11 @@ export const routes = [
     quoi: 'Choisir la langue du compte — notifications, factures (F0.8)',
   },
   {
+    methode: 'PUT',
+    chemin: settings.PATHS.economie,
+    quoi: 'Copier sur le compte le mode économie de données de l’appareil (F0.9)',
+  },
+  {
     methode: 'POST',
     chemin: '/prestataires/didit/webhook',
     quoi: 'Signal de changement de statut du prestataire de vérification (F0.6)',
@@ -178,7 +184,7 @@ export function enregistrerRoutes(
   enregistrerRoutesVerification(app, db, limiteur, optionsVerification);
   enregistrerRoutesCompte(app, db, limiteur);
   enregistrerRoutesProfil(app, db, limiteur);
-  enregistrerRoutesLangue(app, db, limiteur);
+  enregistrerRoutesReglages(app, db, limiteur);
 
   // 1. Send an OTP
   app.post('/identite/otp/emettre', async (req, reply) => {
@@ -572,10 +578,10 @@ function enregistrerRoutesProfil(app: FastifyInstance, db: PrismaClient, limiteu
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// F0.8 — la langue du compte
+// F0.8, F0.9 — les réglages du compte : langue, économie de données
 // ═══════════════════════════════════════════════════════════════════════════
 
-function enregistrerRoutesLangue(app: FastifyInstance, db: PrismaClient, limiteur: Limiteur) {
+function enregistrerRoutesReglages(app: FastifyInstance, db: PrismaClient, limiteur: Limiteur) {
   app.put(settings.PATHS.langue, async (req, reply) => {
     const identite = exigerIdentite(req.identite);
     const verdict = await limiteur.verifier(`langue:${identite.userId}`, REGLES.ecriture);
@@ -583,6 +589,17 @@ function enregistrerRoutesLangue(app: FastifyInstance, db: PrismaClient, limiteu
     const parse = settings.LanguageRequestSchema.safeParse(req.body);
     if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
     return reply.code(200).send(await langueCompte.definir(db, identite.userId, parse.data.langue));
+  });
+  // F0.9 — même câblage que la langue : identité, débit, schéma strict.
+  app.put(settings.PATHS.economie, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const verdict = await limiteur.verifier(`economie:${identite.userId}`, REGLES.ecriture);
+    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+    const parse = settings.DataSaverRequestSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return reply
+      .code(200)
+      .send(await economieCompte.definir(db, identite.userId, parse.data.actif));
   });
 }
 

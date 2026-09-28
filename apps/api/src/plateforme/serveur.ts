@@ -177,6 +177,27 @@ export async function creerServeur(options: OptionsServeur): Promise<FastifyInst
     reply.header(HEADERS.correlation, contexte.correlation);
   });
 
+  // ── F0.9 (RE-7) — `Vary`, sur TOUTE réponse, erreurs et 404 compris ──────
+  //
+  // Toute réponse peut dépendre de deux en-têtes : la langue (messages
+  // d'erreur traduits) et l'économie de données. Sans `Vary`, un cache
+  // intermédiaire — opérateur, CDN — servirait la version malgache à un
+  // francophone, ou la version légère à qui ne l'a pas demandée.
+  //
+  // `onSend` et non `onRequest`, et une FUSION et non un `reply.header` :
+  // `reply.header` REMPLACE la valeur, or `@fastify/cors` pose déjà
+  // `Vary: Origin`, et une route peut poser le sien. Écraser `Origin`
+  // laisserait un cache servir l'`Access-Control-Allow-Origin` d'une origine à
+  // une autre (défaut trouvé en revue). `onSend` passe aussi après une erreur
+  // levée dans `onRequest`, que le hook d'entrée n'aurait jamais atteinte.
+  app.addHook('onSend', async (_req, reply, payload) => {
+    reply.header(
+      'vary',
+      fusionnerVary(reply.getHeader('vary'), [HEADERS.language, HEADERS.dataSaver]),
+    );
+    return payload;
+  });
+
   // `AsyncLocalStorage` doit envelopper le TRAITEMENT, pas seulement le hook :
   // sans ça, le contexte serait perdu au premier `await` du gestionnaire.
   app.addHook('preHandler', (req, _reply, suite) => {
@@ -264,4 +285,23 @@ export function arretPropre(app: FastifyInstance, fermerDb: () => Promise<void>)
       })();
     });
   }
+}
+
+/**
+ * Ajoute des noms à un `Vary` existant, sans doublon et sans casse différente
+ * (`Origin` et `origin` sont le même en-tête). Exportée pour le test.
+ */
+export function fusionnerVary(
+  existant: string | number | readonly string[] | undefined,
+  ajouts: readonly string[],
+): string {
+  const brut = Array.isArray(existant) ? existant.join(',') : String(existant ?? '');
+  const noms = brut
+    .split(',')
+    .map((n) => n.trim())
+    .filter((n) => n !== '');
+  for (const a of ajouts) {
+    if (!noms.some((n) => n.toLowerCase() === a.toLowerCase())) noms.push(a);
+  }
+  return noms.join(', ');
 }

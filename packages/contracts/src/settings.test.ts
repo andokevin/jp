@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { LANGUAGES } from '@jp/i18n';
 
-import { APP_LANGUAGES, LanguageRequestSchema } from './settings.js';
+import { APP_LANGUAGES, DataSaverRequestSchema, LanguageRequestSchema } from './settings.js';
 import { verifyOtpSchema } from './auth.js';
 
 describe('F0.8 — la langue', () => {
@@ -20,5 +20,14 @@ describe('F0.8 — la langue', () => {
 
   it('une inscription sans langue naît en malgache, comme la colonne en base', () => {
     expect(verifyOtpSchema.parse({ email: 'a@jp.mg', code: '123456' }).language).toBe('mg');
+  });
+});
+
+describe('F0.9 — l’économie de données', () => {
+  it('un booléen strict, rien d’autre', () => {
+    expect(DataSaverRequestSchema.safeParse({ actif: false }).success).toBe(true);
+    for (const corps of [{ actif: 'true' }, { actif: 1 }, {}, { actif: true, auto: true }]) {
+      expect(DataSaverRequestSchema.safeParse(corps).success).toBe(false);
+    }
   });
 });
