@@ -36,3 +36,5 @@ export { EcranEconomie } from './ecrans/EcranEconomie.js';
 export { BandeauEconomie } from './composants/BandeauEconomie.js';
 export { EcranBlocages } from './ecrans/EcranBlocages.js';
 export { useBlocages } from './hooks/useBlocages.js';
+export { EcranChangementEmail } from './ecrans/EcranChangementEmail.js';
+export { useChangementEmail } from './hooks/useChangementEmail.js';

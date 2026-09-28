@@ -85,3 +85,9 @@ export * from './block-labels.js';
 export * from './recovery-api.js';
 export * from './recovery-flow.js';
 export * from './recovery-labels.js';
+
+// F0.15 — changement d'adresse email
+export * from './email-change-api.js';
+export * from './email-change-flow.js';
+export * from './email-change-hook.js';
+export * from './email-change-labels.js';

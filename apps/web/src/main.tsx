@@ -22,7 +22,7 @@ import { ClientApi, IdentityClient, libelleDepuisUserAgent, screenLanguage } fro
 import type { auth } from '@jp/contracts';
 import type { Language } from '@jp/i18n';
 
-import { LoginScreen } from './features/identite/index.js';
+import { ContestationScreen, LoginScreen } from './features/identite/index.js';
 import { AppareilsConnectes } from './features/reglages/index.js';
 import { RetourVerification } from './features/verification/index.js';
 import { styleRacine } from './composants/theme.js';
@@ -150,8 +150,12 @@ if (!racine) throw new Error('élément #racine introuvable');
  * atterrit en fin de parcours chez le prestataire, hors de toute session. Elle
  * n'a rien à faire dans l'état de l'application.
  */
-const page = window.location.pathname.startsWith('/verification/retour') ? (
+const chemin = window.location.pathname;
+const page = chemin.startsWith('/verification/retour') ? (
   <RetourVerification search={window.location.search} />
+) : chemin.startsWith('/email/contester') ? (
+  // F0.15 — le lien envoyé à l'ancienne adresse.
+  <ContestationScreen base={BASE_API} search={window.location.search} initialLanguage={LANGUE} />
 ) : (
   <Application />
 );

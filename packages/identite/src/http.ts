@@ -31,6 +31,8 @@ export class ApiRequestFailed extends Error {
     readonly status: number,
     /** L'enveloppe telle que lue — `null` si le corps n'était pas du JSON. */
     readonly body: ErrorEnvelope | null,
+    /** F0.15 — `Retry-After` d'un 429, en secondes (comme `IdentityClient`, F0.14). */
+    readonly retryAfterS?: number,
   ) {
     super(body?.message ?? `HTTP ${status}`);
   }
@@ -77,7 +79,9 @@ export function createCaller(options: ClientOptions): Caller {
     const read: unknown = await response.json().catch(() => null);
     if (!response.ok) {
       const enveloppe = read !== null && typeof read === 'object' ? (read as ErrorEnvelope) : null;
-      throw new ApiRequestFailed(response.status, enveloppe);
+      const brut = response.status === 429 ? Number(response.headers?.get?.('retry-after')) : NaN;
+      const attente = Number.isFinite(brut) && brut > 0 ? Math.ceil(brut) : undefined;
+      throw new ApiRequestFailed(response.status, enveloppe, attente);
     }
     return read;
   };

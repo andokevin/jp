@@ -855,3 +855,12 @@
   text-decoration: underline;
   cursor: pointer;
 }
+
+/* ── F0.15 — la page de contestation (design §4) ─────────────────────────── */
+.jp-lien {
+  display: inline-block;
+  margin-top: 16px;
+  font-size: 14.5px;
+  color: var(--jp-action);
+  text-decoration: underline;
+}
