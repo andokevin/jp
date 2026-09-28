@@ -76,6 +76,9 @@ const EXACTS_A_SUPPRIMER = new Set([
   'first_name',
   'last_name',
   'decision',
+  // F0.10 — l'en-tête qui porte le jeton invité. `guestToken` (le champ de
+  // corps) tombe déjà sous la racine `token`.
+  'x-guest-session',
 ]);
 
 /** Une clé porte-t-elle un secret ? Exact d'abord, sous-chaîne ensuite. */
@@ -228,6 +231,14 @@ export const EVENEMENTS = {
   sessionReutilisationDetectee: 'session.reutilisation_detectee',
   sessionEvincee: 'session.evincee',
   sessionReverifiee: 'session.reverifiee',
+
+  // ── Consultation en invité (F0.10) ────────────────────────────────────────
+  // L'entonnoir de la première conversion : « Je prends » en invité, puis
+  // reprise par un compte. L'écart entre les deux est ce que RI-3 protège.
+  inviteCreee: 'invite.creee',
+  inviteRattachee: 'invite.rattachee',
+  inviteJetonRefuse: 'invite.jeton_refuse',
+  inviteRattachementEchoue: 'invite.rattachement_echoue',
 } as const;
 
 export type NomEvenement = (typeof EVENEMENTS)[keyof typeof EVENEMENTS];

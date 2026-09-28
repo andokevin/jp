@@ -17,6 +17,7 @@ import {
   type Identite,
 } from '../../plateforme/auth.js';
 import { erreurs as erreursPlateforme } from '../../plateforme/erreurs.js';
+import { rattacherInvite } from '../../plateforme/invite.js';
 import { journaliser, ACTIONS } from '../../plateforme/audit.js';
 import { contexte } from '../../plateforme/contexte.js';
 import { EVENEMENTS, mesurer } from '../../observabilite/index.js';
@@ -31,6 +32,37 @@ function hashMotDePasse(password: string): string {
 // Hash du code OTP
 function hashOtp(code: string): string {
   return createHash('sha256').update(code).digest('hex');
+}
+
+/**
+ * F0.10 (RI-4, RI-5) — reprend la session invitée, SANS jamais faire échouer
+ * la connexion qui l'appelle.
+ *
+ * `undefined` sans jeton : la réponse n'annonce alors rien. Toute erreur rend
+ * 0 : à cet instant le code est consommé et la session ouverte — lever ici
+ * ferait rejouer un code mort (`OTP_EXPIRE`) pour une réservation qui, au
+ * pire, expire seule, et dont l'intention reste sur l'appareil.
+ */
+async function reprendreInvite(
+  db: PrismaClient,
+  guestToken: string | undefined,
+  userId: string,
+): Promise<number | undefined> {
+  if (guestToken === undefined) return undefined;
+  try {
+    const n = await rattacherInvite(db, guestToken, userId);
+    // Deux événements : l'entonnoir compte les reprises RÉELLES ; un jeton
+    // refusé (inconnu, expiré, déjà repris) est un autre signal.
+    if (n === null) {
+      mesurer(EVENEMENTS.inviteJetonRefuse);
+      return 0;
+    }
+    mesurer(EVENEMENTS.inviteRattachee, { reservations: n });
+    return n;
+  } catch (erreur) {
+    mesurer(EVENEMENTS.inviteRattachementEchoue, { erreur: String(erreur) });
+    return 0;
+  }
 }
 
 export const service = {
@@ -132,6 +164,10 @@ export const service = {
       targetId: utilisateur.id,
     });
 
+    // APRÈS l'ouverture : le rattachement n'a de sens qu'avec un compte qui
+    // existe et une session qui tient (spéc D5).
+    const rattachees = await reprendreInvite(db, params.guestToken, utilisateur.id);
+
     return {
       // F0.2 — l'ouverture rend désormais LE COUPLE. Les trois champs de
       // rafraîchissement sont optionnels au contrat : un client F0.1 lit
@@ -141,6 +177,7 @@ export const service = {
       jetonRafraichissement: session.jetonRafraichissement,
       rafraichissementExpireLe: session.rafraichissementExpireLe,
       sessionId: session.sessionId,
+      ...(rattachees !== undefined ? { guestReservationsAttached: rattachees } : {}),
       user: {
         id: utilisateur.id,
         email: utilisateur.email,
@@ -181,7 +218,10 @@ export const service = {
   },
 
   /** Connexion classique par Email + Mot de passe. */
-  async connexionEmailMotDePasse(db: PrismaClient, params: { email: string; password: string }) {
+  async connexionEmailMotDePasse(
+    db: PrismaClient,
+    params: { email: string; password: string; guestToken?: string | undefined },
+  ) {
     const email = params.email.toLowerCase();
     const utilisateur = await depot.trouverParEmail(db, email);
 
@@ -207,12 +247,15 @@ export const service = {
       targetId: utilisateur.id,
     });
 
+    const rattachees = await reprendreInvite(db, params.guestToken, utilisateur.id);
+
     return {
       token: session.jetonAcces,
       expiresAt: session.expireLe,
       jetonRafraichissement: session.jetonRafraichissement,
       rafraichissementExpireLe: session.rafraichissementExpireLe,
       sessionId: session.sessionId,
+      ...(rattachees !== undefined ? { guestReservationsAttached: rattachees } : {}),
       user: {
         id: utilisateur.id,
         email: utilisateur.email,

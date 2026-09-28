@@ -16,6 +16,7 @@ import {
   auth,
   HEADERS,
   idempotencyKeySchema,
+  guest,
   profile,
   settings,
   verification as contratVerification,
@@ -24,6 +25,8 @@ import { service } from './service.js';
 import { Limiteur, REGLES } from '../../plateforme/debit.js';
 import { champsFautifs, erreurs } from '../../plateforme/erreurs.js';
 import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
+import { PUBLIQUE } from '../../plateforme/acces.js';
+import { creerSessionInvitee } from '../../plateforme/invite.js';
 import { exigerIdentite, fenetreConfianceOuverte, type Identite } from '../../plateforme/auth.js';
 import { ERREURS } from './erreurs.js';
 import { verification, type DependancesVerification } from './verification.js';
@@ -33,9 +36,14 @@ import { langueCompte } from './langue.js';
 import { economieCompte } from './economie.js';
 import { recevoirWebhook } from './webhook-didit.js';
 import { PRESTATAIRE_ABSENT } from './prestataire/didit.js';
-import { journal, mesures } from '../../observabilite/index.js';
+import { EVENEMENTS, journal, mesurer, mesures } from '../../observabilite/index.js';
 
 export const routes = [
+  {
+    methode: 'POST',
+    chemin: '/invites',
+    quoi: 'Session invitée pour réserver avant l’inscription (F0.10)',
+  },
   {
     methode: 'POST',
     chemin: '/identite/otp/emettre',
@@ -185,9 +193,10 @@ export function enregistrerRoutes(
   enregistrerRoutesCompte(app, db, limiteur);
   enregistrerRoutesProfil(app, db, limiteur);
   enregistrerRoutesReglages(app, db, limiteur);
+  enregistrerRoutesInvite(app, db, limiteur);
 
   // 1. Send an OTP
-  app.post('/identite/otp/emettre', async (req, reply) => {
+  app.post('/identite/otp/emettre', PUBLIQUE, async (req, reply) => {
     // The key is read BEFORE Zod validation of the body. A missing key is a
     // client-side defect (the client library forgot to set the header) and
     // should surface as such — not be masked by a body validation error that
@@ -229,7 +238,7 @@ export function enregistrerRoutes(
 
   // 2. Verify OTP and create full account
   // 2. Verify OTP and create full account
-  app.post('/identite/otp/verifier', async (req, reply) => {
+  app.post('/identite/otp/verifier', PUBLIQUE, async (req, reply) => {
     const cle = lireCleIdempotence(req);
 
     const resultat = await executerUneSeuleFois(
@@ -252,7 +261,7 @@ export function enregistrerRoutes(
     return resultat.corps;
   });
   // 3. Password sign-in
-  app.post('/identite/connexion', async (req, reply) => {
+  app.post('/identite/connexion', PUBLIQUE, async (req, reply) => {
     const resultat = auth.emailLoginSchema.safeParse(req.body);
     if (!resultat.success) throw erreurs.requeteInvalide();
 
@@ -302,7 +311,7 @@ export function enregistrerRoutes(
   // ═════════════════════════════════════════════════════════════════════════
 
   // 5. Rotation du jeton de rafraîchissement
-  app.post('/identite/rafraichir', async (req, reply) => {
+  app.post('/identite/rafraichir', PUBLIQUE, async (req, reply) => {
     // ── Premier compteur : par ADRESSE IP, AVANT toute recherche en base ────
     //
     // Il garde la base elle-même : sans lui, une recherche par empreinte est
@@ -450,7 +459,7 @@ function enregistrerRoutesVerification(
       fini(null, corps);
     });
 
-    portee.post('/prestataires/didit/webhook', async (req, reply) => {
+    portee.post('/prestataires/didit/webhook', PUBLIQUE, async (req, reply) => {
       // Sous débit, par adresse, AVANT le calcul d'un HMAC : sans lui, la
       // route est un moyen de faire travailler le serveur à volonté.
       const parIp = await limiteur.verifier(`didit-webhook:${req.ip || 'inconnue'}`, {
@@ -600,6 +609,36 @@ function enregistrerRoutesReglages(app: FastifyInstance, db: PrismaClient, limit
     return reply
       .code(200)
       .send(await economieCompte.definir(db, identite.userId, parse.data.actif));
+  });
+}
+
+/** F0.10 (D7) — les plafonds de `POST /invites`, par heure. */
+export const PLAFOND_INVITE_IP = { max: 300, fenetreMs: 3_600_000 } as const;
+export const PLAFOND_INVITE_GLOBAL = { max: 5_000, fenetreMs: 3_600_000 } as const;
+
+/**
+ * F0.10 — `POST /invites` : la session d'un invité qui appuie sur « Je prends ».
+ *
+ * Publique par définition — c'est ce qu'on demande quand on n'a pas de compte.
+ * Sous débit (D7) : 300 par heure et par adresse, 5 000 par heure en tout.
+ * Pas d'`executerUneSeuleFois` : la réponse porte un secret en clair,
+ * qu'on n'écrit pas dans la table d'idempotence (même raison que F0.2, I-7) ;
+ * un double envoi crée deux sessions, dont une restera inutilisée et expirera.
+ */
+function enregistrerRoutesInvite(app: FastifyInstance, db: PrismaClient, limiteur: Limiteur) {
+  app.post(guest.PATHS.invites, PUBLIQUE, async (req, reply) => {
+    // Deux compteurs (D7). Par adresse, LARGE : les opérateurs mobiles font
+    // sortir des milliers d'abonnés par une même adresse publique (CGNAT) ;
+    // un plafond serré refuserait le « Je prends » de la 21e cliente de
+    // l'heure — la conversion que RI-3 protège. Global, pour que l'adresse
+    // (lue derrière `trustProxy`) ne soit pas la seule barrière.
+    const parIp = await limiteur.verifier(`invite-ip:${req.ip || 'inconnue'}`, PLAFOND_INVITE_IP);
+    if (!parIp.autorise) throw erreurs.debitDepasse(`${parIp.attendreS}s`);
+    const global = await limiteur.verifier('invite-global', PLAFOND_INVITE_GLOBAL);
+    if (!global.autorise) throw erreurs.debitDepasse(`${global.attendreS}s`);
+    const { jeton, expireLe } = await creerSessionInvitee(db);
+    mesurer(EVENEMENTS.inviteCreee);
+    return reply.code(201).send({ guestToken: jeton, expiresAt: expireLe });
   });
 }
 
