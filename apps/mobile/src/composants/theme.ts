@@ -112,7 +112,13 @@ export const PALETTE = {
 } as const;
 
 export const ESPACE = SPACING;
-export const RAYONS = { champ: RADIUS.large, case: 14, pilule: RADIUS.round } as const;
+export const RAYONS = {
+  champ: RADIUS.large,
+  case: 14,
+  pilule: RADIUS.round,
+  /** F0.14 — la carte neutre d'attente. */
+  carte: RADIUS.medium,
+} as const;
 
 /**
  * La serif éditoriale du wordmark et des titres.

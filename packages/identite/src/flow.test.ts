@@ -17,10 +17,15 @@ import {
   initialState,
   canSubmit,
   canResend,
+  isRateLimited,
+  NO_CODE_HELP_FROM,
+  remainingWait,
   reduce,
   shouldAutoVerify,
+  showNoCodeHelp,
   type FlowState,
 } from './flow.js';
+import { waitLabel } from './labels.js';
 
 const SESSION_NOUVELLE = {
   token: 'sess_9f2c',
@@ -228,5 +233,73 @@ describe('F0.1 — le prénom complète la session, il ne la rouvre pas', () => 
       session: { ...SESSION, user: { ...SESSION.user, firstName: 'Hanta', isNew: false } },
     });
     expect(connue.step).toBe('done');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// F0.14 — débit, décompte, aide après deux renvois
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('F0.14 — le décompte et le refus de débit', () => {
+  const T = 1_800_000_000_000;
+  const avecAdresse = reduce(initialState(), { type: 'setEmail', value: 'hanta@jp.mg' });
+  const refus = {
+    code: 'OTP_DEBIT_DEPASSE',
+    message: 'Trop de demandes. Réessayez dans 4 min.',
+    retryAfterS: 240,
+  };
+
+  it('un 429 pose l’échéance, bloque l’envoi et le renvoi, puis les rend', () => {
+    const s = reduce({ ...avecAdresse, pending: true }, { type: 'failed', failure: refus, now: T });
+    expect(s.rateLimitedUntil).toBe(T + 240_000);
+    expect(isRateLimited(s, T + 239_999)).toBe(true);
+    expect(canSubmit(s, T + 1000)).toBe(false);
+    expect(canSubmit(s, T + 240_000)).toBe(true);
+    expect(canResend(s, T + 240_000)).toBe(true);
+  });
+
+  it('une échéance rangée sur l’appareil bloque sans appel au serveur', () => {
+    const s = reduce({ ...avecAdresse, pending: true }, { type: 'rateLimited', until: T + 30_000 });
+    expect(remainingWait(s, T)).toBe(30_000);
+    expect(remainingWait(s, T + 30_000)).toBeNull();
+    expect(canSubmit(s, T)).toBe(false);
+    expect(s.pending).toBe(false);
+  });
+
+  it('une AUTRE adresse lève le décompte ; la même, non', () => {
+    const s = reduce(avecAdresse, { type: 'rateLimited', until: T + 30_000 });
+    expect(reduce(s, { type: 'setEmail', value: 'Hanta@jp.mg ' }).rateLimitedUntil).toBe(
+      T + 30_000,
+    );
+    expect(reduce(s, { type: 'setEmail', value: 'rivo@jp.mg' }).rateLimitedUntil).toBeNull();
+  });
+
+  it('RD-7 — l’aide paraît au troisième envoi, pas avant', () => {
+    let s = avecAdresse;
+    for (let i = 1; i <= 3; i += 1) {
+      s = reduce(s, { type: 'codeRequested', expiresInS: 600, now: T + i * 61_000 });
+      expect(showNoCodeHelp(s)).toBe(i >= NO_CODE_HELP_FROM);
+    }
+  });
+
+  it('un refus sans Retry-After reste une erreur ordinaire', () => {
+    const s = reduce(avecAdresse, {
+      type: 'failed',
+      failure: { code: 'OTP_INVALIDE', message: 'Code incorrect' },
+      now: T,
+    });
+    expect(s.rateLimitedUntil).toBeNull();
+  });
+});
+
+describe('F0.14 — waitLabel', () => {
+  it.each([
+    [0, '0:00'],
+    [24_000, '0:24'],
+    [59_001, '1 min'],
+    [240_000, '4 min'],
+    [5_400_000, '1 h 30'],
+  ])('%i ms → %s', (ms, lu) => {
+    expect(waitLabel(ms)).toBe(lu);
   });
 });

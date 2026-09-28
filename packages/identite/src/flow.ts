@@ -40,6 +40,13 @@ export interface FlowState {
   readonly expiresAt: number | null;
   /** Instant à partir duquel un renvoi est accepté — le débit serveur est d'un code par minute. */
   readonly resendAllowedAt: number | null;
+  /** F0.14 (RD-7) — codes demandés pour l'adresse en cours : l'aide paraît au 3ᵉ. */
+  readonly sentCount: number;
+  /**
+   * F0.14 (RD-3, RD-6) — échéance d'un refus de débit (serveur, ou décompte
+   * rangé sur l'appareil). Tant qu'elle court, ni envoi ni renvoi.
+   */
+  readonly rateLimitedUntil: number | null;
   readonly session: auth.SessionResponse | null;
 }
 
@@ -57,6 +64,8 @@ export function initialState(): FlowState {
     failure: null,
     expiresAt: null,
     resendAllowedAt: null,
+    sentCount: 0,
+    rateLimitedUntil: null,
     session: null,
   };
 }
@@ -70,7 +79,9 @@ export type Action =
   | { readonly type: 'codeRequested'; readonly expiresInS: number; readonly now: number }
   | { readonly type: 'sessionOpened'; readonly session: auth.SessionResponse }
   | { readonly type: 'profileUpdated'; readonly firstName: string }
-  | { readonly type: 'failed'; readonly failure: Failure }
+  | { readonly type: 'failed'; readonly failure: Failure; readonly now?: number }
+  /** F0.14 (RD-6) — une échéance rangée sur l'appareil court encore : on n'appelle pas le serveur. */
+  | { readonly type: 'rateLimited'; readonly until: number }
   | { readonly type: 'wentOffline' }
   | { readonly type: 'cameOnline' }
   | { readonly type: 'changeEmail' };
@@ -80,7 +91,18 @@ export function reduce(state: FlowState, action: Action): FlowState {
     case 'setEmail':
       // Toute frappe efface le message d'erreur : il portait sur la valeur
       // précédente, et le laisser affiché accuse la nouvelle à tort.
-      return { ...state, email: action.value, failure: null };
+      if (action.value.trim().toLowerCase() === state.email.trim().toLowerCase()) {
+        return { ...state, email: action.value, failure: null };
+      }
+      // F0.14 — une AUTRE adresse : le décompte et le nombre d'envois
+      // portaient sur l'ancienne. (Le plafond par IP, lui, reste au serveur.)
+      return {
+        ...state,
+        email: action.value,
+        failure: null,
+        sentCount: 0,
+        rateLimitedUntil: null,
+      };
 
     case 'setFirstName':
       return { ...state, firstName: action.value, failure: null };
@@ -103,6 +125,8 @@ export function reduce(state: FlowState, action: Action): FlowState {
         offline: false,
         expiresAt: action.now + action.expiresInS * 1000,
         resendAllowedAt: action.now + RESEND_DELAY_S * 1000,
+        sentCount: state.sentCount + 1,
+        rateLimitedUntil: null,
         // Un renvoi repart de six cases vides : garder les chiffres de
         // l'ancien code ferait échouer la vérification sans que ça se voie.
         boxes: emptyBoxes(),
@@ -135,9 +159,30 @@ export function reduce(state: FlowState, action: Action): FlowState {
           : null,
       };
 
-    case 'failed':
+    case 'failed': {
       // Les chiffres restent à l'écran : c'est la règle US-AUTH-02 CA4.
-      return { ...state, pending: false, failure: action.failure };
+      const attente = action.failure.retryAfterS;
+      if (attente === undefined || action.now === undefined) {
+        return { ...state, pending: false, failure: action.failure };
+      }
+      // F0.14 — un 429 : l'échéance du serveur devient celle du décompte.
+      const until = action.now + attente * 1000;
+      return {
+        ...state,
+        pending: false,
+        failure: action.failure,
+        rateLimitedUntil: until,
+        resendAllowedAt: Math.max(state.resendAllowedAt ?? 0, until),
+      };
+    }
+
+    case 'rateLimited':
+      return {
+        ...state,
+        pending: false,
+        rateLimitedUntil: action.until,
+        resendAllowedAt: Math.max(state.resendAllowedAt ?? 0, action.until),
+      };
 
     case 'wentOffline':
       // Hors ligne EFFACE l'erreur : une requête qui n'est jamais partie n'est
@@ -158,6 +203,8 @@ export function reduce(state: FlowState, action: Action): FlowState {
         pending: false,
         expiresAt: null,
         resendAllowedAt: null,
+        // Le décompte de débit, lui, reste : il vaut pour l'adresse, et
+        // l'adresse n'a pas encore changé. `setEmail` le lèvera si elle change.
       };
   }
 }
@@ -174,11 +221,30 @@ export function plausibleEmail(value: string): boolean {
  * **Hors ligne désactive toujours**, quelle que soit l'étape : envoyer pour
  * échouer après trente secondes d'attente est pire que de ne pas envoyer.
  */
-export function canSubmit(state: FlowState): boolean {
+/** F0.14 (RD-3) — un refus de débit court-il encore ? */
+export function isRateLimited(state: FlowState, now: number): boolean {
+  return state.rateLimitedUntil !== null && now < state.rateLimitedUntil;
+}
+
+/** F0.14 — ce qu'il reste à attendre, en ms, ou `null` si rien ne court. */
+export function remainingWait(state: FlowState, now: number): number | null {
+  return state.rateLimitedUntil !== null && now < state.rateLimitedUntil
+    ? state.rateLimitedUntil - now
+    : null;
+}
+
+/** F0.14 (RD-7) — l'aide « Vous ne recevez rien ? » paraît au troisième envoi. */
+export const NO_CODE_HELP_FROM = 3;
+
+export function showNoCodeHelp(state: FlowState): boolean {
+  return state.step === 'code' && state.sentCount >= NO_CODE_HELP_FROM;
+}
+
+export function canSubmit(state: FlowState, now: number = Date.now()): boolean {
   if (state.pending || state.offline) return false;
   switch (state.step) {
     case 'email':
-      return plausibleEmail(state.email);
+      return plausibleEmail(state.email) && !isRateLimited(state, now);
     case 'code':
       return isComplete(state.boxes);
     case 'firstName':
@@ -191,7 +257,7 @@ export function canSubmit(state: FlowState): boolean {
 /** Le renvoi de code n'est offert qu'une fois le délai de débit écoulé. */
 export function canResend(state: FlowState, now: number): boolean {
   if (state.pending || state.offline || state.resendAllowedAt === null) return false;
-  return now >= state.resendAllowedAt;
+  return now >= state.resendAllowedAt && !isRateLimited(state, now);
 }
 
 /**

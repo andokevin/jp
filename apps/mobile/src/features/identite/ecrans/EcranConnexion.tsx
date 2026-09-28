@@ -35,6 +35,9 @@ import {
   withTime,
   type ScreenLanguage,
   initialScreenLanguage,
+  remainingWait,
+  showNoCodeHelp,
+  waitLabel,
 } from '@jp/identite';
 import { reservationTimer } from '@jp/ui';
 import type { Language } from '@jp/i18n';
@@ -44,8 +47,10 @@ import { CasesCode } from '../../../composants/CasesCode.js';
 import { EncartSecurite } from '../../../composants/bandeaux.js';
 import { PageAuth, Ressort } from '../composants/chrome.js';
 import {
+  AideSansCode,
   Aide,
   BoutonPrincipal,
+  CarteAttente,
   ChampTexte,
   LienRenvoi,
   MessageErreur,
@@ -129,6 +134,10 @@ export function EcranConnexion(props: {
   // Hors ligne masque l'error : la préséance est portée par le réducteur,
   // l'écran ne fait que la refléter.
   const error = state.offline ? null : state.failure;
+  // F0.14 (RD-8) — un refus de débit ne s'affiche PAS comme une erreur : la
+  // carte neutre prend sa place tant que le décompte court, puis plus rien.
+  const attente = remainingWait(state, flow.now);
+  const erreurAffichee = error?.code === 'OTP_DEBIT_DEPASSE' ? null : error;
 
   return (
     <PageAuth
@@ -188,7 +197,11 @@ export function EcranConnexion(props: {
                 textContentType="emailAddress"
                 onSubmitEditing={flow.submit}
               />
-              {error ? <MessageErreur texte={error.message} /> : null}
+              {attente !== null ? (
+                <CarteAttente texte={withTime(t.rateLimited, waitLabel(attente))} />
+              ) : erreurAffichee ? (
+                <MessageErreur texte={erreurAffichee.message} />
+              ) : null}
               <Aide texte={t.screen1Help} />
               <Ressort />
               <BoutonPrincipal
@@ -264,6 +277,13 @@ function EtapeCode({
   const { state, dispatch } = flow;
   const t = LABELS[language];
   const error = state.offline ? null : state.failure;
+  const attente = remainingWait(state, flow.now);
+  const erreurAffichee = error?.code === 'OTP_DEBIT_DEPASSE' ? null : error;
+  // « Renvoyer le code dans 0:24 » tant que le débit minute court (design §1).
+  const renvoiDans =
+    !flow.canResend && state.resendAllowedAt !== null && state.resendAllowedAt > flow.now
+      ? waitLabel(state.resendAllowedAt - flow.now)
+      : null;
 
   const timer = state.expiresAt
     ? reservationTimer(new Date(state.expiresAt), new Date(flow.now))
@@ -292,7 +312,7 @@ function EtapeCode({
         surEffacement={(index) => dispatch({ type: 'clearCodeBox', index })}
       />
 
-      {error ? <MessageErreur texte={error.message} /> : null}
+      {erreurAffichee ? <MessageErreur texte={erreurAffichee.message} /> : null}
 
       {/*
        * Une RANGÉE, pas une icône imbriquée dans le texte. React Native
@@ -309,7 +329,26 @@ function EtapeCode({
         </View>
       ) : null}
 
-      <LienRenvoi texte={t.screen2Resend} ouvert={flow.canResend} surAppui={flow.resend} />
+      {attente !== null ? (
+        // Un 429 : la carte neutre prend la place du lien (design §1). Les
+        // cases du code restent actives — le code déjà reçu vaut toujours.
+        <CarteAttente texte={withTime(t.rateLimited, waitLabel(attente))} />
+      ) : (
+        <LienRenvoi
+          texte={renvoiDans ? withTime(t.screen2ResendIn, renvoiDans) : t.screen2Resend}
+          ouvert={flow.canResend}
+          surAppui={flow.resend}
+        />
+      )}
+
+      {showNoCodeHelp(state) ? (
+        <AideSansCode
+          titre={t.noCodeTitle}
+          points={[t.noCodeSpam, t.noCodeTypo]}
+          lien={t.useAnotherAddress}
+          surLien={() => dispatch({ type: 'changeEmail' })}
+        />
+      ) : null}
 
       <Ressort />
 

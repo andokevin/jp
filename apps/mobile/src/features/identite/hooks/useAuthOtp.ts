@@ -19,6 +19,11 @@ import type { auth } from '@jp/contracts';
 import { useEconomie } from '../../../noyau/EconomieContexte.js';
 import { ecouterReseau } from '../../../noyau/abonnements.js';
 import { libelleAppareil } from '../../../noyau/libelle-appareil.js';
+import { echeanceRenvoi } from '../../../noyau/renvoi.js';
+import { ordinaire } from '../../../noyau/stockage.js';
+
+/** F0.14 (RD-6) — un seul magasin pour tout l'appareil : créé une fois. */
+const ECHEANCE_RENVOI = echeanceRenvoi(ordinaire);
 
 export interface NativeFlowOptions {
   readonly base: string;
@@ -64,6 +69,7 @@ export function useAuthOtp(options: NativeFlowOptions) {
     ...(options.onSession ? { onSession: options.onSession } : {}),
     ...(options.guestToken ? { guestToken: options.guestToken } : {}),
     ...(options.onCodeVerified ? { onCodeVerified: options.onCodeVerified } : {}),
+    resendDeadline: ECHEANCE_RENVOI,
   });
 }
 

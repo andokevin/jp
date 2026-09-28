@@ -272,6 +272,33 @@ describe('F0.1 — le client d’identité', () => {
 // F0.1 · data-saver header — the opt-in signal
 // ─────────────────────────────────────────────────────────────────────────────
 
+describe('F0.14 — Retry-After', () => {
+  it('un 429 remonte avec `retryAfterS` lu dans l’en-tête', async () => {
+    const f = (async () => ({
+      ok: false,
+      status: 429,
+      headers: new Headers({ 'Retry-After': '42' }),
+      json: async () => ({ code: 'OTP_DEBIT_DEPASSE', message: 'Trop de demandes.' }),
+    })) as unknown as typeof fetch;
+    await expect(
+      new IdentityClient({ base: '', fetch: f, newKey: () => 'k' }).requestCode('a@jp.mg'),
+    ).rejects.toMatchObject({ code: 'OTP_DEBIT_DEPASSE', retryAfterS: 42 });
+  });
+
+  it('un 503 avec Retry-After n’est pas un refus de débit', async () => {
+    const f = (async () => ({
+      ok: false,
+      status: 503,
+      headers: new Headers({ 'Retry-After': '42' }),
+      json: async () => ({ code: 'INDISPONIBLE', message: 'Indisponible.' }),
+    })) as unknown as typeof fetch;
+    const erreur = await new IdentityClient({ base: '', fetch: f, newKey: () => 'k' })
+      .requestCode('a@jp.mg')
+      .catch((e: unknown) => e);
+    expect(erreur).not.toHaveProperty('retryAfterS');
+  });
+});
+
 describe('IdentityClient — data-saver header', () => {
   it('when dataSaver:true, sends X-Data-Saver:1 on requestCode', async () => {
     const { f, appels } = fauxFetch([{ statut: 202, body: { ok: true, expiresInS: 600 } }]);

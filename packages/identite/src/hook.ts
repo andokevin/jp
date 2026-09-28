@@ -27,6 +27,7 @@ import {
   initialState,
   canSubmit,
   canResend,
+  isRateLimited,
   reduce,
   shouldAutoVerify,
   type FlowState,
@@ -35,11 +36,22 @@ import {
 
 /** L'enveloppe d'error du serveur, telle qu'elle arrive. */
 function failureFrom(error: unknown): Failure {
-  const e = error as { code?: unknown; message?: unknown };
+  const e = error as { code?: unknown; message?: unknown; retryAfterS?: unknown };
   return {
     code: typeof e?.code === 'string' ? e.code : 'INDISPONIBLE',
     message: typeof e?.message === 'string' ? e.message : '',
+    ...(typeof e?.retryAfterS === 'number' ? { retryAfterS: e.retryAfterS } : {}),
   };
+}
+
+/**
+ * F0.14 (RD-6) — l'échéance du prochain envoi, rangée sur l'appareil pour
+ * survivre à la fermeture de l'application. Une adresse à la fois : la
+ * dernière. L'application fournit le magasin ; le hook décide quoi y mettre.
+ */
+export interface ResendDeadlineStore {
+  read(email: string): Promise<number | null>;
+  write(email: string, at: number): Promise<void>;
 }
 
 /**
@@ -93,6 +105,8 @@ export interface FlowOptions {
    * `onSession` n'est jamais appelé (défaut trouvé en revue).
    */
   readonly onCodeVerified?: (session: auth.SessionResponse) => void;
+  /** F0.14 (RD-6) — absent : le décompte vit en mémoire seulement. */
+  readonly resendDeadline?: ResendDeadlineStore;
 }
 
 export function useAuthOtp(options: FlowOptions) {
@@ -122,8 +136,13 @@ export function useAuthOtp(options: FlowOptions) {
   }, []);
 
   // ── L'horloge du décompte — une seconde, et seulement quand elle sert ──────
+  // F0.14 — elle tourne aussi sur l'écran adresse tant qu'un refus de débit
+  // court : la carte « Réessayez dans 0:24 » doit défiler.
+  // `isRateLimited` et non « une échéance existe » : sinon l'horloge ne
+  // s'arrêterait plus, l'échéance n'étant jamais remise à zéro.
+  const horloge = state.step === 'code' || isRateLimited(state, now);
   useEffect(() => {
-    if (state.step !== 'code') return undefined;
+    if (!horloge) return undefined;
     // Recalage IMMÉDIAT : sans lui, l'affichage garde jusqu'à la première
     // seconde la valeur figée au montage du hook, et un code de dix minutes
     // s'annonce « 10:01 » — un minuteur qui se trompe d'un cran fait douter
@@ -131,7 +150,7 @@ export function useAuthOtp(options: FlowOptions) {
     setMaintenant(Date.now());
     const t = setInterval(() => setMaintenant(Date.now()), 1000);
     return () => clearInterval(t);
-  }, [state.step]);
+  }, [horloge]);
 
   const requestCode = useCallback(async () => {
     const email = state.email.trim();
@@ -147,14 +166,41 @@ export function useAuthOtp(options: FlowOptions) {
       return;
     }
 
+    // `submitStarted` AVANT la lecture du magasin : `pending` ferme le bouton
+    // pendant l'`await`, sinon un second appui (Entrée puis bouton) partait
+    // aussi et revenait en 429 (défaut trouvé en revue).
     dispatch({ type: 'submitStarted' });
+
+    // F0.14 (RD-6) — un REFUS du serveur court encore (l'application a été
+    // fermée entre-temps) : on ne le sollicite pas pour se faire refuser
+    // encore, on montre le décompte. `rateLimited` rend `pending` à faux.
+    const rangee = await ref.current.resendDeadline?.read(email).catch(() => null);
+    if (rangee && rangee > Date.now()) {
+      dispatch({ type: 'rateLimited', until: rangee });
+      return;
+    }
+
     try {
       const r = await ref.current.client.requestCode(email);
       sharedRequestCache.set(email, r);
-      dispatch({ type: 'codeRequested', expiresInS: r.expiresInS, now: Date.now() });
+      const maintenant = Date.now();
+      // Rien n'est rangé après un envoi RÉUSSI : relu plus tard, ce délai de
+      // renvoi s'afficherait comme un refus que le serveur n'a jamais donné
+      // (défaut trouvé en revue). Seuls les refus sont rangés.
+      dispatch({ type: 'codeRequested', expiresInS: r.expiresInS, now: maintenant });
     } catch (error) {
-      if (error instanceof Offline) dispatch({ type: 'wentOffline' });
-      else dispatch({ type: 'failed', failure: failureFrom(error) });
+      if (error instanceof Offline) {
+        dispatch({ type: 'wentOffline' });
+        return;
+      }
+      const failure = failureFrom(error);
+      const maintenant = Date.now();
+      dispatch({ type: 'failed', failure, now: maintenant });
+      if (failure.retryAfterS !== undefined) {
+        void ref.current.resendDeadline
+          ?.write(email, maintenant + failure.retryAfterS * 1000)
+          .catch(() => undefined);
+      }
     }
   }, [state.email]);
 
@@ -228,7 +274,7 @@ export function useAuthOtp(options: FlowOptions) {
   }, [state, verifyCode]);
 
   const submit = useCallback(() => {
-    if (!canSubmit(state)) return;
+    if (!canSubmit(state, Date.now())) return;
     if (state.step === 'email') void requestCode();
     else if (state.step === 'code') void verifyCode();
     else if (state.step === 'firstName') void submitFirstName();
@@ -248,7 +294,7 @@ export function useAuthOtp(options: FlowOptions) {
         dispatch,
         submit,
         resend,
-        canSubmit: canSubmit(state),
+        canSubmit: canSubmit(state, now),
         canResend: canResend(state, now),
       }) as const,
     [state, now, submit, resend],
