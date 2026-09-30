@@ -11,6 +11,7 @@ import { erreurs } from '../../plateforme/erreurs.js';
 import { depuisCurseur, enPage } from '../../plateforme/pagination.js';
 import type { Stockage } from '../../plateforme/stockage.js';
 import { encaissementOuvert, resumeBoutique, SELECT_RESUME_BOUTIQUE } from '../identite/index.js';
+import { mesuresDe } from './articles.js';
 import { ERREURS } from './erreurs.js';
 import { urlsPhoto } from './photos.js';
 import { estUuid } from './uuid.js';
@@ -146,6 +147,7 @@ async function grille(
       shopId: true,
       name: true,
       priceAriary: true,
+      hasMeasurements: true,
       photos: { select: { id: true, storageKey: true }, orderBy: { position: 'asc' }, take: 1 },
       variantes: {
         where: { archivedAt: null },
@@ -168,6 +170,7 @@ async function grille(
           // RV-8 — jamais `detail` dans une vignette.
           cover: urls ? { thumb: urls.thumb, list: urls.list } : null,
           soldOut: l.variantes.reduce((s, v) => s + v.stockQuantity - v.reservedQuantity, 0) <= 0,
+          measured: l.hasMeasurements,
         },
       ];
     }),
@@ -355,6 +358,9 @@ export async function fiche(
       material: true,
       status: true,
       directPurchaseEnabled: true,
+      clothingCondition: true,
+      measurements: true,
+      hasMeasurements: true,
       shop: {
         select: {
           ...SELECT_RESUME_BOUTIQUE,
@@ -403,6 +409,9 @@ export async function fiche(
     categoryId: l.categoryId,
     brand: l.brand,
     material: l.material,
+    condition: l.clothingCondition,
+    measurements: mesuresDe(l.measurements),
+    measured: l.hasMeasurements,
     photos: l.photos.map((p) => ({ id: p.id, urls: urlsPhoto(stockage, p.storageKey) })),
     variants,
     soldOut,

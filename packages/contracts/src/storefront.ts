@@ -9,7 +9,8 @@
  * (seul le badge, via `ShopSummary`), ni le numéro de mobile money.
  */
 import { z } from 'zod';
-import { PhotoUploadedSchema, universeKey } from './article.js';
+import { CLOTHING_CONDITIONS, PhotoUploadedSchema, universeKey } from './article.js';
+import { MeasurementsSchema } from './measure.js';
 import { pageSchema } from './common.js';
 import { ShopSummarySchema } from './shop.js';
 
@@ -51,6 +52,8 @@ export const StorefrontTileSchema = z.object({
   priceAriary: z.number().int(),
   cover: z.object({ thumb: z.url(), list: z.url() }).strict().nullable(),
   soldOut: z.boolean(),
+  /** F1.18 (RF-3) — la puce « Mesuré ». */
+  measured: z.boolean(),
 });
 export type StorefrontTile = z.infer<typeof StorefrontTileSchema>;
 
@@ -123,6 +126,10 @@ export const ArticlePublicSchema = z.object({
   categoryId: z.string().nullable(),
   brand: z.string().nullable(),
   material: z.string().nullable(),
+  /** F1.18 (RF-1, RF-2) — la comparaison au profil se calcule sur l'appareil (D2). */
+  condition: z.enum(CLOTHING_CONDITIONS).nullable(),
+  measurements: MeasurementsSchema.nullable(),
+  measured: z.boolean(),
   photos: z.array(PhotoUploadedSchema),
   variants: z.array(PublicVariantSchema),
   soldOut: z.boolean(),

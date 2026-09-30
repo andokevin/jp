@@ -23,6 +23,7 @@ describe('F1.11 — contrat de la vitrine', () => {
       name: 'Robe',
       priceAriary: 50_000,
       soldOut: false,
+      measured: false,
     };
     const u = 'https://m.jp.mg/x.webp';
     expect(
