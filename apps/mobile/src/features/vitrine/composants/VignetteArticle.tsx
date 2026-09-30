@@ -23,7 +23,9 @@ export const VignetteArticle = memo(function VignetteArticle(props: {
     <Pressable
       onPress={() => props.surOuvrir(t.id)}
       accessibilityRole="button"
-      accessibilityLabel={[t.name, prix, t.soldOut ? l.epuise : null].filter(Boolean).join(', ')}
+      accessibilityLabel={[t.name, prix, t.soldOut ? l.epuise : null, t.measured ? l.mesure : null]
+        .filter(Boolean)
+        .join(', ')}
       style={styles.vignette}
     >
       <View>
@@ -45,6 +47,7 @@ export const VignetteArticle = memo(function VignetteArticle(props: {
         {t.name}
       </Text>
       <Text style={styles.prix}>{prix}</Text>
+      {t.measured ? <Text style={styles.puce}>{l.mesure}</Text> : null}
     </Pressable>
   );
 });
@@ -66,4 +69,13 @@ const styles = StyleSheet.create({
   pastilleTexte: { fontSize: 12, fontWeight: '700', color: PALETTE.texteInverse },
   nom: { fontSize: 15, color: PALETTE.texte },
   prix: { fontSize: 15, fontWeight: '700', color: PALETTE.texte },
+  puce: {
+    alignSelf: 'flex-start',
+    fontSize: 12,
+    color: PALETTE.texte,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: RAYONS.pilule,
+    backgroundColor: PALETTE.fondBandeau,
+  },
 });

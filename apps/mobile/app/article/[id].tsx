@@ -60,6 +60,7 @@ export default function FichePublique() {
         largeur={useWindowDimensions().width}
         economie={useEconomie().actif}
         delai={(x) => texteDelai(la, x.averageShippingDelayH)}
+        corps={achat.corps}
         pied={(x) => (
           <BarreJePrends
             l={la}

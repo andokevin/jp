@@ -7,10 +7,11 @@
 import { useState, type ReactNode } from 'react';
 import { FlatList, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { article, type storefront } from '@jp/contracts';
+import { article, type measure, type storefront } from '@jp/contracts';
 import type { ScreenLanguage } from '@jp/identite';
 
 import { BadgeVerifie } from '../../../design/BadgeVerifie.js';
+import { BlocMesures } from '../composants/BlocMesures.js';
 import { PALETTE, RAYONS } from '../../../composants/theme.js';
 import type { Lecture } from '../hooks/useVitrine.js';
 import type { LibellesVitrine } from '../libelles.js';
@@ -27,6 +28,8 @@ export function EcranFichePublique(props: {
   readonly delai?: (f: storefront.ArticlePublic) => string;
   /** F1.15 — le bas de fiche fixé (« Je prends » ou son motif). */
   readonly pied?: (f: storefront.ArticlePublic) => ReactNode;
+  /** F1.18 (D2) — les mesures du profil de l'acheteuse, pour la comparaison. */
+  readonly corps?: measure.MesuresCorps | null;
   readonly surReessayer: () => void;
   readonly surBoutique: (ref: string) => void;
   readonly surRetour: () => void;
@@ -81,6 +84,7 @@ function Fiche(props: {
   readonly largeur: number;
   readonly economie: boolean;
   readonly delai?: (f: storefront.ArticlePublic) => string;
+  readonly corps?: measure.MesuresCorps | null;
   readonly surBoutique: (ref: string) => void;
 }) {
   const { l, f } = props;
@@ -166,6 +170,9 @@ function Fiche(props: {
           </View>
         </View>
       ) : null}
+      {f.condition ? (
+        <Text style={styles.texte}>{l.etat.replace('{etat}', l.conditions[f.condition])}</Text>
+      ) : null}
       {props.delai ? (
         <View style={styles.delai}>
           <Text style={styles.texte}>
@@ -175,6 +182,14 @@ function Fiche(props: {
             {props.delai(f)}
           </Text>
         </View>
+      ) : null}
+      {f.measurements ? (
+        <BlocMesures
+          l={l}
+          mesures={f.measurements}
+          corps={props.corps ?? null}
+          categoryId={f.categoryId}
+        />
       ) : null}
       {[f.brand, f.material].some(Boolean) ? (
         <Text style={styles.gris}>{[f.brand, f.material].filter(Boolean).join(' · ')}</Text>

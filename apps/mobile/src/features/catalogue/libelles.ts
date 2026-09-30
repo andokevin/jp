@@ -18,6 +18,22 @@ export interface LibellesArticle {
   readonly nomBoutique: string;
   readonly lienBoutique: string;
   readonly mesArticles: string;
+  // ── F1.18 — état, mesures, photos (design §5) ──────────────────────────
+  readonly etatArticle: string;
+  readonly conditions: Readonly<Record<'new_with_tags' | 'excellent' | 'good' | 'fair', string>>;
+  readonly etatAide: string;
+  readonly mesures: string;
+  readonly recommande: string;
+  readonly points: Readonly<Record<'shoulders' | 'chest' | 'waist' | 'hips' | 'length', string>>;
+  /** « Entre {min} et {max} cm » */
+  readonly entre: string;
+  readonly mesuresAide: string;
+  readonly mesuresSansCategorie: string;
+  readonly mesuresRetirees: string;
+  readonly etatRetirer: string;
+  readonly peuDePhotos: string;
+  readonly achatFiche: string;
+  readonly achatFicheNon: string;
   /** F1.11 (RV-9) — un appui depuis l'écran boutique. */
   readonly voirVitrine: string;
   readonly partagerLien: string;
@@ -111,6 +127,33 @@ const FR: LibellesArticle = {
   nomBoutique: 'Nom de la boutique',
   lienBoutique: 'Votre lien',
   mesArticles: 'Mes articles',
+  etatArticle: 'ÉTAT DE L’ARTICLE',
+  conditions: {
+    new_with_tags: 'Neuf avec étiquette',
+    excellent: 'Très bon état',
+    good: 'Bon état',
+    fair: 'État correct',
+  },
+  etatAide: 'Soyez honnête : un défaut annoncé évite un litige.',
+  mesures: 'MESURES RÉELLES',
+  recommande: 'Recommandé',
+  points: {
+    shoulders: 'Épaules',
+    chest: 'Tour de poitrine',
+    waist: 'Tour de taille',
+    hips: 'Tour de hanches',
+    length: 'Longueur',
+  },
+  entre: 'Entre {min} et {max} cm',
+  mesuresAide:
+    'Mesurez les tours en entier (à plat, multipliez par 2). Des mesures justes évitent les retours.',
+  mesuresSansCategorie: 'Choisissez d’abord une catégorie pour mesurer.',
+  mesuresRetirees:
+    'Certaines mesures ne s’appliquent pas à cette catégorie : elles seront retirées.',
+  etatRetirer: 'Touchez à nouveau pour retirer',
+  peuDePhotos: 'Les articles avec 3 photos ou plus se vendent mieux.',
+  achatFiche: 'Achetable depuis la fiche, hors direct',
+  achatFicheNon: 'Cet article ne s’achètera que pendant vos directs.',
   voirVitrine: 'Voir ma vitrine',
   partagerLien: 'Partager le lien',
   presentation: 'Présentation',
@@ -219,6 +262,32 @@ const MG: LibellesArticle = {
   nomBoutique: 'Anaran’ny fivarotana',
   lienBoutique: 'Ny rohinao',
   mesArticles: 'Ny entako',
+  etatArticle: 'TOETRAN’NY ENTANA',
+  conditions: {
+    new_with_tags: 'Vaovao misy marika',
+    excellent: 'Tsara dia tsara',
+    good: 'Tsara',
+    fair: 'Antonony',
+  },
+  etatAide: 'Milaza marina : ny kilema voalaza dia misoroka fifanolanana.',
+  mesures: 'REFY MARINA',
+  recommande: 'Soso-kevitra',
+  points: {
+    shoulders: 'Soroka',
+    chest: 'Refin’ny tratra',
+    waist: 'Refin’ny andilana',
+    hips: 'Refin’ny valahana',
+    length: 'Halavany',
+  },
+  entre: 'Eo anelanelan’ny {min} sy {max} cm',
+  mesuresAide:
+    'Refeso manontolo ny manodidina (raha mivelatra, ampitomboy 2). Ny refy marina dia misoroka ny famerenana.',
+  mesuresSansCategorie: 'Misafidiana karazana aloha vao mandrefy.',
+  mesuresRetirees: 'Tsy mifanaraka amin’ity karazana ity ny refy sasany : hesorina izy ireo.',
+  etatRetirer: 'Tsindrio indray raha hanala',
+  peuDePhotos: 'Mora lafo kokoa ny entana misy sary 3 na mihoatra.',
+  achatFiche: 'Azo vidina amin’ny pejiny, ivelan’ny mivantana',
+  achatFicheNon: 'Mandritra ny mivantanao ihany no hivarotra ity.',
   voirVitrine: 'Jereo ny fivarotako',
   partagerLien: 'Zarao ny rohy',
   presentation: 'Fampahafantarana',

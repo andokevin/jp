@@ -16,7 +16,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router } from 'expo-router';
-import type { reservation } from '@jp/contracts';
+import type { measure, reservation } from '@jp/contracts';
 import type { Language } from '@jp/i18n';
 import { GuestClient, ProfileClient } from '@jp/identite';
 
@@ -38,6 +38,8 @@ export function useAchatFiche(o: {
   const invite = useRef<string | null>(null);
   const [session, setSession] = useState<'lecture' | 'compte' | 'invitee'>('lecture');
   const [profil, setProfil] = useState<TaillesProfil | null>(null);
+  // F1.18 (D2) — les mesures du corps, pour la comparaison faite sur l'appareil.
+  const [corps, setCorps] = useState<measure.MesuresCorps | null>(null);
   const [ouverte, setOuverte] = useState(false);
   const [envoyerAuto, setEnvoyerAuto] = useState(false);
   // Revue — la lecture de la session, attendue par `surReserver` : un appui
@@ -70,13 +72,19 @@ export function useAchatFiche(o: {
       new ProfileClient({ base: o.base, language: o.langue, token: () => jeton.current })
         .status()
         .then(
-          (p) =>
-            vivant &&
+          (p) => {
+            if (!vivant) return;
             setProfil({
               haut: p.profil.tailleHaut,
               bas: p.profil.tailleBas,
               pointure: p.profil.pointure,
-            }),
+            });
+            setCorps({
+              chest: p.profil.mesures.poitrine,
+              waist: p.profil.mesures.taille,
+              hips: p.profil.mesures.hanches,
+            });
+          },
           // Sans profil lisible, pas de présélection : l'acheteuse choisit.
           () => undefined,
         );
@@ -138,6 +146,7 @@ export function useAchatFiche(o: {
   return {
     session,
     profil,
+    corps,
     ouverte,
     ouvrir: () => setOuverte(true),
     fermer: () => setOuverte(false),
