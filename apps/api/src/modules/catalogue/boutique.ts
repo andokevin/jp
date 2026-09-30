@@ -10,7 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { article as contrat } from '@jp/contracts';
 import type { PrismaClient } from '../../genere/prisma/client.js';
 import { ERREURS } from './erreurs.js';
-import { estUuid } from './uuid.js';
+import { estUuid } from '../../plateforme/uuid.js';
 
 /** D1 — écrite dans le contrat : l'écran d'ouverture montre le même lien. */
 export const slugDe = contrat.slugDe;
