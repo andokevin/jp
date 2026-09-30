@@ -1205,11 +1205,15 @@ model Article {
 
   /// F1.7 (RE-1, D2) — `draft`, `online`, `hidden` seulement : `CHECK` refuse
   /// `sold_out`, calculé sur le disponible.
-  status   ArticleStatus @default(draft)
+  status                ArticleStatus @default(draft)
   /// F1.7 (D3) — la première mise en ligne ; la vitrine trie par elle.
   /// `CHECK` : publié ⇒ daté. Un déclencheur refuse de la réécrire.
-  publishedAt DateTime? @map("published_at") @db.Timestamptz(6)
-  saleType SaleType      @default(stock) @map("sale_type")
+  publishedAt           DateTime?     @map("published_at") @db.Timestamptz(6)
+  /// F1.15 (RA-2) — l'achat depuis la fiche, hors direct. Coupé, l'article
+  /// reste visible et ne s'achète qu'en direct. (L'`achat_direct_actif` du
+  /// mini-plan, un temps nommé à tort `live_purchase_enabled`.)
+  directPurchaseEnabled Boolean       @default(true) @map("direct_purchase_enabled")
+  saleType              SaleType      @default(stock) @map("sale_type")
 
   /// Un seul exemplaire (F1.14) : pas de sélecteur de quantité, une seule
   /// réservation possible. **Le moteur d'urgence naturel du direct** — et la
@@ -1244,8 +1248,6 @@ model Article {
 
   pinned           Boolean @default(false)
   showcasePosition Int     @default(0) @map("showcase_position")
-
-  livePurchaseEnabled Boolean @default(true) @map("live_purchase_enabled")
 
   /// Suppression douce. Un article retiré reste lisible depuis les commandes
   /// passées : sans lui, une facture perdrait son libellé.
