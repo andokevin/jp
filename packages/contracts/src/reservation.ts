@@ -60,6 +60,8 @@ export type Reservation = z.infer<typeof ReservationSchema>;
 export interface EtatMinuteur {
   /** « 4:32 » ; vide quand suspendu (aucun chiffre qui bouge, design). */
   readonly texte: string;
+  /** Les secondes affichées (0 quand suspendu) : pour le lecteur d'écran. */
+  readonly resteS: number;
   readonly urgent: boolean;
   readonly fini: boolean;
   readonly suspendu: boolean;
@@ -70,11 +72,17 @@ export interface EtatMinuteur {
  * disait `remainingS`. Suspendu : figé, sans chiffres. Jamais négatif.
  */
 export function etatMinuteur(remainingS: number, ecouleS: number, suspendu: boolean): EtatMinuteur {
-  if (suspendu) return { texte: '', urgent: false, fini: false, suspendu: true };
+  if (suspendu) return { texte: '', resteS: 0, urgent: false, fini: false, suspendu: true };
   const reste = Math.max(0, Math.ceil(remainingS - Math.max(0, ecouleS)));
   const m = Math.floor(reste / 60);
   const s = String(reste % 60).padStart(2, '0');
-  return { texte: `${m}:${s}`, urgent: reste <= URGENT_S, fini: reste === 0, suspendu: false };
+  return {
+    texte: `${m}:${s}`,
+    resteS: reste,
+    urgent: reste <= URGENT_S,
+    fini: reste === 0,
+    suspendu: false,
+  };
 }
 
 export const PATHS = {

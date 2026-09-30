@@ -15,6 +15,7 @@ describe('F1.10 — etatMinuteur (RR-10)', () => {
   it('suspendu : figé, aucun chiffre', () => {
     expect(etatMinuteur(100, 50, true)).toEqual({
       texte: '',
+      resteS: 0,
       urgent: false,
       fini: false,
       suspendu: true,
