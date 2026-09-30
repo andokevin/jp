@@ -18,6 +18,14 @@ export interface LibellesArticle {
   readonly nomBoutique: string;
   readonly lienBoutique: string;
   readonly mesArticles: string;
+  /** F1.11 (RV-9) — un appui depuis l'écran boutique. */
+  readonly voirVitrine: string;
+  readonly partagerLien: string;
+  readonly presentation: string;
+  readonly presentationExemple: string;
+  /** « {n}/500 » */
+  readonly presentationCompteur: string;
+  readonly presentationEnregistree: string;
   readonly nouvel: string;
   readonly express: string;
   readonly aucunArticle: string;
@@ -103,6 +111,12 @@ const FR: LibellesArticle = {
   nomBoutique: 'Nom de la boutique',
   lienBoutique: 'Votre lien',
   mesArticles: 'Mes articles',
+  voirVitrine: 'Voir ma vitrine',
+  partagerLien: 'Partager le lien',
+  presentation: 'Présentation',
+  presentationExemple: 'Robes wax cousues à Tana, livrées en 48 h.',
+  presentationCompteur: '{n}/500',
+  presentationEnregistree: 'Présentation enregistrée.',
   nouvel: 'Nouvel article',
   express: 'Création express',
   aucunArticle: 'Vous n’avez encore aucun article.',
@@ -205,6 +219,12 @@ const MG: LibellesArticle = {
   nomBoutique: 'Anaran’ny fivarotana',
   lienBoutique: 'Ny rohinao',
   mesArticles: 'Ny entako',
+  voirVitrine: 'Jereo ny fivarotako',
+  partagerLien: 'Zarao ny rohy',
+  presentation: 'Fampahafantarana',
+  presentationExemple: 'Akanjo wax zaitra eto Tana, tonga ao anatin’ny 48 ora.',
+  presentationCompteur: '{n}/500',
+  presentationEnregistree: 'Voatahiry ny fampahafantarana.',
   nouvel: 'Entana vaovao',
   express: 'Famoronana haingana',
   aucunArticle: 'Mbola tsy manana entana ianao.',

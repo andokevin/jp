@@ -8,7 +8,15 @@
  *   après une coupure garde la sienne (RB10, `useEnvoiUnique`) ;
  * - une photo part en **corps binaire**, pas en JSON.
  */
-import { article, category, HEADERS, stock, type ApiError, type Page } from '@jp/contracts';
+import {
+  article,
+  category,
+  HEADERS,
+  stock,
+  storefront,
+  type ApiError,
+  type Page,
+} from '@jp/contracts';
 import { DEFAULT_LANGUAGE, type Language } from '@jp/i18n';
 import { ApiRequestFailed, Offline } from '@jp/identite';
 
@@ -83,6 +91,13 @@ export class ClientCatalogue {
   async ouvrirBoutique(nom: string, cle?: string): Promise<article.ShopOwn> {
     return article.ShopOwnSchema.parse(
       await this.appeler('POST', article.PATHS.boutique, { json: { name: nom } }, cle),
+    );
+  }
+
+  /** F1.11 (D3) — « À propos » ; une chaîne vide efface. Rend la boutique. */
+  async fixerPresentation(description: string, cle?: string): Promise<article.ShopOwn> {
+    return article.ShopOwnSchema.parse(
+      await this.appeler('PATCH', storefront.PATHS.description, { json: { description } }, cle),
     );
   }
 

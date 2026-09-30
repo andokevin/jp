@@ -8,3 +8,24 @@
 export const DOMAINE = 'vitrine' as const;
 
 export { ClientVitrine, type OptionsVitrine } from './api.js';
+export { LIBELLES_VITRINE, type LibellesVitrine } from './libelles.js';
+export {
+  ajouterPage,
+  colonnes,
+  depuis,
+  initiale,
+  lienVitrine,
+  MEMOIRE,
+  MemoireVitrines,
+  ONGLETS,
+  type Onglet,
+} from './vue.js';
+export {
+  useClientVitrine,
+  useFiche,
+  useOnglet,
+  useVitrine,
+  type Lecture,
+} from './hooks/useVitrine.js';
+export { EcranVitrine } from './ecrans/EcranVitrine.js';
+export { EcranFichePublique } from './ecrans/EcranFichePublique.js';
