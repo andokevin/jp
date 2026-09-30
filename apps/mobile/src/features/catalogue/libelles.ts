@@ -34,6 +34,20 @@ export interface LibellesArticle {
   readonly peuDePhotos: string;
   readonly achatFiche: string;
   readonly achatFicheNon: string;
+  // ── F1.19 — « Mes ventes » ──────────────────────────────────────────────
+  readonly mesVentes: string;
+  /** « Hors direct : {p} % » */
+  readonly horsDirect: string;
+  readonly aucuneVente: string;
+  readonly origines: Readonly<Record<'direct' | 'catalogue' | 'clip' | 'story' | 'event', string>>;
+  /** « {n} commandes » */
+  readonly commandes: string;
+  /** « 1 commande » */
+  readonly commandeUne: string;
+  /** « {origine} : aucune commande » (lecteur d'écran). */
+  readonly aucuneCommande: string;
+  readonly ventesErreur: string;
+  readonly total: string;
   /** F1.11 (RV-9) — un appui depuis l'écran boutique. */
   readonly voirVitrine: string;
   readonly partagerLien: string;
@@ -127,6 +141,21 @@ const FR: LibellesArticle = {
   nomBoutique: 'Nom de la boutique',
   lienBoutique: 'Votre lien',
   mesArticles: 'Mes articles',
+  mesVentes: 'MES VENTES — 30 DERNIERS JOURS',
+  horsDirect: 'Hors direct : {p} %',
+  aucuneVente: 'Aucune vente sur les 30 derniers jours.',
+  origines: {
+    direct: 'Direct',
+    catalogue: 'Catalogue',
+    clip: 'Clip',
+    story: 'Story',
+    event: 'Événement',
+  },
+  commandes: '{n} commandes',
+  commandeUne: '1 commande',
+  aucuneCommande: '{origine} : aucune commande',
+  ventesErreur: 'Ventes indisponibles pour l’instant.',
+  total: 'Total',
   etatArticle: 'ÉTAT DE L’ARTICLE',
   conditions: {
     new_with_tags: 'Neuf avec étiquette',
@@ -262,6 +291,21 @@ const MG: LibellesArticle = {
   nomBoutique: 'Anaran’ny fivarotana',
   lienBoutique: 'Ny rohinao',
   mesArticles: 'Ny entako',
+  mesVentes: 'NY VAROTRAKO — 30 ANDRO FARANY',
+  horsDirect: 'Ivelan’ny mivantana : {p} %',
+  aucuneVente: 'Tsy nisy varotra tao anatin’ny 30 andro.',
+  origines: {
+    direct: 'Mivantana',
+    catalogue: 'Katalaogy',
+    clip: 'Clip',
+    story: 'Story',
+    event: 'Hetsika',
+  },
+  commandes: 'Kaomandy {n}',
+  commandeUne: 'Kaomandy 1',
+  aucuneCommande: '{origine} : tsy misy kaomandy',
+  ventesErreur: 'Tsy azo jerena aloha ny varotra.',
+  total: 'Totaliny',
   etatArticle: 'TOETRAN’NY ENTANA',
   conditions: {
     new_with_tags: 'Vaovao misy marika',

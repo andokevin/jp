@@ -11,6 +11,7 @@ import {
   initiale,
   lienVitrine,
   MemoireFiches,
+  quandDirect,
   MemoireVitrines,
   uneDecimale,
 } from './vue.js';
@@ -63,6 +64,34 @@ describe('F1.11 — l’en-tête (design §1, RV-7)', () => {
     expect(initiale('  éclat de Tana')).toBe('E');
     expect(initiale('***')).toBe('J');
     expect(lienVitrine('miora-boutique')).toBe('https://jp.mg/b/miora-boutique');
+  });
+});
+
+describe('F1.19 — le prochain direct (design §2)', () => {
+  it('le jour dans les 7 jours, la date au-delà', () => {
+    const maintenant = new Date(2026, 9, 1, 10, 0); // jeudi 1er octobre
+    expect(quandDirect(fr, new Date(2026, 9, 2, 18, 0).toISOString(), maintenant)).toBe(
+      'demain 18:00',
+    );
+    expect(quandDirect(fr, new Date(2026, 9, 12, 18, 30).toISOString(), maintenant)).toBe(
+      '12/10 · 18:30',
+    );
+    // Revue — jours de calendrier : aujourd'hui, demain, et le même jour de
+    // la semaine suivante n'est pas « jeudi ».
+    expect(quandDirect(fr, new Date(2026, 9, 1, 18, 0).toISOString(), maintenant)).toBe(
+      'aujourd’hui 18:00',
+    );
+    expect(quandDirect(fr, new Date(2026, 9, 3, 9, 0).toISOString(), maintenant)).toBe(
+      'samedi 09:00',
+    );
+    expect(quandDirect(fr, new Date(2026, 9, 8, 9, 0).toISOString(), maintenant)).toBe(
+      '08/10 · 09:00',
+    );
+  });
+
+  it('les sept jours dans les deux langues', () => {
+    expect(LIBELLES_VITRINE.mg.joursSemaine).toHaveLength(7);
+    expect(fr.joursSemaine).toHaveLength(7);
   });
 });
 

@@ -13,6 +13,7 @@ import {
   useBoutique,
   useCatalogue,
   useMesArticles,
+  useTableauDeBord,
 } from '../../src/features/catalogue/index.js';
 import { PALETTE } from '../../src/composants/theme.js';
 import { lienVitrine } from '../../src/features/vitrine/index.js';
@@ -50,23 +51,33 @@ function Liste({
 }) {
   const { client, l } = useCatalogue();
   const liste = useMesArticles(client);
+  // F1.19 (RC-4) — « Mes ventes », relu avec la liste.
+  const ventes = useTableauDeBord(client);
   const premier = useRef(true);
   const { recharger } = liste;
+  const rechargerVentes = ventes.recharger;
+  // Revue — un seul « tout relire » : au retour sur l'écran ET au tirage,
+  // la liste et le chiffre ne se contredisent jamais.
+  const toutRecharger = useCallback(() => {
+    recharger();
+    rechargerVentes();
+  }, [recharger, rechargerVentes]);
   useFocusEffect(
     useCallback(() => {
       if (premier.current) {
         premier.current = false;
         return;
       }
-      recharger();
-    }, [recharger]),
+      toutRecharger();
+    }, [toutRecharger]),
   );
   return (
     <EcranMesArticles
       l={l}
       titre={titre}
       liste={liste.etat}
-      surRecharger={recharger}
+      ventes={ventes.etat}
+      surRecharger={toutRecharger}
       surNouvel={() => router.push('/boutique/nouveau')}
       surExpress={() => router.push('/boutique/express')}
       surStock={() => router.push('/boutique/stock')}

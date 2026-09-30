@@ -67,6 +67,16 @@ export interface LibellesVitrine {
   readonly verdicts: Readonly<Record<'proche' | 'plus_petit' | 'plus_grand', string>>;
   /** « votre tour de poitrine : {n} cm » */
   readonly votre: Readonly<Record<'chest' | 'waist' | 'hips', string>>;
+  // ── F1.19 ──────────────────────────────────────────────────────────────
+  readonly enDirectMaintenant: string;
+  /** « Prochain direct — {quand} » */
+  readonly prochainDirect: string;
+  readonly revenezBientot: string;
+  readonly partagerBoutique: string;
+  /** dimanche … samedi (l'ordre de `Date.getDay`). */
+  readonly joursSemaine: readonly string[];
+  readonly aujourdhui: string;
+  readonly demain: string;
   readonly mois: readonly string[];
 }
 
@@ -139,6 +149,13 @@ export const LIBELLES_VITRINE: Readonly<Record<ScreenLanguage, LibellesVitrine>>
       waist: 'votre tour de taille : {n} cm',
       hips: 'votre tour de hanches : {n} cm',
     },
+    enDirectMaintenant: 'En direct maintenant',
+    prochainDirect: 'Prochain direct — {quand}',
+    revenezBientot: 'Revenez bientôt.',
+    partagerBoutique: 'Partager la boutique',
+    aujourdhui: 'aujourd’hui',
+    demain: 'demain',
+    joursSemaine: ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'],
     mois: [
       'janvier',
       'février',
@@ -222,6 +239,13 @@ export const LIBELLES_VITRINE: Readonly<Record<ScreenLanguage, LibellesVitrine>>
       waist: 'ny refin’ny andilanao : {n} cm',
       hips: 'ny refin’ny valahanao : {n} cm',
     },
+    enDirectMaintenant: 'Mivantana izao',
+    prochainDirect: 'Mivantana manaraka — {quand}',
+    revenezBientot: 'Miverena tsy ho ela.',
+    partagerBoutique: 'Zarao ny fivarotana',
+    aujourdhui: 'anio',
+    demain: 'rahampitso',
+    joursSemaine: ['alahady', 'alatsinainy', 'talata', 'alarobia', 'alakamisy', 'zoma', 'asabotsy'],
     mois: [
       'janoary',
       'febroary',

@@ -18,6 +18,7 @@ export {
   useBoutique,
   useCategories,
   useMesArticles,
+  useTableauDeBord,
   useCharge,
   type Charge,
 } from './hooks/useCatalogue.js';

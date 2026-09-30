@@ -63,6 +63,12 @@ export function useMesArticles(client: ClientCatalogue) {
   return useCharge(lire);
 }
 
+/** F1.19 (RC-4) — « Mes ventes » : relu à chaque ouverture de l'écran boutique. */
+export function useTableauDeBord(client: ClientCatalogue) {
+  const lire = useCallback(() => client.tableauDeBord(), [client]);
+  return useCharge(lire);
+}
+
 /** F1.7 (D4) — les catégories d'un univers : une lecture par pile, gardée ici. */
 const CATEGORIES = new Map<string, Promise<readonly category.Category[]>>();
 

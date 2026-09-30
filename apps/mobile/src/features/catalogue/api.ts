@@ -11,6 +11,7 @@
 import {
   article,
   category,
+  dashboard,
   HEADERS,
   stock,
   storefront,
@@ -91,6 +92,13 @@ export class ClientCatalogue {
   async ouvrirBoutique(nom: string, cle?: string): Promise<article.ShopOwn> {
     return article.ShopOwnSchema.parse(
       await this.appeler('POST', article.PATHS.boutique, { json: { name: nom } }, cle),
+    );
+  }
+
+  /** F1.19 (RC-4) — le chiffre des 30 derniers jours par origine. */
+  async tableauDeBord(): Promise<dashboard.TableauDeBord> {
+    return dashboard.TableauDeBordSchema.parse(
+      await this.appeler('GET', dashboard.PATHS.tableauDeBord),
     );
   }
 
