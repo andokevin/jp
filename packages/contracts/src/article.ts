@@ -328,6 +328,24 @@ export const ArticlePatchSchema = z
   .refine((p) => Object.keys(p).length > 0, { message: 'vide' });
 export type ArticlePatch = z.infer<typeof ArticlePatchSchema>;
 
+// ── F1.18 — état et avertissements (RF-1, RF-4) ────────────────────────────
+
+/** RF-1 — quatre valeurs, pas douze (`clothing_condition` en base). */
+export const CLOTHING_CONDITIONS = ['new_with_tags', 'excellent', 'good', 'fair'] as const;
+export type ClothingCondition = (typeof CLOTHING_CONDITIONS)[number];
+
+/** RF-4 — sous ce nombre de photos, un avertissement (jamais un refus). */
+export const PHOTOS_RECOMMANDEES = 3;
+export const PUBLISH_WARNINGS = ['few_photos'] as const;
+export type PublishWarning = (typeof PUBLISH_WARNINGS)[number];
+
+/** RF-4 — ce que la publication signale sans l'empêcher. */
+export function avertissementsPublication(fiche: {
+  readonly photoCount: number;
+}): readonly PublishWarning[] {
+  return fiche.photoCount < PHOTOS_RECOMMANDEES ? ['few_photos'] : [];
+}
+
 /** RA-2 — ce qui manque pour publier (R-A1), dans l'ordre de la fiche. */
 export const MISSING_FIELDS = ['photo', 'name', 'price', 'category'] as const;
 export type MissingField = (typeof MISSING_FIELDS)[number];
