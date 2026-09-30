@@ -27,6 +27,7 @@ const entete = (o: Partial<storefront.StorefrontHeader> = {}): storefront.Storef
   rating: { average: null, count: 0 },
   followersCount: 1240,
   averageShippingDelayH: 40,
+  live: { now: null, next: null },
   ...o,
 });
 
