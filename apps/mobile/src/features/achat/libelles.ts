@@ -1,4 +1,5 @@
 /** F1.10 — la microcopie de la réservation. Source : `docs/design/F1.10-reservation.md` §4. */
+import { storefront } from '@jp/contracts';
 import type { ScreenLanguage } from '@jp/identite';
 
 export interface LibellesAchat {
@@ -16,6 +17,40 @@ export interface LibellesAchat {
   readonly quitterFile: string;
   /** « Plus que {minutes} min {secondes} s » */
   readonly lecteurReste: string;
+  // ── F1.15 — la feuille « Je prends » (design §5) ─────────────────────────
+  readonly jePrends: string;
+  readonly unInstant: string;
+  readonly variantes: string;
+  readonly quantite: string;
+  readonly moins: string;
+  readonly plus: string;
+  readonly sousTotal: string;
+  readonly fraisPlusTard: string;
+  /** « Il est à vous pendant {minutes} minutes. » */
+  readonly aVous: string;
+  readonly creerComptePayer: string;
+  readonly annulerReservation: string;
+  readonly ruptureTitre: string;
+  readonly ruptureCorps: string;
+  /** « Il n'en reste que {n}. » — revue : la quantité voulue dépassait le stock. */
+  readonly resteSeulement: string;
+  readonly voirMaReservation: string;
+  readonly encoreDisponible: string;
+  readonly voirBoutique: string;
+  readonly encaissementFerme: string;
+  readonly encaissementFermeFiche: string;
+  readonly enDirectSeulement: string;
+  readonly plusPropose: string;
+  readonly erreurReserver: string;
+  readonly pasDeConnexion: string;
+  readonly reessayer: string;
+  readonly fermer: string;
+  /** « Expédié en {n} jours » */
+  readonly expedieEn: string;
+  readonly expedieEn1: string;
+  readonly delaiInconnu: string;
+  /** « {variante}, épuisée » (lecteur d'écran). */
+  readonly varianteEpuisee: string;
 }
 
 export const LIBELLES_ACHAT: Readonly<Record<ScreenLanguage, LibellesAchat>> = {
@@ -29,6 +64,36 @@ export const LIBELLES_ACHAT: Readonly<Record<ScreenLanguage, LibellesAchat>> = {
     fileTete: 'Vous êtes la prochaine sur la liste — si la réservation expire, c’est pour vous.',
     quitterFile: 'Quitter la liste',
     lecteurReste: 'Plus que {minutes} min {secondes} s',
+    jePrends: 'Je prends',
+    unInstant: 'Un instant…',
+    variantes: 'TAILLE / COULEUR',
+    quantite: 'QUANTITÉ',
+    moins: 'Une de moins',
+    plus: 'Une de plus',
+    sousTotal: 'Sous-total',
+    fraisPlusTard: 'Les frais de livraison s’affichent à l’étape suivante, avant tout paiement.',
+    aVous: 'Il est à vous pendant {minutes} minutes.',
+    creerComptePayer: 'Créer mon compte pour payer',
+    annulerReservation: 'Annuler ma réservation',
+    ruptureTitre: 'Désolé, le dernier vient de partir',
+    ruptureCorps: 'Quelqu’un l’a réservé pendant que vous choisissiez.',
+    resteSeulement: 'Il n’en reste que {n}.',
+    voirMaReservation: 'Voir ma réservation',
+    encoreDisponible: 'Encore disponible :',
+    voirBoutique: 'Voir la boutique',
+    encaissementFerme: 'Cette boutique ne peut pas encore encaisser.',
+    encaissementFermeFiche:
+      'Cette boutique ne peut pas encore encaisser : l’achat est fermé pour l’instant.',
+    enDirectSeulement: 'Cet article s’achète pendant les directs de la boutique.',
+    plusPropose: 'Cet article n’est plus proposé.',
+    erreurReserver: 'Impossible de réserver pour l’instant.',
+    pasDeConnexion: 'Pas de connexion',
+    reessayer: 'Réessayer',
+    fermer: 'Fermer',
+    expedieEn: 'Expédié en {n} jours',
+    expedieEn1: 'Expédié en 1 jour',
+    delaiInconnu: 'Délai d’expédition pas encore connu',
+    varianteEpuisee: '{variante}, épuisée',
   },
   mg: {
     reserve: 'Voatokana {temps}',
@@ -40,6 +105,36 @@ export const LIBELLES_ACHAT: Readonly<Record<ScreenLanguage, LibellesAchat>> = {
     fileTete: 'Ianao no manaraka — raha lany ny fotoana dia anao izy.',
     quitterFile: 'Hiala amin’ny lisitra',
     lecteurReste: '{minutes} min {secondes} s sisa',
+    jePrends: 'Haka aho',
+    unInstant: 'Kely monja…',
+    variantes: 'HABE / LOKO',
+    quantite: 'ISA',
+    moins: 'Iray latsaka',
+    plus: 'Iray fanampiny',
+    sousTotal: 'Vidiny',
+    fraisPlusTard: 'Aseho amin’ny dingana manaraka ny saran’ny fandefasana, alohan’ny fandoavana.',
+    aVous: 'Anao mandritra ny {minutes} minitra.',
+    creerComptePayer: 'Hanokatra kaonty handoavana',
+    annulerReservation: 'Foano ny fitahirizana',
+    ruptureTitre: 'Miala tsiny, lany ny farany',
+    ruptureCorps: 'Nisy naka azy teo am-pisafidiananao.',
+    resteSeulement: '{n} sisa no misy.',
+    voirMaReservation: 'Jereo ny fitahirizako',
+    encoreDisponible: 'Mbola misy :',
+    voirBoutique: 'Jereo ny fivarotana',
+    encaissementFerme: 'Tsy mbola mandray vola ity fivarotana ity.',
+    encaissementFermeFiche:
+      'Tsy mbola mandray vola ity fivarotana ity : mbola mihidy ny fividianana.',
+    enDirectSeulement: 'Mandritra ny mivantana ihany no amidy ity.',
+    plusPropose: 'Tsy amidy intsony ity.',
+    erreurReserver: 'Tsy azo tehirizina aloha.',
+    pasDeConnexion: 'Tsy misy tambajotra',
+    reessayer: 'Andramo indray',
+    fermer: 'Hidio',
+    expedieEn: 'Alefa ao anatin’ny {n} andro',
+    expedieEn1: 'Alefa ao anatin’ny 1 andro',
+    delaiInconnu: 'Mbola tsy fantatra ny faharetan’ny fandefasana',
+    varianteEpuisee: '{variante}, lany',
   },
 };
 
@@ -57,4 +152,11 @@ export function annonce(l: LibellesAchat, resteS: number): string | null {
 /** La phrase de la carte de file selon la position (1 : « la prochaine »). */
 export function texteFile(l: LibellesAchat, position: number): string {
   return position <= 1 ? l.fileTete : l.file.replace('{n}', String(position));
+}
+
+/** RA-7 — la ligne du délai d'expédition, en jours (arrondi au-dessus). */
+export function texteDelai(l: LibellesAchat, heures: number | null): string {
+  if (heures === null) return l.delaiInconnu;
+  const n = storefront.delaiEnJours(heures);
+  return n === 1 ? l.expedieEn1 : l.expedieEn.replace('{n}', String(n));
 }

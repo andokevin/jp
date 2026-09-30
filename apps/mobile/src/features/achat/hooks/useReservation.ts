@@ -20,6 +20,11 @@ import { horlogeMs } from './useMinuteur.js';
 
 export const RELECTURE_MS = 15_000;
 
+/** L'issue d'une demande, telle que la feuille la lit (`feuille.issue`). */
+export type Issue =
+  | { readonly ok: true; readonly reservation: reservation.Reservation }
+  | { readonly ok: false; readonly erreur: unknown };
+
 interface Vue {
   readonly r: reservation.Reservation;
   readonly recuMs: number;
@@ -31,9 +36,13 @@ export function useReservation(client: ClientReservation) {
   const [erreur, setErreur] = useState<unknown>(null);
   const suivi = useRef(new SuiviReponses());
 
-  /** Une requête ; sa réponse n'est appliquée que si elle est la dernière. */
+  /**
+   * Une requête ; sa réponse n'est appliquée que si elle est la dernière.
+   * F1.15 — rend aussi l'issue à l'appelant : la feuille « Je prends » en
+   * tire son étape (réservée, file, rupture…), la réponse du serveur décide.
+   */
   const demander = useCallback(
-    async (f: () => Promise<reservation.Reservation>, visible: boolean) => {
+    async (f: () => Promise<reservation.Reservation>, visible: boolean): Promise<Issue> => {
       const n = suivi.current.demander();
       if (visible) {
         setEnCours(true);
@@ -42,8 +51,10 @@ export function useReservation(client: ClientReservation) {
       try {
         const r = await f();
         if (suivi.current.accepter(n)) setVue({ r, recuMs: horlogeMs() });
+        return { ok: true, reservation: r };
       } catch (e) {
         if (visible && suivi.current.accepter(n)) setErreur(e);
+        return { ok: false, erreur: e };
       } finally {
         if (visible) setEnCours(false);
       }

@@ -4,7 +4,7 @@
  * est BARRÉE, jamais retirée (R-A3). Masqué : « n'est plus proposé ».
  * « Je prends » arrive avec F1.15.
  */
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { FlatList, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { article, type storefront } from '@jp/contracts';
@@ -23,6 +23,10 @@ export function EcranFichePublique(props: {
   readonly largeur: number;
   /** Revue (C1) — en économie de données, la taille `list` suffit. */
   readonly economie: boolean;
+  /** F1.15 (RA-7) — la ligne du délai d'expédition, AVANT le bouton. */
+  readonly delai?: (f: storefront.ArticlePublic) => string;
+  /** F1.15 — le bas de fiche fixé (« Je prends » ou son motif). */
+  readonly pied?: (f: storefront.ArticlePublic) => ReactNode;
   readonly surReessayer: () => void;
   readonly surBoutique: (ref: string) => void;
   readonly surRetour: () => void;
@@ -60,7 +64,10 @@ export function EcranFichePublique(props: {
           )}
         </View>
       ) : (
-        <Fiche {...props} f={lecture.donnee} perimee={lecture.perimee} />
+        <>
+          <Fiche {...props} f={lecture.donnee} perimee={lecture.perimee} />
+          {props.pied?.(lecture.donnee)}
+        </>
       )}
     </SafeAreaView>
   );
@@ -73,6 +80,7 @@ function Fiche(props: {
   readonly perimee: boolean;
   readonly largeur: number;
   readonly economie: boolean;
+  readonly delai?: (f: storefront.ArticlePublic) => string;
   readonly surBoutique: (ref: string) => void;
 }) {
   const { l, f } = props;
@@ -158,6 +166,16 @@ function Fiche(props: {
           </View>
         </View>
       ) : null}
+      {props.delai ? (
+        <View style={styles.delai}>
+          <Text style={styles.texte}>
+            <Text importantForAccessibility="no" accessibilityElementsHidden>
+              🚚{' '}
+            </Text>
+            {props.delai(f)}
+          </Text>
+        </View>
+      ) : null}
       {[f.brand, f.material].some(Boolean) ? (
         <Text style={styles.gris}>{[f.brand, f.material].filter(Boolean).join(' · ')}</Text>
       ) : null}
@@ -172,6 +190,7 @@ const styles = StyleSheet.create({
   retourTexte: { fontSize: 28, color: PALETTE.texte },
   contenu: { gap: 12, paddingHorizontal: 16, paddingBottom: 32 },
   photos: { marginHorizontal: -16 },
+  delai: { padding: 12, borderRadius: RAYONS.carte, backgroundColor: PALETTE.fondBandeau },
   compteur: {
     position: 'absolute',
     right: 0,
