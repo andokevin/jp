@@ -14,3 +14,4 @@ export { MinuteurReservation } from './composants/MinuteurReservation.js';
 export { CarteExpiree, CarteFile } from './composants/CartesReservation.js';
 export { useMinuteur } from './hooks/useMinuteur.js';
 export { useReservation } from './hooks/useReservation.js';
+export * as feuille from './feuille.js';
