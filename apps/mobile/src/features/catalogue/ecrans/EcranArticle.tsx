@@ -46,7 +46,7 @@ import {
 } from '../grille.js';
 import { useAjoutPhotos } from '../hooks/useAjoutPhotos.js';
 import { useCategories } from '../hooks/useCatalogue.js';
-import { useEnvoiUnique } from '../hooks/useEnvoiUnique.js';
+import { useEnvoiUnique } from '../../../noyau/useEnvoiUnique.js';
 import { useFilePhotos } from '../hooks/useFilePhotos.js';
 import { useHorsLigne } from '../hooks/useHorsLigne.js';
 import { phrasePourPublier, type LibellesArticle } from '../libelles.js';

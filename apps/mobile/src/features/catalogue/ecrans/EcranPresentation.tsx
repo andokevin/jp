@@ -13,7 +13,7 @@ import { BoutonPrincipal } from '../../../composants/champs.js';
 import { PALETTE, RAYONS } from '../../../composants/theme.js';
 import type { ClientCatalogue } from '../api.js';
 import { messageErreur } from '../erreur.js';
-import { useEnvoiUnique } from '../hooks/useEnvoiUnique.js';
+import { useEnvoiUnique } from '../../../noyau/useEnvoiUnique.js';
 import type { LibellesArticle } from '../libelles.js';
 
 export function EcranPresentation(props: {

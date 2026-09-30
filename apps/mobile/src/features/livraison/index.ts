@@ -11,3 +11,9 @@ export const DOMAINE = 'livraison' as const;
 export { ChampTelephone } from './composants/ChampTelephone.js';
 export { EcranTelephone } from './ecrans/EcranTelephone.js';
 export { useVerificationTelephone } from './hooks/useVerificationTelephone.js';
+
+// F3.3 — le carnet d'adresses.
+export { ClientAdresses } from './api.js';
+export { EcranCarnet } from './ecrans/EcranCarnet.js';
+export { useCarnet } from './hooks/useCarnet.js';
+export { LIBELLES_ADRESSES } from './libelles.js';
