@@ -25,6 +25,7 @@ import {
 } from './plateforme/config.js';
 import { enregistrerRoutes } from './modules/identite/routes.js';
 import { enregistrerRoutesCatalogue } from './modules/catalogue/routes.js';
+import { enregistrerRoutesReservation } from './modules/stock/routes.js';
 import { enregistrerMedias, stockageDisque } from './plateforme/stockage.js';
 import { dependancesVerification, type OptionsVerification } from './modules/identite/index.js';
 import { empilerDecision } from './jobs/verification.js';
@@ -152,6 +153,7 @@ const app = await creerServeur({
   modules: (fastify, prisma) => {
     enregistrerRoutes(fastify, prisma, verification, limiteur);
     enregistrerRoutesCatalogue(fastify, prisma, limiteur, STOCKAGE);
+    enregistrerRoutesReservation(fastify, prisma, limiteur);
     // D4 — le dossier des photos, servi tant qu'aucun stockage objet n'existe.
     enregistrerMedias(fastify, MEDIAS.dossier);
   },

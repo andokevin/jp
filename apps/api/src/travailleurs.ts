@@ -18,6 +18,11 @@ import { fermerFiles, file, travailleur } from './jobs/index.js';
 import { PERIODE_RECONCILIATION_MS, TACHES, traiterVerification } from './jobs/verification.js';
 import { MOTIF_ALERTES, TACHE_ALERTES, traiterAlertesStock } from './jobs/alertes-stock.js';
 import {
+  PERIODE_EXPIRATION_MS,
+  TACHE_EXPIRATION,
+  traiterExpirationReservation,
+} from './jobs/expiration-reservation.js';
+import {
   MOTIF_BALAYAGE,
   TACHE_BALAYAGE,
   traiterSuppressionCompte,
@@ -36,6 +41,17 @@ await file('suppression-compte').upsertJobScheduler(
   TACHE_BALAYAGE,
   { pattern: MOTIF_BALAYAGE },
   { name: TACHE_BALAYAGE, data: {} },
+);
+
+// F1.10 (D4) — le travail le plus critique : s'il s'arrête, le stock se bloque.
+// L'expiration paresseuse (à chaque lecture) couvre les passages manqués.
+travailleurs.push(
+  travailleur('expiration-reservation', traiterExpirationReservation(base), { concurrence: 1 }),
+);
+await file('expiration-reservation').upsertJobScheduler(
+  TACHE_EXPIRATION,
+  { every: PERIODE_EXPIRATION_MS },
+  { name: TACHE_EXPIRATION, data: {} },
 );
 
 // F1.6 (D3) — toujours actif : les alertes de rupture ne dépendent de rien.

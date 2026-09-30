@@ -46,6 +46,20 @@ export const ERREURS = {
   /** Annuler une réservation déjà expirée, consommée ou annulée. */
   RESERVATION_TERMINEE: () =>
     new ErreurMetier('RESERVATION_TERMINEE', 409, 'error.reservation_over'),
+
+  /**
+   * Revue F1.10 — annuler une réservation suspendue : un paiement est en
+   * cours chez l'opérateur ; rendre la pièce maintenant la revendrait
+   * pendant que l'argent part.
+   */
+  RESERVATION_EN_PAIEMENT: () =>
+    new ErreurMetier('RESERVATION_EN_PAIEMENT', 409, 'error.reservation_paying'),
+
+  /**
+   * Revue F1.10 — la variante est trop disputée : le verrou n'a pas été
+   * obtenu dans le délai (Prisma P2028). 503, on peut réessayer.
+   */
+  SERVICE_OCCUPE: () => new ErreurMetier('SERVICE_OCCUPE', 503, 'error.unavailable'),
 } as const;
 
 export type CodeErreur = keyof typeof ERREURS;
