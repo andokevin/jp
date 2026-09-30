@@ -1734,9 +1734,11 @@ model Address {
   user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
   userId String @map("user_id") @db.Uuid
 
-  libelle               String
-  quartier              String
-  reperes               String?
+  /// F3.3 (RD-1) — longueurs et forme du numéro garanties par `CHECK` ;
+  /// index partiel `address_carnet_idx` sur les vivantes.
+  libelle               String  @map("label")
+  quartier              String  @map("neighborhood")
+  reperes               String? @map("landmarks")
   /// Le téléphone du destinataire, qui n'est pas forcément le titulaire du
   /// compte (R-C15) — un foyer partage un numéro.
   telephoneDestinataire String? @map("recipient_phone")
