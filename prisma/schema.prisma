@@ -2200,7 +2200,9 @@ model Reservation {
   /// le suivant qui est prévenu — pas tout le monde en même temps.
   rank Int @default(0)
 
-  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(6)
+  /// F1.10 (RR-5) — `NULL` en file : le temps ne court qu'une fois servie.
+  /// `CHECK` : active ⇒ datée.
+  expiresAt      DateTime? @map("expires_at") @db.Timestamptz(6)
   /// Suspension pendant un incident réseau (R-S5) : le temps ne court plus.
   suspendedSince DateTime? @map("suspended_since") @db.Timestamptz(6)
 
