@@ -38,3 +38,27 @@ describe('F3.5 — les zones de référence', () => {
     expect(new Set(ZONES_LIVRAISON.map((z) => z.position)).size).toBe(ZONES_LIVRAISON.length);
   });
 });
+
+describe('F3.5 — les schémas de tarif', () => {
+  it('refuse une zone deux fois, un montant négatif ou décimal', async () => {
+    const { DeliveryRatesPutSchema } = await import('./shipping.js');
+    const z1 = ZONES_LIVRAISON[0].id;
+    expect(
+      DeliveryRatesPutSchema.safeParse({ rates: [{ zoneId: z1, amountAriary: 3000 }] }).success,
+    ).toBe(true);
+    expect(
+      DeliveryRatesPutSchema.safeParse({ rates: [{ zoneId: z1, amountAriary: null }] }).success,
+    ).toBe(true);
+    for (const rates of [
+      [
+        { zoneId: z1, amountAriary: 1 },
+        { zoneId: z1, amountAriary: 2 },
+      ],
+      [{ zoneId: z1, amountAriary: -1 }],
+      [{ zoneId: z1, amountAriary: 1.5 }],
+      [{ zoneId: z1, amountAriary: 500_001 }],
+    ]) {
+      expect(DeliveryRatesPutSchema.safeParse({ rates }).success).toBe(false);
+    }
+  });
+});

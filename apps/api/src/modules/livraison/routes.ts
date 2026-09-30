@@ -9,13 +9,15 @@
  */
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { z } from 'zod';
-import { HEADERS, idempotencyKeySchema, address as contrat } from '@jp/contracts';
+import { HEADERS, idempotencyKeySchema, address as contrat, shipping } from '@jp/contracts';
 import type { PrismaClient } from '../../genere/prisma/client.js';
 import { exigerIdentite } from '../../plateforme/auth.js';
 import { Limiteur, REGLES } from '../../plateforme/debit.js';
 import { champsFautifs, erreurs } from '../../plateforme/erreurs.js';
 import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
+import { service as catalogue } from '../catalogue/index.js';
 import * as adresses from './adresses.js';
+import * as zones from './zones.js';
 
 /** Les routes du domaine. Remplies au fil des fonctionnalités. */
 export const routes = [
@@ -23,6 +25,9 @@ export const routes = [
   { methode: 'POST', chemin: '/moi/adresses', quoi: 'Ajouter une adresse (F3.3)' },
   { methode: 'PATCH', chemin: '/moi/adresses/:id', quoi: 'Modifier une adresse (F3.3)' },
   { methode: 'DELETE', chemin: '/moi/adresses/:id', quoi: 'Supprimer une adresse (F3.3)' },
+  { methode: 'GET', chemin: '/boutique/tarifs-livraison', quoi: 'Mes frais de livraison (F3.5)' },
+  { methode: 'PUT', chemin: '/boutique/tarifs-livraison', quoi: 'Fixer mes frais (F3.5)' },
+  { methode: 'GET', chemin: '/livraison/frais', quoi: 'Les frais pour une adresse (F3.5)' },
 ] as const;
 
 function lireCle(req: FastifyRequest): string {
@@ -101,5 +106,41 @@ export function enregistrerRoutesLivraison(
     const { id } = req.params as { id: string };
     await adresses.supprimer(db, identite.userId, id);
     return reply.code(204).send();
+  });
+
+  // ── F3.5 — frais de livraison par zone ─────────────────────────────────
+
+  const langue = (req: FastifyRequest) => req.contexte?.language ?? 'fr';
+
+  app.get(shipping.PATHS.tarifs, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const b = await catalogue.boutique.exiger(db, identite.userId);
+    return reply.code(200).send(await zones.tarifs(db, b.id, langue(req)));
+  });
+
+  app.put(shipping.PATHS.tarifs, async (req, reply) => {
+    const identite = await ecrire(req);
+    const b = await catalogue.boutique.exiger(db, identite.userId);
+    const r = await executerUneSeuleFois(
+      db,
+      {
+        cle: lireCle(req),
+        methode: 'PUT',
+        chemin: shipping.PATHS.tarifs,
+        corps: req.body,
+        utilisateurId: identite.userId,
+      },
+      async () => {
+        const grille = valider(shipping.DeliveryRatesPutSchema, req.body);
+        return { status: 200, corps: await zones.fixerTarifs(db, b.id, grille, langue(req)) };
+      },
+    );
+    return reply.code(r.status).send(r.corps);
+  });
+
+  app.get(shipping.PATHS.frais, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const q = valider(shipping.DeliveryFeeQuerySchema, req.query);
+    return reply.code(200).send(await zones.frais(db, identite.userId, q, langue(req)));
   });
 }
