@@ -30,6 +30,22 @@ export const ERREURS = {
     new ErreurMetier('STOCK_MODIFIE', 409, 'error.stock_changed', {
       variables: { current: actuel },
     }),
+
+  // ── Réservation (F1.10) ──────────────────────────────────────────────────
+
+  /** RR-5 — le stock physique ne suffit pas : il n'y a rien à attendre. */
+  STOCK_INSUFFISANT: (disponible: number) =>
+    new ErreurMetier('STOCK_INSUFFISANT', 409, 'error.stock_insufficient', {
+      variables: { available: disponible },
+    }),
+
+  /** RR-11 — article hors ligne, boutique gelée, variante retirée. */
+  RESERVATION_IMPOSSIBLE: () =>
+    new ErreurMetier('RESERVATION_IMPOSSIBLE', 409, 'error.reservation_unavailable'),
+
+  /** Annuler une réservation déjà expirée, consommée ou annulée. */
+  RESERVATION_TERMINEE: () =>
+    new ErreurMetier('RESERVATION_TERMINEE', 409, 'error.reservation_over'),
 } as const;
 
 export type CodeErreur = keyof typeof ERREURS;
