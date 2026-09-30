@@ -2,14 +2,13 @@
  * F1.11 — la vitrine vue de l'écran : ce qui se calcule sans React, éprouvé
  * à part (`vitrine.test.ts`).
  */
-import { storefront } from '@jp/contracts';
+import { share, storefront } from '@jp/contracts';
 import { formatBare, ariary } from '@jp/money';
 
 import type { LibellesVitrine } from './libelles.js';
 
-/** Le lien public d'une vitrine, celui qu'on partage (design §5). */
-export const BASE_PUBLIQUE = 'https://jp.mg';
-export const lienVitrine = (slug: string) => `${BASE_PUBLIQUE}/b/${encodeURIComponent(slug)}`;
+/** Le lien public d'une vitrine, celui qu'on partage (design §5) — le contrat en décide. */
+export const lienVitrine = share.lienVitrine;
 
 /** « 1 240 » : le groupement des milliers, comme les prix. */
 export const nombre = (n: number) => formatBare(ariary(n));
