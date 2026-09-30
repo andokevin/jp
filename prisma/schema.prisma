@@ -1225,7 +1225,9 @@ model Article {
   /// Épaules, poitrine, taille, longueur (R-H4). **Sans essayage, les mesures
   /// remplacent le fait de toucher le vêtement.**
   measurements      Json?              @map("measurements")
-  /// Dénormalisé : sert le tri par pertinence, sans lire le JSON.
+  /// Dénormalisé : sert le tri par pertinence, sans lire le JSON. **Tenu par
+  /// le déclencheur `article_a_mesures`** (F1.18 RF-3) : jamais écrit à la main.
+  /// Forme des mesures garantie par `CHECK article_mesures_forme`.
   hasMeasurements   Boolean            @default(false) @map("has_measurements")
 
   category   Category? @relation(fields: [categoryId], references: [id], onDelete: Restrict)
