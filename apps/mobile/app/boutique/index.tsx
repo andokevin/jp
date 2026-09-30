@@ -16,6 +16,7 @@ import {
   useTableauDeBord,
 } from '../../src/features/catalogue/index.js';
 import { PALETTE } from '../../src/composants/theme.js';
+import { LIBELLES_FRAIS } from '../../src/features/livraison/index.js';
 import { lienVitrine } from '../../src/features/vitrine/index.js';
 
 export default function Boutique() {
@@ -49,7 +50,7 @@ function Liste({
   readonly titre: string;
   readonly boutique: article.ShopOwn | null;
 }) {
-  const { client, l } = useCatalogue();
+  const { client, l, langue } = useCatalogue();
   const liste = useMesArticles(client);
   // F1.19 (RC-4) — « Mes ventes », relu avec la liste.
   const ventes = useTableauDeBord(client);
@@ -81,6 +82,10 @@ function Liste({
       surNouvel={() => router.push('/boutique/nouveau')}
       surExpress={() => router.push('/boutique/express')}
       surStock={() => router.push('/boutique/stock')}
+      frais={{
+        libelle: LIBELLES_FRAIS[langue].entree,
+        surAppui: () => router.push('/boutique/frais'),
+      }}
       surOuvrir={(id) => router.push({ pathname: '/boutique/[id]', params: { id } })}
       surRetour={() => router.back()}
       // F1.11 (RV-9) — la vitrine à un appui ; le lien lisible (slug).

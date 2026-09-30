@@ -1,13 +1,14 @@
 /**
- * F3.3 — le client du carnet d'adresses (spec D1). Compte requis : le jeton
- * part à chaque appel. POST et PATCH portent la clé d'idempotence que
+ * Le client de la livraison : le carnet d'adresses (F3.3, spec D1) et les
+ * frais par zone (F3.5, spec D3). Compte requis : le jeton part à chaque
+ * appel. POST et PATCH portent la clé d'idempotence que
  * l'appelant fournit (`useEnvoiUnique` : même corps, même clé).
  */
-import { address, HEADERS, type ApiError } from '@jp/contracts';
+import { address, HEADERS, shipping, type ApiError } from '@jp/contracts';
 import { DEFAULT_LANGUAGE, type Language } from '@jp/i18n';
 import { ApiRequestFailed, Offline } from '@jp/identite';
 
-export interface OptionsAdresses {
+export interface OptionsLivraison {
   readonly base: string;
   readonly language?: Language;
   readonly token: () => string | null;
@@ -15,8 +16,8 @@ export interface OptionsAdresses {
   readonly fetch?: typeof fetch;
 }
 
-export class ClientAdresses {
-  constructor(private readonly o: OptionsAdresses) {}
+export class ClientLivraison {
+  constructor(private readonly o: OptionsLivraison) {}
 
   private async appeler(
     methode: string,
@@ -71,5 +72,28 @@ export class ClientAdresses {
 
   async supprimer(id: string): Promise<void> {
     await this.appeler('DELETE', address.PATHS.adresse(id));
+  }
+
+  // ── F3.5 — frais par zone ────────────────────────────────────────────────
+
+  async tarifs(): Promise<shipping.DeliveryRates> {
+    return shipping.DeliveryRatesSchema.parse(await this.appeler('GET', shipping.PATHS.tarifs));
+  }
+
+  async fixerTarifs(
+    grille: shipping.DeliveryRatesPut,
+    cle: string,
+  ): Promise<shipping.DeliveryRates> {
+    return shipping.DeliveryRatesSchema.parse(
+      await this.appeler('PUT', shipping.PATHS.tarifs, { corps: grille, cle }),
+    );
+  }
+
+  /** RZ-4 — les frais d'une boutique pour une de mes adresses (F3.2 l'affiche). */
+  async frais(shopId: string, addressId: string): Promise<shipping.DeliveryFee> {
+    const q = new URLSearchParams({ shopId, addressId });
+    return shipping.DeliveryFeeSchema.parse(
+      await this.appeler('GET', `${shipping.PATHS.frais}?${q.toString()}`),
+    );
   }
 }
