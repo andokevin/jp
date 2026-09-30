@@ -126,8 +126,19 @@ export const ArticlePublicSchema = z.object({
   photos: z.array(PhotoUploadedSchema),
   variants: z.array(PublicVariantSchema),
   soldOut: z.boolean(),
-  /** En ligne, pas épuisé, boutique non gelée. */
+  /** En ligne, pas épuisé, boutique non gelée, achat depuis la fiche actif (F1.15). */
   buyable: z.boolean(),
+  /** Revue F1.15 — `false` si la boutique est gelée (R-T8) : rien ne s'achète. */
+  salesOpen: z.boolean(),
+  /** F1.15 (RA-2) — `false` : l'article ne s'achète qu'en direct. */
+  directPurchase: z.boolean(),
+  /**
+   * F1.15 (RA-3) — la boutique peut encaisser (vérifiée, mobile money
+   * enregistré). `false` : aucune réservation ne sera acceptée.
+   */
+  paymentOpen: z.boolean(),
+  /** F1.15 (RA-7, F5.9) — affiché avant le bouton ; en heures (F1.11 D6). */
+  averageShippingDelayH: z.number().int().min(0).nullable(),
   /** `false` pour un article masqué : joignable par son lien, absent des listes (RE-5). */
   listed: z.boolean(),
 });

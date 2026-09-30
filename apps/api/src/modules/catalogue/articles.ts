@@ -31,6 +31,7 @@ const SELECTION = {
   material: true,
   createdAt: true,
   publishedAt: true,
+  directPurchaseEnabled: true,
   photos: { select: { id: true, storageKey: true }, orderBy: { position: 'asc' } },
   // F1.2 — les actives seulement : une archivée n'est plus dans la grille (RV-6).
   variantes: {
@@ -92,6 +93,7 @@ function versFiche(stockage: Stockage, l: Ligne): contrat.ArticleOwn {
     })),
     soldOut: epuiseDe(l),
     publishedAt: l.publishedAt?.toISOString() ?? null,
+    directPurchase: l.directPurchaseEnabled,
     missingToPublish: manqueDe(l),
     createdAt: l.createdAt.toISOString(),
   };
@@ -419,6 +421,7 @@ export const articles = {
       if (patch.categoryId !== undefined) data.categoryId = patch.categoryId;
       if (patch.brand !== undefined) data.brand = patch.brand;
       if (patch.material !== undefined) data.material = patch.material;
+      if (patch.directPurchase !== undefined) data.directPurchaseEnabled = patch.directPurchase;
       if (Object.keys(data).length > 0) {
         await tx.article.update({ where: { id: articleId }, data });
       }

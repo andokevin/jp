@@ -68,6 +68,10 @@ interface Variante {
   readonly stock: number;
   readonly reserve: number;
   readonly vendable: boolean;
+  /** F1.15 (RA-2) — l'achat depuis la fiche est actif pour l'article. */
+  readonly achat_fiche: boolean;
+  /** F1.15 (RA-3) — la boutique peut encaisser : vérifiée, mobile money enregistré. */
+  readonly encaisse: boolean;
   readonly article: string;
   readonly shop_id: string;
 }
@@ -85,7 +89,9 @@ async function verrouiller(
     SELECT v.id, v.stock_quantity AS stock, v.reserved_quantity AS reserve,
            a.name AS article, a.shop_id,
            (v.archived_at IS NULL AND a.status = 'online' AND a.deleted_at IS NULL
-            AND s.deleted_at IS NULL AND NOT s.sales_frozen) AS vendable
+            AND s.deleted_at IS NULL AND NOT s.sales_frozen) AS vendable,
+           a.direct_purchase_enabled AS achat_fiche,
+           (s.verification_status = 'verified' AND s.mobile_money_msisdn IS NOT NULL) AS encaisse
       FROM variant v
       JOIN article a ON a.id = v.article_id
       JOIN shop s ON s.id = a.shop_id
@@ -305,7 +311,9 @@ async function vue(
 
 /**
  * RR-1, RR-4, RR-5, RR-11 — « Je prends ». Dans une transaction :
- * 1. la variante verrouillée, et vendable (inconnue : 404) ;
+ * 1. la variante verrouillée, et vendable (inconnue : 404) ; achetable
+ *    depuis la fiche si l'origine est `catalogue` ; boutique qui encaisse
+ *    (F1.15) ;
  * 2. assainie (échues expirées, file servie) : le disponible est exact ;
  * 3. une réservation vivante de ce porteur sur cette variante : rendue
  *    telle quelle, l'active d'abord (RR-4) ;
@@ -344,6 +352,18 @@ export async function reserver(
       porteur.guestSessionId ?? null,
     );
     if (existante) return { issue: 'existante', reservation: await vue(tx, existante, maintenant) };
+
+    // F1.15 — les refus APRÈS la réservation existante (revue) : RR-4 reste
+    // idempotent — une demande rejouée (retour d'inscription, nouvel essai
+    // réseau) rend la réservation posée, même si la boutique a coupé l'achat
+    // depuis la fiche ou n'encaisse plus entre-temps. Seule une NOUVELLE
+    // réservation est refusée.
+    // RA-2 — coupé depuis la fiche, l'article ne se prend qu'en direct.
+    if (saisie.origin === 'catalogue' && !v0.achat_fiche) throw ERREURS.RESERVATION_IMPOSSIBLE();
+    // RA-3, D2 — ici et pas dans la route : un « Je prends » de direct passe
+    // par le même moteur, et ne bloque pas non plus de stock pour un achat
+    // qui ne pourrait pas être payé.
+    if (!v0.encaisse) throw ERREURS.ENCAISSEMENT_INDISPONIBLE();
 
     const [file] = await tx.$queryRaw<{ n: number; max: number | null }[]>`
       SELECT count(*)::int AS n, max(rank)::int AS max FROM reservation
