@@ -17,3 +17,24 @@ export { routes } from './routes.js';
 export { ERREURS } from './erreurs.js';
 export type { CodeErreur } from './erreurs.js';
 export { EMIS, CONSOMMES } from './events.js';
+
+// ── F0.6 — vérification boutique ────────────────────────────────────────────
+// `jobs/verification.ts` entre par ici, jamais par `verification.ts`.
+export { verification as verificationBoutique } from './verification.js';
+export type { DependancesVerification, IssueDecision } from './verification.js';
+export type { OptionsVerification } from './routes.js';
+export type { Prestataire } from './prestataire/didit.js';
+export { accesDocument } from './accesDocument.js';
+
+import type { ConfigVerification } from '../../plateforme/config.js';
+import type { DependancesVerification } from './verification.js';
+import { creerClientDidit } from './prestataire/didit.js';
+
+/**
+ * Les dépendances du flux, construites depuis la configuration — UNE fois,
+ * pour `main.ts` comme pour `travailleurs.ts`. Deux constructions à la main
+ * finiraient par diverger (un délai ici, pas là).
+ */
+export function dependancesVerification(cfg: ConfigVerification): DependancesVerification {
+  return { prestataire: creerClientDidit(cfg), poivre: cfg.poivreEmpreinte };
+}

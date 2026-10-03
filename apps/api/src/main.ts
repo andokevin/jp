@@ -16,8 +16,10 @@
  */
 import { creerServeur, arretPropre } from './plateforme/serveur.js';
 import { db, fermerDb } from './plateforme/db.js';
-import { originesAutorisees, dureeJetonAcces } from './plateforme/config.js';
+import { originesAutorisees, dureeJetonAcces, configVerification } from './plateforme/config.js';
 import { enregistrerRoutes } from './modules/identite/routes.js';
+import { dependancesVerification, type OptionsVerification } from './modules/identite/index.js';
+import { empilerDecision } from './jobs/verification.js';
 
 /**
  * Le port. 3000 par défaut, et ce n'est pas un choix libre : `apps/web`
@@ -69,13 +71,31 @@ const base = db();
 const ORIGINES = originesAutorisees(process.env);
 dureeJetonAcces();
 
+/**
+ * La vérification boutique *(F0.6)*. Lue ici et levée ici si elle est posée à
+ * moitié ; absente, l'API démarre et les routes de vérification répondent 503.
+ * Le travailleur qui applique les décisions est un AUTRE processus
+ * (`travailleurs.ts`) : l'API ne fait qu'empiler.
+ */
+const cfgVerification = configVerification(process.env);
+const verification: OptionsVerification | undefined = cfgVerification
+  ? {
+      deps: dependancesVerification(cfgVerification),
+      webhook: {
+        secret: cfgVerification.secretWebhook,
+        environnement: cfgVerification.environnement,
+      },
+      empiler: empilerDecision,
+    }
+  : undefined;
+
 const app = await creerServeur({
   db: base,
   origines: ORIGINES,
   // Le point d'injection des routes métier. Aujourd'hui un module, demain
   // seize : cette fonction est l'unique endroit où la liste s'allonge.
   modules: (fastify, prisma) => {
-    enregistrerRoutes(fastify, prisma);
+    enregistrerRoutes(fastify, prisma, verification);
   },
 });
 

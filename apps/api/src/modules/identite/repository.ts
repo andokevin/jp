@@ -9,7 +9,7 @@
  * (anglais). Le mapping v2↔fr introduit à l'étape 1b-① est enlevé : le
  * schéma Zod `VerifyOtpSchema` s'accorde directement avec `UserCreateInput`.
  */
-import type { PrismaClient } from '../../genere/prisma/client.js';
+import type { Prisma, PrismaClient } from '../../genere/prisma/client.js';
 import type { auth } from '@jp/contracts';
 
 export const depot = {
@@ -144,4 +144,254 @@ export const depot = {
   // Ce dépôt ne porte donc que la LECTURE propre au module : la liste des
   // appareils, qui est un besoin d'écran et non de mécanique.
   // ═════════════════════════════════════════════════════════════════════════
+} as const;
+
+// ═══════════════════════════════════════════════════════════════════════════
+// F0.6 — vérification boutique
+//
+// `Tx` accepte le client ou une transaction : les écritures d'une décision
+// vont ensemble (§6.3), les lectures n'en ont pas besoin.
+// ═══════════════════════════════════════════════════════════════════════════
+
+type Tx = PrismaClient | Prisma.TransactionClient;
+
+/** Les statuts qui ne seront plus relus : la tentative est close sans verdict. */
+export const STATUTS_CLOS = ['Expired', 'Kyc Expired'] as const;
+
+export const depotVerification = {
+  /** La boutique dont l'utilisateur est PROPRIÉTAIRE (RG-1) — un compte, une boutique. */
+  async boutiqueDuProprietaire(db: Tx, userId: string) {
+    return db.shop.findFirst({
+      where: { userId, deletedAt: null },
+      select: { id: true, verificationStatus: true },
+    });
+  },
+
+  /** Le dossier le plus récent, avec sa dernière tentative. */
+  async dernierDossier(db: Tx, userId: string) {
+    return db.verificationRequest.findFirst({
+      where: { demandeurId: userId },
+      orderBy: { creeLe: 'desc' },
+      include: { tentatives: { orderBy: { creeLe: 'desc' }, take: 1 } },
+    });
+  },
+
+  async creerDossier(db: Tx, p: { userId: string; msisdn: string; nomTitulaire: string }) {
+    return db.verificationRequest.create({
+      data: {
+        demandeurId: p.userId,
+        statut: 'in_progress',
+        msisdnDeclare: p.msisdn,
+        nomTitulaireDeclare: p.nomTitulaire,
+      },
+    });
+  },
+
+  /**
+   * Rouvre un dossier refusé (réparable) pour une tentative nouvelle. Les
+   * valeurs déclarées ne sont remplacées que si on les fournit : c'est ainsi
+   * qu'une faute de frappe sur le nom se corrige (motif `NOM_MOBILE_MONEY_DIFFERENT`).
+   */
+  async rouvrirDossier(
+    db: Tx,
+    id: string,
+    declare?: { readonly msisdn: string; readonly nomTitulaire: string },
+  ) {
+    return db.verificationRequest.update({
+      where: { id },
+      data: {
+        statut: 'in_progress',
+        motifDecision: null,
+        ...(declare
+          ? { msisdnDeclare: declare.msisdn, nomTitulaireDeclare: declare.nomTitulaire }
+          : {}),
+      },
+    });
+  },
+
+  /** La tentative d'un identifiant de session prestataire — la clé d'idempotence. */
+  async tentativeParSession(db: Tx, sessionPrestataire: string) {
+    return db.verificationSession.findUnique({
+      where: { sessionPrestataire },
+      include: { dossier: true },
+    });
+  },
+
+  async creerTentative(
+    db: Tx,
+    p: {
+      dossierId: string;
+      sessionId: string;
+      statut: string;
+      fluxId: string;
+      fluxVersion: number;
+    },
+  ) {
+    return db.verificationSession.create({
+      data: {
+        dossierId: p.dossierId,
+        sessionPrestataire: p.sessionId,
+        statutPrestataire: p.statut,
+        flux: p.fluxId,
+        fluxVersion: p.fluxVersion,
+      },
+    });
+  },
+
+  /**
+   * Une transition INTERMÉDIAIRE (`In Progress`, `In Review`, `Expired`…).
+   * `decideLe: null` dans le `where` : c'est le contrat posé par la base
+   * (spec §3.6) — sur une tentative décidée, zéro ligne, et pas d'exception.
+   */
+  async noterStatut(db: Tx, sessionPrestataire: string, statut: string, maintenant: Date) {
+    const r = await db.verificationSession.updateMany({
+      where: { sessionPrestataire, decideLe: null },
+      data: { statutPrestataire: statut, luLe: maintenant },
+    });
+    return r.count;
+  },
+
+  /**
+   * Le compare-and-swap de la décision (§6.3). Rend le nombre de lignes
+   * touchées : 1, la transition est à nous ; 0, quelqu'un est passé avant.
+   */
+  async decider(
+    db: Tx,
+    sessionPrestataire: string,
+    data: {
+      statut: string;
+      pieceOk: boolean | null;
+      vivaciteOk: boolean | null;
+      visageOk: boolean | null;
+      amlOk: boolean | null;
+      majeur: boolean | null;
+      nomConcordant: boolean | null;
+      avertissements: string[];
+      motif: string | null;
+      maintenant: Date;
+    },
+  ) {
+    const r = await db.verificationSession.updateMany({
+      where: { sessionPrestataire, decideLe: null },
+      data: {
+        statutPrestataire: data.statut,
+        pieceOk: data.pieceOk,
+        vivaciteOk: data.vivaciteOk,
+        visageOk: data.visageOk,
+        amlOk: data.amlOk,
+        majeur: data.majeur,
+        nomConcordant: data.nomConcordant,
+        avertissements: data.avertissements,
+        motif: data.motif,
+        luLe: data.maintenant,
+        decideLe: data.maintenant,
+      },
+    });
+    return r.count;
+  },
+
+  async proprietaireEmpreinte(db: Tx, empreinte: string) {
+    const e = await db.identityFingerprint.findUnique({
+      where: { empreinte },
+      select: { userId: true },
+    });
+    return e?.userId ?? null;
+  },
+
+  /**
+   * Ajout seul : `jp_app` n'a ni UPDATE ni DELETE sur cette table.
+   *
+   * **Pas de `skipDuplicates`**, exprès : deux comptes approuvés au même
+   * instant avec la même pièce se disputent la clé primaire. Le perdant doit
+   * VOIR le conflit — sa transaction échoue, le travail est rejoué, et au
+   * second passage l'empreinte appartient à l'autre : refus `PIECE_DEJA_UTILISEE`.
+   * Un conflit avalé laisserait deux boutiques vérifiées sur une seule CIN.
+   */
+  async poserEmpreinte(db: Tx, empreinte: string, userId: string) {
+    await db.identityFingerprint.create({ data: { empreinte, userId } });
+  },
+
+  /** La dernière tentative d'un dossier — seule elle peut conclure un refus. */
+  async derniereTentative(db: Tx, dossierId: string) {
+    return db.verificationSession.findFirst({
+      where: { dossierId },
+      orderBy: { creeLe: 'desc' },
+      select: { id: true },
+    });
+  },
+
+  async dossier(db: Tx, id: string) {
+    return db.verificationRequest.findUnique({ where: { id } });
+  },
+
+  /**
+   * Sérialise les dépôts d'UN utilisateur, le temps de la transaction. Sans
+   * lui, deux appuis rapprochés sur « Commencer » créent deux dossiers.
+   * Verrou consultatif : rien n'est écrit, il tombe au COMMIT.
+   */
+  async verrouillerUtilisateur(db: Prisma.TransactionClient, userId: string) {
+    await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
+  },
+
+  async conclureDossier(
+    db: Tx,
+    id: string,
+    p: { accepte: boolean; motif: string | null; refusDefinitif: boolean },
+  ) {
+    return db.verificationRequest.update({
+      where: { id },
+      data: {
+        statut: p.accepte ? 'accepted' : 'rejected',
+        motifDecision: p.motif,
+        refusDefinitif: p.refusDefinitif,
+      },
+    });
+  },
+
+  async statutBoutique(
+    db: Tx,
+    userId: string,
+    statut: 'pending' | 'verified' | 'rejected',
+    msisdn?: string | null,
+  ) {
+    await db.shop.updateMany({
+      where: { userId, deletedAt: null },
+      data: {
+        verificationStatus: statut,
+        // Le numéro devient celui de la boutique À L'APPROBATION, jamais avant (RG-6).
+        ...(statut === 'verified' && msisdn ? { mobileMoneyMsisdn: msisdn } : {}),
+      },
+    });
+  },
+
+  /**
+   * Les tentatives que la réconciliation relit (§7) : non décidées, non closes,
+   * créées il y a plus de quinze minutes, pas relues depuis dix.
+   */
+  async tentativesARelire(db: Tx, maintenant: Date, limite = 100) {
+    return db.verificationSession.findMany({
+      where: {
+        decideLe: null,
+        statutPrestataire: { notIn: [...STATUTS_CLOS] },
+        creeLe: { lt: new Date(maintenant.getTime() - 15 * 60_000) },
+        OR: [{ luLe: null }, { luLe: { lt: new Date(maintenant.getTime() - 10 * 60_000) } }],
+      },
+      orderBy: { creeLe: 'asc' },
+      take: limite,
+      select: { sessionPrestataire: true },
+    });
+  },
+
+  /** Clôt en `Expired` les tentatives non finales de plus de trente jours (§7, purge). */
+  async purger(db: Tx, maintenant: Date) {
+    const r = await db.verificationSession.updateMany({
+      where: {
+        decideLe: null,
+        statutPrestataire: { notIn: [...STATUTS_CLOS] },
+        creeLe: { lt: new Date(maintenant.getTime() - 30 * 24 * 3_600_000) },
+      },
+      data: { statutPrestataire: 'Expired', luLe: maintenant },
+    });
+    return r.count;
+  },
 } as const;

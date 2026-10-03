@@ -103,10 +103,12 @@
 | **`profil_acheteur`** | ✅ | Tailles, morphologie, budget, styles — ce qui personnalise le fil |
 | **`boutique`** | ✅ | La boutique : vérification, **abonnement**, score, abonnés |
 | **`profil_createur`** | ✅ | La créatrice : audience, palier, ventes générées |
-| **`document_identite`** | ✅ | Les pièces du dossier de vérification, chiffrées au repos |
+| ~~**`document_identite`**~~ | ❌ | **Supprimée (F0.6, D1)** — le parcours hébergé par Didit ne dépose aucune pièce chez JP |
+| **`verification_session`** | ✅ | **Une tentative** chez le prestataire : statut brut, verdicts booléens, jamais une donnée de la pièce *(F0.6)* |
+| **`identity_fingerprint`** | ✅ | L'anti-redépôt : HMAC du numéro de pièce, une pièce = un compte, **ajout seul** *(F0.6, R-V6)* |
 | **`demande_recuperation`** | ✅ | La récupération d'un compte dont l'adresse est perdue |
 | **`demande_changement_email`** | ✅ | Le changement d'identifiant, en deux étapes |
-| **`demande_verification`** | ✅ | Le dossier KYC lui-même *(cité en migration 5, schéma à écrire)* |
+| **`demande_verification`** | ✅ | Le dossier KYC lui-même — `verification_request`, complété en F0.6 *(msisdn et nom déclarés, refus définitif)* |
 
 ## `utilisateur` ✅
 
@@ -227,11 +229,43 @@ montre pas des vues, on lui montre ce qu'elle a fait gagner »*.
 L'employé du vendeur n'existe plus. La table, son attribut `permissions` et les
 « quatre interdits absolus » qu'elle portait disparaissent avec lui.
 
-## `document_identite` ✅
+## `document_identite` ❌ — supprimée en F0.6
 
-**Rôle** — les pièces du dossier de vérification.
-`type` *(`cin_recto` \| `cin_verso` \| `selfie` \| `nif_stat`)* — **`cin_recto`, `cin_verso` et `selfie` forment le dossier attendu ; `nif_stat` est accepté et n'est jamais exigé** : beaucoup de vendeuses réelles n'ont ni NIF ni carte statistique, et l'exiger fermerait la plateforme à celles pour qui elle est faite,
-**`url_chiffree`** *(chiffré au repos, R-V5)*, `empreinte`.
+Elle décrivait un monde où JP détient les fichiers (`url_chiffree`, empreinte
+de fichier, une ligne par face). La spécification F0.6 (D1, D3) confie la
+capture à Didit : **aucune image, aucun champ lu sur la pièce n'entre en base
+JP.** Voir `verification_session` et `identity_fingerprint`.
+
+## `verification_request` *(dossier)* ✅
+
+**Rôle** — la démarche d'une personne, du premier dépôt au verdict ; survit aux
+tentatives. `state` *(`request_state`)*, `decision_reason`,
+**`declared_msisdn`** *(recopié dans `shop.mobile_money_msisdn` à
+l'approbation seulement)*, **`declared_holder_name`** *(part en
+`expected_details`, D6)*, **`final_refusal`** *(R-V6 — **CHECK** : vrai ⇒
+`state = rejected` ; un déclencheur fige le dossier fermé)*. `decided_by_id` reste
+`NULL` : aucun décideur humain *(DP-05)*.
+
+## `verification_session` *(tentative)* ✅
+
+**Rôle** — un passage chez le prestataire. **UK `provider_session_id`** *(clé
+d'idempotence du webhook)*, `workflow_id`, `workflow_version`,
+**`provider_status`** *(texte brut, pas une énumération — D10)*, verdicts
+`document_ok`, `liveness_ok`, `face_match_ok`, `aml_ok`, `is_adult`,
+`name_matches` *(NULL = pas encore rendu)*, `warnings[]` *(codes seuls)*,
+`decision_reason`, `expires_at`, `last_checked_at` *(réconciliation)*,
+`decided_at`.
+**Garanties en base** — **CHECK** `decided_at` posé ⇔ statut final ;
+**déclencheur** : une tentative décidée ne se modifie plus ; **`REVOKE
+DELETE`** : la tentative est la trace du décideur. Jamais l'URL de session
+(droit au porteur), jamais le corps de décision.
+
+## `identity_fingerprint` ✅
+
+**Rôle** — l'anti-redépôt *(D4)*. **PK `fingerprint`** — HMAC-SHA256 hex du
+couple (état émetteur, numéro de pièce), **CHECK** `^[0-9a-f]{64}$` ;
+`user_id`, `first_seen_at`. **`REVOKE UPDATE, DELETE`** : une empreinte
+effaçable rendrait R-V6 contournable.
 
 ## `identite_externe` ✅
 

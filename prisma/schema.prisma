@@ -1442,8 +1442,9 @@ model VerificationRequest {
   /// Le nom du titulaire déclaré — ce qui part en `expected_details` chez le
   /// prestataire (D6).
   nomTitulaireDeclare String? @map("declared_holder_name")
-  /// `R-V6` — la minorité ferme le dossier pour de bon. `CHECK` en base : un
-  /// refus définitif est forcément un refus (`statut = rejected`).
+  /// `R-V6` — la minorité ferme le dossier pour de bon. En base : vrai ⇒
+  /// `statut = rejected` (`CHECK`), et un dossier fermé ne se modifie plus
+  /// (déclencheur).
   refusDefinitif      Boolean @default(false) @map("final_refusal")
 
   /// Reste `NULL` depuis F0.6 : il n'y a pas de décideur humain (`DP-05`). La
@@ -1471,10 +1472,13 @@ model VerificationRequest {
 /// prestataire) et le corps de décision (D3 — aucune donnée extraite).
 ///
 /// Garanties posées à la main dans la migration :
-/// - index unique PARTIEL `(request_id) WHERE provider_status = 'Approved'` :
-///   une seule tentative approuvée par dossier (invariant 2) ;
 /// - `REVOKE DELETE` pour `jp_app` : la tentative est la seule trace de la
-///   décision. `UPDATE` reste permis, les verdicts s'écrivent après coup.
+///   décision. `UPDATE` reste permis, les verdicts s'écrivent après coup ;
+/// - `CHECK` décidée ⇔ finale, et un déclencheur qui fige une tentative
+///   décidée.
+///
+/// **Contrat** : tout `UPDATE` porte `WHERE … AND decided_at IS NULL` — un
+/// rejeu tardif touche alors zéro ligne au lieu de lever une exception.
 model VerificationSession {
   id String @id @default(uuid(7)) @db.Uuid
 
@@ -1507,7 +1511,11 @@ model VerificationSession {
 
   creeLe   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   expireLe DateTime? @map("expires_at") @db.Timestamptz(6)
-  /// Posée une fois, jamais retirée : c'est la condition du compare-and-swap
+  /// Dernière lecture de `GET /decision/` — la réconciliation (§7) ne relit
+  /// pas une tentative lue il y a moins de dix minutes.
+  luLe     DateTime? @map("last_checked_at") @db.Timestamptz(6)
+  /// Posée ⇔ statut final (`CHECK`), et la tentative ne se modifie plus
+  /// ensuite (déclencheur). C'est la condition du compare-and-swap
   /// (`WHERE decided_at IS NULL`, §6.3).
   decideLe DateTime? @map("decided_at") @db.Timestamptz(6)
 

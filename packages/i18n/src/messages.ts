@@ -56,6 +56,16 @@ const EN = {
   // ── Session longue et multi-appareil (F0.2) ───────────────────────────────
   'error.token_replayed': 'For your security, this session was closed. Please sign in again.',
   'error.reverification_required': 'Confirm your identity to continue.',
+
+  // ── Vérification boutique (F0.6) — spec fonctionnelle §6.2 ──────────────
+  'verification.deja_validee': 'Your shop is already verified. You can start selling.',
+  'verification.refus_definitif':
+    'Selling on JP is reserved for adults. You can keep buying, following shops and commenting.',
+  'verification.msisdn_invalide':
+    'Enter a 10-digit Mobile Money number starting with 0, for example 034 12 345 67.',
+  'verification.prestataire_indisponible':
+    'Verification is briefly unavailable. Nothing was lost: try again in a few minutes.',
+  'verification.motif_obligatoire': 'Write down why you need to see this document.',
 } as const;
 
 type Messages = Record<keyof typeof EN, string>;
@@ -100,6 +110,16 @@ const FR: Messages = {
   // ── Session longue et multi-appareil (F0.2) ───────────────────────────────
   'error.token_replayed': 'Par sécurité, cette session a été fermée. Reconnectez-vous.',
   'error.reverification_required': 'Confirmez votre identité pour continuer.',
+
+  // ── Vérification boutique (F0.6) ──────────────────────────────────────────
+  'verification.deja_validee': 'Votre boutique est déjà vérifiée. Vous pouvez mettre en vente.',
+  'verification.refus_definitif':
+    'La vente sur JP est réservée aux majeurs. Vous pouvez toujours acheter, suivre et commenter.',
+  'verification.msisdn_invalide':
+    'Indiquez un numéro Mobile Money de 10 chiffres commençant par 0, par exemple 034 12 345 67.',
+  'verification.prestataire_indisponible':
+    'La vérification est momentanément indisponible. Rien n’est perdu : réessayez dans quelques minutes.',
+  'verification.motif_obligatoire': 'Écrivez pourquoi vous devez consulter cette pièce.',
 };
 
 /**
@@ -147,6 +167,16 @@ const MG: Messages = {
   'error.email_unverified': 'Hamarino aloha ny mailakao vao manohy.',
   'error.token_replayed': 'Par sécurité, cette session a été fermée. Reconnectez-vous.',
   'error.reverification_required': 'Confirmez votre identité pour continuer.',
+
+  // ── Vérification boutique (F0.6) — à faire relire ────────────────────────
+  'verification.deja_validee': 'Efa voamarina ny fivarotanao. Afaka manomboka mivarotra ianao.',
+  'verification.refus_definitif':
+    'Ho an’ny efa lehibe ihany ny fivarotana amin’ny JP. Afaka mividy, manaraka ary maneho hevitra ianao.',
+  'verification.msisdn_invalide':
+    'Ampidiro laharana Mobile Money misy isa 10 manomboka amin’ny 0, ohatra 034 12 345 67.',
+  'verification.prestataire_indisponible':
+    'Tsy azo atao vetivety ny fanamarinana. Tsy misy very : andramo indray afaka minitra vitsy.',
+  'verification.motif_obligatoire': 'Soraty ny antony tokony hijerenao ity taratasy ity.',
 };
 
 export const CATALOGS: Record<Language, Messages> = { en: EN, fr: FR, mg: MG };

@@ -11,13 +11,22 @@
  */
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { PrismaClient } from '../../genere/prisma/client.js';
-import { auth, HEADERS, idempotencyKeySchema } from '@jp/contracts';
+import {
+  auth,
+  HEADERS,
+  idempotencyKeySchema,
+  verification as contratVerification,
+} from '@jp/contracts';
 import { service } from './service.js';
 import { Limiteur, REGLES } from '../../plateforme/debit.js';
 import { erreurs } from '../../plateforme/erreurs.js';
 import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
 import { exigerIdentite, fenetreConfianceOuverte, type Identite } from '../../plateforme/auth.js';
 import { ERREURS } from './erreurs.js';
+import { verification, type DependancesVerification } from './verification.js';
+import { recevoirWebhook } from './webhook-didit.js';
+import { PRESTATAIRE_ABSENT } from './prestataire/didit.js';
+import { journal, mesures } from '../../observabilite/index.js';
 
 export const routes = [
   {
@@ -65,7 +74,50 @@ export const routes = [
     chemin: '/identite/sessions',
     quoi: 'Couper tous les autres appareils (F0.2)',
   },
+  {
+    methode: 'POST',
+    chemin: contratVerification.PATHS.deposer,
+    quoi: 'Déposer le dossier de vérification boutique (F0.6)',
+  },
+  {
+    methode: 'GET',
+    chemin: contratVerification.PATHS.statut,
+    quoi: 'Suivre le dossier de vérification boutique (F0.6)',
+  },
+  {
+    methode: 'POST',
+    chemin: contratVerification.PATHS.tentative,
+    quoi: 'Reprendre ou recommencer la vérification (F0.6)',
+  },
+  {
+    methode: 'POST',
+    chemin: '/prestataires/didit/webhook',
+    quoi: 'Signal de changement de statut du prestataire de vérification (F0.6)',
+  },
 ] as const;
+
+/**
+ * Ce que les routes de vérification reçoivent de `main.ts` *(F0.6)*.
+ *
+ * **Injecté, jamais importé** : la route du webhook empile un travail, mais le
+ * module ne connaît pas BullMQ — `empiler` est une fonction. C'est ce qui rend
+ * la route testable sans Redis, et ce qui garde `jobs/` hors des modules.
+ */
+export interface OptionsVerification {
+  readonly deps: DependancesVerification;
+  /** `null` : pas de secret configuré, tout webhook est refusé en 401. */
+  readonly webhook: { readonly secret: string; readonly environnement: 'live' | 'sandbox' } | null;
+  readonly empiler: (sessionId: string, eventId: string | null) => Promise<void>;
+  /** Secondes Unix, injectables pour éprouver la fenêtre de 300 s. */
+  readonly horlogeS?: () => number;
+}
+
+/** Sans configuration : 503 au dépôt, 401 au webhook. Un poste de dev démarre quand même. */
+const VERIFICATION_ABSENTE: OptionsVerification = {
+  deps: { prestataire: PRESTATAIRE_ABSENT, poivre: '' },
+  webhook: null,
+  empiler: async () => {},
+};
 
 /**
  * Read and validate the Idempotency-Key header.
@@ -87,8 +139,13 @@ function lireCleIdempotence(req: FastifyRequest): string {
   return parse.data;
 }
 
-export function enregistrerRoutes(app: FastifyInstance, db: PrismaClient) {
+export function enregistrerRoutes(
+  app: FastifyInstance,
+  db: PrismaClient,
+  optionsVerification: OptionsVerification = VERIFICATION_ABSENTE,
+) {
   const limiteur = new Limiteur();
+  enregistrerRoutesVerification(app, db, limiteur, optionsVerification);
 
   // 1. Send an OTP
   app.post('/identite/otp/emettre', async (req, reply) => {
@@ -284,6 +341,113 @@ export function enregistrerRoutes(app: FastifyInstance, db: PrismaClient) {
     await exigerFenetreDeConfiance(db, identite);
     const reponse = await service.couperLesAutresAppareils(db, identite);
     return reply.code(200).send(reponse);
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// F0.6 — vérification boutique
+//
+// **Aucune de ces routes ne passe par `executerUneSeuleFois`.** Cette mécanique
+// écrit la RÉPONSE en base pour 24 h — or la réponse du dépôt porte l'URL du
+// prestataire, un droit au porteur que rien ne doit conserver (§3.2). Et elle
+// n'apporte rien ici : la création de session est idempotente par
+// `vendor_data` (D5), la tentative par `provider_session_id`, et le dossier par
+// un verrou consultatif. Deux appuis donnent le même dossier et la même URL.
+// La clé d'idempotence envoyée par le client est donc acceptée, et ignorée.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Cinq dépôts ou reprises par minute et par personne. Chacun crée une session
+ * chez le prestataire, qui facture et limite : le débit d'écriture ordinaire
+ * (soixante par minute) laisserait un client en boucle vider le quota du compte.
+ */
+const DEBIT_VERIFICATION = { max: 5, fenetreMs: 60_000 } as const;
+
+function enregistrerRoutesVerification(
+  app: FastifyInstance,
+  db: PrismaClient,
+  limiteur: Limiteur,
+  o: OptionsVerification,
+) {
+  // 10. Déposer
+  app.post(contratVerification.PATHS.deposer, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const verdict = await limiteur.verifier(`verification:${identite.userId}`, DEBIT_VERIFICATION);
+    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+
+    const parse = contratVerification.DepositRequestSchema.safeParse(req.body);
+    if (!parse.success) {
+      // Le numéro a son propre message : c'est la faute la plus fréquente, et
+      // « une information manque » ne dit pas laquelle.
+      const surMsisdn = parse.error.issues.some((i) => i.path[0] === 'msisdn');
+      throw surMsisdn ? ERREURS.MSISDN_INVALIDE() : erreurs.requeteInvalide();
+    }
+    const corps = await verification.deposer(db, o.deps, identite.userId, parse.data);
+    return reply.code(201).send(corps);
+  });
+
+  // 11. Suivre
+  app.get(contratVerification.PATHS.statut, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    return reply.code(200).send(await verification.statut(db, identite.userId));
+  });
+
+  // 12. Reprendre ou recommencer
+  app.post(contratVerification.PATHS.tentative, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const verdict = await limiteur.verifier(`verification:${identite.userId}`, DEBIT_VERIFICATION);
+    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+    return reply.code(201).send(await verification.tenter(db, o.deps, identite.userId));
+  });
+
+  // 13. Le webhook du prestataire — public, hors session (§5.1)
+  //
+  // Dans un contexte Fastify ENCAPSULÉ : l'analyseur qui garde les octets
+  // bruts ne vaut que pour cette route. Global, il conserverait une copie brute
+  // de tous les corps de l'API — y compris ceux qui portent un mot de passe.
+  void app.register(async (portee) => {
+    portee.removeAllContentTypeParsers();
+    portee.addContentTypeParser('*', { parseAs: 'buffer' }, (_req, corps, fini) => {
+      fini(null, corps);
+    });
+
+    portee.post('/prestataires/didit/webhook', async (req, reply) => {
+      // Sous débit, par adresse, AVANT le calcul d'un HMAC : sans lui, la
+      // route est un moyen de faire travailler le serveur à volonté.
+      const parIp = await limiteur.verifier(`didit-webhook:${req.ip || 'inconnue'}`, {
+        max: 120,
+        fenetreMs: 60_000,
+      });
+      if (!parIp.autorise) throw erreurs.debitDepasse(`${parIp.attendreS}s`);
+
+      if (o.webhook === null) {
+        mesures.compter('verification.webhook.rejete.non_configure');
+        return reply.code(401).send({ recu: false });
+      }
+      const brut = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const issue = recevoirWebhook({
+        brut,
+        entetes: req.headers,
+        secret: o.webhook.secret,
+        environnement: o.webhook.environnement,
+        maintenantS: (o.horlogeS ?? (() => Math.floor(Date.now() / 1000)))(),
+      });
+
+      if (issue.code === 401) {
+        mesures.compter(`verification.webhook.rejete.${issue.raison}`);
+        // Sans détail : dire LEQUEL des contrôles a échoué aiderait à forger.
+        return reply.code(401).send({ recu: false });
+      }
+      if (issue.code === 400) return reply.code(400).send({ recu: false });
+      if (issue.effet === 'ignore') {
+        journal('info', 'verification: webhook acquitté sans effet', { pourquoi: issue.pourquoi });
+        return reply.code(200).send({ recu: true });
+      }
+      // Rien d'autre : ni base, ni appel sortant. Didit coupe à 5 s.
+      await o.empiler(issue.sessionId, issue.eventId);
+      mesures.compter('verification.webhook.recu');
+      return reply.code(200).send({ recu: true });
+    });
   });
 }
 

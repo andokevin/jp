@@ -271,7 +271,7 @@ erDiagram
         enum statut
         string msisdn_declare "recopié dans boutique à l'approbation seulement"
         string nom_titulaire_declare "expected_details (D6)"
-        bool refus_definitif "CHECK : implique statut = rejected (R-V6)"
+        bool refus_definitif "CHECK : implique statut = rejected ; figé (R-V6)"
     }
     TENTATIVE_VERIFICATION {
         uuid id PK
@@ -284,7 +284,8 @@ erDiagram
         bool aml_ok
         bool majeur
         bool nom_concordant
-        timestamp decide_le "condition du compare-and-swap"
+        timestamp lu_le "dernière lecture (réconciliation §7)"
+        timestamp decide_le "posée ⇔ finale ; figée ensuite (CAS)"
     }
     SESSION {
         uuid id PK
@@ -1250,7 +1251,7 @@ L'ordre suit les dépendances de clés étrangères. Chaque migration est nommé
 | 2c | `f0_2_retrait_famille` | retrait de `session.famille` — **après** la livraison backend *(expansion / contraction)* | — |
 | 3 | `f0_13_identite_externe` | `identite_externe` | — |
 | 4 | `f0_4_profils` | `profil_acheteur`, `boutique`, `profil_createur`, `membre_equipe` | catalogue |
-| 5 | **`f0_6_verification_boutique`** | `tentative_verification` *(+ index unique partiel « une approuvée par demande », `REVOKE DELETE`)*, `empreinte_identite` *(+ `CHECK` de forme, `REVOKE UPDATE, DELETE`)* ; `demande_verification` gagne `msisdn_declare`, `nom_titulaire_declare`, `refus_definitif` ; **`document_identite` supprimée** *(D1 : JP ne détient plus aucune pièce)* | encaissement |
+| 5 | **`f0_6_verification_boutique`** | `tentative_verification` *(+ `CHECK` décidée ⇔ finale, déclencheur « décidée figée », `REVOKE DELETE`)*, `empreinte_identite` *(+ `CHECK` de forme, `REVOKE UPDATE, DELETE`)* ; `demande_verification` gagne `msisdn_declare`, `nom_titulaire_declare`, `refus_definitif` ; **`document_identite` supprimée** *(D1 : JP ne détient plus aucune pièce)* | encaissement |
 | 5b | **`univers`** | `univers` — 5 lignes, 2 ouvertes ✅ **appliquée** | **articles, commande, litige** |
 | 6 | `f1_4_categories` | `categorie` | articles |
 | 7 | `f1_1_article_variante` | `article` *(+ `univers_cle` immuable, `attributs jsonb`, `peremption_le` générée)*, `variante`, `mouvement_stock` | **stock** |

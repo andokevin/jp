@@ -13,6 +13,8 @@ import {
   dureeJetonAccesMs,
   CLE_ORIGINES,
   CLE_DUREE_JETON_ACCES,
+  configVerification,
+  CLES_VERIFICATION as V,
 } from '../src/plateforme/config.js';
 import { auth } from '@jp/contracts';
 
@@ -87,5 +89,46 @@ describe('dureeJetonAccesMs', () => {
     // `9e5` vaut exactement 900000. Le refuser serait du zèle : la valeur est
     // un entier de la bonne plage, seule son écriture est inhabituelle.
     expect(dureeJetonAccesMs({ [CLE_DUREE_JETON_ACCES]: '9e5' })).toBe(900_000);
+  });
+});
+
+describe('configVerification — F0.6', () => {
+  const complete = {
+    [V.cleApi]: 'cle',
+    [V.fluxId]: 'flux',
+    [V.secretWebhook]: 'secret-webhook',
+    [V.poivreEmpreinte]: 'p'.repeat(32),
+    [V.urlRetour]: 'https://jp.mg/verification/retour',
+  };
+
+  it('rend null quand AUCUNE variable n’est posée : un poste sans Didit démarre', () => {
+    expect(configVerification({})).toBeNull();
+  });
+
+  it('lève quand elles sont posées à moitié, en nommant celles qui manquent', () => {
+    // Une clé d'API sans secret de webhook : des dossiers déposés dont aucun
+    // verdict ne pourra jamais être reçu.
+    expect(() => configVerification({ [V.cleApi]: 'cle' })).toThrow(V.secretWebhook);
+  });
+
+  it('refuse un poivre de moins de 32 caractères', () => {
+    expect(() => configVerification({ ...complete, [V.poivreEmpreinte]: 'court' })).toThrow(
+      V.poivreEmpreinte,
+    );
+  });
+
+  it('défaut sandbox, et refuse un environnement inconnu', () => {
+    expect(configVerification(complete)?.environnement).toBe('sandbox');
+    expect(configVerification({ ...complete, [V.environnement]: 'live' })?.environnement).toBe(
+      'live',
+    );
+    expect(() => configVerification({ ...complete, [V.environnement]: 'prod' })).toThrow();
+  });
+
+  it('garde les deux secrets distincts', () => {
+    const c = configVerification(complete)!;
+    expect(c.cleApi).toBe('cle');
+    expect(c.secretWebhook).toBe('secret-webhook');
+    expect(c.urlBase).toBe('https://verification.didit.me');
   });
 });
