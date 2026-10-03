@@ -106,14 +106,21 @@ jobs:
       #
       # --audit-level=high : on ne casse pas sur du mineur ou du théorique.
       #
-      # Trois avis sont ignorés dans package.json (pnpm.auditConfig.ignoreGhsas),
+      # Cinq avis sont ignorés dans package.json (pnpm.auditConfig.ignoreGhsas),
       # parce qu'AUCUN N'EST CORRIGEABLE ICI :
       #   GHSA-w3rx-r6r6-pgpr et GHSA-5p2g-fcmc-qvqq — image-size, déni de
       #     service dans les analyseurs ICNS et JXL/HEIF. `Patched versions:
       #     <0.0.0` : il n'existe aucune version corrigée à ce jour.
       #   GHSA-ggr8-5vv4-36mx — deepmerge-ts, épuisement de pile. Transitif via
       #     @prisma/config@7.9.1 : il partira quand Prisma montera de version.
-      # Ces trois-là sont à réexaminer à chaque montée de version majeure.
+      #   GHSA-86w9-cpqp-85rv — node-forge ≤ 1.4.0, vérification de signature
+      #     RSA PKCS#1 v1.5. `Patched versions: <0.0.0`. Transitif via
+      #     expo → @expo/cli (signature de code des mises à jour Expo) : outil
+      #     de construction de l'application mobile, absent de l'API.
+      #   GHSA-vfj7-8cjw-p6xm — braces ≤ 3.0.3, épuisement de pile sur motif
+      #     imbriqué. `Patched versions: <0.0.0`. Transitif via metro →
+      #     micromatch : le bundler mobile, qui ne lit que nos propres motifs.
+      # Ces cinq-là sont à réexaminer à chaque montée de version majeure.
       #
       # RESTE À FAIRE, hors périmètre de ce correctif : Vitest 2 → 3 lève d'un
       # coup GHSA-5xrq-8626-4rwp (critique) et les avis `vite` associés.
