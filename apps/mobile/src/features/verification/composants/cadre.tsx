@@ -17,6 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { IconeSansReseau } from '../../../composants/icones.js';
 import { ESPACE, PALETTE, SERIF } from '../../../composants/theme.js';
+import { CIBLE } from '../theme.js';
 
 export function PageVerification({
   titre,
@@ -46,8 +47,8 @@ export function PageVerification({
             onPress={surRetour}
             accessibilityRole="button"
             accessibilityLabel="Retour"
-            // 48 dp de cible pour une flèche de 10 dp : la zone touchable est
-            // ce qui compte, pas le dessin *(C1)*.
+            // La zone touchable fait une cible entière pour une flèche de
+            // 10 dp : c'est elle qui compte, pas le dessin *(C1)*.
             style={styles.retour}
           >
             <Text style={styles.chevron}>‹</Text>
@@ -89,7 +90,7 @@ const styles = StyleSheet.create({
   },
   bandeauTexte: { flexShrink: 1, fontSize: 13.5, fontWeight: '500', color: PALETTE.texte },
   contenu: { flex: 1, paddingHorizontal: ESPACE.m },
-  retour: { width: 48, height: 48, justifyContent: 'center' },
+  retour: { width: CIBLE, height: CIBLE, justifyContent: 'center' },
   chevron: { fontSize: 30, lineHeight: 34, color: PALETTE.texte },
   defilement: { flexGrow: 1, paddingBottom: ESPACE.m },
   titre: {

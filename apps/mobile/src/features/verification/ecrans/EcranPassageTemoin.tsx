@@ -16,6 +16,7 @@ import { VERIFICATION_LABELS, type ScreenLanguage } from '@jp/identite';
 
 import { BoutonPrincipal } from '../../../composants/champs.js';
 import { ESPACE, PALETTE, RAYONS } from '../../../composants/theme.js';
+import { CIBLE } from '../theme.js';
 import { EtapeNumerotee } from '../composants/blocs.js';
 import { Ressort } from '../composants/cadre.js';
 
@@ -126,7 +127,7 @@ const styles = StyleSheet.create({
   },
   note: { marginTop: 14, fontSize: 12.5, lineHeight: 18, color: PALETTE.texteSecondaire },
 
-  // 48 dp de haut : un lien secondaire reste une cible tactile *(C1)*.
-  plusTard: { minHeight: 48, alignItems: 'center', justifyContent: 'center', marginBottom: 10 },
+  // Un lien secondaire reste une cible tactile entière *(C1)*.
+  plusTard: { minHeight: CIBLE, alignItems: 'center', justifyContent: 'center', marginBottom: 10 },
   plusTardTexte: { fontSize: 14, fontWeight: '500', color: PALETTE.texteSecondaire },
 });
