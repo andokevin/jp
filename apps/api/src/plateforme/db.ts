@@ -40,7 +40,14 @@ function urlApplicative(): string {
  * jetable ; le reste de l'application utilise `prisma` ci-dessous.
  */
 export function creerClient(connectionString: string = urlApplicative()): PrismaClient {
-  const adapter = new PrismaPg({ connectionString });
+  // `TimeZone=UTC` sur CHAQUE connexion, quel que soit le réglage du serveur.
+  // L'adaptateur écrit les `DateTime` sans décalage horaire : sur un serveur
+  // réglé sur `Indian/Antananarivo` (le défaut d'une machine installée à
+  // Madagascar), chaque date écrite par Prisma dans une `timestamptz` était
+  // décalée de trois heures — et relue juste par Prisma, donc invisible,
+  // sauf pour tout autre lecteur (SQL, `now()`, un rapport). « UTC en base »
+  // (ARCHITECTURE) est ici imposé, pas supposé.
+  const adapter = new PrismaPg({ connectionString, options: '-c TimeZone=UTC' });
   return new PrismaClient({ adapter });
 }
 

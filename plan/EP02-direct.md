@@ -1,6 +1,6 @@
 # EP02 — Le direct
 
-> 21 fonctionnalités · vague 2 · modules `direct`, `stock`, `temps-reel`.
+> 22 fonctionnalités · vague 2 · modules `direct`, `stock`, `temps-reel`.
 > Socle : [PLAN_SOCLE.md](PLAN_SOCLE.md) · gabarit détaillé : [EP00-identite.md](EP00-identite.md).
 
 **Le cœur historique du produit.** Tout tient dans un parcours de moins de 30 secondes : voir, appuyer sur « Je prends », payer.
@@ -8,6 +8,8 @@
 **Le point d'architecture de cette épique** — le direct **n'a pas son propre chemin d'achat**. Il réutilise `F1.10` (réservation) et la feuille `features/achat/` partagée avec le catalogue *(F1.15)*. Ce qui est propre au direct : la diffusion vidéo, l'article à l'écran, le bandeau temps réel, le chat, le panneau boutique, le bilan.
 
 **Le risque technique majeur du projet est ici** : la vidéo *(CDC §7)*. Décision J0 — service géré, derrière une **interface interne** dès le premier jour, pour pouvoir internaliser plus tard sans réécrire l'application.
+
+**Un critère de sélection s'ajoute en J0** *(`DP-20`)* : le prestataire doit savoir relayer un flux vers une **destination RTMPS externe**. C'est ce qui rend `F2.21` réalisable sans chantier vidéo — le téléphone n'envoie qu'une fois, le serveur republie vers Facebook.
 
 | ID | Fonctionnalité | Phase | Prio | Détail |
 |---|---|---|---|---|
@@ -32,7 +34,8 @@
 | F2.18 | Vente flash à compte à rebours | P3 | W | cadre |
 | F2.19 | Enchère en direct | P3 | W | cadre |
 | F2.20 | Épingler un message | P1 | C | cadre |
-| F2.21 | Rediffusion vers Facebook ⚠️ | P2 | S | cadre |
+| **F2.21** | ♻️ **Rediffusion simultanée vers Facebook** *(`DP-20`)* | P1 | S | complet |
+| **F2.23** | 🆕 **Annonce de direct exportable vers Facebook** *(`DP-20`)* | P1 | S | complet |
 
 ---
 
@@ -645,26 +648,206 @@ depend: [F2.3]
 
 ---
 
-## F2.21 — Rediffusion simultanée vers Facebook ⚠️
+## F2.21 — Rediffusion simultanée vers Facebook
 
-`P2 · S · cadre` — **décision ouverte n° 5**
+`P1 · S · complet` — **Dépend de** F2.3 · **Décision** `DP-20` · **Règles** R-D3
 
-**La décision avant la conception.** C'est le pont indispensable au démarrage — l'audience est sur Facebook — mais ça retarde la migration vers JP.
+### 1. Conception
 
-**Recommandation du backlog** : l'activer en phase de lancement, **mesurer le taux de bascule**, puis le restreindre aux paliers d'abonnement payants *(F10.3)*. La mesure est la partie non négociable : sans elle, la décision de le couper ne se prendra jamais.
+**La pièce qui applique la stratégie.** Le direct tourne dans JP ; le prestataire vidéo le relaie en parallèle sur la page Facebook de la boutique. L'audience Facebook regarde **sans quitter Facebook** ; elle n'ouvre JP que pour acheter, par le lien épinglé en commentaire.
 
-**Impact technique** — diffusion vers deux destinations depuis un téléphone d'entrée de gamme double le débit montant nécessaire. Sur les réseaux visés, c'est souvent impossible : la rediffusion doit se faire **côté serveur** (le téléphone envoie une fois, le serveur relaie), ce qui suppose un prestataire vidéo qui le permette — critère à intégrer au choix J0 *(CDC §7)*.
+C'est la répartition que le produit cherche : Facebook garde l'audience et la vidéo, JP prend la commande, le paiement, la livraison et l'historique.
 
-**Impact base de données** — `direct.rediffusion_facebook bool`, `direct.rediffusion_ref`.
+- **B** : dans les réglages de sa boutique, colle **une fois** l'URL et la clé de flux données par sa page Facebook. Au démarrage d'un direct, un interrupteur « Diffuser aussi sur Facebook » ; l'état de la rediffusion est affiché pendant toute la soirée.
+- **B** : reçoit, au démarrage, la légende et le lien court à coller en commentaire *(`F2.23`)*.
+- **A** : ne voit aucune différence. Le direct JP est identique, rediffusé ou non.
+- **AN** : arrive depuis Facebook sur la fiche ou le direct, consulte sans compte *(`F0.10`)*, réserve en session invitée.
+
+> ### Ce qui a changé depuis la rédaction initiale
+>
+> L'objection d'origine était le débit montant : diffuser vers deux destinations
+> depuis un téléphone d'entrée de gamme double le besoin, et c'est souvent
+> impossible sur les réseaux visés. **Elle tombe dès lors que le relais est fait
+> par le prestataire** : le téléphone envoie **une seule fois** vers JP, et c'est
+> le serveur du service géré qui republie vers Facebook Live.
+>
+> Le travail côté JP se réduit alors à conserver la destination de la boutique et
+> à demander le relais au prestataire. **Ce n'est plus un chantier vidéo, c'est
+> un appel d'API** — à condition que le prestataire sache le faire, ce qui
+> devient un **critère de sélection en J0** *(CDC §7.1)* au même titre que le
+> transcodage.
+
+**Ce que la rediffusion ne fait pas** : elle ne récupère pas les commentaires Facebook. Une commande annoncée en commentaire sur Facebook **n'est pas une commande JP** — et le produit ne doit pas laisser croire le contraire. Le chat qui compte est celui de JP *(`F2.10`)* ; le commentaire épinglé renvoie vers lui.
+
+**Cas d'échec**
+
+| Cas | Comportement |
+|---|---|
+| Clé de flux invalide ou expirée | le direct JP **démarre quand même**, une alerte non bloquante signale que la rediffusion n'est pas partie |
+| Rediffusion coupée en cours | le direct JP continue, tentative de reprise, journalisation ; **jamais d'interruption du direct pour un échec de relais** |
+| Prestataire sans relais externe | l'interrupteur n'apparaît pas — il n'est pas grisé sans explication |
+
+**L'invariant** : le direct JP est la source de vérité. Rien dans la rediffusion ne peut le dégrader, le retarder ou l'arrêter.
+
+**Ce qui est explicitement écarté** : publier automatiquement le commentaire épinglé sur Facebook. Cela suppose l'API Graph, `pages_manage_posts` et une App Review Meta ; la boutique colle un texte déjà préparé, ce qui coûte un geste et aucune dépendance.
+
+### 2. Structure de code
+
+```
+apps/api/src/modules/direct/
+├─ rediffusion.ts            démarrage et arrêt du relais, état
+└─ destinationFacebook.ts    enregistrement et chiffrement de la clé de flux
+
+apps/api/src/infra/video/PrestataireVideo.ts   ← + relaisExterne()
+apps/mobile/src/features/direct-boutique/
+├─ ecrans/EcranReglagesDiffusion.tsx
+└─ composants/EtatRediffusion.tsx
+```
+
+`relaisExterne()` entre dans **l'interface `PrestataireVideo` déjà posée en `F2.3`** — c'est précisément ce que l'abstraction était censée protéger.
+
+### 3. Base de données
+
+`live_stream.facebook_rebroadcast bool` **existe déjà** au schéma. Migration à ajouter :
+
+```
+shop.facebook_stream_url    text null
+shop.facebook_stream_key    bytea null    -- chiffré, comme les pièces d'identité (F13.6)
+live_stream.rebroadcast_ref text null
+```
+
+**La clé de flux est un secret** : elle permet de diffuser sur la page de la boutique. Elle est chiffrée au repos et **jamais renvoyée en lecture** — l'écran de réglages affiche « configurée le 12/03 » et un bouton de remplacement, pas la valeur.
+
+Migration : `f2_21_rediffusion_facebook`.
+
+### 4. Design
+
+**Prompt Stitch** — préambule commun, puis :
+
+```
+Screen 1 — "Diffuser aussi sur Facebook" settings.
+A short explanatory paragraph "Votre direct sera visible sur votre page
+Facebook. Les commandes se font toujours sur JP."; then two labelled fields
+"Adresse du serveur" and "Clé de flux" with a paste affordance, the key field
+masked; then a muted line "Ces informations viennent de votre page Facebook,
+section Vidéo en direct."; then a primary button "Enregistrer".
+Include a configured state: the fields are replaced by a row "Configurée le
+12 mars" with a green check, plus a ghost button "Remplacer" and a destructive
+text button "Retirer".
+
+Screen 2 — the go-live sheet with an added toggle row: a Facebook glyph, the
+label "Diffuser aussi sur Facebook", a switch, and a muted sub-label "Une seule
+diffusion depuis votre téléphone."
+Include a live state pill shown during the broadcast: "Facebook · en cours" in
+a success tone, plus an error variant "Facebook · échec — le direct continue"
+in a warning tone that is clearly not blocking.
+```
+
+Le point de design : **l'erreur de rediffusion ne ressemble jamais à une erreur de direct.** Une boutique qui croit son direct tombé coupe et recommence.
+
+### 5. Backend
+
+`PUT /boutiques/:id/diffusion-externe` *(enregistre, chiffre)* · `DELETE /boutiques/:id/diffusion-externe` · `POST /directs/:id/rediffusion` *(démarre le relais)* · état publié sur le canal temps réel du direct.
+
+Le démarrage du relais est **asynchrone et hors du chemin critique** du démarrage de direct : le direct passe `en_cours` sans attendre la réponse du prestataire.
+
+**Tests** : clé invalide → direct démarré, état `echec`, aucune exception remontée à l'appel de démarrage ; clé jamais renvoyée par l'API en lecture ; rediffusion coupée → direct inchangé ; boutique sans destination → l'interrupteur n'est pas proposé ; `rebroadcast_ref` conservé pour l'arrêt.
+
+### 6. Frontend
+
+L'interrupteur mémorise le dernier choix de la boutique : une vendeuse qui rediffuse tous les soirs ne doit pas le rallumer chaque fois.
+
+**Tests** : état affiché en continu pendant le direct ; échec de rediffusion → bandeau non bloquant, bouton d'arrêt du direct inchangé ; réglages en malgache et en français.
 
 ```issues
 feature: F2.21
 titre: Rediffusion simultanée vers Facebook
 epic: "02"
-phase: P2
+phase: P1
 prio: S
-etapes: [conception, bdd, backend, frontend]
+etapes: [conception, bdd, design, backend, frontend]
 depend: [F2.3]
+```
+
+---
+
+## F2.23 — Annonce de direct exportable vers Facebook
+
+`P1 · S · complet` — **Dépend de** F2.1, F14.22 · **Décision** `DP-20`
+
+### 1. Conception
+
+`F2.2` notifie **les abonnés** — c'est-à-dire les gens déjà sur JP. L'audience qu'on veut aller chercher est précisément celle qui ne l'est pas encore. Rien, aujourd'hui, ne la prévient qu'un direct commence.
+
+Deux moments, et ils ne se remplacent pas :
+
+| Moment | Ce que JP produit | Ce que la boutique en fait |
+|---|---|---|
+| **À la programmation** *(F2.1)* | visuel 9:16 — affiche, titre, date et heure, adresse courte | story ou publication Facebook, la veille ou le matin |
+| **Au démarrage** | visuel « **En direct maintenant** » + légende avec le lien du direct | story Facebook, et commentaire épinglé sous la vidéo rediffusée *(F2.21)* |
+
+Le second est le plus important, et c'est celui qu'on oublie : **une annonce publiée la veille ne fait venir personne à 20 h.**
+
+- **B** : depuis l'écran de direct, un appui → le visuel est enregistré dans la galerie, la légende est copiée, la feuille de partage native s'ouvre.
+- **AN** : ouvre le lien → page du direct, consultable sans compte *(`F0.10`)*, avec l'aperçu riche que `F7.11` a déjà spécifié.
+
+**Le visuel est composé sur le téléphone**, pour la même raison qu'en `F14.22` : l'affiche du direct y est déjà, et un rendu serveur coûterait un téléchargement à chaque annonce.
+
+**Cas d'échec** : composition impossible → la boutique partage le lien seul, avec l'aperçu riche, qui reste correct. Refus d'écriture dans la galerie → partage direct sans enregistrement.
+
+**Hors périmètre** : programmer la publication Facebook à l'heure du direct. Même mur que `F14.22` — API Graph et App Review.
+
+### 2. Structure de code
+
+```
+apps/api/src/modules/direct/annonce.ts        légende, lien court, paramètres du visuel
+apps/mobile/src/features/direct-boutique/
+├─ ecrans/EcranAnnonce.tsx
+└─ noyau/visuelAnnonce.ts                     composition locale, réutilise finDeClip.ts
+```
+
+`visuelAnnonce.ts` partage son moteur de rendu avec `F14.22` : une seule façon de composer une image dans l'application, sinon deux rendus divergent au premier changement de charte.
+
+### 3. Base de données
+
+**Aucune migration.** L'annonce produit un `ShareLink` de `target_type = 'direct'` *(F14.23)* et une image qui ne vit que sur le téléphone.
+
+### 4. Design
+
+**Prompt Stitch** — préambule commun, puis :
+
+```
+Screen — "Annoncer ce direct".
+A 9:16 poster preview at the top: the live's poster image darkened, the shop
+name and avatar at the top, a large centered title, a prominent pill reading
+"EN DIRECT MAINTENANT" in the accent color, and the short address at the bottom;
+then a segmented control "Avant le direct · En direct maintenant" that switches
+the preview between a date-and-time version and the live version; then an
+editable caption field pre-filled with "Je suis en direct ! Tout est sur
+jp.mg/d/7QB2"; then a primary button "Enregistrer et partager" and a secondary
+text button "Partager seulement le lien".
+```
+
+### 5. Backend
+
+`GET /directs/:id/annonce?moment=avant|maintenant` → `{ legende, lienCourt, codePartage, visuel: { titre, dateHeure, afficheUrl } }`. Crée le `ShareLink`, idempotent par `(directId, moment)`.
+
+**Tests** : moment `maintenant` sur un direct non démarré → 409 ; deux appels → un seul code ; direct d'une autre boutique → 403.
+
+### 6. Frontend
+
+Le bouton d'annonce est **sur l'écran de direct, pas dans un menu** : au démarrage, la boutique a les mains prises et trois secondes d'attention.
+
+**Tests** : composition des deux variantes ; refus de la galerie → partage sans enregistrement ; libellés en malgache et en français.
+
+```issues
+feature: F2.23
+titre: Annonce de direct exportable vers Facebook
+epic: "02"
+phase: P1
+prio: S
+etapes: [conception, design, backend, frontend]
+depend: [F2.1, F14.22]
 ```
 
 ---
