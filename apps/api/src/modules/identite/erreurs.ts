@@ -41,6 +41,25 @@ export const ERREURS = {
 
   REVERIFICATION_REQUISE: () =>
     new ErreurMetier('REVERIFICATION_REQUISE', 403, 'error.reverification_required'),
+
+  // ── Vérification boutique (F0.6) — spec technique §8 ──────────────────────
+
+  DOSSIER_DEJA_VALIDE: () =>
+    new ErreurMetier('DOSSIER_DEJA_VALIDE', 409, 'verification.deja_validee'),
+
+  REFUS_DEFINITIF: () => new ErreurMetier('REFUS_DEFINITIF', 403, 'verification.refus_definitif'),
+
+  MSISDN_INVALIDE: () =>
+    new ErreurMetier('MSISDN_INVALIDE', 400, 'verification.msisdn_invalide', {
+      champs: { msisdn: 'format' },
+    }),
+
+  /** 503 : le dépôt n'a rien consommé, il se refait tel quel (fonctionnel §5.11). */
+  PRESTATAIRE_INDISPONIBLE: () =>
+    new ErreurMetier('PRESTATAIRE_INDISPONIBLE', 503, 'verification.prestataire_indisponible'),
+
+  MOTIF_OBLIGATOIRE: () =>
+    new ErreurMetier('MOTIF_OBLIGATOIRE', 400, 'verification.motif_obligatoire'),
 } as const;
 
 export type CodeErreur = keyof typeof ERREURS;

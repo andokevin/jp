@@ -1,7 +1,7 @@
 /**
  * Le travailleur de référence — S5.2
  *
- * Il n'a aucune utilité métier : il **montre la convention** que les six files
+ * Il n'a aucune utilité métier : il **montre la convention** que les sept files
  * suivront. Copiez-le quand vous écrivez un vrai travailleur.
  *
  * Trois choses à retenir, dans l'ordre d'importance :
