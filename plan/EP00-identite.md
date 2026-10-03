@@ -885,20 +885,86 @@ Le badge apparaît sur : vignette de direct, fil, fiche produit, vitrine, profil
 Aucune table. `shop.verification_status` suffit, lu dans les projections de liste. `invoice.shop_verified` *(figé à l'émission)* est ajouté par l'épique 04, qui écrit la facture.
 
 ### 4. Design
-Pastille violette, **une seule variante**, trois tailles. Feuille explicative au toucher.
 
-**Prompt Stitch** — préambule commun, puis :
+**Un seul composant, huit emplacements, trois tailles** *(spec F0.7 fonctionnel §2, primitive `verifiedBadge` de `packages/ui`)*. Le badge n'a **qu'une variante** *(`DP-01`)* ; quand la boutique n'est pas vérifiée, il est **absent** — ni pastille grise, ni mention « non vérifiée ».
+
+| # | Emplacement | Où | Taille |
+|---|---|---|---|
+| 1 | Vignette de direct | `apps/mobile` | `small` |
+| 2 | Carte du fil | `apps/mobile` | `small` |
+| 3 | Fiche produit | `apps/mobile` · `apps/web` | `medium` |
+| 4 | En-tête de vitrine | `apps/mobile` · `apps/web` | `large` |
+| 5 | Profil créatrice *(boutiques mises en avant)* | `apps/mobile` | `small` |
+| 6 | Panier *(ligne de boutique)* | `apps/mobile` | `small` |
+| 7 | Écran de paiement | `apps/mobile` | `medium` |
+| 8 | Facture | `apps/mobile` · `apps/web` | `medium` |
+
+**Quatre contraintes qui ne se négocient pas** :
+
+- **Violet `#7C2D92` seulement** *(`R-Z2`)* — jamais le framboise de l'action, jamais le vert de « payée ». Le badge se touche, et c'est pourtant une preuve, pas un bouton.
+- **Zone touchable ≥ 48 dp**, même quand la pastille en fait 18 : elle s'étend autour, sans grossir la pastille.
+- **Contraste ≥ 4,5:1** — texte blanc sur violet, 7,9:1, vérifié par test.
+- **Le malgache est plus long ici** : « Mpivarotra azo antoka », 21 caractères, contre 17 pour « Boutique vérifiée » — un quart de plus. **C'est la petite taille qui cassera** — sur une ligne de liste, à côté d'un nom de boutique long, dans 375 px. La règle : la pastille ne passe **jamais** à la ligne ; c'est le nom de la boutique qui se tronque, avec des points de suspension.
+
+**Prompt Stitch n° 1 — la planche du composant** : préambule commun de [PLAN_SOCLE §8](PLAN_SOCLE.md), puis :
+
 ```
-Component sheet — verified badge.
-Show the same badge component in three sizes: small inline in a list row,
-medium on a product card, large on a shop header. One variant only:
-"Boutique vérifiée" with a shield check, on the identity violet (#7C2D92),
-never the action raspberry.
-Then show a bottom sheet that opens on tap: a shield icon, title "Boutique
-vérifiée", body "L'identité de la personne derrière cette boutique a été
-vérifiée par JP : pièce d'identité et photo du visage.", and a full-width
-button "J'ai compris".
+Component sheet — "verified shop" badge.
+A rounded pill: a white shield-check icon and a white label, on the identity
+violet #7C2D92. Never raspberry, never green. One variant only.
+Grid: three rows for three sizes — small (14px icon, 13px text, inline in a
+list row), medium (16px icon, 13px text, on a product card), large (20px icon,
+16px text, on a shop header) — and two columns for two languages: French
+"Boutique vérifiée" and Malagasy "Mpivarotra azo antoka".
+Under each small badge, draw a dashed 48x48 touch area around it to show the
+tap target is larger than the pill.
+Then show a bottom sheet that opens when the badge is tapped, in French and in
+Malagasy, side by side: a violet shield icon, title ("Boutique vérifiée" /
+"Mpivarotra azo antoka"), body ("L'identité de la personne derrière cette
+boutique a été vérifiée par JP : pièce d'identité et photo du visage." /
+"Nohamarinin'i JP ny maha-izy azy ny olona ao ambadiky ity fivarotana ity:
+karapanondro sy sarin'ny tarehy."), and a full-width button ("J'ai compris" /
+"Azoko"). The sheet's button uses the standard primary button style.
 ```
+
+**Prompt Stitch n° 2 — le badge en situation, mobile** : préambule commun, puis :
+
+```
+Six frames, 375px wide, each shown twice: once for a verified shop (badge
+present) and once for a shop that is NOT verified (badge simply absent — no grey
+badge, no "non vérifiée" text, nothing in its place).
+1. Live thumbnail: a 16:9 video still, a raspberry "EN DIRECT" pill top-left,
+   below it the shop name "Rasoa Mode" followed by the SMALL violet badge.
+2. Feed card: a square photo, the shop name with the SMALL badge, a caption,
+   a "Suivre" text link.
+3. Product page: photo carousel, price in Ariary, then a shop row with logo,
+   name and the MEDIUM badge, above the full-width "Je prends" button.
+4. Shop header: cover image, round logo, shop name on one line and the LARGE
+   badge on the line below, followers count, "Suivre" button.
+5. Cart: two groups of items, one per shop; each group header shows the shop
+   name with the SMALL badge.
+6. Payment screen: the amount in large type, the line "Vous payez directement
+   la boutique", the shop name with the MEDIUM badge, the full-width pay
+   button.
+Also produce frame 2 in Malagasy with a long shop name ("Fivarotana
+Ravaohangy sy ny Zanany"): the badge stays on one line and the shop name is
+truncated with an ellipsis.
+```
+
+**Prompt Stitch n° 3 — web** *(`apps/web`)* : préambule commun, **ces trois lignes remplacées** — `Desktop and mobile web page, 1280px and 375px frames. No bottom-pinned button: the primary action sits under the content. Same colors, same typography.` — puis :
+
+```
+Two pages.
+A — Public shop page header: cover, logo, shop name with the LARGE violet
+badge, a "Voir dans l'application" button. Tapping or hovering the badge opens
+a popover with the same title, body and "J'ai compris" as the mobile sheet.
+B — Invoice: an identity-violet header band (#5B1D6D) with the JP logo and the
+invoice number; seller block "Rasoa Mode" with the MEDIUM badge; buyer block;
+lines; total in Ariary. Produce a second invoice for a seller that was not
+verified on the sale date: same layout, no badge, nothing in its place.
+```
+
+**Ce que Stitch ne doit pas inventer.** Pas de variante « Particulier vérifié » *(`DP-01`)*, pas de pastille grise « Non vérifiée », pas de badge vert ou framboise, **et aucune mention de Mobile Money dans la feuille** — le titulaire du compte est déclaré, pas vérifié *(`DP-17`)*. L'ancien prompt de ce mini-plan dessinait une grille 3 × 3 avec ces variantes : si une maquette en fait sortir une, c'est qu'il a été repris.
 
 ### 5. Backend
 `verifiee` est ajouté aux projections de boutique dans catalogue, direct, contenu, commande. **Test transverse** : toute réponse qui affiche une boutique valide `ShopSummarySchema` et ne contient jamais `verification_status`.
