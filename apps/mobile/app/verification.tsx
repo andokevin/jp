@@ -18,7 +18,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 
 import { EcranVerification } from '../src/features/verification/index.js';
-import { PALETTE, SERIF } from '../src/features/identite/theme.js';
+import { PALETTE, SERIF } from '../src/composants/theme.js';
 import { baseApi } from '../src/noyau/config.js';
 import { etatSession } from '../src/noyau/session.js';
 import { secret } from '../src/noyau/stockage.js';

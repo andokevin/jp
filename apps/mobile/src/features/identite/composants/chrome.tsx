@@ -15,8 +15,8 @@ import type { ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { IconeSansReseau } from './icones.js';
-import { ESPACE, PALETTE, SERIF } from '../theme.js';
+import { IconeSansReseau } from '../../../composants/icones.js';
+import { ESPACE, PALETTE, SERIF } from '../../../composants/theme.js';
 
 export function PageAuth({
   horsLigne,

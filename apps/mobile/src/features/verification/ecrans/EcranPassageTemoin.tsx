@@ -14,8 +14,8 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { VERIFICATION_LABELS, type ScreenLanguage } from '@jp/identite';
 
-import { BoutonPrincipal } from '../../identite/composants/champs.js';
-import { ESPACE, PALETTE, RAYONS } from '../../identite/theme.js';
+import { BoutonPrincipal } from '../../../composants/champs.js';
+import { ESPACE, PALETTE, RAYONS } from '../../../composants/theme.js';
 import { CIBLE } from '../theme.js';
 import { EtapeNumerotee } from '../composants/blocs.js';
 import { Ressort } from '../composants/cadre.js';

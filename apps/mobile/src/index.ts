@@ -17,13 +17,19 @@
  *
  * C'est ce qui permet de tester la session, l'univers courant et la file hors
  * ligne **sans téléphone**.
+ *
+ * **`ClientApi` n'est plus ici** *(F0.2)* : il n'avait aucune dépendance à
+ * React Native, et `apps/web` en avait besoin à l'identique. Il vit désormais
+ * dans `@jp/identite`, avec sa rotation et sa file d'attente de requêtes —
+ * une implémentation, une suite de tests, deux applications.
  */
-export * from './noyau/client-api.js';
 export * from './noyau/config.js';
 export * from './noyau/hors-ligne.js';
 export * from './noyau/langue.js';
 export * from './noyau/magasin.js';
+export * from './noyau/rafraichissement.js';
 export * from './noyau/reseau.js';
 export * from './noyau/session.js';
+export * from './noyau/synchronisation.js';
 export * from './noyau/univers.js';
 export * from './navigation/index.js';

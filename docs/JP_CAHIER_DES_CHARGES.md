@@ -457,6 +457,9 @@ de la boutique    (commission,    de la créatrice
 - **R-M3** — Aucun secret de paiement ne transite par JP *(N3.3)*.
 - **R-M9** *(neuve, `DP-16`)* — **JP ne détient aucun fonds, à aucun moment.** Les crédits vont **directement** sur les comptes des bénéficiaires. Ce qui est enregistré chez JP, c'est **la transaction**, jamais l'argent.
 - **R-M10** *(neuve, `DP-16`)* — **L'éclatement atomique est le cas nominal.** Un appel, N crédits, tout ou nulle. Le nombre de bénéficiaires ne DOIT rien changer pour l'acheteuse : **un débit, une confirmation**.
+- **R-M11** *(neuve, `DP-21`)* — **Aucune capacité de prestataire n'est supposée.** Chaque adaptateur DÉCLARE ce qu'il sait faire — opérateurs, éclatement, bénéficiaires tiers, versement, interrogation, rappel, devises — et **une capacité non déclarée est une capacité absente**. Le service lit la déclaration ; il ne devine pas. Conséquence dure : `interrogation: false` **interdit le rejeu** *(`R-M7`)*, donc cantonne le prestataire à la patte pivot.
+- **R-M12** *(neuve, `DP-21`, chemin dormant)* — **Toute somme collectée et non versée est une dette portée, datée et alertable.** Elle ne s'efface pas, elle se solde. Son âge est un indicateur d'exploitation *(`F11.7`)*, pas une entrée de journal muette.
+- **R-M13** *(neuve, `DP-21`, chemin dormant)* — **En mode versement, la commande passe `PAYEE` à la collecte confirmée**, jamais aux versements sortants. Faire dépendre l'expédition d'un virement que la boutique ne contrôle pas la punirait pour une défaillance qui n'est pas la sienne.
 
 > ### Le repli, si le prestataire n'éclate pas *(`PO-11`)*
 >
@@ -951,7 +954,7 @@ peut être tranché par l'équipe technique.** Les codes `PO-x` renvoient à
 |---|---|---|---|
 | 1 | **Montants et quotas des paliers d'abonnement** | Le modèle économique entier | `PO-6` |
 | 2 | **Seuil de signalements qui suspend une boutique** | La seule sanction du produit | `PO-12` |
-| 3 | **Le prestataire honore-t-il une clé d'idempotence sur une requête rejouée ?** | Le rejeu des parts créatrice *(`R-M5`)* | `PO-11` |
+| 3 | **Le questionnaire prestataire** — à poser **par écrit** à MVola, Orange Money, Airtel, GoalPay *(goalpay.pro)* et Papi *(papi.mg)*, et à reporter dans l'adaptateur, pas dans un document : *(a)* un encaissement peut-il être réparti vers plusieurs bénéficiaires en une opération ? *(b)* un bénéficiaire tiers est-il possible ? *(c)* le versement sortant vers un MSISDN arbitraire ? *(d)* l'interrogation du sort d'une référence ? *(e)* la clé d'idempotence sur un rejeu ? *(f)* le rappel est-il signé ? | Le rejeu des parts créatrice *(`R-M5`)*, le mode de rémunération ouvert à la boutique *(`DP-15`)* | `PO-11`, `DP-21` |
 | 4 | **La précommande est-elle encore possible sans séquestre ?** | `F15.8`, `RB3`, `RT6` | `PO-8` |
 | 5 | Durée de réservation du stock, en direct et hors direct | Le cœur du direct | — |
 | 6 | **Durée de tenue de l'article pendant la négociation du point de remise** | Le cadeau *(`R-G7`)* | `PO-10` |

@@ -8,7 +8,7 @@
 import type { ReactNode } from 'react';
 
 import { SCREEN_LANGUAGES, LABELS, type ScreenLanguage } from '@jp/identite';
-import { styleRacine } from '../theme.js';
+import { styleRacine } from '../../../composants/theme.js';
 
 /** Le pictogramme « pas de réseau » — l'icône EN PLUS du texte, jamais à la place. */
 function IconeHorsLigne() {

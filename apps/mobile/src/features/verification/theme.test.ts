@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { contrast, MIN_CONTRAST, MIN_TAP_TARGET } from '@jp/ui';
 import { APP_DEEP_LINK } from '@jp/identite';
 
-import { PALETTE } from '../identite/theme.js';
+import { PALETTE } from '../../composants/theme.js';
 import { CIBLE, TONS, VIGNETTE, VOILE } from './theme.js';
 
 describe('F0.6 natif — les tons', () => {

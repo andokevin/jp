@@ -15,8 +15,8 @@ import type { ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { IconeSansReseau } from '../../identite/composants/icones.js';
-import { ESPACE, PALETTE, SERIF } from '../../identite/theme.js';
+import { IconeSansReseau } from '../../../composants/icones.js';
+import { ESPACE, PALETTE, SERIF } from '../../../composants/theme.js';
 import { CIBLE } from '../theme.js';
 
 export function PageVerification({

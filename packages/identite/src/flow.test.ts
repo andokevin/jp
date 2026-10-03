@@ -195,3 +195,38 @@ describe('F0.1 — l’écran prénom ne s’ouvre que pour un compte sans prén
     expect(e.step).toBe('done');
   });
 });
+
+describe('F0.1 — le prénom complète la session, il ne la rouvre pas', () => {
+  const SESSION = {
+    token: 'sess_9f2c',
+    expiresAt: 1_800_000_000_000,
+    user: {
+      id: '0b8f4c1e-7c3a-4b1d-9f61-2a5e8c7d0a11',
+      email: 'hanta.r@gmail.com',
+      firstName: null,
+      hasPassword: false,
+      isNew: true,
+    },
+  };
+
+  it('recopie le prénom DANS la session et termine le parcours', () => {
+    // Sans cette recopie, `onSession` annoncerait un compte sans prénom que
+    // l'on vient justement de nommer — et l'écran suivant le redemanderait.
+    const ouverte = reduce(initialState(), { type: 'sessionOpened', session: SESSION });
+    expect(ouverte.step).toBe('firstName');
+
+    const nomme = reduce(ouverte, { type: 'profileUpdated', firstName: 'Hanta' });
+    expect(nomme.step).toBe('done');
+    expect(nomme.session?.user.firstName).toBe('Hanta');
+    expect(nomme.pending).toBe(false);
+  });
+
+  it('un compte qui a déjà un prénom ne passe pas par cet écran', () => {
+    // Le redemander à chaque connexion serait un péage sur le retour.
+    const connue = reduce(initialState(), {
+      type: 'sessionOpened',
+      session: { ...SESSION, user: { ...SESSION.user, firstName: 'Hanta', isNew: false } },
+    });
+    expect(connue.step).toBe('done');
+  });
+});

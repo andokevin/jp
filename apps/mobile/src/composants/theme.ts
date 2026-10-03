@@ -1,5 +1,10 @@
 /**
- * Le thème de l'authentification native — les jetons, plus les écarts assumés
+ * Le thème natif — les jetons, plus les écarts assumés
+ *
+ * **Il a quitté `features/identite` avec les composants qu'il habille**
+ * *(F0.2)*. Un écran de réglages qui serait allé chercher son thème dans la
+ * fonctionnalité « identité » aurait couplé deux domaines pour une palette
+ * qui n'appartient ni à l'un ni à l'autre.
  *
  * **Les couleurs ne sont pas écrites ici, elles sont LUES depuis `@jp/ui`**,
  * exactement comme du côté web. Ce qui change entre les deux plateformes,
@@ -46,6 +51,49 @@ export const HAUTEUR_CONTROLE = Math.max(56, MIN_TAP_TARGET);
 /** Les six cases : plus étroites que hautes, pour tenir sur 360 dp de large. */
 export const CASE = { largeur: 48, hauteur: 56, ecart: SPACING.s } as const;
 
+/**
+ * Un voile de couleur sur le fond blanc — les aplats doux des bannières.
+ *
+ * **Aucune teinte n'est écrite à la main.** La maquette propose des verts et
+ * des gris-bleu pâles qui ne sont dans aucun jeton ; les recopier en
+ * hexadécimal créerait une seconde palette, qui divergerait de la première au
+ * premier changement de marque. Ici, chaque aplat DÉRIVE du jeton qu'il
+ * accompagne : le fond d'une bannière de succès est le vert du succès, à dix
+ * pour cent.
+ *
+ * L'écart avec la maquette est donc assumé et borné : le gris-bleu de l'encart
+ * de sécurité devient un gris neutre. Ce qui porte le sens — neutre, jamais
+ * anxiogène — est conservé ; c'est la teinte qui cède, pas la règle.
+ */
+export function voile(couleur: string, opacite: number): string {
+  const [r, v, b] = composantes(couleur);
+  return `rgba(${r}, ${v}, ${b}, ${opacite})`;
+}
+
+/**
+ * Le même voile, APLATI sur le blanc, en hexadécimal.
+ *
+ * Il n'existe que pour les tests : `contrast()` de `@jp/ui` ne sait pas lire
+ * une couleur translucide, et un contraste qu'on ne peut pas calculer est un
+ * contraste que personne ne vérifie.
+ */
+export function surBlanc(couleur: string, opacite: number): string {
+  const canaux = composantes(couleur).map((c) => Math.round(c * opacite + 255 * (1 - opacite)));
+  return `#${canaux.map((c) => c.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function composantes(hex: string): readonly [number, number, number] {
+  const n = hex.replace('#', '');
+  return [
+    Number.parseInt(n.slice(0, 2), 16),
+    Number.parseInt(n.slice(2, 4), 16),
+    Number.parseInt(n.slice(4, 6), 16),
+  ];
+}
+
+/** L'opacité des aplats doux, écrite une fois pour que les bannières se ressemblent. */
+export const VOILE = 0.1;
+
 export const PALETTE = {
   fond: COLORS.background,
   fondBandeau: COLORS.backgroundSecondary,
@@ -56,6 +104,11 @@ export const PALETTE = {
   action: ACTION,
   identite: IDENTITE,
   danger: COLORS.danger,
+  succes: COLORS.success,
+  /** Les trois aplats doux, dérivés de leur jeton — voir `voile`. */
+  fondSucces: voile(COLORS.success, VOILE),
+  fondDanger: voile(COLORS.danger, VOILE),
+  fondIdentite: voile(COLORS.identity, VOILE),
 } as const;
 
 export const ESPACE = SPACING;

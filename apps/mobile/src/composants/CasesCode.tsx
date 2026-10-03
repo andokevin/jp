@@ -17,7 +17,7 @@ import { useRef } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { nextBox, digitsOf, DIGIT_COUNT, type Boxes } from '@jp/identite';
-import { CASE, PALETTE, RAYONS } from '../theme.js';
+import { CASE, PALETTE, RAYONS } from './theme.js';
 
 export function CasesCode({
   cases,

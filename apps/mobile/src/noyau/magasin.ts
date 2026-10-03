@@ -25,10 +25,30 @@ export interface Magasin {
 export type MagasinLecture = Pick<Magasin, 'lire'>;
 export type MagasinEcriture = Pick<Magasin, 'lire' | 'ecrire'>;
 
-/** Les clés, nommées une fois. Une faute de frappe perdrait une session. */
+/**
+ * Les clés, nommées une fois. Une faute de frappe perdrait une session.
+ *
+ * **Deux secrets depuis F0.2, et ils ne vivent pas la même vie** : le jeton
+ * d'accès circule à chaque requête et expire vite ; le jeton de
+ * rafraîchissement ne part que vers une route et dort dans le trousseau
+ * pendant 90 jours. Les deux y sont rangés — les deux ouvrent la session.
+ *
+ * `hasPassword` n'est PAS un secret : c'est un fait d'affichage, lu par
+ * l'écran de preuve d'identité pour savoir s'il propose un mot de passe ou
+ * un code. Il va donc au magasin ordinaire. Le trousseau est pour les
+ * secrets, et pour eux seuls.
+ */
 export const CLES = {
   token: 'jp.session.token',
   tokenExpiresAt: 'jp.session.expire',
+  /** `v1.<génération>.<secret>` — le droit d'obtenir un nouveau jeton d'accès. */
+  refreshToken: 'jp.session.rafraichissement',
+  refreshExpiresAt: 'jp.session.rafraichissement.expire',
+  /** L'identifiant de la session d'appareil, pour reconnaître sa propre ligne. */
+  sessionId: 'jp.session.id',
+  /** Les deux suivantes vivent dans le magasin ORDINAIRE — voir ci-dessus. */
+  aUnMotDePasse: 'jp.compte.mot-de-passe',
+  email: 'jp.compte.email',
   universCourant: 'jp.univers.courant',
   universVus: 'jp.univers.vus',
   fileEcritures: 'jp.hors-ligne.file',

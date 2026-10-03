@@ -15,7 +15,7 @@
 import type { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { ESPACE, PALETTE } from '../../identite/theme.js';
+import { ESPACE, PALETTE } from '../../../composants/theme.js';
 import { CIBLE, PUCE, TONS as COULEUR, VIGNETTE, VOILE, type Ton } from '../theme.js';
 
 export type { Ton };

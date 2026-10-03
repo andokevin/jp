@@ -19,13 +19,8 @@
 import { StyleSheet, Text, View } from 'react-native';
 import { VERIFICATION_LABELS, type ScreenLanguage } from '@jp/identite';
 
-import {
-  Aide,
-  BoutonPrincipal,
-  ChampTexte,
-  MessageErreur,
-} from '../../identite/composants/champs.js';
-import { ESPACE, PALETTE } from '../../identite/theme.js';
+import { Aide, BoutonPrincipal, ChampTexte, MessageErreur } from '../../../composants/champs.js';
+import { ESPACE, PALETTE } from '../../../composants/theme.js';
 import { CarteAvis } from '../composants/blocs.js';
 import { Ressort } from '../composants/cadre.js';
 

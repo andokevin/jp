@@ -20,7 +20,7 @@
  */
 import { COLORS, MIN_TAP_TARGET } from '@jp/ui';
 
-import { PALETTE } from '../identite/theme.js';
+import { PALETTE } from '../../composants/theme.js';
 
 /** Les quatre choses que l'écran peut avoir à dire. */
 export type Ton = 'preuve' | 'alerte' | 'succes' | 'neutre';

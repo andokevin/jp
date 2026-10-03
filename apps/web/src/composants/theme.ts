@@ -1,5 +1,10 @@
 /**
- * Le thème de l'authentification web — les jetons, plus les écarts assumés
+ * Le thème du web JP — les jetons, plus les écarts assumés
+ *
+ * **Il a quitté `features/identite` avec les composants qu'il habille**
+ * *(F0.2)* : un écran de réglages qui serait allé chercher son thème dans la
+ * fonctionnalité « identité » aurait couplé deux domaines par une palette qui
+ * n'appartient ni à l'un ni à l'autre.
  *
  * **Les couleurs ne sont pas écrites ici, elles sont LUES depuis `@jp/ui`.**
  * Une valeur recopiée diverge le jour où le design system bouge, et personne
@@ -49,6 +54,16 @@ export const VARIABLES_CSS = {
   '--jp-action': ACTION,
   '--jp-identite': IDENTITE,
   '--jp-danger': COLORS.danger,
+  /**
+   * F0.2 — le vert de confirmation : badge « Cet appareil », bannière
+   * « 3 appareils déconnectés », bloc « compte sécurisé ».
+   *
+   * Il ne rejoint PAS les deux couleurs de marque : ni le framboise ni le
+   * violet ne valident quoi que ce soit *(D-22)*. Les aplats pâles de la
+   * maquette en dérivent par `color-mix` dans la feuille de style, plutôt
+   * que d'être recopiés en hexadécimal.
+   */
+  '--jp-succes': COLORS.success,
   '--jp-espace-s': `${SPACING.s}px`,
   '--jp-espace-m': `${SPACING.m}px`,
   '--jp-espace-l': `${SPACING.l}px`,
