@@ -29,7 +29,8 @@ import { BoutonPrincipal, MessageErreur } from '../../identite/composants/champs
 import { ESPACE, PALETTE } from '../../identite/theme.js';
 import { langueDepuisEtiquettes } from '../../../noyau/langue.js';
 import { ordinaire } from '../../../noyau/stockage.js';
-import { BadgeVerifie, BlocStatut } from '../composants/blocs.js';
+import { BadgeVerifie } from '../../../design/BadgeVerifie.js';
+import { BlocStatut } from '../composants/blocs.js';
 import { PageVerification, Ressort } from '../composants/cadre.js';
 import { useVerification } from '../hooks/useVerification.js';
 import { EcranDepot } from './EcranDepot.js';
@@ -263,7 +264,7 @@ export function EcranVerification(props: {
 
         {view === 'verifiee' ? (
           <BlocStatut ton="succes" symbole="✓" titre={t.verifiedTitle} corps={t.verifiedBody}>
-            <BadgeVerifie texte={t.verifiedBadge} />
+            <BadgeVerifie taille="medium" langue={language} />
           </BlocStatut>
         ) : null}
       </View>

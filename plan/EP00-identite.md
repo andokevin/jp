@@ -966,6 +966,17 @@ verified on the sale date: same layout, no badge, nothing in its place.
 
 **Ce que Stitch ne doit pas inventer.** Pas de variante « Particulier vérifié » *(`DP-01`)*, pas de pastille grise « Non vérifiée », pas de badge vert ou framboise, **et aucune mention de Mobile Money dans la feuille** — le titulaire du compte est déclaré, pas vérifié *(`DP-17`)*. L'ancien prompt de ce mini-plan dessinait une grille 3 × 3 avec ces variantes : si une maquette en fait sortir une, c'est qu'il a été repris.
 
+**Maquettes retenues** *(projet Stitch `4954104927589180637`, revue du 03/10/2026)* :
+
+| Usage | Écran Stitch | Réserves |
+|---|---|---|
+| Le composant — tailles, couleur, feuille FR et MG | `d3d8bea176244cb2b8ff089e6951ee2e` | La petite pastille y passe sur deux lignes dans la « rangée de liste » : **interdit** *(RG-7)* |
+| Le badge en situation, six écrans mobiles, avec et sans badge | `10cda976098f48c68c4e08834c663e9b` | Aucune mention « vérifié » à côté d'un numéro Mobile Money |
+| Web — vitrine publique et fenêtre explicative | `cc4120172cb34fec9a11172bb9ebd7d4` | — |
+| Facture FR/MG, avec et sans badge — **mise en page seulement**, pour l'épique 04 | `b54b69eecc6043bea5f3ee9d819ab000` | Retirer « Compte Mobile Money validé », « NIF/STAT contrôlé », « Registre MGA », « Séquestre » / « Escrow » : JP ne vérifie ni l'un ni l'autre, et ne retient pas l'argent *(`DP-07`, `DP-17`)* |
+
+**Rejetées** : les variantes qui affichent une date de vérification (« certifié depuis 2022 »), un « registre validé », un « Garanti JP », un « KYC niveau 2 », une mention « Non vérifié » ou « Particulier ». Stitch invente des garanties quand on ne les lui interdit pas ; la liste ci-dessus est à ajouter en « Hard rules » au bas de chaque prompt.
+
 ### 5. Backend
 `verifiee` est ajouté aux projections de boutique dans catalogue, direct, contenu, commande. **Test transverse** : toute réponse qui affiche une boutique valide `ShopSummarySchema` et ne contient jamais `verification_status`.
 
