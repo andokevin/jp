@@ -967,7 +967,9 @@ verified on the sale date: same layout, no badge, nothing in its place.
 **Ce que Stitch ne doit pas inventer.** Pas de variante « Particulier vérifié » *(`DP-01`)*, pas de pastille grise « Non vérifiée », pas de badge vert ou framboise, **et aucune mention de Mobile Money dans la feuille** — le titulaire du compte est déclaré, pas vérifié *(`DP-17`)*. L'ancien prompt de ce mini-plan dessinait une grille 3 × 3 avec ces variantes : si une maquette en fait sortir une, c'est qu'il a été repris.
 
 ### 5. Backend
-`verifiee` est ajouté aux projections de boutique dans catalogue, direct, contenu, commande. **Test transverse** : toute réponse qui affiche une boutique valide `ShopSummarySchema` et ne contient jamais `verification_status`.
+**Fait (#21).** Une porte unique : `SELECT_RESUME_BOUTIQUE` *(le `select` Prisma, posable dans un `findMany` ou un `include`, donc sans requête par vignette)* et `resumeBoutique` *(délègue à `toShopSummary`)*, exportés par la façade `modules/identite`. Catalogue, direct, contenu et commande les **importeront** dès qu'ils rendront une boutique ; aucune de leurs routes n'existe encore.
+
+**Test transverse** : seul le module `identite` lit `verificationStatus` — tout autre fichier de `apps/api/src` qui le lit fait échouer la CI. Il porte sur le code, pas sur les réponses, pour attraper la route qu'on n'aura pas pensé à tester.
 
 ### 6. Frontend
 Composant partagé, utilisé aux 8 emplacements. Test de rendu par emplacement.
