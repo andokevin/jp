@@ -311,7 +311,12 @@ describe('F0.2 — les deux secrets, et lequel fait vivre la session', () => {
     // session que le serveur ne connaît plus.
     const m = magasinFactice();
     await ouvrirSession(
-      { token: 'a', expiresAt: DANS_1H(), refreshToken: 'v1.1.secret', refreshExpiresAt: DANS_1H() },
+      {
+        token: 'a',
+        expiresAt: DANS_1H(),
+        refreshToken: 'v1.1.secret',
+        refreshExpiresAt: DANS_1H(),
+      },
       m,
     );
     await ouvrirSession({ token: 'b', expiresAt: DANS_1H() }, m);

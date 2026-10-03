@@ -258,7 +258,8 @@ const FR: Labels = {
   devicesAloneHelp: 'Aucune session distante ou secondaire n’a accès à votre compte JP.',
   devicesSecured: 'Compte parfaitement sécurisé',
   devicesError: 'La liste n’a pas pu être chargée.',
-  devicesErrorHelp: 'Une interruption réseau est survenue. Vos données personnelles restent protégées.',
+  devicesErrorHelp:
+    'Une interruption réseau est survenue. Vos données personnelles restent protégées.',
   retry: 'Réessayer',
   offlineCached: 'Pas de connexion — liste affichée depuis la dernière consultation',
   offlineAction: 'Connexion requise pour cette action.',

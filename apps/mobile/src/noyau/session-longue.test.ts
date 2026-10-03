@@ -73,7 +73,9 @@ describe('F0.2 — la rotation côté appareil', () => {
     // jour et chaque requête continuerait de présenter l'ancien jeton.
     expect(annonce).toEqual({ token: 'acces-2', expiresAt: 1_800_000_900_000 });
     // La génération a tourné : c'est le nouveau secret qui est rangé.
-    expect(await m.lire('jp.session.rafraichissement')).toBe(REPONSE_ROTATION.jetonRafraichissement);
+    expect(await m.lire('jp.session.rafraichissement')).toBe(
+      REPONSE_ROTATION.jetonRafraichissement,
+    );
   });
 
   it('rend `null` quand il n’y a RIEN à faire tourner', async () => {

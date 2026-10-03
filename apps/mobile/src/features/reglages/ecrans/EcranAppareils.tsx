@@ -224,8 +224,7 @@ export function EcranAppareils({
              * JP — ne pas supprimer » doit se voir comme une citation, pas
              * comme une phrase de l'application.
              */}
-            <Text style={styles.cite}>« {state.confirmation?.appareil} »</Text>{' '}
-            {t.confirmOneSuffix}
+            <Text style={styles.cite}>« {state.confirmation?.appareil} »</Text> {t.confirmOneSuffix}
           </Text>
         )}
       </DialogueConfirmation>
@@ -239,7 +238,13 @@ export function EcranAppareils({
 
 const styles = StyleSheet.create({
   defilement: { paddingTop: ESPACE.m, paddingBottom: ESPACE.l },
-  titre: { fontFamily: SERIF, fontSize: 24, lineHeight: 30, fontWeight: '600', color: PALETTE.texte },
+  titre: {
+    fontFamily: SERIF,
+    fontSize: 24,
+    lineHeight: 30,
+    fontWeight: '600',
+    color: PALETTE.texte,
+  },
   soutien: {
     marginTop: 6,
     marginBottom: ESPACE.m,

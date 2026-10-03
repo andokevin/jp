@@ -43,7 +43,9 @@ export function EcranPreuveIdentite({
   const [visible, setVisible] = useState(false);
 
   const minuteur =
-    state.expiresAt !== null ? reservationTimer(new Date(state.expiresAt), new Date(flow.now)) : null;
+    state.expiresAt !== null
+      ? reservationTimer(new Date(state.expiresAt), new Date(flow.now))
+      : null;
 
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -197,7 +199,13 @@ const styles = StyleSheet.create({
     backgroundColor: PALETTE.fondIdentite,
     marginBottom: ESPACE.s + 4,
   },
-  titre: { fontFamily: SERIF, fontSize: 22, lineHeight: 28, fontWeight: '600', color: PALETTE.texte },
+  titre: {
+    fontFamily: SERIF,
+    fontSize: 22,
+    lineHeight: 28,
+    fontWeight: '600',
+    color: PALETTE.texte,
+  },
   explication: {
     marginTop: ESPACE.s,
     fontSize: 13.5,

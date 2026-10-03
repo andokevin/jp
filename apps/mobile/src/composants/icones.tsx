@@ -103,7 +103,11 @@ export function IconeCadenas({ taille, couleur }: ProprietesIcone) {
 export function IconeBouclier({ taille, couleur }: ProprietesIcone) {
   return (
     <Svg width={taille} height={taille} viewBox="0 0 24 24">
-      <Path {...TRAIT} stroke={couleur} d="M12 2.8 4.5 6v6c0 4.4 3.2 7.8 7.5 9.2 4.3-1.4 7.5-4.8 7.5-9.2V6z" />
+      <Path
+        {...TRAIT}
+        stroke={couleur}
+        d="M12 2.8 4.5 6v6c0 4.4 3.2 7.8 7.5 9.2 4.3-1.4 7.5-4.8 7.5-9.2V6z"
+      />
     </Svg>
   );
 }
@@ -112,7 +116,11 @@ export function IconeBouclier({ taille, couleur }: ProprietesIcone) {
 export function IconeBouclierCoche({ taille, couleur }: ProprietesIcone) {
   return (
     <Svg width={taille} height={taille} viewBox="0 0 24 24">
-      <Path {...TRAIT} stroke={couleur} d="M12 2.8 4.5 6v6c0 4.4 3.2 7.8 7.5 9.2 4.3-1.4 7.5-4.8 7.5-9.2V6z" />
+      <Path
+        {...TRAIT}
+        stroke={couleur}
+        d="M12 2.8 4.5 6v6c0 4.4 3.2 7.8 7.5 9.2 4.3-1.4 7.5-4.8 7.5-9.2V6z"
+      />
       <Path {...TRAIT} stroke={couleur} d="m9 11.8 2.2 2.2 4-4" />
     </Svg>
   );
@@ -173,10 +181,18 @@ export function IconeRafraichir({ taille, couleur }: ProprietesIcone) {
  * trait. Deux dessins séparés auraient divergé au premier ajustement, et
  * l'état « masqué » doit rester reconnaissable comme la négation de l'autre.
  */
-export function IconeOeil({ taille, couleur, barre }: ProprietesIcone & { readonly barre?: boolean }) {
+export function IconeOeil({
+  taille,
+  couleur,
+  barre,
+}: ProprietesIcone & { readonly barre?: boolean }) {
   return (
     <Svg width={taille} height={taille} viewBox="0 0 24 24">
-      <Path {...TRAIT} stroke={couleur} d="M1.8 12S5.5 5.5 12 5.5 22.2 12 22.2 12 18.5 18.5 12 18.5 1.8 12 1.8 12z" />
+      <Path
+        {...TRAIT}
+        stroke={couleur}
+        d="M1.8 12S5.5 5.5 12 5.5 22.2 12 22.2 12 18.5 18.5 12 18.5 1.8 12 1.8 12z"
+      />
       <Circle {...TRAIT} stroke={couleur} cx={12} cy={12} r={3} />
       {barre ? <Path {...TRAIT} stroke={couleur} d="M3 3l18 18" /> : null}
     </Svg>

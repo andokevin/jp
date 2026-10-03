@@ -62,10 +62,7 @@ export default function Accueil() {
   const [vue, setVue] = useState<Vue>({ quoi: 'lecture' });
   const [compte, setCompte] = useState<CompteLocal | null>(null);
 
-  const langue = useMemo(
-    () => langueDepuisEtiquettes(getLocales().map((l) => l.languageTag)),
-    [],
-  );
+  const langue = useMemo(() => langueDepuisEtiquettes(getLocales().map((l) => l.languageTag)), []);
 
   /*
    * Le jeton d'accès vit dans une RÉFÉRENCE, pas dans un état.
@@ -118,7 +115,9 @@ export default function Accueil() {
         setCompte(await compteLocal(ordinaire));
       }
       if (!vivant) return;
-      setVue(suite.quoi === 'accueil' ? { quoi: 'accueil' } : { quoi: 'login', motif: suite.motif });
+      setVue(
+        suite.quoi === 'accueil' ? { quoi: 'accueil' } : { quoi: 'login', motif: suite.motif },
+      );
     })();
     return () => {
       vivant = false;

@@ -18,12 +18,7 @@
  */
 import { StrictMode, useCallback, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import {
-  ClientApi,
-  IdentityClient,
-  libelleDepuisUserAgent,
-  screenLanguage,
-} from '@jp/identite';
+import { ClientApi, IdentityClient, libelleDepuisUserAgent, screenLanguage } from '@jp/identite';
 import type { auth } from '@jp/contracts';
 import type { Language } from '@jp/i18n';
 

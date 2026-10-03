@@ -17,7 +17,13 @@
  */
 import type { SVGProps } from 'react';
 
-function Svg({ taille, children }: { readonly taille: number; readonly children: SVGProps<SVGSVGElement>['children'] }) {
+function Svg({
+  taille,
+  children,
+}: {
+  readonly taille: number;
+  readonly children: SVGProps<SVGSVGElement>['children'];
+}) {
   return (
     <svg
       width={taille}

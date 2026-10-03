@@ -23,7 +23,8 @@ function fauxFetch(suite: readonly Reponse[] | ((n: number) => Reponse)) {
   const appels: { url: string; methode: string; headers: Record<string, string> }[] = [];
   let n = 0;
   const f = (async (url: string | URL, init?: RequestInit) => {
-    const r = typeof suite === 'function' ? suite(n) : (suite[Math.min(n, suite.length - 1)] as Reponse);
+    const r =
+      typeof suite === 'function' ? suite(n) : (suite[Math.min(n, suite.length - 1)] as Reponse);
     n += 1;
     appels.push({
       url: String(url),
@@ -236,7 +237,10 @@ describe('F0.2 — la rotation sur 401', () => {
     // jeton n'y changerait rien : on reposerait la même question après un
     // aller-retour de plus.
     const { f } = fauxFetch([
-      { statut: 401, body: { code: 'IDENTIFIANTS_INCORRECTS', message: 'Mot de passe incorrect.' } },
+      {
+        statut: 401,
+        body: { code: 'IDENTIFIANTS_INCORRECTS', message: 'Mot de passe incorrect.' },
+      },
     ]);
     let rotations = 0;
     const c = new ClientApi({

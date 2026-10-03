@@ -140,7 +140,13 @@ const styles = StyleSheet.create({
     borderRadius: RAYONS.pilule,
     backgroundColor: PALETTE.fondDanger,
   },
-  titre: { fontFamily: SERIF, fontSize: 21, lineHeight: 27, fontWeight: '600', color: PALETTE.texte },
+  titre: {
+    fontFamily: SERIF,
+    fontSize: 21,
+    lineHeight: 27,
+    fontWeight: '600',
+    color: PALETTE.texte,
+  },
   corps: { gap: ESPACE.xs },
   actions: {
     marginTop: ESPACE.s,

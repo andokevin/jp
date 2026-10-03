@@ -117,8 +117,7 @@ export async function etatSession(magasin: MagasinLecture): Promise<EtatSession>
   // Le jeton long survit à l'accès : c'est tout l'objet de F0.2. Tant qu'il
   // reste valide, la session est ouverte même si l'accès paraît mort — la
   // rotation se fera au premier appel, sans que l'utilisatrice voie rien.
-  const rafraichissementVivant =
-    refreshToken !== undefined && (refreshExpiresAt ?? 0) > Date.now();
+  const rafraichissementVivant = refreshToken !== undefined && (refreshExpiresAt ?? 0) > Date.now();
 
   if (!accesVivant && !rafraichissementVivant) return { quoi: 'perimee' };
 

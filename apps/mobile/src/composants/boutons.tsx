@@ -108,7 +108,11 @@ export function BoutonDestructifPlein({
       disabled={!actif}
       accessibilityRole="button"
       accessibilityState={{ disabled: !actif, busy: enCours }}
-      style={({ pressed }) => [styles.plein, !actif && styles.pleinEteint, pressed && styles.presse]}
+      style={({ pressed }) => [
+        styles.plein,
+        !actif && styles.pleinEteint,
+        pressed && styles.presse,
+      ]}
     >
       {enCours ? <ActivityIndicator size="small" color={PALETTE.texteInverse} /> : null}
       <Text style={styles.textePlein}>{texte}</Text>

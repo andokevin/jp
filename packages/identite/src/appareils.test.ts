@@ -165,15 +165,15 @@ describe('F0.2 — la dernière activité, à quinze minutes près', () => {
   });
 
   it('compte en heures, puis en jours, puis renonce', () => {
-    expect(libelleDerniereActivite(session({ id: 'e', derniereActivite: T0 - 3 * HEURE }), t, T0)).toBe(
-      'Il y a 3 h',
-    );
-    expect(libelleDerniereActivite(session({ id: 'f', derniereActivite: T0 - 3 * JOUR }), t, T0)).toBe(
-      'Il y a 3 jours',
-    );
-    expect(libelleDerniereActivite(session({ id: 'g', derniereActivite: T0 - 90 * JOUR }), t, T0)).toBe(
-      'Il y a plus d’un mois',
-    );
+    expect(
+      libelleDerniereActivite(session({ id: 'e', derniereActivite: T0 - 3 * HEURE }), t, T0),
+    ).toBe('Il y a 3 h');
+    expect(
+      libelleDerniereActivite(session({ id: 'f', derniereActivite: T0 - 3 * JOUR }), t, T0),
+    ).toBe('Il y a 3 jours');
+    expect(
+      libelleDerniereActivite(session({ id: 'g', derniereActivite: T0 - 90 * JOUR }), t, T0),
+    ).toBe('Il y a plus d’un mois');
   });
 
   it('une session jamais rafraîchie est « ouverte récemment », pas « jamais »', () => {

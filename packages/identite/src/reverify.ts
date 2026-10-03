@@ -108,7 +108,13 @@ export function reduceReverify(state: ReverifyState, action: ReverifyAction): Re
       };
 
     case 'confirmed':
-      return { ...state, step: 'done', pending: false, failure: null, trustedUntil: action.trustedUntil };
+      return {
+        ...state,
+        step: 'done',
+        pending: false,
+        failure: null,
+        trustedUntil: action.trustedUntil,
+      };
 
     case 'failed':
       // Les chiffres restent à l'écran : même règle qu'à la connexion

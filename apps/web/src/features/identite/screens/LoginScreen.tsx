@@ -18,7 +18,12 @@ import type { Language } from '@jp/i18n';
 import type { auth } from '@jp/contracts';
 
 import '../../../composants/jp.css';
-import { BoutonPrincipal, ChampTexte, IconeHorloge, MessageErreur } from '../../../composants/champs.js';
+import {
+  BoutonPrincipal,
+  ChampTexte,
+  IconeHorloge,
+  MessageErreur,
+} from '../../../composants/champs.js';
 import { IconeBouclier } from '../../../composants/icones.js';
 import { OtpInputForm } from '../../../composants/OtpInputForm.js';
 import { PageAuth } from '../components/chrome.js';
