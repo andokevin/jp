@@ -19,6 +19,15 @@ import { ErreurMetier, erreurInterne } from './erreurs.js';
 import { jetonDepuisEnTete, verifierJeton, type Identite } from './auth.js';
 import { Limiteur } from './debit.js';
 import type { PrismaClient } from '../genere/prisma/client.js';
+/**
+ * Les méthodes HTTP que l'API sert — la source de la liste CORS.
+ *
+ * Un test les compare à l'inventaire déclaré par les modules : une route
+ * servie avec une méthode absente d'ici casse la construction, au lieu de
+ * casser silencieusement dans un navigateur six semaines plus tard.
+ */
+export const METHODES_SERVIES = ['GET', 'HEAD', 'POST', 'PATCH', 'DELETE'] as const;
+
 declare module 'fastify' {
   interface FastifyRequest {
     contexte: Contexte;
@@ -119,7 +128,29 @@ export async function creerServeur(options: OptionsServeur): Promise<FastifyInst
   //
   // Liste vide = aucune origine servie. Ce n'est pas une panne : l'application
   // mobile n'envoie aucune origine, CORS ne la concerne pas (D7, R-C18).
-  await app.register(cors, { origin: [...(options.origines ?? [])], credentials: true });
+  //
+  // ⚠️ **Les méthodes doivent être déclarées.** Par défaut, `@fastify/cors`
+  // n'autorise que `GET,HEAD,POST` : un navigateur se voyait donc refuser
+  // `PATCH /identite/profil` et les deux `DELETE /identite/sessions…` au
+  // préflight, alors que l'API les sert. Le symptôme ne ressemble à rien —
+  // `fetch` rejette avec un `TypeError`, exactement comme un câble débranché,
+  // et le client annonce « pas de connexion » à quelqu'un de parfaitement
+  // connecté. Le navigateur cache délibérément la raison.
+  //
+  // Les en-têtes, eux, restent REFLÉTÉS : `@fastify/cors` renvoie ce que le
+  // préflight demande. C'est sans risque — l'autorisation d'un en-tête ne
+  // donne rien de plus que ce que le serveur accepterait de toute façon, et le
+  // contrôle qui compte porte sur l'ORIGINE. Les figer obligerait à modifier le
+  // serveur à chaque en-tête ajouté côté client.
+  await app.register(cors, {
+    origin: [...(options.origines ?? [])],
+    credentials: true,
+    methods: [...METHODES_SERVIES],
+    // Un préflight par écriture double les allers-retours sur un réseau lent.
+    // Vingt-quatre heures de cache, c'est le plafond que Chrome applique de
+    // toute façon ; Firefox s'arrête à 24 h lui aussi.
+    maxAge: 86_400,
+  });
 
   const limiteur = options.limiteur ?? new Limiteur();
   app.decorate('limiteur', limiteur);
