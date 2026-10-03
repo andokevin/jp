@@ -38,3 +38,7 @@ import { creerClientDidit } from './prestataire/didit.js';
 export function dependancesVerification(cfg: ConfigVerification): DependancesVerification {
   return { prestataire: creerClientDidit(cfg), poivre: cfg.poivreEmpreinte };
 }
+
+// ── F0.7 — le résumé de boutique, la seule porte de sortie d'une boutique ──
+export { SELECT_RESUME_BOUTIQUE, resumeBoutique } from './resume-boutique.js';
+export type { LigneResumeBoutique } from './resume-boutique.js';

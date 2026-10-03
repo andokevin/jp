@@ -978,7 +978,9 @@ verified on the sale date: same layout, no badge, nothing in its place.
 **Rejetées** : les variantes qui affichent une date de vérification (« certifié depuis 2022 »), un « registre validé », un « Garanti JP », un « KYC niveau 2 », une mention « Non vérifié » ou « Particulier ». Stitch invente des garanties quand on ne les lui interdit pas ; la liste ci-dessus est à ajouter en « Hard rules » au bas de chaque prompt.
 
 ### 5. Backend
-`verifiee` est ajouté aux projections de boutique dans catalogue, direct, contenu, commande. **Test transverse** : toute réponse qui affiche une boutique valide `ShopSummarySchema` et ne contient jamais `verification_status`.
+**Fait (#21).** Une porte unique : `SELECT_RESUME_BOUTIQUE` *(le `select` Prisma, posable dans un `findMany` ou un `include`, donc sans requête par vignette)* et `resumeBoutique` *(délègue à `toShopSummary`)*, exportés par la façade `modules/identite`. Catalogue, direct, contenu et commande les **importeront** dès qu'ils rendront une boutique ; aucune de leurs routes n'existe encore.
+
+**Test transverse** : seul le module `identite` lit `verificationStatus` — tout autre fichier de `apps/api/src` qui le lit fait échouer la CI. Il porte sur le code, pas sur les réponses, pour attraper la route qu'on n'aura pas pensé à tester.
 
 ### 6. Frontend
 Composant partagé, utilisé aux 8 emplacements. Test de rendu par emplacement.
