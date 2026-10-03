@@ -569,19 +569,6 @@ enum VerificationStatus {
   @@map("verification_status")
 }
 
-/// **`cin_recto`, `cin_verso` et `selfie` forment le dossier attendu.**
-/// `nif_stat` reste possible et n'est jamais exigé : beaucoup de vendeuses
-/// réelles n'ont ni NIF ni carte statistique, et l'exiger fermerait la
-/// plateforme à celles pour qui elle est faite.
-enum IdentityDocumentType {
-  cin_recto
-  cin_verso
-  selfie
-  nif_stat
-
-  @@map("identity_document_type")
-}
-
 enum UserStatus {
   active
   suspended
@@ -697,7 +684,7 @@ model User {
   preferencesNotification NotificationPreference[]
   adhesionClub            ClubMembership?
   liensPartage            ShareLink[]
-  documentsIdentite       IdentityDocument[]
+  empreintesIdentite      IdentityFingerprint[]
   identitesExternes       ExternalIdentity[]
   creatorProfile          CreatorProfile?
   membresEquipe           TeamMember[]
@@ -831,29 +818,30 @@ model Shop {
   @@map("shop")
 }
 
-/// Les pièces du dossier de vérification.
+/// L'anti-redépôt d'une pièce d'identité (`F0.6`, décision D4).
 ///
-/// `urlChiffree` est **chiffrée au repos** (R-V5) : ce sont des pièces
-/// d'identité, et une fuite de cette table serait une fuite d'identités, pas
-/// un incident technique.
-model IdentityDocument {
-  id String @id @default(uuid(7)) @db.Uuid
+/// Remplace `IdentityDocument` : JP ne détient plus aucune pièce (D1, D3). Ce
+/// qui reste, c'est une **empreinte** — HMAC-SHA256 du couple (état émetteur,
+/// numéro de pièce) — pour qu'une même pièce ne serve qu'à un seul compte.
+///
+/// Garanties posées à la main dans la migration, que Prisma ne sait pas dire :
+/// - `CHECK` : `empreinte` a la forme d'un HMAC-SHA256 hexadécimal (64
+///   caractères). Un numéro de pièce écrit en clair par erreur est refusé par
+///   la base, pas par une relecture de code.
+/// - `REVOKE UPDATE, DELETE` pour `jp_app` : une empreinte effaçable, c'est
+///   `R-V6` contournable en une requête.
+model IdentityFingerprint {
+  /// La clé primaire EST l'empreinte : une pièce appartient à un compte et à
+  /// un seul (invariant 4).
+  empreinte String @id @map("fingerprint")
 
   user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
   userId String @map("user_id") @db.Uuid
 
-  type        IdentityDocumentType
-  urlChiffree String               @map("encrypted_url")
-  /// Empreinte SHA-256 du fichier : détecte le même document redéposé sous
-  /// deux comptes.
-  empreinte   String
+  vuLe DateTime @default(now()) @map("first_seen_at") @db.Timestamptz(6)
 
-  creeLe DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-
-  /// Une pièce de chaque type par personne. Redéposer remplace la ligne au
-  /// lieu d'en empiler une seconde.
-  @@unique([userId, type])
-  @@map("identity_document")
+  @@index([userId])
+  @@map("identity_fingerprint")
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -1444,9 +1432,22 @@ model VerificationRequest {
   demandeur   User   @relation("demandeur", fields: [demandeurId], references: [id], onDelete: Restrict)
   demandeurId String @map("requester_id") @db.Uuid
 
-  statut        RequestState @default(pending)
-  motifDecision String?     @map("decision_reason")
+  statut        RequestState @default(pending) @map("state")
+  motifDecision String?      @map("decision_reason")
 
+  /// Le numéro Mobile Money déclaré au dépôt. Recopié dans
+  /// `shop.mobile_money_msisdn` **à l'approbation seulement** : jusque-là,
+  /// rien n'est vérifié.
+  msisdnDeclare       String? @map("declared_msisdn")
+  /// Le nom du titulaire déclaré — ce qui part en `expected_details` chez le
+  /// prestataire (D6).
+  nomTitulaireDeclare String? @map("declared_holder_name")
+  /// `R-V6` — la minorité ferme le dossier pour de bon. `CHECK` en base : un
+  /// refus définitif est forcément un refus (`statut = rejected`).
+  refusDefinitif      Boolean @default(false) @map("final_refusal")
+
+  /// Reste `NULL` depuis F0.6 : il n'y a pas de décideur humain (`DP-05`). La
+  /// trace du décideur est la tentative (`VerificationSession`).
   /// `Restrict` : on n'efface pas la trace de qui a vérifié une identité.
   decidePar   User?     @relation("decideur_verification", fields: [decideParId], references: [id], onDelete: Restrict)
   decideParId String?   @map("decided_by_id") @db.Uuid
@@ -1454,8 +1455,65 @@ model VerificationRequest {
 
   creeLe DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
+  tentatives VerificationSession[]
+
   @@index([statut, creeLe])
   @@map("verification_request")
+}
+
+/// Une tentative de vérification chez le prestataire (`F0.6`, §3.2).
+///
+/// Le **dossier** (`VerificationRequest`) est ce que la boutique voit ; la
+/// **tentative** est ce que le prestataire voit. Une interruption, une
+/// expiration, un refus suivi d'un nouvel essai ouvrent une ligne nouvelle.
+///
+/// Ce qui n'y est PAS : l'URL de session (un droit au porteur, redemandé au
+/// prestataire) et le corps de décision (D3 — aucune donnée extraite).
+///
+/// Garanties posées à la main dans la migration :
+/// - index unique PARTIEL `(request_id) WHERE provider_status = 'Approved'` :
+///   une seule tentative approuvée par dossier (invariant 2) ;
+/// - `REVOKE DELETE` pour `jp_app` : la tentative est la seule trace de la
+///   décision. `UPDATE` reste permis, les verdicts s'écrivent après coup.
+model VerificationSession {
+  id String @id @default(uuid(7)) @db.Uuid
+
+  dossier   VerificationRequest @relation(fields: [dossierId], references: [id], onDelete: Restrict)
+  dossierId String              @map("request_id") @db.Uuid
+
+  prestataire        String @default("didit") @map("provider")
+  /// L'identifiant de session chez le prestataire. `@unique` : c'est la clé
+  /// qui rend le traitement d'un webhook idempotent.
+  sessionPrestataire String @unique @map("provider_session_id")
+  flux               String @map("workflow_id")
+  /// `CHECK > 0` en base.
+  fluxVersion        Int    @map("workflow_version")
+
+  /// La chaîne BRUTE du prestataire — volontairement pas une énumération
+  /// (D10) : un statut nouveau chez Didit ne doit pas coûter une migration.
+  statutPrestataire String @map("provider_status")
+
+  /// Les verdicts, un par point de contrôle. `NULL` = pas encore rendu.
+  pieceOk       Boolean? @map("document_ok")
+  vivaciteOk    Boolean? @map("liveness_ok")
+  visageOk      Boolean? @map("face_match_ok")
+  amlOk         Boolean? @map("aml_ok")
+  majeur        Boolean? @map("is_adult")
+  nomConcordant Boolean? @map("name_matches")
+
+  /// Les codes `risk` renvoyés par le prestataire, tels quels. Aucun texte.
+  avertissements String[] @default([]) @map("warnings")
+  motif          String?  @map("decision_reason")
+
+  creeLe   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expireLe DateTime? @map("expires_at") @db.Timestamptz(6)
+  /// Posée une fois, jamais retirée : c'est la condition du compare-and-swap
+  /// (`WHERE decided_at IS NULL`, §6.3).
+  decideLe DateTime? @map("decided_at") @db.Timestamptz(6)
+
+  @@index([dossierId, creeLe])
+  @@index([statutPrestataire, creeLe])
+  @@map("verification_session")
 }
 
 /// « J'ai perdu l'accès à mon adresse électronique. »
