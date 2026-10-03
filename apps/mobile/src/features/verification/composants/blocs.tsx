@@ -16,7 +16,7 @@ import type { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { COLORS } from '@jp/ui';
 
-import { ESPACE, PALETTE } from '../../identite/theme.js';
+import { ESPACE, PALETTE } from '../../../composants/theme.js';
 
 export type Ton = 'preuve' | 'alerte' | 'succes' | 'neutre';
 

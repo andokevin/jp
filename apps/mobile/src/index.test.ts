@@ -1,16 +1,19 @@
 /**
  * S8 — la coquille mobile
  *
- * Deux tests portent tout : la clé d'idempotence posée automatiquement, et la
- * file hors ligne qui rejoue dans l'ordre avec la clé du GESTE.
+ * Ce qui se vérifie sans téléphone : la file hors ligne qui rejoue dans l'ordre
+ * avec la clé du GESTE, et la session à deux secrets — dont la règle qui fait
+ * toute la valeur de F0.2, « un accès périmé ne ferme pas la session ».
+ *
+ * Le client API, lui, est testé dans `@jp/identite` : il y a déménagé avec sa
+ * classe.
  */
 import { describe, expect, it } from 'vitest';
+import { Offline } from '@jp/identite';
 import {
   analyserLien,
-  ClientApi,
   CONSULTABLE_HORS_LIGNE,
   FileEcritures,
-  HorsLigne,
   LIENS_PROFONDS,
   MagasinMemoire,
   ONGLETS,
@@ -23,122 +26,9 @@ import {
   fermerSession,
   departDepuis,
   verifierTailleSecret,
+  memoriserCompte,
+  compteLocal,
 } from './index.js';
-
-function fauxFetch(reponses: (() => Promise<Response>)[]) {
-  const appels: { url: string; init: RequestInit }[] = [];
-  let i = 0;
-  const f = (async (url: string, init: RequestInit) => {
-    appels.push({ url, init });
-    const suivante = reponses[Math.min(i++, reponses.length - 1)]!;
-    return suivante();
-  }) as unknown as typeof fetch;
-  return { f, appels };
-}
-
-const ok =
-  (corps: unknown = { ok: true }) =>
-  async () =>
-    new Response(JSON.stringify(corps), { status: 200 });
-const reseauCoupe = () => async () => {
-  throw new TypeError('Failed to fetch');
-};
-
-describe('S8.3 — la clé d’idempotence, posée automatiquement', () => {
-  it('pose la clé sur une ÉCRITURE', async () => {
-    // Un écran qui l'oublierait ouvrirait un trou dans RB10, et ça ne se
-    // verrait qu'en production sur un double prélèvement.
-    const { f, appels } = fauxFetch([ok()]);
-    const c = new ClientApi({ base: 'https://api.jp.mg', fetch: f });
-    await c.ecrire('/commandes', { article: 'a1' });
-
-    const enTetes = appels[0]!.init.headers as Record<string, string>;
-    expect(enTetes['Idempotency-Key']).toBeTruthy();
-  });
-
-  it('n’en pose PAS sur une lecture', async () => {
-    const { f, appels } = fauxFetch([ok()]);
-    const c = new ClientApi({ base: 'https://api.jp.mg', fetch: f });
-    await c.lire('/articles');
-    expect((appels[0]!.init.headers as Record<string, string>)['Idempotency-Key']).toBeUndefined();
-  });
-
-  it('réutilise la clé fournie — c’est ce qui rend un rejeu sûr', async () => {
-    const { f, appels } = fauxFetch([ok(), ok()]);
-    const c = new ClientApi({ base: 'https://api.jp.mg', fetch: f });
-    await c.ecrire('/commandes', { a: 1 }, 'cle-du-geste');
-    await c.ecrire('/commandes', { a: 1 }, 'cle-du-geste');
-    const cles = appels.map((a) => (a.init.headers as Record<string, string>)['Idempotency-Key']);
-    expect(cles[0]).toBe('cle-du-geste');
-    expect(cles[1]).toBe('cle-du-geste'); // le serveur reconnaîtra le rejeu
-  });
-
-  it('distingue le HORS LIGNE d’une panne serveur', async () => {
-    // `fetch` ne lève que sur un problème réseau ; une 500 est une réponse.
-    const { f } = fauxFetch([reseauCoupe()]);
-    const c = new ClientApi({ base: 'https://api.jp.mg', fetch: f });
-    await expect(c.lire('/x')).rejects.toBeInstanceOf(HorsLigne);
-  });
-
-  it('remonte l’enveloppe d’erreur SANS la retraduire', async () => {
-    // Le message est déjà traduit par le serveur ; le refaire ici
-    // dupliquerait les catalogues.
-    const { f } = fauxFetch([
-      async () =>
-        new Response(JSON.stringify({ code: 'STOCK_INSUFFISANT', message: 'Plus de stock.' }), {
-          status: 409,
-        }),
-    ]);
-    const c = new ClientApi({ base: 'https://api.jp.mg', fetch: f });
-    await expect(c.ecrire('/x', {})).rejects.toMatchObject({ code: 'STOCK_INSUFFISANT' });
-  });
-
-  it('transmet la langue et le mode économie de données', async () => {
-    const { f, appels } = fauxFetch([ok()]);
-    const c = new ClientApi({
-      base: 'https://api.jp.mg',
-      fetch: f,
-      langue: 'en',
-      economieDonnees: true,
-    });
-    await c.lire('/x');
-    const h = appels[0]!.init.headers as Record<string, string>;
-    expect(h['Accept-Language']).toBe('en');
-    expect(h['X-Data-Saver']).toBe('1');
-  });
-
-  it('appelle `fetch` avec le bon `this` — sinon tout ressemble à une coupure', () => {
-    // Le seul chemin que les autres tests n'exercent JAMAIS : ils injectent
-    // tous un faux `fetch`, si bien que le `?? globalThis.fetch` du
-    // constructeur n'était couvert par rien.
-    //
-    // Rangé dans un champ puis appelé en `this.f(…)`, le `fetch` d'un
-    // navigateur reçoit l'instance comme `this` et lève « Illegal
-    // invocation ». Hermes ne s'en émeut pas — c'est un polyfill JS — mais
-    // Expo Web, si. Et comme l'échec est un `TypeError`, le `catch` du client
-    // le prendrait pour une panne réseau : « pas de connexion » affiché à
-    // quelqu'un de connecté, sur chaque requête.
-    //
-    // Ce faux `fetch` refuse le mauvais `this`, exactement comme le fait un
-    // navigateur.
-    const vrai = globalThis.fetch;
-    let appeleCorrectement = false;
-    globalThis.fetch = function (this: unknown) {
-      if (this !== globalThis) throw new TypeError('Illegal invocation');
-      appeleCorrectement = true;
-      return Promise.resolve({ ok: true, json: async () => ({}) } as Response);
-    } as unknown as typeof fetch;
-
-    try {
-      const c = new ClientApi({ base: 'https://api.jp.mg' });
-      return c.lire('/x').then(() => {
-        expect(appeleCorrectement).toBe(true);
-      });
-    } finally {
-      globalThis.fetch = vrai;
-    }
-  });
-});
 
 describe('S8.4 — la file hors ligne', () => {
   it('fabrique la clé au moment du GESTE, pas de l’envoi', async () => {
@@ -173,7 +63,7 @@ describe('S8.4 — la file hors ligne', () => {
     }
     let envoyees = 0;
     const r = await file.rejouer(async () => {
-      if (envoyees >= 1) throw new HorsLigne();
+      if (envoyees >= 1) throw new Offline('pas de connexion');
       envoyees++;
     });
     expect(r.envoyees).toBe(1);
@@ -299,17 +189,19 @@ describe('S8.4 — l’univers courant sur l’appareil', () => {
 });
 
 describe('S8.2 — la session dans le trousseau', () => {
+  const DANS_1H = () => Date.now() + 3_600_000;
+
   it('distingue « aucune », « périmée » et « ouverte »', async () => {
     // Trois situations différentes, qui ne se racontent pas pareil.
     const m = magasinFactice();
     expect(await etatSession(m)).toEqual({ quoi: 'aucune' });
 
-    await ouvrirSession('jeton-abc', Date.now() - 1000, m);
+    await ouvrirSession({ token: 'jeton-abc', expiresAt: Date.now() - 1000 }, m);
     expect(await etatSession(m)).toEqual({ quoi: 'perimee' });
 
-    const dans1h = Date.now() + 3_600_000;
-    await ouvrirSession('jeton-abc', dans1h, m);
-    expect(await etatSession(m)).toEqual({
+    const dans1h = DANS_1H();
+    await ouvrirSession({ token: 'jeton-abc', expiresAt: dans1h }, m);
+    expect(await etatSession(m)).toMatchObject({
       quoi: 'ouverte',
       token: 'jeton-abc',
       expiresAt: dans1h,
@@ -325,13 +217,22 @@ describe('S8.2 — la session dans le trousseau', () => {
     expect(await etatSession(m)).toEqual({ quoi: 'perimee' });
   });
 
-  it('fermer efface le jeton SANS dépendre du réseau', async () => {
+  it('fermer efface les secrets SANS dépendre du réseau', async () => {
     // Quelqu'un qui se déconnecte dans un cybercafé ne doit pas dépendre du
-    // réseau pour que son jeton disparaisse de l'appareil.
+    // réseau pour que ses secrets disparaissent de l'appareil.
     const m = magasinFactice();
-    await ouvrirSession('abc', Date.now() + 3_600_000, m);
+    await ouvrirSession(
+      {
+        token: 'abc',
+        expiresAt: DANS_1H(),
+        refreshToken: 'v1.1.secret',
+        refreshExpiresAt: DANS_1H(),
+        sessionId: 'sess-1',
+      },
+      m,
+    );
     await fermerSession(m);
-    expect(await m.lire('jp.session.token')).toBeNull();
+    expect([...m.contenu.keys()].filter((c) => c.startsWith('jp.session'))).toEqual([]);
     expect(await etatSession(m)).toEqual({ quoi: 'aucune' });
   });
 
@@ -343,17 +244,132 @@ describe('S8.2 — la session dans le trousseau', () => {
   });
 });
 
+describe('F0.2 — les deux secrets, et lequel fait vivre la session', () => {
+  const DANS_1H = () => Date.now() + 3_600_000;
+
+  it('range le couple et le relit entier', async () => {
+    const m = magasinFactice();
+    const echeance = DANS_1H();
+    await ouvrirSession(
+      {
+        token: 'acces-1',
+        expiresAt: echeance,
+        refreshToken: 'v1.3.secret',
+        refreshExpiresAt: echeance,
+        sessionId: 'sess-7',
+      },
+      m,
+    );
+
+    expect(await etatSession(m)).toEqual({
+      quoi: 'ouverte',
+      token: 'acces-1',
+      expiresAt: echeance,
+      refreshToken: 'v1.3.secret',
+      refreshExpiresAt: echeance,
+      sessionId: 'sess-7',
+    });
+  });
+
+  it('UN ACCÈS PÉRIMÉ NE FERME PAS la session tant que le jeton long vit', async () => {
+    // C'est la promesse même de F0.2 : on ouvre l'application et on est déjà
+    // connectée. Traiter l'accès expiré comme une fin de session renverrait à
+    // l'écran de connexion toutes les quinze minutes — exactement ce que la
+    // rotation existe pour éviter.
+    const m = magasinFactice();
+    await ouvrirSession(
+      {
+        token: 'acces-mort',
+        expiresAt: Date.now() - 1000,
+        refreshToken: 'v1.3.secret',
+        refreshExpiresAt: DANS_1H(),
+      },
+      m,
+    );
+
+    expect(await etatSession(m)).toMatchObject({ quoi: 'ouverte', refreshToken: 'v1.3.secret' });
+  });
+
+  it('les deux morts, alors seulement, la session est périmée', async () => {
+    const m = magasinFactice();
+    await ouvrirSession(
+      {
+        token: 'acces-mort',
+        expiresAt: Date.now() - 1000,
+        refreshToken: 'v1.3.secret',
+        refreshExpiresAt: Date.now() - 1000,
+      },
+      m,
+    );
+
+    expect(await etatSession(m)).toEqual({ quoi: 'perimee' });
+  });
+
+  it('un serveur qui n’émet plus de jeton long efface l’ancien', async () => {
+    // Sinon le trousseau garderait un secret orphelin à côté d'un jeton
+    // d'accès neuf, et la rotation suivante partirait avec un jeton d'une
+    // session que le serveur ne connaît plus.
+    const m = magasinFactice();
+    await ouvrirSession(
+      {
+        token: 'a',
+        expiresAt: DANS_1H(),
+        refreshToken: 'v1.1.secret',
+        refreshExpiresAt: DANS_1H(),
+      },
+      m,
+    );
+    await ouvrirSession({ token: 'b', expiresAt: DANS_1H() }, m);
+
+    expect(await m.lire('jp.session.rafraichissement')).toBeNull();
+  });
+
+  it('mémorise le compte HORS du trousseau — ni l’adresse ni le mot de passe n’y sont des secrets', async () => {
+    // Ce couple permet à l'écran de preuve de choisir entre le champ de mot de
+    // passe et le code, et de savoir OÙ envoyer ce code — sans aller-retour,
+    // alors que la réponse de rotation ne porte pas le profil.
+    const m = magasinFactice();
+    expect(await compteLocal(m)).toBeNull();
+
+    await memoriserCompte({ email: 'hanta@exemple.mg', aUnMotDePasse: true }, m);
+    expect(await compteLocal(m)).toEqual({ email: 'hanta@exemple.mg', aUnMotDePasse: true });
+    // Dans le magasin ORDINAIRE, pas dans le trousseau.
+    expect(m.contenu.has('jp.compte.email')).toBe(true);
+  });
+
+  it('le doute sur le mot de passe répond « non » — c’est le côté qui laisse une issue', async () => {
+    const m = magasinFactice();
+    await m.ecrire('jp.compte.email', 'hanta@exemple.mg');
+    expect(await compteLocal(m)).toEqual({ email: 'hanta@exemple.mg', aUnMotDePasse: false });
+  });
+});
+
 describe('S8.2 — où part-on au démarrage, et que faut-il effacer', () => {
-  it('une session ouverte mène à l’accueil, sans nettoyage', () => {
-    const d = departDepuis({ quoi: 'ouverte', token: 'jeton-abc', expiresAt: Date.now() + 1000 });
-    expect(d).toEqual({ quoi: 'accueil', token: 'jeton-abc' });
+  it('une session ouverte mène à l’accueil, avec ses deux secrets', () => {
+    const d = departDepuis({
+      quoi: 'ouverte',
+      token: 'jeton-abc',
+      expiresAt: 1_800_000_000_000,
+      refreshToken: 'v1.2.secret',
+      refreshExpiresAt: 1_800_777_000_000,
+      sessionId: 'sess-1',
+    });
+    expect(d).toEqual({
+      quoi: 'accueil',
+      session: {
+        token: 'jeton-abc',
+        expiresAt: 1_800_000_000_000,
+        refreshToken: 'v1.2.secret',
+        refreshExpiresAt: 1_800_777_000_000,
+        sessionId: 'sess-1',
+      },
+    });
   });
 
   it('une session PÉRIMÉE se distingue d’une session absente', () => {
-    // Le distinguo porte deux conséquences : effacer le jeton mort, et le dire
-    // à l'écran. Un jeton périmé reste dans le trousseau — rien ne le relira
-    // jamais, puisque `etatSession` le refuse à chaque démarrage — et il y
-    // resterait pour la vie de l'appareil, revente d'occasion comprise.
+    // Le distinguo porte deux conséquences : effacer les secrets morts, et le
+    // dire à l'écran. Des secrets périmés restent sinon dans le trousseau pour
+    // la vie de l'appareil, revente d'occasion comprise.
     expect(departDepuis({ quoi: 'perimee' })).toEqual({ quoi: 'login', motif: 'perimee' });
   });
 
@@ -363,10 +379,8 @@ describe('S8.2 — où part-on au démarrage, et que faut-il effacer', () => {
 
   it('le ménage fait, la fois suivante n’a plus rien à effacer', async () => {
     // Le bout à bout : périmée → on efface → « aucune » la fois suivante.
-    // Sans cette seconde assertion, `motif: 'perimee'` ne serait qu'une
-    // intention jamais suivie d'effet.
     const m = magasinFactice();
-    await ouvrirSession('jeton-mort', Date.now() - 1000, m);
+    await ouvrirSession({ token: 'jeton-mort', expiresAt: Date.now() - 1000 }, m);
     expect(departDepuis(await etatSession(m))).toEqual({ quoi: 'login', motif: 'perimee' });
 
     await fermerSession(m);

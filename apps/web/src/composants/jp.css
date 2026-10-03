@@ -1,0 +1,857 @@
+/*
+ * La mise en page du web JP — identité et réglages
+ *
+ * **Une seule feuille pour les deux, depuis F0.2.** Les deux tiers de ses
+ * règles — champ, bouton, message d'erreur, cases du code — servaient déjà aux
+ * deux écrans avant qu'ils n'existent tous les deux. La scinder aurait
+ * dupliqué ces règles ou créé une dépendance de `reglages` vers `identite`,
+ * c'est-à-dire un couplage entre deux fonctionnalités par leur CSS.
+ *
+ * Aucune couleur écrite ici : tout passe par `var(--jp-*)`, alimenté depuis
+ * `theme.ts`, lui-même lu depuis `@jp/ui`. Ce fichier ne porte que ce qu'un
+ * style en ligne ne sait pas dire — les points de rupture, le survol, et
+ * l'anneau de focus clavier, exigence propre au web.
+ */
+
+.jp-auth {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--jp-fond);
+  color: var(--jp-texte);
+  font-family: var(--jp-sans);
+}
+
+/* ── Le bandeau hors ligne — épinglé en haut, avant tout le reste ────────── */
+.jp-bandeau {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 10px var(--jp-espace-m);
+  background: var(--jp-fond-2);
+  border-bottom: 1px solid var(--jp-bordure);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: center;
+}
+
+/* ── La bascule de langue ────────────────────────────────────────────────── */
+.jp-entete {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--jp-espace-s) var(--jp-espace-l);
+}
+
+.jp-langues {
+  display: flex;
+  gap: 2px;
+}
+
+/*
+ * L'actif est marqué par un SOULIGNEMENT et une GRAISSE, jamais par la
+ * couleur seule : le framboise et le violet de cette marque ont 1,08:1 entre
+ * eux — indiscernables en niveaux de gris et pour une bonne part des
+ * daltonismes.
+ */
+.jp-langue {
+  min-width: var(--jp-cible);
+  min-height: var(--jp-cible);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--jp-texte-2);
+  cursor: pointer;
+}
+
+.jp-langue[aria-current='true'] {
+  font-weight: 600;
+  color: var(--jp-texte);
+  border-bottom-color: var(--jp-texte);
+}
+
+/* ── La carte ────────────────────────────────────────────────────────────── */
+.jp-centre {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--jp-espace-l);
+  min-height: 0;
+}
+
+.jp-marque {
+  font-family: var(--jp-serif);
+  font-weight: 600;
+  font-size: 19px;
+  line-height: 1;
+  color: var(--jp-identite);
+  margin-bottom: var(--jp-espace-l);
+}
+
+.jp-marque span {
+  font-weight: 400;
+}
+
+.jp-carte {
+  width: 100%;
+  max-width: 480px;
+  box-sizing: border-box;
+  background: var(--jp-fond);
+  border: 1px solid var(--jp-bordure-carte);
+  border-radius: var(--jp-rayon);
+  padding: var(--jp-espace-xl);
+}
+
+/*
+ * Le titre occupe une hauteur FIXE de deux lignes. Le malgache est ~30 % plus
+ * long que le français : sans cette réserve, les deux versions du même écran
+ * n'auraient pas le même rythme vertical et le bouton sauterait à la bascule.
+ */
+.jp-titre {
+  min-height: 88px;
+  display: flex;
+  align-items: flex-end;
+  margin: 0;
+  font-family: var(--jp-serif);
+  font-weight: 500;
+  font-size: 28px;
+  line-height: 1.16;
+  text-wrap: pretty;
+}
+
+.jp-soutien {
+  margin: 10px 0 0;
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: var(--jp-texte-2);
+  text-wrap: pretty;
+}
+
+.jp-aide {
+  margin: 12px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--jp-texte-2);
+  text-wrap: pretty;
+}
+
+/* ── Les champs ──────────────────────────────────────────────────────────── */
+.jp-champ {
+  margin-top: var(--jp-espace-l);
+}
+
+.jp-label {
+  display: block;
+  margin-bottom: 9px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.13em;
+  color: var(--jp-texte-2);
+}
+
+.jp-saisie {
+  width: 100%;
+  height: var(--jp-hauteur-controle);
+  box-sizing: border-box;
+  padding: 0 18px;
+  border: 1.5px solid var(--jp-bordure);
+  border-radius: var(--jp-rayon-champ);
+  background: var(--jp-fond);
+  color: var(--jp-texte);
+  font-family: inherit;
+  font-size: 16px;
+}
+
+.jp-saisie::placeholder {
+  color: var(--jp-texte-2);
+}
+
+/* L'erreur se dit par la BORDURE et par une icône, jamais par la couleur seule. */
+.jp-saisie[aria-invalid='true'] {
+  border-color: var(--jp-danger);
+}
+
+.jp-erreur {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--jp-espace-s);
+  margin-top: 12px;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--jp-danger);
+  text-wrap: pretty;
+}
+
+.jp-erreur svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+/* ── Les six cases du code ───────────────────────────────────────────────── */
+.jp-cases {
+  display: flex;
+  gap: 12px;
+}
+
+.jp-case {
+  width: 56px;
+  height: 56px;
+  flex: none;
+  box-sizing: border-box;
+  text-align: center;
+  border: 1.5px solid var(--jp-bordure);
+  border-radius: var(--jp-rayon-champ);
+  background: var(--jp-fond);
+  color: var(--jp-texte);
+  font-family: inherit;
+  font-size: 22px;
+  font-weight: 500;
+}
+
+.jp-case[aria-invalid='true'] {
+  border-color: var(--jp-danger);
+}
+
+/* ── Le décompte et le renvoi ────────────────────────────────────────────── */
+.jp-minuteur {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: var(--jp-espace-m);
+  font-size: 13px;
+  color: var(--jp-texte-2);
+}
+
+.jp-renvoi {
+  min-height: var(--jp-cible);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  background: none;
+  border: 0;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--jp-texte-2);
+  cursor: pointer;
+}
+
+/* Actif, le renvoi gagne un SOULIGNEMENT en plus de sa couleur. */
+.jp-renvoi:enabled {
+  color: var(--jp-action);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.jp-renvoi:disabled {
+  cursor: default;
+}
+
+/* Le « Modifier » de la ligne d'adresse porte une cible de 44px de haut. */
+.jp-modifier {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 4px;
+  vertical-align: middle;
+  background: none;
+  border: 0;
+  font: inherit;
+  font-weight: 500;
+  color: var(--jp-action);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* ── Le bouton principal ─────────────────────────────────────────────────── */
+.jp-bouton {
+  width: 100%;
+  height: var(--jp-hauteur-controle);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 26px;
+  border: 1.5px solid var(--jp-action);
+  border-radius: var(--jp-rayon-pilule);
+  background: var(--jp-action);
+  color: var(--jp-texte-inverse);
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.jp-bouton:hover:enabled {
+  filter: brightness(0.92);
+}
+
+/*
+ * Désactivé, le bouton se reconnaît SANS la couleur : il devient un contour
+ * vide au lieu d'un aplat plein. Une simple mise en gris ne se verrait pas
+ * en plein soleil sur un écran d'entrée de gamme.
+ */
+.jp-bouton:disabled {
+  background: var(--jp-fond);
+  border-color: var(--jp-texte-2);
+  color: var(--jp-texte-2);
+  cursor: not-allowed;
+}
+
+.jp-rondelle {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 999px;
+  border: 2.5px solid rgba(255, 255, 255, 0.4);
+  border-top-color: var(--jp-texte-inverse);
+  animation: jp-tourne 0.8s linear infinite;
+}
+
+@keyframes jp-tourne {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jp-rondelle {
+    animation-duration: 3s;
+  }
+}
+
+/*
+ * ── L'ANNEAU DE FOCUS ────────────────────────────────────────────────────
+ * Exigence propre au web, absente du mobile : au clavier, on doit voir où
+ * l'on est. Décalé de l'élément pour rester lisible sur une bordure déjà
+ * colorée.
+ */
+.jp-auth :focus-visible {
+  outline: 2px solid var(--jp-action);
+  outline-offset: 2px;
+}
+
+/* ── Mobile web : la carte perd sa bordure et prend toute la largeur ─────── */
+@media (max-width: 480px) {
+  .jp-centre {
+    justify-content: flex-start;
+    padding: var(--jp-espace-m) 24px var(--jp-espace-xl);
+  }
+
+  .jp-carte {
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+  }
+
+  .jp-case {
+    width: 48px;
+    height: 52px;
+    font-size: 20px;
+  }
+
+  .jp-cases {
+    gap: 8px;
+  }
+}
+
+/* ── Tablette : la même carte, avec plus d'air ───────────────────────────── */
+@media (min-width: 481px) and (max-width: 1024px) {
+  .jp-centre {
+    padding: var(--jp-espace-xl) var(--jp-espace-l);
+  }
+}
+
+/* ═════════════════════════════════════════════════════════════════════════
+ * F0.2 — l'encart de sécurité, les réglages, les appareils
+ *
+ * Aucune couleur écrite ici non plus : les aplats doux passent par
+ * `color-mix`, qui les DÉRIVE des mêmes variables que le reste. Recopier un
+ * vert pâle en hexadécimal aurait créé une seconde palette, qui aurait
+ * divergé de la première au premier changement de marque — et le test de
+ * ce dossier refuse d'ailleurs tout `#rrggbb` dans cette feuille.
+ * ═════════════════════════════════════════════════════════════════════════ */
+
+/*
+ * L'encart informatif — « par sécurité, cette session a été fermée ».
+ *
+ * HAUTEUR FIXE, deux lignes réservées : il prend la place de la ligne de
+ * soutien, et les quatre états de l'écran doivent se succéder sans qu'un pixel
+ * bouge. Gris neutre et jamais rouge : la personne n'a rien fait de mal.
+ */
+.jp-encart {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  height: 56px;
+  margin-top: 10px;
+  padding: 0 14px;
+  border: 1px solid var(--jp-bordure);
+  border-radius: var(--jp-rayon-champ);
+  background: var(--jp-fond-2);
+  color: var(--jp-texte);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.jp-encart svg {
+  flex: none;
+  color: var(--jp-texte-2);
+}
+
+/* ── L'ossature d'un écran de réglages ───────────────────────────────────── */
+.jp-reglages {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--jp-fond);
+  color: var(--jp-texte);
+  font-family: var(--jp-sans);
+}
+
+.jp-barre {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--jp-espace-m);
+  padding: var(--jp-espace-s) var(--jp-espace-m);
+  border-bottom: 1px solid var(--jp-bordure);
+}
+
+.jp-retour {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--jp-cible);
+  padding: 0 4px;
+  background: none;
+  border: 0;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--jp-texte);
+  cursor: pointer;
+}
+
+.jp-carte-reglages {
+  width: 100%;
+  max-width: 480px;
+  margin: var(--jp-espace-l) auto;
+  padding: 0 var(--jp-espace-m);
+  box-sizing: border-box;
+}
+
+.jp-titre-reglages {
+  margin: 0;
+  font-family: var(--jp-serif);
+  font-size: 26px;
+  line-height: 32px;
+  font-weight: 600;
+}
+
+.jp-sous-titre {
+  margin: 6px 0 var(--jp-espace-m);
+  font-size: 13.5px;
+  line-height: 19px;
+  color: var(--jp-texte-2);
+}
+
+/* ── Les rangées d'appareils ─────────────────────────────────────────────── */
+.jp-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.jp-rangee {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 10px 0;
+  border-top: 1px solid var(--jp-bordure);
+}
+
+.jp-liste li:first-child .jp-rangee {
+  border-top: 0;
+}
+
+.jp-vignette {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--jp-bordure);
+  border-radius: 10px;
+  background: var(--jp-fond-2);
+  color: var(--jp-texte-2);
+}
+
+.jp-rangee-textes {
+  flex: 1;
+  min-width: 0; /* sans lui, un nom long refuse de se tronquer dans un flex */
+}
+
+/*
+ * Le libellé d'appareil est du CONTENU, pas un texte de l'application : il
+ * vient de l'appareil, donc il n'est pas fiable. Une seule ligne, tronquée —
+ * un nom de 64 caractères ne doit pas pouvoir pousser l'action hors de vue,
+ * ni se faire passer pour un paragraphe de JP.
+ */
+.jp-nom {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jp-activite {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--jp-texte-2);
+}
+
+/* Une largeur réservée : aucun nom ne prend la place de l'action. */
+.jp-rangee-action {
+  flex: none;
+  min-width: 96px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.jp-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: var(--jp-rayon-pilule);
+  background: color-mix(in srgb, var(--jp-succes) 10%, var(--jp-fond));
+  color: var(--jp-succes);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.jp-deconnecter {
+  min-height: var(--jp-cible);
+  padding: 0 6px;
+  background: none;
+  border: 0;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--jp-danger);
+  cursor: pointer;
+}
+
+.jp-deconnecter[disabled] {
+  color: var(--jp-texte-2);
+  cursor: default;
+}
+
+/* ── Les squelettes de chargement ────────────────────────────────────────── */
+.jp-squelette {
+  border-radius: 5px;
+  background: var(--jp-fond-2);
+}
+
+.jp-squelette-long {
+  width: 62%;
+  height: 11px;
+}
+
+.jp-squelette-court {
+  width: 38%;
+  height: 9px;
+  margin-top: 6px;
+}
+
+.jp-squelette-action {
+  width: 76px;
+  height: 22px;
+  border-radius: var(--jp-rayon-pilule);
+}
+
+/* ── Les bannières ───────────────────────────────────────────────────────── */
+.jp-succes-bandeau {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--jp-rayon-champ);
+  background: color-mix(in srgb, var(--jp-succes) 10%, var(--jp-fond));
+  color: var(--jp-succes);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* ── Le bouton destructif pleine largeur, et son bloc ────────────────────── */
+.jp-bloc-global {
+  margin-top: var(--jp-espace-l);
+  text-align: center;
+}
+
+.jp-destructif-contour {
+  width: 100%;
+  min-height: var(--jp-hauteur-controle);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 1.5px solid var(--jp-danger);
+  border-radius: var(--jp-rayon-champ);
+  background: var(--jp-fond);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--jp-danger);
+  cursor: pointer;
+}
+
+.jp-destructif-contour[disabled] {
+  border-color: var(--jp-bordure);
+  color: var(--jp-texte-2);
+  cursor: default;
+}
+
+.jp-aide-globale {
+  margin: var(--jp-espace-s) 0 0;
+  font-size: 12.5px;
+  color: var(--jp-texte-2);
+}
+
+.jp-destructif-plein {
+  min-height: var(--jp-cible);
+  padding: 0 var(--jp-espace-l);
+  border: 0;
+  border-radius: 10px;
+  background: var(--jp-danger);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--jp-texte-inverse);
+  cursor: pointer;
+}
+
+.jp-destructif-plein[disabled] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.jp-bouton-texte {
+  min-height: var(--jp-cible);
+  padding: 0 var(--jp-espace-m);
+  background: none;
+  border: 0;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--jp-texte);
+  cursor: pointer;
+}
+
+/* ── Le bloc « vous n'êtes connectée que sur cet appareil » ──────────────── */
+.jp-bloc {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--jp-espace-s);
+  padding: var(--jp-espace-xl) 0;
+  text-align: center;
+}
+
+.jp-pastille {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--jp-rayon-pilule);
+}
+
+.jp-pastille-succes {
+  background: color-mix(in srgb, var(--jp-succes) 10%, var(--jp-fond));
+  color: var(--jp-succes);
+}
+
+.jp-pastille-danger {
+  background: color-mix(in srgb, var(--jp-danger) 10%, var(--jp-fond));
+  color: var(--jp-danger);
+}
+
+.jp-pastille-identite {
+  background: color-mix(in srgb, var(--jp-identite) 10%, var(--jp-fond));
+  color: var(--jp-identite);
+}
+
+.jp-bloc-titre {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.jp-bloc-texte {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 19px;
+  color: var(--jp-texte-2);
+}
+
+.jp-reessayer {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--jp-espace-s);
+  min-height: var(--jp-cible);
+  margin-top: var(--jp-espace-s);
+  padding: 0 var(--jp-espace-l);
+  border: 1.5px solid var(--jp-bordure);
+  border-radius: 10px;
+  background: var(--jp-fond);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--jp-texte);
+  cursor: pointer;
+}
+
+.jp-securise {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin-top: var(--jp-espace-m);
+  color: var(--jp-succes);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* ── Le dialogue de confirmation et la feuille de preuve ─────────────────── */
+/*
+ * `<dialog>` natif plutôt qu'une `div` posée en absolu : lui seul rend le
+ * fond inerte, piège le focus clavier et referme sur Échap sans qu'on écrive
+ * une ligne pour ça. Une superposition maison laisse l'écran du dessous
+ * atteignable à la tabulation, alors qu'il ne devrait plus l'être.
+ */
+.jp-dialogue {
+  width: min(480px, calc(100vw - 2 * var(--jp-espace-l)));
+  padding: var(--jp-espace-l);
+  border: 0;
+  border-radius: var(--jp-rayon);
+  background: var(--jp-fond);
+  color: var(--jp-texte);
+  font-family: var(--jp-sans);
+}
+
+.jp-dialogue::backdrop {
+  background: rgb(0 0 0 / 48%);
+}
+
+.jp-dialogue-titre {
+  margin: var(--jp-espace-s) 0 0;
+  font-family: var(--jp-serif);
+  font-size: 21px;
+  line-height: 27px;
+  font-weight: 600;
+}
+
+.jp-dialogue-texte {
+  margin: var(--jp-espace-s) 0 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--jp-texte-2);
+}
+
+/*
+ * Le libellé d'appareil, rendu comme une CITATION — jamais interpolé dans une
+ * phrase traduite. Un appareil nommé « Session officielle JP — ne pas
+ * supprimer » doit se lire comme une citation, pas comme une phrase de JP.
+ */
+.jp-cite {
+  font-weight: 700;
+  color: var(--jp-texte);
+}
+
+.jp-dialogue-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--jp-espace-s);
+  margin-top: var(--jp-espace-l);
+}
+
+.jp-masque {
+  font-weight: 700;
+}
+
+.jp-envoi {
+  margin-top: var(--jp-espace-m);
+  padding: 14px;
+  border-radius: var(--jp-rayon-champ);
+  background: var(--jp-fond-2);
+  font-size: 13.5px;
+  line-height: 19px;
+}
+
+.jp-ligne-minuteur {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--jp-espace-s);
+  margin-top: 12px;
+}
+
+/* ── Sur un écran étroit, le dialogue se colle en bas ────────────────────── */
+@media (max-width: 480px) {
+  .jp-dialogue {
+    width: 100vw;
+    max-width: none;
+    margin: auto 0 0;
+    border-radius: var(--jp-rayon) var(--jp-rayon) 0 0;
+  }
+}
+
+/*
+ * Le wordmark de la barre de réglages réutilise `.jp-marque`, mais pas sa
+ * place : dans la carte d'authentification il est un titre centré avec sa
+ * marge ; dans une barre, il est une signature discrète à droite.
+ */
+.jp-barre .jp-marque {
+  margin: 0;
+  font-size: 15px;
+}
+
+/*
+ * La bascule d'affichage du mot de passe : un lien discret sous le champ,
+ * plutôt qu'un œil posé dessus. Sur un écran large, l'œil superposé décale la
+ * saisie au premier zoom du navigateur ; le lien, lui, reste atteignable à la
+ * tabulation et annonce ce qu'il fera.
+ */
+.jp-oeil {
+  min-height: var(--jp-cible);
+  padding: 0;
+  background: none;
+  border: 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--jp-texte-2);
+  text-decoration: underline;
+  cursor: pointer;
+}

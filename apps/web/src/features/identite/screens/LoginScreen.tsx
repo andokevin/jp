@@ -17,9 +17,15 @@ import { reservationTimer } from '@jp/ui';
 import type { Language } from '@jp/i18n';
 import type { auth } from '@jp/contracts';
 
-import '../auth.css';
-import { BoutonPrincipal, ChampTexte, IconeHorloge, MessageErreur } from '../components/champs.js';
-import { OtpInputForm } from '../components/OtpInputForm.js';
+import '../../../composants/jp.css';
+import {
+  BoutonPrincipal,
+  ChampTexte,
+  IconeHorloge,
+  MessageErreur,
+} from '../../../composants/champs.js';
+import { IconeBouclier } from '../../../composants/icones.js';
+import { OtpInputForm } from '../../../composants/OtpInputForm.js';
 import { PageAuth } from '../components/chrome.js';
 import { withTime, screenLanguage, LABELS, type ScreenLanguage } from '@jp/identite';
 import { useAuthOtp } from '../hooks/useAuthOtp.js';
@@ -30,6 +36,17 @@ const ID_AIDE = 'jp-aide-auth';
 export function LoginScreen(props: {
   readonly base: string;
   readonly initialLanguage?: Language;
+  /**
+   * Pourquoi cette page s'ouvre — F0.2.
+   *
+   * **Deux motifs, et un seul explique** *(spéc fonctionnelle §5.2)* :
+   * `session-fermee` est la réutilisation de jeton détectée, le seul cas où
+   * l'on dit pourquoi — un retour muet à la connexion serait lu comme un bug.
+   * `session-expiree` couvre tout le reste, sans distinguer : la distinction
+   * n'apprendrait rien à qui vient de se faire couper, et renseignerait un
+   * attaquant.
+   */
+  readonly motif?: 'session-expiree' | 'session-fermee';
   readonly onSession?: (session: auth.SessionResponse) => void;
 }) {
   const [language, setLanguage] = useState<ScreenLanguage>(() =>
@@ -60,7 +77,23 @@ export function LoginScreen(props: {
         {state.step === 'email' || state.step === 'done' ? (
           <>
             <h1 className="jp-titre">{t.screen1Title}</h1>
-            <p className="jp-soutien">{t.screen1Support}</p>
+            {/*
+             * L'encart PREND LA PLACE du soutien, il ne s'y ajoute pas : les
+             * deux ne sont jamais utiles ensemble. Hauteur fixe, gris neutre,
+             * bouclier gris-bleu, jamais rouge — la personne n'a rien fait de
+             * mal, et l'inquiéter au moment où on lui redemande son adresse
+             * est le plus sûr moyen de la faire renoncer.
+             */}
+            {props.motif ? (
+              <p className="jp-encart" role="status">
+                <IconeBouclier />
+                <span>
+                  {props.motif === 'session-fermee' ? t.sessionClosedForSecurity : t.sessionExpired}
+                </span>
+              </p>
+            ) : (
+              <p className="jp-soutien">{t.screen1Support}</p>
+            )}
             <ChampTexte
               id="jp-email"
               type="email"

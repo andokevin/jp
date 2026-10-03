@@ -10,7 +10,12 @@
  * place — et pas une ligne de la machine à états.
  */
 import { useMemo } from 'react';
-import { IdentityClient, useAuthOtp as useFlow, type NetworkSubscription } from '@jp/identite';
+import {
+  IdentityClient,
+  libelleDepuisUserAgent,
+  useAuthOtp as useFlow,
+  type NetworkSubscription,
+} from '@jp/identite';
 import type { Language } from '@jp/i18n';
 import type { auth } from '@jp/contracts';
 
@@ -49,6 +54,10 @@ export function useAuthOtp(options: WebFlowOptions) {
       new IdentityClient({
         base: options.base,
         language: options.language,
+        // Posé ICI parce que le serveur n'écrit ce libellé qu'à l'ouverture de
+        // la session. Envoyé plus tard, il arriverait après la ligne qu'il
+        // devait nommer.
+        deviceLabel: libelleDepuisUserAgent(globalThis.navigator?.userAgent),
         ...(options.fetch ? { fetch: options.fetch } : {}),
       }),
     [options.base, options.language, options.fetch],

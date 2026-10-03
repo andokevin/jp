@@ -59,7 +59,7 @@ export type NetworkSubscription = (evenements: {
 
 export interface FlowOptions {
   /** Construit par l'application — c'est elle qui connaît l'URL de base. */
-  readonly client: Pick<IdentityClient, 'requestCode' | 'verifyCode'>;
+  readonly client: Pick<IdentityClient, 'requestCode' | 'verifyCode' | 'updateProfile'>;
   readonly subscribeNetwork?: NetworkSubscription;
   /**
    * Appelé une fois la session ouverte ET le prénom connu.
@@ -145,24 +145,52 @@ export function useAuthOtp(options: FlowOptions) {
     }
   }, [state.email]);
 
-  const verifyCode = useCallback(
-    async (prenom?: string) => {
-      dispatch({ type: 'submitStarted' });
-      try {
-        const session = await ref.current.client.verifyCode({
-          email: state.email.trim(),
-          code: assembledCode(state.boxes),
-          ...(prenom ? { firstName: prenom.trim() } : {}),
-        });
-        dispatch({ type: 'sessionOpened', session });
-        if (session.user.firstName !== null) ref.current.onSession?.(session);
-      } catch (error) {
-        if (error instanceof Offline) dispatch({ type: 'wentOffline' });
-        else dispatch({ type: 'failed', failure: failureFrom(error) });
-      }
-    },
-    [state.email, state.boxes],
-  );
+  const verifyCode = useCallback(async () => {
+    dispatch({ type: 'submitStarted' });
+    try {
+      const session = await ref.current.client.verifyCode({
+        email: state.email.trim(),
+        code: assembledCode(state.boxes),
+      });
+      dispatch({ type: 'sessionOpened', session });
+      if (session.user.firstName !== null) ref.current.onSession?.(session);
+    } catch (error) {
+      if (error instanceof Offline) dispatch({ type: 'wentOffline' });
+      else dispatch({ type: 'failed', failure: failureFrom(error) });
+    }
+  }, [state.email, state.boxes]);
+
+  /**
+   * Le pas du prénom — **il ne repasse PAS par le code à usage unique**.
+   *
+   * Ce chemin rappelait `verifyCode` avec le code que le serveur venait de
+   * consommer : toute création de compte se terminait sur « Ce code a expiré »,
+   * et le prénom n'arrivait jamais. Un code à usage unique est à usage unique ;
+   * la session est déjà ouverte, et tout ce qui suit passe par le jeton.
+   */
+  const submitFirstName = useCallback(async () => {
+    const session = state.session;
+    // Sans session, il n'y a rien à compléter — et surtout aucun jeton à
+    // présenter. Le cas n'arrive pas par l'écran, mais un `!` ici serait un
+    // pari sur l'ordre des étapes.
+    if (!session) return;
+
+    dispatch({ type: 'submitStarted' });
+    try {
+      const profil = await ref.current.client.updateProfile(session.token, {
+        firstName: state.firstName.trim(),
+      });
+      const prenom = profil.firstName ?? state.firstName.trim();
+      dispatch({ type: 'profileUpdated', firstName: prenom });
+      ref.current.onSession?.({
+        ...session,
+        user: { ...session.user, firstName: prenom },
+      });
+    } catch (error) {
+      if (error instanceof Offline) dispatch({ type: 'wentOffline' });
+      else dispatch({ type: 'failed', failure: failureFrom(error) });
+    }
+  }, [state.session, state.firstName]);
 
   // ── Auto-vérification au sixième chiffre (EP00 §4) ────────────────────────
   // Le garde-fou est le code lui-même : tant qu'il n'a pas changé, on ne
@@ -187,8 +215,8 @@ export function useAuthOtp(options: FlowOptions) {
     if (!canSubmit(state)) return;
     if (state.step === 'email') void requestCode();
     else if (state.step === 'code') void verifyCode();
-    else if (state.step === 'firstName') void verifyCode(state.firstName);
-  }, [state, requestCode, verifyCode]);
+    else if (state.step === 'firstName') void submitFirstName();
+  }, [state, requestCode, verifyCode, submitFirstName]);
 
   const resend = useCallback(() => {
     if (!canResend(state, Date.now())) return;

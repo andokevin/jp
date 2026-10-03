@@ -118,8 +118,139 @@ describe('F0.1 — le client d’identité', () => {
     expect(appels[0]?.body).toEqual({
       email: 'hanta.r@gmail.com',
       code: '482153',
-      langue: 'fr',
+      language: 'fr',
     });
+  });
+
+  it('envoie les clés du CONTRAT — `firstName` et `language`, pas leurs cousines', async () => {
+    /*
+     * Ce test naît d'un défaut que l'ancienne version de ce fichier
+     * ENTÉRINAIT : le client envoyait `prenom` et `langue` là où
+     * `verifyOtpSchema` attend `firstName` et `language`. Zod ignore les
+     * champs inconnus, donc le serveur recevait une inscription sans prénom
+     * et l'écran suivant le redemandait à chaque connexion.
+     *
+     * La faute était des deux côtés à la fois — le hook passait déjà
+     * `firstName` à une signature qui lisait `prenom` — et c'est ce qui la
+     * rendait invisible : chaque moitié avait l'air cohérente avec l'autre.
+     */
+    const { f, appels } = fauxFetch([{ statut: 200, body: SESSION_NOUVELLE }]);
+    const client = new IdentityClient({ base: 'https://api.jp.mg', language: 'mg', fetch: f });
+
+    await client.verifyCode({ email: 'hanta.r@gmail.com', code: '482153', firstName: 'Hanta' });
+
+    expect(appels[0]?.body).toEqual({
+      email: 'hanta.r@gmail.com',
+      code: '482153',
+      language: 'mg',
+      firstName: 'Hanta',
+    });
+  });
+
+  it('pose le prénom avec le JETON, pas avec le code déjà consommé', async () => {
+    /*
+     * Le défaut que ce test ferme, et qui cassait TOUTE création de compte :
+     * l'écran du prénom rappelait `verifyCode` avec le code à usage unique que
+     * le serveur venait de consommer. Il répondait donc « Ce code a expiré.
+     * Demandez-en un nouveau. » — un message faux, sur un écran où l'on n'avait
+     * rien fait de mal, et le compte restait sans prénom.
+     *
+     * La session est déjà ouverte à ce stade : tout ce qui suit passe par le
+     * jeton, et par la route de profil.
+     */
+    const { f, appels } = fauxFetch([
+      {
+        statut: 200,
+        body: {
+          id: '0b8f4c1e-7c3a-4b1d-9f61-2a5e8c7d0a11',
+          email: 'hanta.r@gmail.com',
+          firstName: 'Hanta',
+          lastName: null,
+        },
+      },
+    ]);
+    const client = new IdentityClient({ base: 'https://api.jp.mg', fetch: f, newKey: () => 'k' });
+
+    const profil = await client.updateProfile('sess_9f2c', { firstName: 'Hanta' });
+
+    expect(profil.firstName).toBe('Hanta');
+    const appel = appels[0] as (typeof appels)[number];
+    expect(appel.url).toBe('https://api.jp.mg/identite/profil');
+    expect(appel.body).toEqual({ firstName: 'Hanta' });
+    expect(appel.headers['Authorization']).toBe('Bearer sess_9f2c');
+    // La route est une écriture : elle exige sa clé, comme les autres.
+    expect(appel.headers['Idempotency-Key']).toBe('k');
+  });
+
+  it('annonce le nom de l’appareil À L’OUVERTURE de session, seul moment où il compte', async () => {
+    /*
+     * Le serveur écrit ce libellé sur la ligne `session` au moment où elle
+     * s'ouvre, et ne le relit jamais. Posé par le client général, sur les
+     * requêtes suivantes, il arrive après la ligne qu'il devait nommer — et la
+     * liste des appareils affiche « Mozilla/5.0 », le dérivé du `User-Agent`
+     * que le serveur utilise faute de mieux. Ce qui ne distingue rien de rien
+     * quand deux téléphones du stand sont connectés.
+     */
+    const { f, appels } = fauxFetch([{ statut: 200, body: SESSION_NOUVELLE }]);
+    const client = new IdentityClient({
+      base: 'https://api.jp.mg',
+      fetch: f,
+      deviceLabel: 'Navigateur Firefox',
+    });
+
+    await client.verifyCode({ email: 'hanta.r@gmail.com', code: '482153' });
+
+    expect(appels[0]?.headers['X-Device-Label']).toBe('Navigateur Firefox');
+  });
+
+  it('n’envoie PAS d’en-tête d’appareil quand personne n’en fournit', async () => {
+    // L'absence laisse le serveur se rabattre sur son dérivé. Un en-tête vide
+    // serait pire : il nommerait la session « ».
+    const { f, appels } = fauxFetch([{ statut: 202, body: { ok: true, expiresInS: 600 } }]);
+    const client = new IdentityClient({ base: 'https://api.jp.mg', fetch: f });
+
+    await client.requestCode('hanta.r@gmail.com');
+
+    expect(appels[0]?.headers['X-Device-Label']).toBeUndefined();
+  });
+
+  it('demande un code de RE-VÉRIFICATION sous sa propre finalité', async () => {
+    // `reverify` ne pouvait pas réutiliser `login` : le débit et l'audit
+    // auraient mélangé « je me connecte » et « je prouve qui je suis », or
+    // c'est la seconde question qu'on pose après une coupure contestée.
+    const { f, appels } = fauxFetch([{ statut: 202, body: { ok: true, expiresInS: 600 } }]);
+    const client = new IdentityClient({ base: 'https://api.jp.mg', fetch: f });
+
+    await client.requestCode('hanta.r@gmail.com', 'reverify');
+
+    expect(appels[0]?.body).toEqual({ email: 'hanta.r@gmail.com', purpose: 'reverify' });
+  });
+
+  it('fait tourner le jeton SANS en-tête d’autorisation — règle T-1/T-2', async () => {
+    // Le secret voyage dans le CORPS : dans le cas nominal le jeton d'accès
+    // vient d'expirer, et un en-tête finit dans les journaux d'accès des
+    // mandataires.
+    const jeton = `v1.4.${'a'.repeat(43)}`;
+    const { f, appels } = fauxFetch([
+      {
+        statut: 200,
+        body: {
+          token: 'acces-2',
+          expiresAt: 1_800_000_900_000,
+          jetonRafraichissement: `v1.5.${'b'.repeat(43)}`,
+          rafraichissementExpireLe: 1_800_777_000_000,
+          sessionId: '0b8f4c1e-7c3a-4b1d-9f61-2a5e8c7d0a11',
+        },
+      },
+    ]);
+    const client = new IdentityClient({ base: 'https://api.jp.mg', fetch: f });
+
+    const r = await client.refresh(jeton);
+
+    expect(r.token).toBe('acces-2');
+    expect(appels[0]?.url).toBe('https://api.jp.mg/identite/rafraichir');
+    expect(appels[0]?.body).toEqual({ jetonRafraichissement: jeton });
+    expect(appels[0]?.headers['Authorization']).toBeUndefined();
   });
 });
 

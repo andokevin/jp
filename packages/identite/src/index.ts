@@ -38,3 +38,12 @@ export * from './verification-flow.js';
 export * from './verification-api.js';
 export * from './verification-labels.js';
 export * from './verification-hook.js';
+
+// ── F0.2 — session longue, rotation, multi-appareil ─────────────────────────
+export * from './client.js';
+export * from './codes.js';
+export * from './appareil.js';
+export * from './reverify.js';
+export * from './reverify-hook.js';
+export * from './appareils.js';
+export * from './appareils-hook.js';
