@@ -16,11 +16,26 @@ import { dependancesVerification } from './modules/identite/index.js';
 import type { Worker } from 'bullmq';
 import { fermerFiles, file, travailleur } from './jobs/index.js';
 import { PERIODE_RECONCILIATION_MS, TACHES, traiterVerification } from './jobs/verification.js';
+import {
+  MOTIF_BALAYAGE,
+  TACHE_BALAYAGE,
+  traiterSuppressionCompte,
+} from './jobs/suppression-compte.js';
 
 const base = db();
 const cfg = configVerification(process.env);
 
 const travailleurs: Worker[] = [];
+
+// F0.11 — toujours actif : l'anonymisation ne dépend d'aucun prestataire.
+travailleurs.push(
+  travailleur('suppression-compte', traiterSuppressionCompte(base), { concurrence: 1 }),
+);
+await file('suppression-compte').upsertJobScheduler(
+  TACHE_BALAYAGE,
+  { pattern: MOTIF_BALAYAGE },
+  { name: TACHE_BALAYAGE, data: {} },
+);
 
 if (cfg) {
   const deps = dependancesVerification(cfg);

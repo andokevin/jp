@@ -571,6 +571,9 @@ enum VerificationStatus {
 
 enum UserStatus {
   active
+  /// Le choix de la personne, réversible par elle seule (F0.11).
+  deactivated
+  /// La sanction de la plateforme (F6.8) — pas la désactivation.
   suspended
   deleted
 
@@ -633,6 +636,16 @@ model User {
 
   status         UserStatus @default(active)
   publicRankings Boolean    @default(true) @map("public_rankings")
+
+  /// F0.11 — `deactivated` ⇔ daté (contrainte en base).
+  deactivatedAt       DateTime? @map("deactivated_at") @db.Timestamptz(6)
+  /// F0.11 — la demande de suppression. N'existe que sur un compte
+  /// `deactivated` ou `suspended` (contrainte) ; l'anonymisation a lieu
+  /// trente jours après, si aucune commande n'est en cours.
+  deletionRequestedAt DateTime? @map("deletion_requested_at") @db.Timestamptz(6)
+  /// F0.11 — posée à l'anonymisation. `deleted` ⇒ anonyme, et définitif
+  /// (contrainte et déclencheur).
+  deletedAt           DateTime? @map("deleted_at") @db.Timestamptz(6)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   /// `@default(now())` s'ajoute à `@updatedAt` : le second est tenu par le
@@ -2955,10 +2968,12 @@ model CustomerNote {
 /// test le recalcule par relecture du journal : un solde qu'on ne sait pas
 /// reconstituer est un solde qu'on ne peut pas défendre.
 model Wallet {
-  user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
-  userId String @id @map("user_id") @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Restrict, map: "cagnotte_utilisateur_id_fkey")
+  userId String @id(map: "cagnotte_pkey") @map("user_id") @db.Uuid
 
-  solde Int @default(0)
+  /// `@map` rétabli en F0.11 : la colonne s'appelle `balance` depuis
+  /// l'anglicisation, Prisma cherchait `solde` et toute lecture échouait.
+  solde Int @default(0) @map("balance")
 
   majLe DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 

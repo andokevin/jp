@@ -12,12 +12,11 @@
  * fenêtre de confiance y est toujours ouverte — et qui se manifeste en recette
  * par un écran mort.
  */
-import { useCallback } from 'react';
-import { useAppareils, useReverify, type ClientApi, type ScreenLanguage } from '@jp/identite';
+import { useAppareils, type ClientApi, type ScreenLanguage } from '@jp/identite';
 
 import { ecouterReseau } from '../../../noyau/abonnements.js';
 import { EcranAppareils } from './EcranAppareils.js';
-import { EcranPreuveIdentite } from './EcranPreuveIdentite.js';
+import { PreuveMontee } from './PreuveMontee.js';
 
 export function AppareilsConnectes({
   client,
@@ -58,45 +57,6 @@ export function AppareilsConnectes({
           />
         ) : null
       }
-    />
-  );
-}
-
-/** Monté à chaque 403, démonté après : c'est ce qui garantit un état neuf. */
-function PreuveMontee({
-  client,
-  language,
-  email,
-  aUnMotDePasse,
-  surConfirmation,
-  surAnnulation,
-}: {
-  readonly client: ClientApi;
-  readonly language: ScreenLanguage;
-  readonly email: string;
-  readonly aUnMotDePasse: boolean;
-  readonly surConfirmation: () => void;
-  readonly surAnnulation: () => void;
-}) {
-  // `onConfirmed` reçoit la fin de la fenêtre de confiance ; l'écran des
-  // appareils n'en a pas besoin — il lui suffit de savoir qu'elle est ouverte
-  // pour rejouer. Le serveur reste seul juge de sa durée.
-  const onConfirmed = useCallback(() => surConfirmation(), [surConfirmation]);
-
-  const flow = useReverify({
-    client,
-    email,
-    hasPassword: aUnMotDePasse,
-    subscribeNetwork: ecouterReseau,
-    onConfirmed,
-  });
-
-  return (
-    <EcranPreuveIdentite
-      flow={flow}
-      language={language}
-      email={email}
-      surAnnulation={surAnnulation}
     />
   );
 }

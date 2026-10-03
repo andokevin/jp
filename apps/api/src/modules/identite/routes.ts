@@ -12,6 +12,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { PrismaClient } from '../../genere/prisma/client.js';
 import {
+  account,
   auth,
   HEADERS,
   idempotencyKeySchema,
@@ -24,6 +25,7 @@ import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
 import { exigerIdentite, fenetreConfianceOuverte, type Identite } from '../../plateforme/auth.js';
 import { ERREURS } from './erreurs.js';
 import { verification, type DependancesVerification } from './verification.js';
+import { compte, SuppressionBloquee } from './compte.js';
 import { recevoirWebhook } from './webhook-didit.js';
 import { PRESTATAIRE_ABSENT } from './prestataire/didit.js';
 import { journal, mesures } from '../../observabilite/index.js';
@@ -90,6 +92,19 @@ export const routes = [
     quoi: 'Reprendre ou recommencer la vérification (F0.6)',
   },
   {
+    methode: 'GET',
+    chemin: account.PATHS.compte,
+    quoi: 'État du compte, conséquences, blocages (F0.11)',
+  },
+  { methode: 'POST', chemin: account.PATHS.desactivation, quoi: 'Désactiver son compte (F0.11)' },
+  { methode: 'POST', chemin: account.PATHS.reactivation, quoi: 'Réactiver son compte (F0.11)' },
+  {
+    methode: 'POST',
+    chemin: account.PATHS.suppression,
+    quoi: 'Demander la suppression — 30 jours pour annuler (F0.11)',
+  },
+  { methode: 'DELETE', chemin: account.PATHS.suppression, quoi: 'Annuler la suppression (F0.11)' },
+  {
     methode: 'POST',
     chemin: '/prestataires/didit/webhook',
     quoi: 'Signal de changement de statut du prestataire de vérification (F0.6)',
@@ -146,6 +161,7 @@ export function enregistrerRoutes(
 ) {
   const limiteur = new Limiteur();
   enregistrerRoutesVerification(app, db, limiteur, optionsVerification);
+  enregistrerRoutesCompte(app, db, limiteur);
 
   // 1. Send an OTP
   app.post('/identite/otp/emettre', async (req, reply) => {
@@ -448,6 +464,68 @@ function enregistrerRoutesVerification(
       mesures.compter('verification.webhook.recu');
       return reply.code(200).send({ recu: true });
     });
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// F0.11 — le compte
+//
+// Pas d'`executerUneSeuleFois` non plus : chaque geste est idempotent par
+// l'état (désactiver un compte désactivé, redemander une suppression déjà
+// programmée ne change rien), et la clé ne protégerait que d'un double envoi
+// qui ne fait déjà rien.
+// ═══════════════════════════════════════════════════════════════════════════
+
+function enregistrerRoutesCompte(app: FastifyInstance, db: PrismaClient, limiteur: Limiteur) {
+  app.get(account.PATHS.compte, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    return reply.code(200).send(await compte.etat(db, identite.userId));
+  });
+
+  app.post(account.PATHS.desactivation, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    return reply.code(200).send(await compte.desactiver(db, identite.userId));
+  });
+
+  app.post(account.PATHS.reactivation, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    return reply.code(200).send(await compte.reactiver(db, identite.userId));
+  });
+
+  app.post(account.PATHS.suppression, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    // Débit strict : c'est le geste le plus lourd du produit.
+    const verdict = await limiteur.verifier(`suppression:${identite.userId}`, {
+      max: 5,
+      fenetreMs: 600_000,
+    });
+    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+    const parse = account.DeletionRequestSchema.safeParse(req.body);
+    if (!parse.success) throw ERREURS.CONFIRMATION_INVALIDE();
+    // R-C17 : une session volée ne doit pas suffire à effacer un compte. Le
+    // mot est vérifié AVANT, pour qu'une faute de frappe ne coûte pas une
+    // preuve d'identité.
+    if (!account.confirmationValide(parse.data.confirmation)) throw ERREURS.CONFIRMATION_INVALIDE();
+    await exigerFenetreDeConfiance(db, identite);
+    try {
+      return reply
+        .code(202)
+        .send(await compte.demanderSuppression(db, identite.userId, parse.data));
+    } catch (e) {
+      if (e instanceof SuppressionBloquee) {
+        const langue = req.contexte?.language ?? 'fr';
+        return reply.code(409).send({
+          ...ERREURS.SUPPRESSION_BLOQUEE().versReponse(langue, req.contexte?.correlation),
+          blocages: e.blocages,
+        });
+      }
+      throw e;
+    }
+  });
+
+  app.delete(account.PATHS.suppression, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    return reply.code(200).send(await compte.annulerSuppression(db, identite.userId));
   });
 }
 

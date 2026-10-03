@@ -12,7 +12,7 @@
  */
 import { Queue, Worker, type ConnectionOptions, type Job, type JobsOptions } from 'bullmq';
 
-/** Les sept files, et ce que chacune porte. */
+/** Les huit files, et ce que chacune porte. */
 export const FILES = {
   'expiration-reservation':
     'le travail le plus critique du projet — si elle prend du retard, le stock se bloque (RB1)',
@@ -23,6 +23,8 @@ export const FILES = {
   'promotion-programmee': 'ouverture et clôture des promotions et des événements',
   verification:
     'relecture des décisions du prestataire KYC et réconciliation des webhooks perdus (F0.6, R-V4)',
+  'suppression-compte':
+    'anonymisation, chaque nuit, des comptes dont le délai de 30 jours est échu (F0.11)',
 } as const;
 
 export type NomFile = keyof typeof FILES;

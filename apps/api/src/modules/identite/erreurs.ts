@@ -58,6 +58,22 @@ export const ERREURS = {
   PRESTATAIRE_INDISPONIBLE: () =>
     new ErreurMetier('PRESTATAIRE_INDISPONIBLE', 503, 'verification.prestataire_indisponible'),
 
+  // ── Compte (F0.11) ────────────────────────────────────────────────────────
+
+  CONFIRMATION_INVALIDE: () =>
+    new ErreurMetier('CONFIRMATION_INVALIDE', 400, 'compte.confirmation_invalide', {
+      champs: { confirmation: 'mot' },
+    }),
+
+  /** 409 : la route y ajoute `blocages[]`, pour que l'écran n'ait pas à relire l'état. */
+  SUPPRESSION_BLOQUEE: () =>
+    new ErreurMetier('SUPPRESSION_BLOQUEE', 409, 'compte.suppression_bloquee'),
+
+  SUPPRESSION_ABSENTE: () =>
+    new ErreurMetier('SUPPRESSION_ABSENTE', 404, 'compte.suppression_absente'),
+
+  COMPTE_SUSPENDU: () => new ErreurMetier('COMPTE_SUSPENDU', 403, 'compte.suspendu'),
+
   MOTIF_OBLIGATOIRE: () =>
     new ErreurMetier('MOTIF_OBLIGATOIRE', 400, 'verification.motif_obligatoire'),
 } as const;

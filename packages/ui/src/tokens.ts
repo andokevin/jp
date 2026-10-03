@@ -55,6 +55,13 @@ export const COLORS = {
   success: '#15803D',
   warning: '#A16207',
   danger: '#B91C1C',
+  /**
+   * Le bouton destructif pressé *(F0.11, « Supprimer définitivement »)*. Plus
+   * sombre, comme `action` → `actionPressed` : le contraste monte sous le doigt
+   * au lieu de baisser. Ni opacité (le bouton pâlirait), ni `actionPressed`
+   * (un rouge qui vire au framboise, contraire à `D-22`).
+   */
+  dangerPressed: '#991B1B',
 
   // L'argent a sa color, distincte de l'action : un amount n'est pas un
   // bouton, et le confondre fait toucher là où il ne faut pas.
