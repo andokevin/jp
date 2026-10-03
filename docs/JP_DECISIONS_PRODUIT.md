@@ -859,6 +859,11 @@ MVola Miora     Compte JP         MVola Ony
 **On code le repli, on préfère le nominal.** L'architecture doit supporter les
 deux — c'est ce qui évite d'attendre la réponse pour commencer.
 
+> **Complété par `DP-21`.** « Supporter les deux » suppose de savoir dans lequel
+> on est : les capacités du prestataire sont désormais **déclarées** *(`F4.15`)*,
+> et la troisième branche — celle qui fait passer l'argent par JP — est **écrite
+> et dormante** *(`F4.16`)* au lieu d'être seulement redoutée.
+
 ---
 
 # DP-17 — La vérification d'identité est déléguée, sans recoupement malgache
@@ -942,6 +947,154 @@ permanente.
 
 ---
 
+# DP-20 — On se branche sur Facebook, on ne lui dispute pas l'audience
+
+**Date** : 2026-09-17 · **Portée** `F2.21`, `F2.23`, `F14.17`, `F14.22`, `F14.23`, CDC §7.1 · **Ferme** la décision ouverte n° 5
+
+**Le direct reste dans JP. Facebook reçoit la vidéo et les petites publications ;
+JP prend la commande, le paiement, la livraison et l'historique.**
+
+Le produit ne demande pas à une boutique de déplacer son audience. Il lui demande
+un geste — coller un lien — et lui rend ce que Facebook ne sait pas faire : une
+commande écrite, un paiement tracé, une frise de livraison, une facture.
+
+## Ce que ça change
+
+| | Avant | Après |
+|---|---|---|
+| `F2.21` **rediffusion** | `P2 · cadre`, décision ouverte, objection du débit montant | `P1 · complet`. Le téléphone envoie **une seule fois** vers JP ; c'est le prestataire qui republie vers Facebook Live. L'audience regarde sur Facebook, elle n'ouvre JP que pour acheter. |
+| `F2.23` **annonce** 🆕 | rien ne prévient l'audience Facebook qu'un direct commence | visuel et légende exportables, à la programmation **et au démarrage** |
+| `F14.22` **export** 🆕 | `F7.11` partage une adresse ; le fil Facebook enterre les liens sortants | la vidéo sort en **fichier**, composée **sur le téléphone** |
+| `F14.23` **mesure** 🆕 | l'entonnoir `F14.17` s'arrête à la frontière de JP, sans le dire | section « hors de JP » : visites et ventes par canal, **jamais additionnées** aux vues internes |
+
+## Les trois invariants
+
+**Le montage et le rendu se font sur l'appareil.** La source vidéo y est déjà.
+Un fichier transcodé renvoyé par le serveur ferait payer deux fois le volume à
+une boutique qui achète ses données à l'unité. C'est la raison pour laquelle le
+**direct pré-enregistré hébergé par JP a été écarté** : il cumulait le double
+transfert, le stockage et le transcodage, pour un résultat commercial inférieur
+au direct qu'il remplaçait.
+
+**Le direct JP est la source de vérité.** Une rediffusion qui échoue n'interrompt
+jamais le direct, et son erreur ne doit jamais ressembler à une erreur de direct.
+
+**On ne compte que ce qu'on voit.** Les vues d'un clip publié sur Facebook sont
+chez Facebook. JP compte les visites sur son lien et les commandes **payées**.
+Un chiffre étroit et vrai vaut mieux qu'un entonnoir complet et faux.
+
+## Ce qui reste hors périmètre, et pourquoi
+
+**Publier automatiquement sur la page Facebook** — API Graph,
+`pages_manage_posts`, App Review Meta, OAuth de page par boutique. C'est un
+chantier, pas une case à cocher. Il ne devient justifiable qu'une fois que
+`F14.23` aura montré que le canal convertit.
+
+**Récupérer les commentaires Facebook.** Une commande annoncée en commentaire
+**n'est pas une commande JP**, et le produit ne doit pas laisser croire le
+contraire.
+
+## Ce que ça ajoute au choix du prestataire vidéo
+
+**« Sait relayer un flux vers une destination RTMPS externe »** devient un
+critère de sélection en J0 *(CDC §7.1)*, au même rang que le transcodage. Sans
+lui, `F2.21` redevient le chantier qu'elle était.
+
+## La contrepartie, non négociable
+
+`F14.23` n'est pas un confort de tableau de bord. **Sans mesure, la stratégie
+n'est ni pilotable ni réfutable** — c'est le reproche que le backlog faisait déjà
+à `F2.21` quand elle était une décision ouverte. Elle est livrée avec `F14.22`,
+pas après.
+
+---
+
+# DP-21 — Le prestataire de paiement est un choix réversible
+
+**Date** : 2026-09-17 · **Portée** `F4.1`, `F4.2`, `F4.14`, `F4.15`, `F4.16`, `F10.1`, `F15.5`, CDC §3.3 · **Complète** `DP-16` · **Désamorce** `PO-11`
+
+**Aucune capacité de prestataire n'est supposée. Chacune est déclarée, lue, et
+absente par défaut.**
+
+`DP-16` avait raison de dire « l'architecture doit supporter les deux ». Elle ne
+disait pas **qui répond à la question**. Tant que « le prestataire éclate » reste
+une phrase et pas une donnée, le code le devine — et il le devine en production,
+sur un paiement réel.
+
+## Les trois familles, et le produit tient avec n'importe laquelle
+
+| Famille | Exemples | Ce qui manque souvent |
+|---|---|---|
+| **API opérateur directe** | MVola, Orange Money | un seul opérateur · éclatement improbable · bénéficiaire tiers incertain |
+| **Agrégateur** | GoalPay *(goalpay.pro)*, Papi *(papi.mg)* | plusieurs opérateurs en un contrat · **versement** souvent disponible · éclatement rarement atomique |
+| **Carte** | agrégateur international | diaspora *(`F16.4`)* · jamais de mobile money |
+
+Le produit ne parie sur aucune. **On peut en changer, en cumuler, ou router
+MVola chez l'un et Orange chez l'autre** — c'est une table de paramètres en
+double validation *(`F11.6`)*, pas un déploiement.
+
+## Ce qui est déclaré, et ce qu'une absence coûte
+
+`operateurs` · `eclatement` *(`atomique` | `sequentiel` | `aucun`)* ·
+`beneficiairesTiers` · `versement` · `interrogation` · `rappel` · `devises`.
+
+**Un champ non renseigné vaut la valeur la plus dégradée.** L'inverse ferait
+qu'un adaptateur mal rempli prenne le chemin nominal et casse sur un vrai
+paiement.
+
+| Absence | Conséquence, non négociable |
+|---|---|
+| `eclatement: 'aucun'` **et** `beneficiairesTiers: false` | la boutique ne peut pas être créditée directement → **mode abonnement seul** *(`DP-15`)*, ou versement *(`F4.16`)* |
+| `interrogation: false` | **aucun rejeu** *(`R-M7`)* → le prestataire ne sert que sur la patte pivot, jamais sur une secondaire |
+| `rappel: 'aucun'` | la confirmation ne vient que de la réinterrogation → le délai d'attente affiché est **lu depuis la capacité**, pas codé en dur |
+
+## Le chemin custodial est écrit, et dormant
+
+`DP-16` traitait sa troisième branche — *« aucun bénéficiaire tiers possible,
+l'argent passe par JP »* — comme une catastrophe, et ne la concevait pas. **Un
+chemin non conçu est un chemin qu'on découvre sous contrainte.**
+
+`F4.16` l'écrit : collecte vers un compte JP, dette portée, versements sortants.
+Il est **dormant**, derrière trois verrous simultanés :
+
+1. un prestataire déclarant `versement: true` **et** `interrogation: true` ;
+2. un paramètre Admin en **double validation** *(`F11.6`, `DP-12`)* ;
+3. une **décision produit datée** qui rouvre `A-03` — loi 2016-056, art. 79-80 —
+   en connaissance de cause.
+
+**Le mode nominal reste l'éclatement, et `R-M9` reste vraie tant qu'il est
+actif** : JP ne détient aucun fonds. Le mode versement est la seule situation où
+cette phrase cesse d'être exacte, et c'est pourquoi son activation est plus
+lourde que son écriture.
+
+> ### Ce que coûte le fait de l'écrire maintenant
+>
+> Une colonne, un type d'énuméré, un compte de journal, une table `debt` et un
+> interrupteur. Écrit plus tard, c'est une migration sur des paiements en cours.
+> **On paie le premier.**
+
+## Ce que ça change dans le modèle de données
+
+`payment.provider` **figé à l'initiation** — un rappel qui arrive trois jours
+plus tard, après un changement de routage, doit être traité par l'adaptateur qui
+a émis la référence. `payment.nature` *(`collecte` | `versement`)*, par défaut
+`collecte`. `ledger_account` gagne `jp_collecte`. La table `debt` est en **ajout
+seul sauf `settled_at`** : une dette ne s'efface pas, elle se solde.
+
+`portefeuille` et `retrait`, restés dans CDC §3.3 alors que `F4.8` était
+supprimée *(`DP-07`)*, cessent d'être une contradiction : ce sont les tables du
+chemin dormant, et elles sont marquées comme telles.
+
+## Ce que `PO-11` devient
+
+La question — *« un encaissement peut-il être réparti vers plusieurs comptes en
+une opération ? »* — **reste à poser à MVola, Orange Money, Airtel, GoalPay et
+Papi**. Elle n'est plus bloquante : les trois réponses possibles ont chacune leur
+chemin. Ce qui reste à obtenir, c'est **une réponse écrite par prestataire**, à
+reporter dans son adaptateur — pas dans un document.
+
+---
+
 # La carte du chantier — ✅ terminée
 
 **53 fichiers modifiés · 3 fichiers supprimés · 3 864 insertions · 5 002 suppressions.**
@@ -1022,6 +1175,6 @@ l'encombre.
 | ~~PO-8~~ | ~~La précommande survit-elle sans séquestre ?~~ | ✅ **Tranché : on la garde**, avec l'encaissement **différé à l'atteinte du seuil**. Personne n'est débité avant ; si le seuil tombe, **il n'y a rien à rembourser** — `R-N8` est satisfaite sans détenir de fonds. ⚠️ **Risque résiduel assumé** : un mobile money **ne se pré-autorise pas**. Entre l'engagement et le débit, une part des acheteuses n'aura plus la somme, **et le seuil « atteint » ne le sera plus tout à fait**. Le traitement de ces échecs est une décision d'implémentation *(`F15.8`)*, plus de périmètre. |
 | **PO-9** | Le donateur `D` était défini comme **« web, sans compte »**. Désigner un compte bénéficiaire puis revenir confirmer après négociation suppose une session. | À trancher : compte léger, ou lien signé envoyé par courriel. |
 | **PO-10** | **Durée de tenue de l'article** pendant la négociation du point de remise *(DP-10)*. 30 minutes *(`F1.10`)* ne suffisent pas entre deux fuseaux horaires. | ⚠️ Durée à arrêter. |
-| **PO-11** | **Chaque opérateur expose-t-il une interrogation de statut par notre référence ?** *(`R-M7`)* | ✅ **Stratégie tranchée** : **on ne rejoue jamais à l'aveugle** *(`R-M7`)* — on interroge d'abord, on ne rejoue que si la réponse est explicitement « non effectuée ». La clé d'idempotence *(`R-M2`)* reste en seconde ligne. ⚠️ **Reste à vérifier auprès de MVola, Orange Money et Airtel** : l'existence et la fiabilité de cette interrogation. **Exigence plus faible et plus courante** qu'une garantie d'idempotence. |
+| **PO-11** | **Chaque opérateur expose-t-il une interrogation de statut par notre référence ?** *(`R-M7`)* | ✅ **Non bloquant depuis `DP-21`** : la réponse est une **capacité déclarée** par adaptateur *(`F4.15`)*, et un prestataire sans interrogation est cantonné à la patte pivot. La question reste à poser — **par écrit, à MVola, Orange Money, Airtel, GoalPay et Papi** — mais plus rien ne l'attend pour démarrer. ✅ **Stratégie tranchée** : **on ne rejoue jamais à l'aveugle** *(`R-M7`)* — on interroge d'abord, on ne rejoue que si la réponse est explicitement « non effectuée ». La clé d'idempotence *(`R-M2`)* reste en seconde ligne. ⚠️ **Reste à vérifier auprès de MVola, Orange Money et Airtel** : l'existence et la fiabilité de cette interrogation. **Exigence plus faible et plus courante** qu'une garantie d'idempotence. |
 | **PO-12** | **Les valeurs de la suspension automatique** *(`R-T8` à `R-T8sexies`)* | ⚠️ **Réglages, plus décisions de conception** *(`DP-13`)* — la classification est faite par l'IA, la liste de motifs a disparu. **Configurés par l'Admin** *(`F11.6`)* : le seuil `N` du niveau 1 · la **preuve minimale** aux niveaux 2 et 3 · **le délai de vérification** *(`R-T8quinquies`, c'est un engagement)* · le **seuil d'alerte du taux d'infirmation** *(`R-T8sexies`)*. |
 | ~~PO-13~~ | ~~Un seul compte Admin JP, ou deux ?~~ | ✅ **Tranché : deux, avec validation croisée** sur les paramètres sensibles — seuils de suspension, paliers d'abonnement, durées. **Proposé par l'un, confirmé par l'autre** *(`R-O1`, table `parametre_modification`)*. Un compte unique pouvant couper toutes les boutiques du pays est un point de défaillance unique **et une cible**. |

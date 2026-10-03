@@ -1,12 +1,14 @@
 # EP04 — Paiement
 
-> 8 fonctionnalités · vague 1 · module `paiement`.
+> 10 fonctionnalités · vague 1 · module `paiement`.
 > Socle : [PLAN_SOCLE.md](PLAN_SOCLE.md) · gabarit détaillé : [EP00-identite.md](EP00-identite.md).
-> **Amont** : [`JP_DECISIONS_PRODUIT.md`](../docs/JP_DECISIONS_PRODUIT.md) — `DP-07`, `DP-15`, `DP-16`.
+> **Amont** : [`JP_DECISIONS_PRODUIT.md`](../docs/JP_DECISIONS_PRODUIT.md) — `DP-07`, `DP-15`, `DP-16`, `DP-21`.
 
 **On fait comme tout le commerce en ligne : le client paie, le vendeur reçoit son argent, JP ne récupère que sa commission.** Un débit, une confirmation, **deux ou trois crédits éclatés** *(`DP-16`)*.
 
 **Le séquestre est supprimé** *(`DP-07`)* et **JP ne détient aucun fonds, à aucun moment** *(`R-M9`)* : les crédits vont directement sur les comptes des bénéficiaires. Ce qui est enregistré chez JP, c'est **la transaction**, jamais l'argent — et c'est ça, la traçabilité *(`D-21`)*.
+
+**Aucun prestataire n'est supposé** *(`DP-21`)*. API opérateur directe *(MVola, Orange Money)*, agrégateur *(GoalPay, Papi)* ou carte : chacun **déclare ce qu'il sait faire** — éclater, créditer un tiers, verser, répondre sur le sort d'une référence — et le service lit cette déclaration *(`F4.15`)*. Le chemin custodial, où JP collecte puis reverse, est **écrit et dormant** *(`F4.16`)* : on le paie une fois, à froid, plutôt qu'en urgence sur des paiements en cours.
 
 **La boutique choisit son mode** *(`DP-15`)* : **abonnement mensuel** — pas de patte commission, un seul crédit vers elle — ou **commission** — JP est crédité directement de sa part. **C'est l'éclatement qui rend la commission gratuite à collecter** : JP ne la récupère pas, elle lui est créditée.
 
@@ -14,6 +16,8 @@
 |---|---|---|---|---|
 | F4.1 | Paiement mobile money ⚠️ | P1 | M | complet |
 | F4.14 | **Éclatement du paiement** *(`DP-16`)* | P1 | M | complet |
+| **F4.15** | 🆕 **Capacités de prestataire et routage** *(`DP-21`)* | P1 | M | complet |
+| **F4.16** | 🆕 **Versement différé, chemin dormant** *(`DP-21`)* | P1 | S | complet |
 | F4.9 | ♻️ **Relevé des commissions** *(`DP-15`)* | P1 | S | moyen |
 | F4.10 | Reprise après échec de paiement | P1 | M | complet |
 | F4.11 | Facture PDF horodatée | P1 | M | complet |
@@ -61,6 +65,8 @@ de la boutique    (commission,    de la créatrice
 ### 2. Le repli, si le prestataire n'éclate pas *(`PO-11`)*
 
 **On code le repli, on préfère le nominal.** L'architecture supporte les deux — c'est ce qui évite d'attendre la réponse des opérateurs pour commencer.
+
+**Le choix entre les deux n'est pas une devinette** : il est lu dans `Capacites.eclatement` du prestataire routé *(`F4.15`)*. Une capacité non déclarée vaut `'aucun'` — et si ni l'éclatement ni le bénéficiaire tiers ne sont disponibles, le mode commission est refusé à l'activation, ou le chemin dormant `F4.16` prend le relais.
 
 - **R-M4** — **la requête vers la boutique est la requête pivot.** Émise en premier ; **son échec annule tout** : ni commande, ni requête suivante. Rien n'a bougé.
 - **R-M5** — **les requêtes secondaires sont rattrapables, jamais bloquantes.** Commission JP ou part créatrice : un échec **ne remet pas la commande en cause**, la somme due est enregistrée et rejouée.
@@ -140,6 +146,293 @@ depend: [F3.7]
 
 ---
 
+## F4.15 — Capacités de prestataire déclarées, et routage
+
+`P1 · M · complet` — **Règles** R-M2, R-M4, R-M7, R-M11 · **Décision** `DP-21` · **Bloque** `F4.14`, `F4.16`
+
+### 1. Conception
+
+Le plan écrivait « mode atomique **si disponible**, sinon requêtes ordonnées » sans jamais dire **qui répond à « disponible »**. Tant que ce mot n'est pas une donnée, le code le devine — et il le devine au moment le plus cher, en production, sur un paiement réel.
+
+**Un prestataire déclare ce qu'il sait faire. Le service lit cette déclaration. Il ne suppose jamais.**
+
+**Trois familles de prestataires, et le produit doit tenir avec n'importe laquelle** :
+
+| Famille | Exemples | Ce qu'on en attend, et ce qui manque souvent |
+|---|---|---|
+| **API opérateur directe** | MVola, Orange Money | couverture d'un seul opérateur · éclatement improbable · bénéficiaire tiers incertain · interrogation de statut à vérifier |
+| **Agrégateur** | GoalPay *(goalpay.pro)*, Papi *(papi.mg)* | plusieurs opérateurs en un seul contrat · **versement** souvent disponible · éclatement rarement atomique · dépendance à un tiers de plus |
+| **Carte** *(F4.2)* | agrégateur international | diaspora *(F16.4)* · devises étrangères · jamais de mobile money |
+
+**Ce qui est déclaré** :
+
+```ts
+type Capacites = {
+  operateurs: Operateur[];                            // mvola | orange | airtel | carte
+  eclatement: 'atomique' | 'sequentiel' | 'aucun';
+  beneficiairesTiers: boolean;   // créditer un compte qui n'est pas le nôtre
+  versement: boolean;            // pousser vers un MSISDN arbitraire (F4.16)
+  interrogation: boolean;        // connaître le sort d'une référence (R-M7)
+  rappel: 'signe' | 'non_signe' | 'aucun';
+  devises: string[];             // 'MGA', et EUR/USD pour la diaspora
+};
+```
+
+> ### La valeur par défaut est toujours la plus dégradée
+>
+> Un champ absent vaut `eclatement: 'aucun'`, `beneficiairesTiers: false`,
+> `versement: false`, `interrogation: false`. **Une capacité non déclarée est
+> une capacité absente** — l'inverse ferait qu'un adaptateur mal rempli prenne
+> le chemin nominal et casse sur un vrai paiement.
+
+**Les conséquences dures, et elles ne se négocient pas** *(`R-M11`)* :
+
+| Capacité manquante | Ce que le produit fait |
+|---|---|
+| `eclatement: 'aucun'` + `beneficiairesTiers: false` | l'éclatement est impossible : la boutique ne peut pas être créditée directement → seul le **mode abonnement** *(`DP-15`)* reste ouvert, ou le versement *(`F4.16`)* si un prestataire le porte |
+| `interrogation: false` | **aucun rejeu n'est permis** *(`R-M7` — on ne rejoue jamais à l'aveugle)*. Le prestataire est donc **inutilisable pour une patte secondaire** : il ne sert qu'au pivot |
+| `rappel: 'aucun'` | la confirmation ne peut venir que de la réinterrogation périodique : le délai d'attente affiché *(`F4.1`)* doit être allongé, et il est lu depuis la capacité, pas codé en dur |
+| opérateur non couvert | le moyen de paiement **n'apparaît pas** à l'écran de choix. Il n'est jamais grisé sans explication |
+
+**Le routage** — une table `(moyen, opérateur) → [préféré, replis…]`, **paramétrée par l'Admin** avec double validation *(`F11.6`, `DP-12`)*. Elle n'est pas dans le code : changer de prestataire un dimanche soir de panne ne doit pas demander un déploiement.
+
+**Le prestataire est figé sur le paiement**, comme le taux de commission l'est sur la commande *(`R-G3`)*. Un rappel qui arrive trois jours plus tard, après un changement de routage, doit être traité par l'adaptateur qui a émis la référence — sinon la signature ne vérifie plus et le paiement reste orphelin.
+
+**Cas d'échec**
+
+| Cas | Comportement |
+|---|---|
+| Aucun prestataire ne couvre un opérateur | le moyen disparaît de l'écran ; si plus aucun ne reste, la commande n'est pas créée et le dit |
+| Préféré indisponible | bascule sur le repli, **la capacité du repli est relue** — elle n'est pas supposée identique |
+| Capacité déclarée mais fausse en production | l'échec tombe dans le chemin `F4.14` déjà prévu ; l'écart est journalisé et alerte *(`F11.7`)* |
+| Rappel d'un prestataire retiré du routage | **traité quand même** — la route de rappel lit `paiement.prestataire`, pas la table de routage |
+
+### 2. Structure de code
+
+```
+apps/api/src/modules/paiement/prestataires/
+├─ Prestataire.ts            interface + type Capacites + valeurs par défaut dégradées
+├─ registre.ts               enregistrement, lecture des capacités, choix par (moyen, opérateur)
+├─ routage.ts                table paramétrée (F11.6), préféré + replis
+├─ directs/
+│  ├─ mvola.ts · orange.ts · airtel.ts
+├─ agregateurs/
+│  ├─ goalpay.ts · papi.ts
+└─ carte.ts
+```
+
+`registre.ts` est la seule pièce que `service.ts`, `eclatement.ts` et `rejeu.ts` consultent. **Aucun de ces trois fichiers ne nomme jamais un prestataire** — c'est le test d'architecture qui le garantit *(voir §5)*.
+
+### 3. Base de données
+
+Migration `..._f4_15_prestataire_et_routage` :
+
+```sql
+ALTER TABLE payment ADD COLUMN provider text NOT NULL DEFAULT 'inconnu';
+-- figé à l'initiation : c'est lui qui route le rappel et autorise le rejeu
+CREATE INDEX payment_provider_idx ON payment (provider, status);
+```
+
+Le routage vit dans `setting` *(`F11.6`)*, pas dans une table dédiée : c'est un paramètre sensible, il doit passer par la double validation existante et laisser une trace dans `parametre_modification`.
+
+**Les capacités ne sont pas en base.** Elles sont déclarées dans le code de l'adaptateur, avec lui, versionnées avec lui. Une capacité en base serait modifiable sans relire l'implémentation — c'est exactement la porte qui fait croire qu'un prestataire éclate alors qu'il ne le sait pas.
+
+### 4. Design
+
+**Prompt Stitch** — préambule commun, puis :
+
+```
+Screen 1 — buyer payment method list, capability-driven.
+Same layout as F4.1 screen 1, but produce three frames showing what the buyer
+sees as coverage changes: (a) all four rows present; (b) only "MVola" and "Carte
+bancaire" present, with no greyed rows and no explanation — absent means absent;
+(c) a single row plus a muted line "Un seul moyen de paiement est disponible
+en ce moment."
+
+Screen 2 — admin routing table (internal dashboard, not mobile).
+A table with columns "Moyen", "Prestataire préféré", "Replis", "Capacités" and
+one row per operator; the capabilities cell shows small chips like "éclatement
+séquentiel", "versement", "interrogation", with missing ones rendered as muted
+struck-through chips. A banner at the top reads "Toute modification demande la
+confirmation du second compte Admin." Include a diff-confirmation modal showing
+old value, new value, and the requesting account.
+```
+
+### 5. Backend
+
+`GET /moyens-paiement` → la liste **calculée depuis les capacités**, jamais une constante · `PUT /admin/routage-paiement` *(double validation, `F11.6`)* · `GET /admin/prestataires` → capacités déclarées, pour la table.
+
+**Tests** :
+- adaptateur déclarant `{}` → toutes capacités dégradées, aucun chemin nominal pris ;
+- `interrogation: false` → refus d'inscrire ce prestataire sur une patte secondaire, **au démarrage**, pas au premier rejeu ;
+- `eclatement: 'aucun'` + `beneficiairesTiers: false` + aucun prestataire à versement → le mode commission est **refusé à l'activation** pour la boutique, avec le motif ;
+- rappel reçu pour un prestataire retiré du routage → traité, signature vérifiée par l'adaptateur figé ;
+- bascule sur un repli → les capacités du repli sont relues ;
+- **contrôle d'architecture** : `service.ts`, `eclatement.ts` et `rejeu.ts` n'importent aucun fichier de `prestataires/directs/` ni de `prestataires/agregateurs/`. À ajouter à `scripts/check-architecture.mjs`.
+
+### 6. Frontend
+
+L'écran de choix d'opérateur *(`F4.1`)* lit `GET /moyens-paiement`. **Il ne contient aucune liste en dur** — c'est ce qui permet d'ouvrir Airtel ou de fermer Orange sans livrer une version.
+
+**Tests** : un seul moyen → pas de sélecteur, bouton direct ; aucun moyen → écran d'indisponibilité avec le numéro de la boutique, pas une page blanche.
+
+```issues
+feature: F4.15
+titre: Capacités de prestataire déclarées et routage paramétré
+epic: "04"
+phase: P1
+prio: M
+etapes: [conception, squelette, bdd, design, backend, frontend]
+depend: [F4.1]
+```
+
+---
+
+## F4.16 — Versement différé, le chemin dormant
+
+`P1 · S · complet` — **Règles** R-M9, R-M12, R-M13 · **Décision** `DP-21` · **Dépend de** F4.15
+
+### 1. Conception
+
+`DP-16` pose trois réponses possibles à `PO-11` et n'en conçoit que deux. La troisième — **aucun prestataire ne sait créditer un bénéficiaire tiers** — y est traitée comme une catastrophe : *« l'argent passe par JP, et le risque juridique avec »*.
+
+C'est vrai, et ce n'est pas une raison pour ne pas l'écrire. **Un chemin non conçu est un chemin qu'on découvre sous contrainte**, le jour où le seul prestataire disponible ne fait que de la collecte.
+
+**Le chemin** :
+
+```
+1. collecte      acheteuse → compte JP chez le prestataire     (nature = collecte, pivot)
+2. dette         JP doit N montants à N bénéficiaires          (le journal la porte)
+3. versements    compte JP → mobile money boutique, créatrice  (nature = versement, secondaires)
+```
+
+**Ce que ça change, et c'est tout ce qui compte** :
+
+| | Éclatement *(nominal)* | Versement *(dormant)* |
+|---|---|---|
+| JP détient des fonds | jamais *(`R-M9`)* | **oui, entre 1 et 3** |
+| Le pivot | la patte boutique — son échec annule tout *(`R-M4`)* | **la collecte** |
+| Un secondaire qui échoue | une somme non versée, mais **jamais détenue** | **une dette de JP**, avec un âge et un porteur |
+| Régime juridique | `A-03` sans objet | **`A-03` rouvert** — loi 2016-056, art. 79-80 |
+| Le journal | trace un mouvement arrivé ailleurs | **porte un solde** |
+
+> ### Pourquoi c'est dormant et pas supprimé
+>
+> Le coût de l'écrire aujourd'hui est une colonne, un compte de journal et un
+> interrupteur. Le coût de l'écrire en urgence est une migration sur des
+> paiements en cours. **On paie le premier.**
+>
+> Et l'inverse est vrai aussi : **le laisser activable par inadvertance serait
+> pire que ne pas l'écrire.** D'où les trois verrous ci-dessous.
+
+**Les trois verrous d'activation** — les trois, pas deux :
+
+1. un prestataire déclare `versement: true` **et** `interrogation: true` *(sans interrogation, un versement échoué n'est pas rejouable, et la dette ne se solde jamais)* ;
+2. un paramètre Admin `paiement.mode = 'eclatement' | 'versement'`, en **double validation** *(`F11.6`, `DP-12`)*, tracé dans `parametre_modification` ;
+3. une **décision produit datée** qui rouvre `A-03` en connaissance de cause. Sans elle, le paramètre refuse la valeur `versement`.
+
+**R-M12** — **toute somme collectée et non versée est une dette portée, datée et alertable.** Un versement qui échoue produit une ligne de dette dont l'âge est un indicateur d'exploitation *(`F11.7`)*, pas une entrée de journal muette.
+
+**R-M13** — **en mode versement, la commande passe `PAYEE` à la collecte confirmée**, pas aux versements. Attendre les versements ferait dépendre l'expédition d'un virement sortant, et la boutique n'y peut rien.
+
+**Cas d'échec**
+
+| Cas | Comportement |
+|---|---|
+| Collecte échouée | ni commande, ni dette — rigoureusement le comportement du pivot `R-M4` |
+| Versement boutique échoué | commande `PAYEE`, dette ouverte, rejeu après interrogation *(`R-M7`)*, alerte au-delà du seuil d'âge |
+| Versement rejoué deux fois | clé d'idempotence par `(commandeId, beneficiaire)` — **pas par tentative** |
+| Retour en mode éclatement | les dettes ouvertes se soldent dans l'ancien mode ; **on ne migre jamais une dette en cours** |
+
+### 2. Structure de code
+
+```
+apps/api/src/modules/paiement/
+├─ versement.ts        ouverture de dette, émission, solde
+├─ dette.ts            lecture, âge, alerte
+└─ eclatement.ts       ← choisit entre les deux modes, déjà en place (F4.14)
+apps/api/src/jobs/rejeuVersements.ts
+apps/admin/src/features/paiement/EcranDettes.tsx
+```
+
+`versement.ts` réutilise `rejeu.ts` : l'interrogation avant rejeu *(`R-M7`)* est la même règle, elle n'est pas réécrite.
+
+### 3. Base de données
+
+Migration `..._f4_16_versement_dormant` :
+
+```sql
+ALTER TYPE payment_nature  AS ENUM ('collecte', 'versement');   -- nouveau type
+ALTER TABLE payment ADD COLUMN nature payment_nature NOT NULL DEFAULT 'collecte';
+ALTER TYPE ledger_account ADD VALUE 'jp_collecte';
+
+CREATE TABLE debt (
+  id uuid PRIMARY KEY,
+  order_id uuid NOT NULL REFERENCES sales_order(id) ON DELETE RESTRICT,
+  beneficiary_type beneficiary_type NOT NULL,
+  beneficiary_id uuid,
+  amount integer NOT NULL CHECK (amount > 0),
+  settled_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX debt_ouvertes ON debt (created_at) WHERE settled_at IS NULL;
+```
+
+**`ALTER TYPE … ADD VALUE` n'est pas transactionnel** sous PostgreSQL : la migration l'isole dans sa propre étape, avant toute utilisation de la valeur. Le piège est déjà connu du dépôt *(`ALTER TYPE … RENAME VALUE`, migration n° 12)*.
+
+`debt` est en **ajout seul sauf `settled_at`** : `REVOKE DELETE` dans la migration, comme `ledger_entry`. Une dette qui disparaît est une dette qu'on ne doit plus — ça ne s'efface pas, ça se solde.
+
+⚠️ **`ALTER DEFAULT PRIVILEGES` accorde `UPDATE`/`DELETE` aux tables futures.** Le piège a déjà mordu deux fois. `debt` porte son propre `REVOKE DELETE`, dans sa propre migration.
+
+### 4. Design
+
+**Prompt Stitch** — préambule commun, puis :
+
+```
+Screen — internal dashboard, "Sommes collectées non versées".
+A prominent summary card with the total held and a count, in a warning tone when
+any row exceeds the age threshold: "3 200 000 Ar dus · 14 versements en attente".
+Below, a table with columns "Commande", "Bénéficiaire", "Montant", "Âge",
+"Dernière tentative", "Motif", each row carrying a "Rejouer" action; rows past
+the threshold are tinted. A header banner states "Mode versement actif — JP
+détient des fonds entre la collecte et le versement." Include the empty state:
+"Aucune somme en attente" with a calm check icon.
+```
+
+Le bandeau n'est pas décoratif : **il rappelle à l'exploitant, chaque jour, le régime dans lequel le produit se trouve.**
+
+### 5. Backend
+
+`GET /admin/dettes?age=` · `POST /admin/dettes/:id/rejeu` *(interroge avant, `R-M7`)* · job `rejeuVersements` à intervalle croissant.
+
+**Tests** :
+- mode `eclatement` *(défaut)* → `versement.ts` n'est jamais appelé, aucune ligne `debt`, aucun compte `jp_collecte` mouvementé ;
+- paramètre passé à `versement` **sans** prestataire déclarant `versement: true` → refusé, avec le motif ;
+- paramètre passé à `versement` **sans** décision produit enregistrée → refusé ;
+- collecte confirmée → commande `PAYEE` *(`R-M13`)* et N dettes ouvertes ;
+- versement confirmé → dette soldée, `settled_at` posé, écriture de journal ;
+- rejeu avec la même clé → **un seul versement** ;
+- `DELETE` sur `debt` → refusé par les droits, pas par l'application ;
+- retour en mode `eclatement` avec des dettes ouvertes → elles restent rejouables.
+
+### 6. Frontend
+
+**Aucun écran acheteur, aucun écran boutique.** Le mode versement est invisible des deux côtés : l'acheteuse paie pareil, la boutique reçoit pareil — plus tard, et c'est le seul écart. Seul le tableau de bord interne le montre.
+
+**Tests** : écran vide en mode nominal ; tri par âge décroissant par défaut.
+
+```issues
+feature: F4.16
+titre: Versement différé, chemin dormant
+epic: "04"
+phase: P1
+prio: S
+etapes: [conception, squelette, bdd, design, backend, frontend]
+depend: [F4.15]
+```
+
+---
+
 ## F4.9 — Relevé des commissions ♻️
 
 `P1 · S · moyen` — **Règles** R-G1, R-G3 · **Décision** `DP-15`
@@ -168,7 +461,7 @@ depend: [F4.14]
 
 ## F4.1 — Paiement mobile money
 
-`P1 · M · complet` — **Règles** R-M1, R-M2 · **Recette** RB10 · **⚠️ décision J0 : prestataires**
+`P1 · M · complet` — **Règles** R-M1, R-M2 · **Recette** RB10 · **⚠️ décision J0 : prestataires** *(API opérateur directe, agrégateur — GoalPay, Papi —, ou les deux ; capacités en `F4.15`)*
 
 ### 1. Conception
 
@@ -197,9 +490,12 @@ apps/api/src/modules/paiement/
 ├─ routes.ts             POST /commandes/:id/paiement · POST /webhooks/paiement/:p
 ├─ service.ts            initier() · traiterRappel() · reinterroger()
 ├─ machine.ts            transitions strictes
-├─ prestataires/
-│  ├─ Prestataire.ts     ← interface : initier, verifierSignature, interroger
-│  ├─ mvola.ts · orange.ts · airtel.ts · carte.ts
+├─ prestataires/        ← interface, capacités et routage : F4.15
+│  ├─ Prestataire.ts     initier, verifierSignature, interroger + `Capacites`
+│  ├─ registre.ts · routage.ts
+│  ├─ directs/{mvola,orange,airtel}.ts
+│  ├─ agregateurs/{goalpay,papi}.ts
+│  └─ carte.ts
 ├─ idempotence.ts        délègue à plateforme/idempotence.ts
 ├─ erreurs.ts            PAIEMENT_ECHOUE · PAIEMENT_EXPIRE · MONTANT_INCOHERENT
 └─ *.test.ts
@@ -209,7 +505,7 @@ apps/mobile/src/features/paiement/
 └─ hooks/usePaiement.ts
 ```
 
-L'interface `Prestataire` est la seule dépendance publique : ajouter un opérateur ne touche pas le service.
+L'interface `Prestataire` est la seule dépendance publique : ajouter un opérateur ne touche pas le service. **Et `service.ts` ne nomme aucun prestataire** — un contrôle d'architecture le garantit *(`F4.15`)*.
 
 ### 3. Base de données
 
@@ -297,12 +593,16 @@ depend: [F3.7]
 
 ## F4.10 — Reprise après échec de paiement
 
-`P1 · M · complet` — **Recette RB10**
+`P1 · M · complet` — **Recette RB10** · **Règles** R-M7, R-M11
 
 ### 1. Conception
 Un paiement qui échoue ne doit **jamais** faire perdre le panier. À l'échec : réservation **maintenue** si le minuteur le permet, message expliquant le motif réel (solde insuffisant, code faux, délai dépassé, opérateur indisponible), et proposition de réessayer ou de changer de moyen.
 
 **Le motif réel, pas un message générique.** « Le paiement a échoué » ne dit pas à l'acheteuse si elle doit recharger son compte ou réessayer dans cinq minutes.
+
+**Le changement de moyen relit le routage** *(`F4.15`)* : « essayez Orange Money » ne s'affiche que si un prestataire couvre Orange à cet instant. Proposer un repli indisponible transforme un échec explicable en deuxième échec inexplicable.
+
+**Le rejeu d'une patte secondaire suppose `interrogation: true`** *(`R-M7`, `R-M11`)*. Un prestataire qui ne sait pas dire le sort d'une référence n'est jamais routé sur une patte secondaire — la contrainte est vérifiée **au démarrage**, pas au premier rejeu.
 
 ### 2. Structure de code
 `modules/paiement/reprise.ts` · `apps/mobile/src/features/paiement/ecrans/EcranEchecPaiement.tsx`.

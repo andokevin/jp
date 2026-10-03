@@ -1,6 +1,6 @@
 # EP14 — Contenu et fil social
 
-> 21 fonctionnalités · vague 2 · module `contenu`.
+> 23 fonctionnalités · vague 2 · module `contenu`.
 > Socle : [PLAN_SOCLE.md](PLAN_SOCLE.md) · gabarit détaillé : [EP00-identite.md](EP00-identite.md).
 
 > **Règle d'or, applicable à toute l'épique : aucun contenu ne peut être publié sans au moins un article achetable attaché** *(R-K1, recette **RB5**)*.
@@ -18,6 +18,8 @@
 | F14.15 | Réactions, commentaires, partages | P1 | M | complet |
 | F14.17 | Statistiques d'un contenu | P1 | M | complet |
 | F14.20 | Téléversement depuis la galerie | P1 | M | complet |
+| **F14.22** | 🆕 **Export d'un clip ou d'une story hors JP** *(`DP-20`)* | P1 | M | complet |
+| **F14.23** | 🆕 **Lien traçable par publication externe** *(`DP-20`)* | P1 | S | complet |
 | F14.4 | Enregistrement et montage simple | P1 | S | moyen |
 | F14.6 | Post photo « look du jour » | P1 | S | moyen |
 | F14.12 | Hashtags et pages de hashtag | P1 | S | moyen |
@@ -426,6 +428,8 @@ Par contenu : vues, **durée moyenne regardée**, clics vers l'article, « Je pr
 
 **L'entonnoir complet, pas un compteur de vues** *(R-K15)*. C'est ce qui distingue JP d'un réseau social : ici, une créatrice sait combien elle a fait gagner, pas combien elle a été vue. Un compteur de vues ne se monétise pas et n'aide pas à décider quoi publier ensuite.
 
+**Cet entonnoir s'arrête à la frontière de JP.** Un contenu publié sur Facebook *(F14.22)* y est regardé, et ces vues-là sont hors de portée. Ce qui en revient — visites et ventes — est compté à part par `F14.23`, dans une section distincte. **Les deux ne s'additionnent jamais** : mélanger une vue mesurée et une visite mesurée produirait un taux de conversion faux.
+
 ### 2. Structure de code
 `modules/contenu/statistiques.ts` · `apps/mobile/src/features/contenu/ecrans/EcranStatsContenu.tsx`.
 
@@ -465,6 +469,195 @@ phase: P1
 prio: M
 etapes: [conception, bdd, design, backend, frontend]
 depend: [F14.5, F15.4]
+```
+
+---
+
+## F14.22 — Export d'un clip ou d'une story pour publication hors JP
+
+`P1 · M · complet` — **Dépend de** F14.2, F14.20, F7.11 · **Décision** `DP-20` · **Bloque** F14.23
+
+### 1. Conception
+
+Le contenu produit dans JP y reste. `F7.11` partage **une adresse** ; le fil Facebook pousse la vidéo native et enterre les liens sortants. Pour aller chercher l'audience là où elle est, il faut sortir **le fichier**, pas l'adresse.
+
+- **B / C** : publie son clip ou sa story dans JP → « Publier aussi sur Facebook » → JP compose le fichier **sur le téléphone**, y ajoute une fin de 2 s portant le nom de la boutique et l'adresse courte, remplit le presse-papiers avec la légende, ouvre la feuille de partage native. Elle colle, elle publie.
+- **A** : rien. L'export est un geste d'auteur.
+
+> ### Le point de conception : le montage est local
+>
+> La source est déjà sur l'appareil — c'est celle que `F14.20` vient d'envoyer.
+> Si JP renvoyait le fichier transcodé, la boutique paierait l'envoi **puis** le
+> téléchargement : deux fois le volume, sur des données mobiles achetées à
+> l'unité. **Le serveur ne renvoie jamais la vidéo.** Il renvoie la légende, le
+> lien court et les paramètres de la fin de clip ; le téléphone fait le reste.
+>
+> Corollaire assumé : **l'export n'existe que tant que la source est sur
+> l'appareil.** Après une réinstallation, une galerie vidée ou une publication
+> faite depuis un autre téléphone, le bouton propose le partage de lien `F7.11`
+> à la place, et dit pourquoi.
+
+**La légende est pré-remplie, jamais imposée** : nom de l'article, prix en Ariary, lien court, puis les hashtags du contenu. Elle reste modifiable — une boutique écrit à ses clientes mieux qu'un gabarit.
+
+**Cas d'échec**
+
+| Cas | Comportement |
+|---|---|
+| Source absente de l'appareil | repli sur `F7.11`, message explicite sur la raison |
+| Composition impossible (mémoire, codec) | partage du fichier d'origine sans fin de clip, lien conservé dans la légende |
+| Presse-papiers refusé par le système | la légende reste affichée et sélectionnable à la main |
+| Aucune application de partage | la feuille native liste ce qui est installé — JP ne teste pas la présence de Facebook et n'a pas à la connaître |
+
+**Hors périmètre, explicitement** — la publication automatique sur la page Facebook. Elle suppose l'API Graph, la permission `pages_manage_posts`, une App Review Meta et un OAuth de page par boutique. C'est un chantier, pas une case à cocher, et il ne devient justifiable qu'une fois que `F14.23` aura montré que le canal convertit.
+
+### 2. Structure de code
+
+```
+apps/api/src/modules/contenu/
+└─ export.ts                     légende, lien court, paramètres de fin de clip
+
+apps/mobile/src/features/publication/
+├─ ecrans/EcranExport.tsx        aperçu, légende modifiable, bouton de partage
+├─ noyau/montageLocal.ts         concaténation source + fin de clip, sur l'appareil
+├─ noyau/finDeClip.ts            rendu des 2 s : nom de boutique, adresse courte
+└─ api/export.ts
+```
+
+`montageLocal.ts` est la seule pièce délicate : elle s'appuie sur le module de traitement vidéo d'Expo, et **échoue proprement** — un export raté rend le fichier d'origine, il ne bloque jamais la publication.
+
+### 3. Base de données
+
+**Aucune migration.** L'export ne crée pas d'objet : il produit un `ShareLink` *(F14.23)* et un fichier qui ne vit que sur le téléphone. `contenu` est inchangé.
+
+### 4. Design
+
+**Prompt Stitch** — préambule commun, puis :
+
+```
+Screen — "Publier hors de JP".
+Vertical order: a 9:16 video preview card at the top showing the clip with a
+small overlaid badge in the lower right reading "boutique.jp/a/K3F2" to preview
+the end card; then a section label "Légende" above a multi-line editable text
+area pre-filled with "Robe wax bleue — 50 000 Ar\njp.mg/a/K3F2\n#robelongue
+#noeljp", with a trailing "Copier" ghost button; then a muted helper line "La
+légende est copiée : collez-la dans Facebook."; then a full-width primary button
+"Partager la vidéo" and a secondary text button "Partager seulement le lien".
+Include a variant state where the source video is no longer on the device: the
+preview card is replaced by a muted panel with an info icon and the text "La
+vidéo n'est plus sur ce téléphone — vous pouvez encore partager le lien", the
+primary button being "Partager le lien".
+```
+
+Les quatre états : composition en cours *(barre de progression, annulable)*, prête, échec de composition *(repli proposé, pas une impasse)*, source absente.
+
+### 5. Backend
+
+`GET /contenus/:id/export` → `{ legende, lienCourt, codePartage, finDeClip: { nomBoutique, adresseCourte } }`.
+
+L'appel **crée le `ShareLink`** *(F14.23)* et le renvoie. Idempotent par `(contenuId, canal)` : réexporter le même clip vers le même canal rend le même code, sinon les statistiques se fragmentent en autant de tentatives.
+
+**Tests** : légende contenant le prix en Ariary entier ; deux appels successifs → un seul `ShareLink` ; contenu d'une autre boutique → 403 ; contenu non publié → 409.
+
+### 6. Frontend
+
+La composition tourne **hors du fil d'interface** et reste annulable. Le bouton secondaire « Partager seulement le lien » est toujours présent : c'est le chemin de repli, et il ne doit jamais être caché derrière un échec.
+
+**Tests** : composition réussie → fichier au format attendu ; source absente → variante affichée, bouton principal changé ; annulation en cours de composition → aucun fichier laissé sur l'appareil.
+
+```issues
+feature: F14.22
+titre: Export d'un clip ou d'une story pour publication hors JP
+epic: "14"
+phase: P1
+prio: M
+etapes: [conception, squelette, design, backend, frontend]
+depend: [F14.2, F14.20, F7.11]
+```
+
+---
+
+## F14.23 — Lien traçable par publication externe
+
+`P1 · S · complet` — **Dépend de** F14.22, F14.17 · **Décision** `DP-20`
+
+### 1. Conception
+
+`F14.17` mesure un entonnoir complet — vues, clics, « Je prends », ventes — **pour un contenu regardé dans JP**. Un clip publié sur Facebook est regardé sur Facebook : ces vues-là, JP ne les verra jamais, et prétendre le contraire produirait un chiffre faux.
+
+**Ce que JP peut voir est plus étroit et parfaitement vrai** : les clics sur son propre lien, et les commandes qui en découlent.
+
+- **B / C** : sur l'écran de statistiques du contenu, une section « Hors de JP » — une ligne par canal : `Facebook · 312 clics · 11 commandes · 340 000 Ar`.
+- **B** : sait donc quel clip travaille, et lequel ne travaille pas. C'est la seule information qui permet de décider quoi publier la semaine suivante.
+
+**L'attribution** : le lien porte le code du `ShareLink`, déposé en session à l'ouverture de la page. Une commande passée dans la fenêtre d'attribution l'incrémente. **La fenêtre est celle de l'affiliation** *(`R-N2`, 7 jours)* — deux fenêtres différentes dans le même produit donneraient deux chiffres inconciliables pour la même vente.
+
+**L'invariant qui protège le chiffre** : `ShareLink.orders` ne compte que des commandes **payées**. Compter les commandes créées gonflerait le canal de tout ce qui expire *(F3.10)*.
+
+> ### Ce que cette fonctionnalité rend possible, et qui est le vrai sujet
+>
+> Sans elle, la stratégie « se brancher sur Facebook » n'est pas mesurable, donc
+> pas pilotable, donc pas réfutable. Avec elle, la question « est-ce que
+> l'audience Facebook achète sur JP ? » reçoit un nombre au bout de deux
+> semaines. C'est le même reproche que le backlog faisait déjà à `F2.21` : **la
+> mesure est la partie non négociable.**
+
+### 2. Structure de code
+
+```
+apps/api/src/modules/contenu/
+├─ export.ts              ← crée le lien (F14.22)
+└─ statistiques.ts        ← section « hors de JP »
+
+apps/api/src/modules/commande/attribution.ts   ← incrémente à l'encaissement
+apps/web/src/features/redirection/             ← /a/:code → fiche, dépôt du code
+apps/mobile/src/features/contenu/composants/BlocHorsJp.tsx
+```
+
+`attribution.ts` est **partagé avec l'affiliation** *(F15.4)* : une seule lecture du code déposé, deux effets — la commission de la créatrice et le compteur du lien.
+
+### 3. Base de données
+
+**Aucune migration.** `share_link` existe déjà *(`code`, `creator_id`, `target_type`, `target_id`, `channel`, `clicks`, `signups`, `orders`)*. `channel` porte `facebook`, `whatsapp`, `messenger`, `autre`. Un index est ajouté si la lecture par contenu se révèle chaude — `share_link_target_idx` existe déjà et suffit.
+
+### 4. Design
+
+**Prompt Stitch** — préambule commun, puis :
+
+```
+Screen — addition to the content statistics screen.
+Below the existing in-app funnel, a separated section with the header "Hors de
+JP" and a muted subtitle "Nous ne voyons pas les vues sur Facebook, seulement
+les visites et les ventes." Then one row per channel, each with a small channel
+glyph, the channel name, and three figures laid out in columns: "312 visites",
+"11 commandes", "340 000 Ar". Include an empty state for the section: a muted
+panel with the text "Ce contenu n'a pas encore été publié hors de JP" and a
+ghost button "Publier sur Facebook".
+```
+
+Le sous-titre n'est pas décoratif : il empêche la boutique de lire « 312 » comme un nombre de vues et de conclure que Facebook ne lui apporte rien.
+
+### 5. Backend
+
+`GET /contenus/:id/statistiques` gagne `horsJp: [{ canal, clics, commandes, montant }]` · `GET /a/:code` *(web)* → 302 vers la cible, dépôt du code, `clicks++`.
+
+**Le compteur de clics n'authentifie rien** : la redirection est publique et incrémente sur présentation d'un code. Elle est donc **plafonnée par adresse et par code** — sans ce plafond, n'importe qui gonfle le chiffre d'une boutique, et c'est exactement le défaut relevé sur `verifierJeton` en `F0.2` : un écrit déclenchable par un inconnu.
+
+**Tests** : commande payée dans la fenêtre → `orders` incrémenté une fois ; commande annulée → non comptée ; réservation expirée → non comptée ; deux ouvertures du même lien par la même adresse en une minute → un seul clic ; code inconnu → 404, pas de création.
+
+### 6. Frontend
+
+La section « hors de JP » est **repliée par défaut** tant qu'aucun export n'a eu lieu, pour ne pas ouvrir l'écran sur un tableau vide.
+
+**Tests** : contenu jamais exporté → état vide avec l'action ; montants en Ariary entiers ; canaux triés par commandes décroissantes.
+
+```issues
+feature: F14.23
+titre: Lien traçable par publication externe
+epic: "14"
+phase: P1
+prio: S
+etapes: [conception, design, backend, frontend]
+depend: [F14.22, F14.17]
 ```
 
 ---

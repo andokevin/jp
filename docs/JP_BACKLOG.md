@@ -244,7 +244,8 @@ Le cœur du produit. Slides 7, 8, 15.
 | F2.18 | Vente flash à compte à rebours | P3 | W |
 | F2.19 | Enchère en direct | P3 | W |
 | F2.20 | Épingler un message dans le chat | P1 | C |
-| F2.21 | Rediffusion simultanée vers Facebook ⚠️ | P2 | S |
+| F2.21 | ♻️ **Rediffusion simultanée vers Facebook** *(`DP-20`)* | P1 | S |
+| F2.23 | 🆕 **Annonce de direct exportable vers Facebook** *(`DP-20`)* | P1 | S |
 | F2.22 | 🆕 **Liste des articles du direct, côté acheteur** *(`DP-06`)* | P1 | M |
 
 ### F2.3 — Démarrer un direct
@@ -302,9 +303,20 @@ Slide 15, point 1. Le différenciateur le plus fort de la phase 2.
 - **A** : ouvre le replay → une frise sous la vidéo montre les articles → appui sur un article → saut à la minute → « Je prends » fonctionne exactement comme en direct, sur le stock restant.
 - **AN** : arrive sur un replay partagé plusieurs jours après — **le direct ne meurt plus à minuit.**
 
-### F2.21 — Rediffusion vers Facebook ⚠️
-- **V** : diffuse simultanément sur JP et sur sa page Facebook, avec le lien JP épinglé en commentaire.
-- **⚠️ Décision stratégique** : c'est le pont indispensable au démarrage (l'audience est sur Facebook), mais ça retarde la migration vers JP. Recommandation : l'activer en phase de lancement, mesurer le taux de bascule, le restreindre ensuite aux paliers d'abonnement payants.
+### F2.21 — Rediffusion vers Facebook ♻️ *(`DP-20`)*
+- **V** : colle **une fois** l'adresse et la clé de flux de sa page Facebook dans ses réglages. À chaque direct, un interrupteur « Diffuser aussi sur Facebook ». Elle épingle en commentaire le lien préparé par `F2.23`.
+- **A** : ne voit aucune différence — le direct JP est identique, rediffusé ou non.
+- **AN** : regarde **sur Facebook, sans bouger**, et n'ouvre JP que pour acheter. C'est la répartition recherchée : Facebook garde l'audience et la vidéo, JP prend la commande, le paiement, la livraison et l'historique.
+- **L'objection d'origine tombe** : le téléphone n'envoie qu'**une seule fois**, vers JP. C'est le prestataire vidéo qui republie vers Facebook Live. Le travail côté JP se réduit à conserver la destination et à demander le relais — à condition que le prestataire sache le faire, ce qui devient un **critère de sélection en J0** (CDC §7.1).
+- **Invariant** : le direct JP est la source de vérité. Une rediffusion qui échoue n'interrompt jamais le direct, et son erreur ne doit jamais ressembler à une erreur de direct — une vendeuse qui croit son direct tombé coupe et recommence.
+- **Ce que ça ne fait pas** : récupérer les commentaires Facebook. Une commande annoncée en commentaire **n'est pas une commande JP**, et le produit ne doit pas laisser croire le contraire.
+
+### F2.23 — Annonce de direct exportable vers Facebook 🆕 *(`DP-20`)*
+**`F2.2` notifie les abonnés — c'est-à-dire les gens déjà sur JP. L'audience qu'on veut aller chercher est précisément celle qui ne l'est pas encore.**
+- **V** : à la programmation, JP compose un visuel 9:16 — affiche, titre, date et heure, adresse courte — qu'elle publie en story ou en post Facebook la veille.
+- **V** : **au démarrage**, un appui produit le visuel « En direct maintenant » et copie la légende avec le lien. C'est le moment qui compte, et celui qu'on oublie : une annonce publiée la veille ne fait venir personne à 20 h.
+- **AN** : ouvre le lien → page du direct, consultable sans compte (`F0.10`), avec l'aperçu riche déjà spécifié en `F7.11`.
+- **Le visuel est composé sur le téléphone**, pour la même raison qu'en `F14.22` : l'affiche y est déjà, un rendu serveur coûterait un téléchargement à chaque annonce.
 
 ---
 
@@ -376,6 +388,8 @@ Slide 14.
 | F4.1 | Paiement MVola / Orange Money / Airtel Money ⚠️ | P1 | M |
 | F4.2 | Paiement par carte bancaire (agrégateur) ⚠️ | P1 | S |
 | F4.14 | **Éclatement du paiement** *(`DP-16`)* | P1 | M |
+| F4.15 | 🆕 **Capacités de prestataire et routage** *(`DP-21`)* | P1 | M |
+| F4.16 | 🆕 **Versement différé, chemin dormant** *(`DP-21`)* | P1 | S |
 | F4.9 | ♻️ **Relevé des commissions** *(`DP-15`)* | P1 | S |
 | F4.10 | Reprise après échec de paiement, **et rejeu des pattes secondaires** | P1 | M |
 | F4.11 | Facture PDF horodatée, des deux côtés | P1 | M |
@@ -412,6 +426,25 @@ Slide 14.
 > ⚠️ **`PO-11` est la question la plus importante du projet.** Si aucun
 > bénéficiaire tiers n'est possible, l'argent devra transiter par JP — **et
 > l'exposition juridique reviendra**.
+
+### F4.15 — Capacités de prestataire et routage 🆕 *(`DP-21`)*
+**Le plan disait « mode atomique si disponible » sans jamais dire qui répond à « disponible ». Tant que ce mot n'est pas une donnée, le code le devine — en production, sur un paiement réel.**
+- **Trois familles, et le produit tient avec n'importe laquelle** : **API opérateur directe** (MVola, Orange Money) — un seul opérateur, éclatement improbable ; **agrégateur** (GoalPay `goalpay.pro`, Papi `papi.mg`) — plusieurs opérateurs en un contrat, versement souvent disponible ; **carte** — la diaspora (`F16.4`).
+- **Chaque adaptateur déclare** : opérateurs couverts, `eclatement` (atomique / séquentiel / aucun), `beneficiairesTiers`, `versement`, `interrogation`, type de rappel, devises. **Une capacité non déclarée est une capacité absente** — la valeur par défaut est toujours la plus dégradée.
+- **Trois conséquences qui ne se négocient pas** : sans éclatement **ni** bénéficiaire tiers → seul le mode abonnement reste ouvert (`DP-15`), ou le versement (`F4.16`) · sans interrogation → **aucun rejeu** (`R-M7`), donc le prestataire ne sert que sur la patte pivot · sans rappel → le délai d'attente affiché est lu depuis la capacité, pas codé en dur.
+- **OP** : route `(moyen, opérateur) → préféré + replis` depuis le tableau de bord interne, en **double validation** (`F11.6`). Changer de prestataire un dimanche soir de panne ne doit pas demander un déploiement.
+- **A** : ne voit que les moyens réellement couverts. Aucun moyen grisé sans explication.
+- **Le prestataire est figé sur le paiement.** Un rappel qui arrive trois jours plus tard, après un changement de routage, est traité par l'adaptateur qui a émis la référence — sinon la signature ne vérifie plus et le paiement reste orphelin.
+
+### F4.16 — Versement différé, chemin dormant 🆕 *(`DP-21`)*
+**`DP-16` pose trois réponses à `PO-11` et n'en conçoit que deux. La troisième — aucun prestataire ne sait créditer un bénéficiaire tiers — y est redoutée, pas écrite. Un chemin non conçu est un chemin qu'on découvre sous contrainte.**
+- **Le chemin** : collecte vers un compte JP → **dette portée, datée, alertable** → versements sortants vers la boutique et la créatrice.
+- **Ce que ça change** : JP **détient des fonds** entre la collecte et le versement · le pivot devient la collecte, plus la patte boutique · un secondaire qui échoue devient **une dette**, pas seulement une somme non versée · **`A-03` est rouvert** — loi 2016-056, art. 79-80.
+- **Trois verrous d'activation simultanés** : un prestataire déclarant `versement` **et** `interrogation` · un paramètre Admin en double validation (`F11.6`) · **une décision produit datée** qui rouvre `A-03` en connaissance de cause. Sans la troisième, le paramètre refuse la valeur.
+- **`R-M13`** : en mode versement, la commande passe `PAYEE` **à la collecte confirmée**, pas aux versements. Faire dépendre l'expédition d'un virement sortant punirait la boutique pour quelque chose qu'elle ne contrôle pas.
+- **OP** : voit « sommes collectées non versées », avec l'âge de chaque dette et un seuil d'alerte (`F11.7`). Le bandeau rappelle chaque jour le régime dans lequel le produit se trouve.
+- **Invisible des deux côtés** : l'acheteuse paie pareil, la boutique reçoit pareil — plus tard, et c'est le seul écart.
+- **Pourquoi l'écrire maintenant** : une colonne, un énuméré, un compte de journal, une table et un interrupteur. Écrit en urgence, c'est une migration sur des paiements en cours.
 
 ### F4.9 — Relevé des commissions ♻️ *(`DP-15`)*
 
@@ -840,6 +873,8 @@ Pas des fonctionnalités visibles, mais des conditions de survie sur ce marché.
 | F14.19 | Contenu épinglé sur le profil | P2 | C |
 | F14.20 | Téléversement depuis la galerie | P1 | M |
 | F14.21 | Sous-titres automatiques | P2 | S |
+| F14.22 | 🆕 **Export d'un clip ou d'une story hors JP** *(`DP-20`)* | P1 | M |
+| F14.23 | 🆕 **Lien traçable par publication externe** *(`DP-20`)* | P1 | S |
 
 ### F14.1 — Story 24 h shoppable
 - **V / C** : appuie sur « + » → photo ou vidéo de 15 s → **attache un article** (obligatoire, `F14.5`) → publie. Disparaît après 24 h. Les stories sont la forme la moins coûteuse à produire : c'est celle qui remplira le fil au quotidien.
@@ -877,6 +912,20 @@ Pas des fonctionnalités visibles, mais des conditions de survie sur ce marché.
 
 ### F14.17 — Statistiques d'un contenu
 - **C / V** : par contenu — vues, durée moyenne regardée, clics vers l'article, « Je prends », ventes, gains. **L'entonnoir complet, pas un compteur de vues.** C'est ce qui distingue JP d'un réseau social : ici, une créatrice sait combien elle a fait gagner, pas combien elle a été vue.
+
+### F14.22 — Export d'un clip ou d'une story hors JP 🆕 *(`DP-20`)*
+**`F7.11` partage une adresse ; le fil Facebook pousse la vidéo native et enterre les liens sortants. Pour aller chercher l'audience là où elle est, il faut sortir le fichier, pas l'adresse.**
+- **V / C** : publie son clip dans JP → « Publier aussi sur Facebook » → JP compose la vidéo **sur le téléphone**, y ajoute une fin de 2 s avec le nom de la boutique et l'adresse courte, copie la légende (article, prix en Ariary, lien, hashtags), ouvre la feuille de partage native. Elle colle, elle publie.
+- **Le montage est local, et c'est la décision qui commande tout le reste.** La source est déjà sur l'appareil. Si JP renvoyait le fichier transcodé, la boutique paierait l'envoi **puis** le téléchargement : deux fois le volume, sur des données mobiles achetées à l'unité.
+- **Conséquence assumée** : l'export n'existe que tant que la source est sur l'appareil. Après une réinstallation ou une galerie vidée, le bouton propose le partage de lien (`F7.11`) et dit pourquoi.
+- **Hors périmètre** : publier automatiquement sur la page Facebook. API Graph, `pages_manage_posts`, App Review Meta, OAuth de page par boutique — un chantier, pas une case à cocher, et il ne se justifie qu'une fois que `F14.23` aura montré que le canal convertit.
+
+### F14.23 — Lien traçable par publication externe 🆕 *(`DP-20`)*
+- **V / C** : sur les statistiques du contenu, une section « Hors de JP » — une ligne par canal : `Facebook · 312 visites · 11 commandes · 340 000 Ar`. C'est la seule information qui permet de décider quoi publier la semaine suivante.
+- **L'entonnoir de `F14.17` s'arrête à la frontière de JP.** Un clip publié sur Facebook y est regardé ; ces vues-là sont hors de portée, et prétendre le contraire produirait un chiffre faux. Ce que JP peut voir est plus étroit et parfaitement vrai : les visites sur son propre lien et les ventes qui en découlent. **Les deux ne s'additionnent jamais.**
+- **Attribution** : le lien porte le code du partage, déposé en session à l'ouverture. La fenêtre est **celle de l'affiliation** (`R-N2`, 7 jours) — deux fenêtres différentes donneraient deux chiffres inconciliables pour la même vente.
+- **Invariant** : seules les commandes **payées** sont comptées. Compter les commandes créées gonflerait le canal de tout ce qui expire (`F3.10`).
+- **Sans cette fonctionnalité, la stratégie « se brancher sur Facebook » n'est pas mesurable, donc pas réfutable.** C'est le reproche que le backlog faisait déjà à `F2.21` : la mesure est la partie non négociable.
 
 ### F14.21 — Sous-titres automatiques
 - **A** : regarde sans le son (transport, bureau, entourage). Sans sous-titres, une part importante du contenu n'est pas consommable. Génération automatique en malgache et en français, corrigeable par l'autrice.
@@ -1360,7 +1409,7 @@ En revanche, **trois choses doivent être faites en phase 1 sous peine de coûte
 2. **F1.10 — La durée de réservation.** Elle arbitre entre conversion et gel du stock. À mesurer dès les premiers directs.
 3. ~~**F10.2 — Le taux de commission.**~~ ❌ **Sans objet** *(`DP-08`)*. Remplacée par : **quels montants et quels quotas pour les paliers d'abonnement ?** *(`PO-6`)*
 4. **F4.6 — Le délai de libération automatique des fonds.** Trop long, les boutiques partent. Trop court, la protection de l'acheteuse est fictive.
-5. **F2.21 — La rediffusion vers Facebook.** Pont d'acquisition ou frein à la migration ?
+5. ~~**F2.21 — La rediffusion vers Facebook.**~~ ✅ **Tranchée** *(`DP-20`)* : **on se branche, on ne concurrence pas.** La rediffusion passe en `P1`, l'audience reste sur Facebook, et JP prend le relais sur la commande. La mesure reste la contrepartie — `F14.23` la rend obligatoire, et c'est elle qui dira si le canal convertit.
 6. **F5.8 — Qui paie le retour ?** Sur des paniers faibles, le coût du retour peut dépasser la marge.
 7. **F7.14 — Messagerie privée ou non.** Rouvrir le canal que le produit est censé supprimer.
 
