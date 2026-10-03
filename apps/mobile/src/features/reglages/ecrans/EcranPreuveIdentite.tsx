@@ -29,11 +29,20 @@ export function EcranPreuveIdentite({
   language,
   email,
   surAnnulation,
+  explication,
+  texteHorsLigne,
 }: {
   readonly flow: Reverify;
   readonly language: ScreenLanguage;
   readonly email: string;
   readonly surAnnulation: () => void;
+  /**
+   * POURQUOI on redemande — propre à chaque appelant *(D10)*. Par défaut, la
+   * phrase des appareils ; la suppression de compte (F0.11) passe la sienne.
+   */
+  readonly explication?: string;
+  /** Ce qu'on ne peut pas faire hors ligne. Même défaut, même raison. */
+  readonly texteHorsLigne?: string;
 }) {
   const t = LABELS[language];
   const { state, dispatch } = flow;
@@ -64,7 +73,7 @@ export function EcranPreuveIdentite({
        * de savoir avant de taper un secret : que le geste est définitif, et
        * qu'on ne le redemandera pas dans la foulée.
        */}
-      <Text style={styles.explication}>{t.reverifyExplain}</Text>
+      <Text style={styles.explication}>{explication ?? t.reverifyExplain}</Text>
 
       {state.step === 'password' ? (
         <>
@@ -156,7 +165,7 @@ export function EcranPreuveIdentite({
         </>
       )}
 
-      {state.offline ? <Aide texte={t.reverifyOffline} /> : null}
+      {state.offline ? <Aide texte={texteHorsLigne ?? t.reverifyOffline} /> : null}
 
       <View style={styles.actions}>
         <BoutonTexte texte={t.cancel} surAppui={surAnnulation} />

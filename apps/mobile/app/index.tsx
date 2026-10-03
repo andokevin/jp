@@ -24,13 +24,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { getLocales } from 'expo-localization';
-import {
-  ACCOUNT_LABELS,
-  ClientApi,
-  IdentityClient,
-  screenLanguage,
-  type JetonEnCours,
-} from '@jp/identite';
+import { ACCOUNT_LABELS, screenLanguage, type ClientApi, type JetonEnCours } from '@jp/identite';
 import type { auth } from '@jp/contracts';
 import type { Language } from '@jp/i18n';
 
@@ -44,10 +38,9 @@ import {
 import { PALETTE, SERIF } from '../src/composants/theme.js';
 import { baseApi } from '../src/noyau/config.js';
 import { langueDepuisEtiquettes } from '../src/noyau/langue.js';
-import { libelleAppareil } from '../src/noyau/libelle-appareil.js';
 import { CLES } from '../src/noyau/magasin.js';
 import { FileEcritures, MagasinFileAppareil } from '../src/noyau/hors-ligne.js';
-import { creerRafraichissement } from '../src/noyau/rafraichissement.js';
+import { creerClientApi } from '../src/noyau/client-api.js';
 import { ecouterReseau } from '../src/noyau/abonnements.js';
 import {
   compteLocal,
@@ -88,22 +81,7 @@ export default function Accueil() {
    */
   const jeton = useRef<JetonEnCours | null>(null);
 
-  const client = useMemo(() => {
-    const identite = new IdentityClient({ base: BASE, language: langue });
-    return new ClientApi({
-      base: BASE,
-      langue,
-      libelleAppareil: libelleAppareil(),
-      session: () => jeton.current,
-      rafraichir: creerRafraichissement({
-        client: identite,
-        magasin: secret,
-        surRotation: (neuf) => {
-          jeton.current = neuf;
-        },
-      }),
-    });
-  }, [langue]);
+  const client = useMemo(() => creerClientApi({ base: BASE, langue, jeton }), [langue]);
 
   // ── Le démarrage : lire le trousseau, et ne rien afficher avant ───────────
   useEffect(() => {
@@ -179,9 +157,10 @@ export default function Accueil() {
   /** Le jeton est relu à chaque requête : la rotation F0.2 le remplace en place. */
   const accueil = (surAppareils: () => void) => (
     <AccueilProvisoire
+      client={client}
       langue={langue}
       token={() => jeton.current?.token ?? null}
-      email={compte?.email ?? null}
+      compte={compte}
       surAppareils={surAppareils}
     />
   );
@@ -247,21 +226,30 @@ function Attente() {
  * personne ne verra jamais — recette comprise.
  */
 function AccueilProvisoire({
+  client,
   langue,
   token,
-  email,
+  compte,
   surAppareils,
 }: {
+  readonly client: ClientApi;
   readonly langue: Language;
   readonly token: () => string | null;
-  readonly email: string | null;
+  readonly compte: CompteLocal | null;
   readonly surAppareils: () => void;
 }) {
   return (
     // Le bandeau « compte désactivé » (F0.11) est posé ici, au-dessus du
     // contenu, en attendant les onglets de la tranche 1 : il devra alors
     // monter au-dessus de CHAQUE onglet (design D-12).
-    <FournisseurCompte base={BASE} language={langue} token={token} email={email}>
+    <FournisseurCompte
+      base={BASE}
+      language={langue}
+      token={token}
+      client={client}
+      email={compte?.email ?? null}
+      aUnMotDePasse={compte?.aUnMotDePasse ?? false}
+    >
       <SafeAreaView style={styles.page} edges={['top']}>
         <RechargerAuRetour />
         <BandeauCompte surAnnuler={() => router.push('/compte/programmee')} />

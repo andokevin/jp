@@ -57,7 +57,7 @@ import {
   Lien,
   MessageSous,
 } from '../composants/blocs.js';
-import { PreuveIdentite } from '../composants/PreuveIdentite.js';
+import { PreuveSuppression } from '../composants/PreuveSuppression.js';
 import { useContexteCompte } from '../contexte.js';
 
 const formaterMontant = (n: number) => format(ariary(n));
@@ -127,7 +127,7 @@ export function EcranSuppression(props: {
     >
       <Text style={styles.intro}>{t.accountDeleteIntro}</Text>
       {enfants}
-      <PreuveIdentite />
+      <PreuveSuppression />
     </PageVerification>
   );
 

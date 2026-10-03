@@ -1,7 +1,7 @@
--- Inverse de 20260927100100_f0_11_suppression_compte/migration.sql.
+-- Inverse de 20261003090100_f0_11_suppression_compte/migration.sql.
 -- À jouer à la main (psql, propriétaire), puis :
 --   DELETE FROM _prisma_migrations WHERE migration_name IN
---     ('20260927100100_f0_11_suppression_compte', '20260927100000_f0_11_statut_desactive');
+--     ('20261003090100_f0_11_suppression_compte', '20261003090000_f0_11_statut_desactive');
 -- La valeur 'deactivated' de user_status RESTE : PostgreSQL ne sait pas la
 -- retirer. Elle est inerte sans les colonnes ; les comptes qui la portent
 -- doivent repasser 'active' AVANT ce script (sinon le type reste utilisé).
@@ -12,7 +12,7 @@ UPDATE "app_user" SET "status" = 'active' WHERE "status" = 'deactivated';
 -- Le déclencheur F0.6, dans sa version d'origine.
 CREATE OR REPLACE FUNCTION "verification_request_refus_definitif_fige"() RETURNS trigger AS $$
 BEGIN
-  IF OLD."definitive_refusal" THEN
+  IF OLD."final_refusal" THEN
     RAISE EXCEPTION
       'Dossier de verification ferme definitivement (R-V6), il ne se modifie plus.';
   END IF;

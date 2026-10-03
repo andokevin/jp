@@ -65,13 +65,17 @@ CREATE INDEX "app_user_deletion_requested_at_idx"
 --    §4). On l'assouplit de ce seul geste : passer le numéro et le nom
 --    déclarés à NULL, rien d'autre. Le verdict, le motif et le refus
 --    définitif restent intouchables.
+--    ⚠️ Cette migration DOIT rester datée après
+--    20261003080000_f0_6_verification_garanties, qui crée ce déclencheur :
+--    plus tôt, celle-ci le remplacerait à nouveau et l'assouplissement serait
+--    perdu sans un bruit.
 CREATE OR REPLACE FUNCTION "verification_request_refus_definitif_fige"() RETURNS trigger AS $$
 BEGIN
-  IF OLD."definitive_refusal" THEN
+  IF OLD."final_refusal" THEN
     IF NEW."declared_msisdn" IS NULL
        AND NEW."declared_holder_name" IS NULL
        AND NEW."state" = OLD."state"
-       AND NEW."definitive_refusal" = OLD."definitive_refusal"
+       AND NEW."final_refusal" = OLD."final_refusal"
        AND NEW."decision_reason" IS NOT DISTINCT FROM OLD."decision_reason"
        AND NEW."requester_id" = OLD."requester_id"
        AND NEW."created_at" = OLD."created_at" THEN

@@ -139,15 +139,6 @@ describe('F0.11 — le client', () => {
       Offline,
     );
   });
-
-  it('demande un code de preuve avec la finalité « reverify »', async () => {
-    const { f, appels } = fauxFetch(202, { ok: true, expiresInS: 600 });
-    await new AccountClient({ base: '', fetch: f }).requestReverifyCode('hanta@jp.mg');
-    expect(appels[0]).toMatchObject({
-      url: '/identite/otp/emettre',
-      body: { email: 'hanta@jp.mg', purpose: 'reverify' },
-    });
-  });
 });
 
 describe('F0.11 — les refus, classés par geste à faire', () => {

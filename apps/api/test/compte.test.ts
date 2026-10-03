@@ -616,7 +616,7 @@ describe('compte.anonymiserEchus — ce qui est vidé, ce qui est gardé', () =>
     // Le dossier refusé définitivement pour minorité : figé par déclencheur,
     // sauf pour ce seul geste (spec §9).
     await sql(
-      `INSERT INTO verification_request (id, requester_id, state, decision_reason, definitive_refusal,
+      `INSERT INTO verification_request (id, requester_id, state, decision_reason, final_refusal,
                                          declared_msisdn, declared_holder_name)
        VALUES (gen_random_uuid(), $1, 'rejected', 'MINEUR', true, '0349999999', 'RASOA R.')`,
       [u.id],
@@ -704,22 +704,22 @@ describe('compte.anonymiserEchus — ce qui est vidé, ce qui est gardé', () =>
     );
     expect(shp[0]).toEqual({ deleted_at: APRES, mobile_money_msisdn: null });
     const { rows: dossiers } = await sql(
-      `SELECT state::text AS state, definitive_refusal, decision_reason, declared_msisdn,
+      `SELECT state::text AS state, final_refusal, decision_reason, declared_msisdn,
               declared_holder_name
-         FROM verification_request WHERE requester_id = $1 ORDER BY definitive_refusal`,
+         FROM verification_request WHERE requester_id = $1 ORDER BY final_refusal`,
       [u.id],
     );
     expect(dossiers).toEqual([
       {
         state: 'accepted',
-        definitive_refusal: false,
+        final_refusal: false,
         decision_reason: null,
         declared_msisdn: null,
         declared_holder_name: null,
       },
       {
         state: 'rejected',
-        definitive_refusal: true,
+        final_refusal: true,
         decision_reason: 'MINEUR',
         declared_msisdn: null,
         declared_holder_name: null,

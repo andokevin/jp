@@ -7,25 +7,31 @@
  *
  * Même lecture du trousseau que `app/verification.tsx` : le jeton est lu une
  * fois puis rendu par une fonction, que le client rappelle à chaque requête.
+ * Il vit dans la référence que le client F0.2 tient à jour : une rotation
+ * faite pour la preuve d'identité profite aussi aux appels du compte.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { router, Stack } from 'expo-router';
 import { getLocales } from 'expo-localization';
+import type { JetonEnCours } from '@jp/identite';
 
 import { FournisseurCompte } from '../../src/features/reglages/index.js';
 import { PALETTE } from '../../src/composants/theme.js';
 import { baseApi } from '../../src/noyau/config.js';
+import { creerClientApi } from '../../src/noyau/client-api.js';
 import { langueDepuisEtiquettes } from '../../src/noyau/langue.js';
-import { compteLocal, etatSession } from '../../src/noyau/session.js';
+import { compteLocal, etatSession, type CompteLocal } from '../../src/noyau/session.js';
 import { ordinaire, secret } from '../../src/noyau/stockage.js';
 
 const BASE = baseApi(process.env);
 
 export default function PileCompte() {
-  const jeton = useRef<string | null>(null);
-  const [email, setEmail] = useState<string | null>(null);
+  const jeton = useRef<JetonEnCours | null>(null);
+  const [compte, setCompte] = useState<CompteLocal | null>(null);
   const [pret, setPret] = useState(false);
+  const langue = useMemo(() => langueDepuisEtiquettes(getLocales().map((l) => l.languageTag)), []);
+  const client = useMemo(() => creerClientApi({ base: BASE, langue, jeton }), [langue]);
 
   useEffect(() => {
     let vivant = true;
@@ -36,11 +42,11 @@ export default function PileCompte() {
         router.replace('/');
         return;
       }
-      jeton.current = session.token;
-      // L'adresse mémorisée par F0.2 à l'ouverture de session (`memoriserCompte`).
-      const adresse = (await compteLocal(ordinaire))?.email ?? null;
+      jeton.current = { token: session.token, expiresAt: session.expiresAt };
+      // Adresse et mot de passe, mémorisés par F0.2 à l'ouverture de session.
+      const local = await compteLocal(ordinaire);
       if (!vivant) return;
-      setEmail(adresse);
+      setCompte(local);
       setPret(true);
     })();
     return () => {
@@ -53,9 +59,11 @@ export default function PileCompte() {
   return (
     <FournisseurCompte
       base={BASE}
-      language={langueDepuisEtiquettes(getLocales().map((l) => l.languageTag))}
-      token={() => jeton.current}
-      email={email}
+      language={langue}
+      token={() => jeton.current?.token ?? null}
+      client={client}
+      email={compte?.email ?? null}
+      aUnMotDePasse={compte?.aUnMotDePasse ?? false}
     >
       <Stack screenOptions={{ headerShown: false }} />
     </FournisseurCompte>

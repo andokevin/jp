@@ -135,7 +135,7 @@ describe('F0.11 — le dossier F0.6 fermé pour minorité', () => {
     const u = await utilisateur();
     const { rows } = await base.appli.query<{ id: string }>(
       `INSERT INTO verification_request
-         (id, requester_id, state, declared_msisdn, declared_holder_name, definitive_refusal, decision_reason)
+         (id, requester_id, state, declared_msisdn, declared_holder_name, final_refusal, decision_reason)
        VALUES (gen_random_uuid(), $1, 'rejected', '0341234567', 'Rasoa', true, 'MINEUR')
        RETURNING id`,
       [u],
@@ -157,7 +157,7 @@ describe('F0.11 — le dossier F0.6 fermé pour minorité', () => {
     await expect(
       base.appli.query(
         `UPDATE verification_request SET declared_msisdn = NULL, declared_holder_name = NULL,
-           definitive_refusal = false, state = 'pending' WHERE id = $1`,
+           final_refusal = false, state = 'pending' WHERE id = $1`,
         [id],
       ),
     ).rejects.toMatchObject({ code: LEVEE });

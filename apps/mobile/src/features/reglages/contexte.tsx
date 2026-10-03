@@ -9,7 +9,7 @@
  * lisent.
  */
 import { createContext, useCallback, useContext, useRef, type ReactNode } from 'react';
-import { screenLanguage, type ScreenLanguage, type UseAccount } from '@jp/identite';
+import { screenLanguage, type ClientApi, type ScreenLanguage, type UseAccount } from '@jp/identite';
 import type { Language } from '@jp/i18n';
 
 import { ordinaire } from '../../noyau/stockage.js';
@@ -18,8 +18,15 @@ import { useCompte } from './hooks/useCompte.js';
 export interface ValeurCompte {
   readonly compte: UseAccount;
   readonly language: ScreenLanguage;
-  /** L'adresse du compte, pour la preuve par code. `null` : seul le mot de passe est proposé. */
+  /**
+   * Le client F0.2, pour la preuve d'identité *(RG-12)* que la suppression
+   * monte sur un 403 : `useReverify` passe par lui, rotation comprise.
+   */
+  readonly client: ClientApi;
+  /** L'adresse du compte, mémorisée par F0.2. `null` : la preuve ne peut pas s'ouvrir. */
   readonly email: string | null;
+  /** Un compte ouvert par code n'a pas de mot de passe : la preuve propose alors le code. */
+  readonly aUnMotDePasse: boolean;
 }
 
 const Contexte = createContext<ValeurCompte | null>(null);
@@ -28,7 +35,9 @@ export function FournisseurCompte(props: {
   readonly base: string;
   readonly language: Language;
   readonly token: () => string | null;
+  readonly client: ClientApi;
   readonly email: string | null;
+  readonly aUnMotDePasse: boolean;
   readonly children: ReactNode;
 }) {
   const language = screenLanguage(props.language);
@@ -45,7 +54,15 @@ export function FournisseurCompte(props: {
   // Pas de `useMemo` : `compte` est un objet neuf à chaque rendu du hook (son
   // état a changé, c'est pour ça qu'on rend), le mémoriser ne gagnerait rien.
   return (
-    <Contexte.Provider value={{ compte, language, email: props.email }}>
+    <Contexte.Provider
+      value={{
+        compte,
+        language,
+        client: props.client,
+        email: props.email,
+        aUnMotDePasse: props.aUnMotDePasse,
+      }}
+    >
       {props.children}
     </Contexte.Provider>
   );

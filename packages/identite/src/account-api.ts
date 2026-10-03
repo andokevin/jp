@@ -15,7 +15,7 @@
  *   le quatrième cas — un 5xx sans corps lisible — ne soit pas pris pour un
  *   refus métier.
  */
-import { HEADERS, account, auth, type ApiError } from '@jp/contracts';
+import { HEADERS, account, type ApiError } from '@jp/contracts';
 import { DEFAULT_LANGUAGE, type Language } from '@jp/i18n';
 
 import { Offline } from './api.js';
@@ -83,25 +83,6 @@ export class AccountClient {
   /** `DELETE /moi/suppression` — annuler dans les trente jours. */
   async cancelDeletion(): Promise<account.AccountStatusResponse> {
     return this.parse(await this.call('DELETE', account.PATHS.suppression));
-  }
-
-  /**
-   * `POST /identite/reverifier` — la preuve d'identité *(F0.2, RG-12)*.
-   * Rend la fin de la fenêtre de confiance ; l'appelant n'en fait rien d'autre
-   * que rejouer la requête qui l'a réclamée.
-   */
-  async reverify(body: auth.ReverifySchema): Promise<auth.ReverifyResponse> {
-    return auth.ReverifyResponseSchema.parse(await this.call('POST', '/identite/reverifier', body));
-  }
-
-  /**
-   * Demande un code par courriel, pour un compte sans mot de passe *(RG-12)*.
-   * Même route que la connexion, avec la finalité `reverify`.
-   */
-  async requestReverifyCode(email: string): Promise<auth.OtpResponse> {
-    return auth.OtpResponseSchema.parse(
-      await this.call('POST', '/identite/otp/emettre', { email, purpose: 'reverify' }),
-    );
   }
 
   private parse(raw: unknown): account.AccountStatusResponse {

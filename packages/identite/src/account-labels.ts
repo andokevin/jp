@@ -2,18 +2,17 @@
  * Les libellés « Mon compte » — F0.11, repris mot pour mot du design
  * *(docs/design/F0.11-suppression.md §7)*
  *
- * **MG et FR seulement**, comme `labels.ts`, `VERIFICATION_LABELS` et
- * `BADGE_LABELS` : ce sont les mots d'un écran, pas des messages du serveur.
+ * **MG et FR seulement**, comme `labels.ts` et `VERIFICATION_LABELS` : ce
+ * sont les mots d'un écran, pas des messages du serveur.
  *
  * ⚠ **Le malgache est proposé, non certifié** : « tahiry » pour la cagnotte,
- * « Hamelona » pour réactiver et les neuf chaînes `reverify*` attendent une
+ * « Hamelona » pour réactiver et `accountDeleteProofExplain` attendent une
  * relecture par un locuteur.
  *
- * **Les `reverify*` ne viennent pas du design F0.11.** L'écran de preuve
- * d'identité appartient à F0.2 *(RG-12)*, dont le frontend n'est pas encore
- * livré ; #28 le monte parce que la suppression en a besoin *(design §1)*. Ses
- * mots vivent ici en attendant, sous un préfixe à part pour être déplacés d'un
- * bloc le jour où F0.2 aura son propre fichier.
+ * **La preuve d'identité n'a pas ses mots ici** : c'est l'écran F0.2
+ * *(RG-12, `LABELS.reverify*`)*, rebranché tel quel. Seule la phrase qui dit
+ * POURQUOI on la redemande est propre à la suppression :
+ * `accountDeleteProofExplain`.
  *
  * Variables : `{montant}` (déjà formaté par `@jp/money`), `{nombre}`
  * (`integer()` de `@jp/i18n`), `{date}` (`date()`), `{jours}`, `{mot}`,
@@ -92,15 +91,8 @@ export interface AccountLabels {
   readonly accountErrorNothingToCancel: string;
   readonly accountErrorSendFailed: string;
   readonly accountErrorReverifyAbandoned: string;
-  readonly reverifyTitle: string;
-  readonly reverifyIntro: string;
-  readonly reverifyPasswordLabel: string;
-  readonly reverifyPasswordButton: string;
-  readonly reverifyCodeLink: string;
-  readonly reverifyCodeSent: string;
-  readonly reverifyCodeLabel: string;
-  readonly reverifyPasswordLink: string;
-  readonly reverifyCancel: string;
+  /** Pourquoi la preuve F0.2 est redemandée ici — sa phrase obligatoire. */
+  readonly accountDeleteProofExplain: string;
 }
 
 const MG: AccountLabels = {
@@ -178,15 +170,7 @@ const MG: AccountLabels = {
   accountErrorSendFailed: 'Tsy tafita ny fandefasana. Andramo indray.',
   accountErrorReverifyAbandoned: 'Tsy nisy voafafa : tsy voamarina ny maha-ianao anao.',
   // ── Preuve d’identité (F0.2, RG-12) — montée par #28 ──────────────────
-  reverifyTitle: 'Hamafiso fa ianao io',
-  reverifyIntro: 'Alohan’ny handaminana ny famafana, porofoy fa anao ity kaonty ity.',
-  reverifyPasswordLabel: 'TENIMIAFINA',
-  reverifyPasswordButton: 'Hamafisina',
-  reverifyCodeLink: 'Handray kaody amin’ny mailaka',
-  reverifyCodeSent: 'Nalefa any amin’ny {email} ny kaody misy isa enina.',
-  reverifyCodeLabel: 'KAODY VOARAY TAMIN’NY MAILAKA',
-  reverifyPasswordLink: 'Hampiasa ny tenimiafiko',
-  reverifyCancel: 'Foanana',
+  accountDeleteProofExplain: 'Alohan’ny handaminana ny famafana, porofoy fa anao ity kaonty ity.',
 };
 
 const FR: AccountLabels = {
@@ -267,15 +251,8 @@ const FR: AccountLabels = {
   accountErrorSendFailed: 'L’envoi n’a pas abouti. Réessayez.',
   accountErrorReverifyAbandoned: 'Rien n’a été supprimé : votre identité n’a pas été confirmée.',
   // ── Preuve d’identité (F0.2, RG-12) — montée par #28 ──────────────────
-  reverifyTitle: 'Confirmez que c’est vous',
-  reverifyIntro: 'Avant de programmer la suppression, prouvez que ce compte est le vôtre.',
-  reverifyPasswordLabel: 'MOT DE PASSE',
-  reverifyPasswordButton: 'Confirmer',
-  reverifyCodeLink: 'Recevoir un code par email',
-  reverifyCodeSent: 'Un code à six chiffres a été envoyé à {email}.',
-  reverifyCodeLabel: 'CODE REÇU PAR EMAIL',
-  reverifyPasswordLink: 'Utiliser mon mot de passe',
-  reverifyCancel: 'Annuler',
+  accountDeleteProofExplain:
+    'Avant de programmer la suppression, prouvez que ce compte est le vôtre.',
 };
 
 export const ACCOUNT_LABELS: Readonly<Record<ScreenLanguage, AccountLabels>> = { mg: MG, fr: FR };

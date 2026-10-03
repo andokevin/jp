@@ -12,16 +12,18 @@
  * au moment du rejeu par une référence tenue à jour à chaque rendu. Un écran
  * qui rejouerait lui-même devrait garder une copie du mot — une seconde source
  * de vérité, qui finirait par ne plus dire la même chose que le champ.
+ *
+ * **La preuve elle-même n'est pas ici** : c'est la brique F0.2 (`useReverify`
+ * et son écran, décision D10), montée par l'application sur un 403. Ce hook
+ * n'en reçoit que l'issue — `proofDone` au succès, `abandonProof` à l'abandon.
  */
 import { useCallback, useEffect, useReducer, useRef } from 'react';
-import type { auth } from '@jp/contracts';
 
 import type { AccountClient } from './account-api.js';
 import {
   failureOf,
   initialAccountState,
   reduceAccount,
-  type AccountFailure,
   type AccountGesture,
   type AccountState,
 } from './account-flow.js';
@@ -30,13 +32,7 @@ import type { NetworkSubscription } from './hook.js';
 export interface AccountOptions {
   readonly client: Pick<
     AccountClient,
-    | 'status'
-    | 'deactivate'
-    | 'reactivate'
-    | 'requestDeletion'
-    | 'cancelDeletion'
-    | 'reverify'
-    | 'requestReverifyCode'
+    'status' | 'deactivate' | 'reactivate' | 'requestDeletion' | 'cancelDeletion'
   >;
   readonly subscribeNetwork?: NetworkSubscription;
 }
@@ -52,11 +48,10 @@ export interface UseAccount {
   readonly setConfirmation: (value: string) => void;
   readonly blurConfirmation: () => void;
   /**
-   * La preuve, puis le rejeu. Rend le refus de la PREUVE (mauvais mot de passe,
-   * code faux), à afficher dans la modale — ou `null` si elle est passée.
+   * La preuve F0.2 est passée : on rejoue la suppression, avec la saisie
+   * intacte. Sans effet si la personne a refermé la preuve entre-temps.
    */
-  readonly prove: (body: auth.ReverifySchema) => Promise<AccountFailure | null>;
-  readonly requestProofCode: (email: string) => Promise<AccountFailure | null>;
+  readonly proofDone: () => Promise<void>;
   readonly abandonProof: () => void;
   readonly readNotice: () => void;
 }
@@ -154,33 +149,15 @@ export function useAccount(options: AccountOptions): UseAccount {
     [send],
   );
 
-  const prove = useCallback(
-    async (body: auth.ReverifySchema): Promise<AccountFailure | null> => {
-      try {
-        await opts.current.client.reverify(body);
-      } catch (e) {
-        return failureOf(e);
-      }
-      // La personne a pu refermer la modale pendant que la preuve volait.
-      // Elle a dit « non » : on ne supprime pas, même si la preuve est passée.
-      if (!vivant.current || !courant.current.proofRequested) return null;
-      dispatch({ type: 'proof-ok' });
-      // Le rejeu : même requête, même saisie. La fenêtre de confiance vient
-      // de s'ouvrir, le serveur ne redemandera pas de preuve pendant dix minutes.
-      await requestDeletion();
-      return null;
-    },
-    [requestDeletion],
-  );
-
-  const requestProofCode = useCallback(async (email: string): Promise<AccountFailure | null> => {
-    try {
-      await opts.current.client.requestReverifyCode(email);
-      return null;
-    } catch (e) {
-      return failureOf(e);
-    }
-  }, []);
+  const proofDone = useCallback(async (): Promise<void> => {
+    // La personne a pu refermer la preuve pendant qu'elle volait. Elle a dit
+    // « non » : on ne supprime pas, même si la preuve est passée.
+    if (!vivant.current || !courant.current.proofRequested) return;
+    dispatch({ type: 'proof-ok' });
+    // Le rejeu : même requête, même saisie. La fenêtre de confiance vient
+    // de s'ouvrir, le serveur ne redemandera pas de preuve pendant dix minutes.
+    await requestDeletion();
+  }, [requestDeletion]);
 
   return {
     state,
@@ -200,8 +177,7 @@ export function useAccount(options: AccountOptions): UseAccount {
     ),
     setConfirmation: useCallback((value: string) => dispatch({ type: 'type', value }), []),
     blurConfirmation: useCallback(() => dispatch({ type: 'blur' }), []),
-    prove,
-    requestProofCode,
+    proofDone,
     abandonProof: useCallback(() => dispatch({ type: 'proof-abandoned' }), []),
     readNotice: useCallback(() => dispatch({ type: 'notice-read' }), []),
   };
