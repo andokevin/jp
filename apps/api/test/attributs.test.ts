@@ -161,36 +161,6 @@ describe('boutique — logo facultatif, et plus de vendeur particulier (DP-01)',
   });
 });
 
-describe("document_identite — la CIN suffit, le NIF-STAT n'est jamais exigé", () => {
-  it('un dossier sans nif_stat est valide', async () => {
-    const moi = await creerUtilisateur();
-    for (const type of ['cin_recto', 'cin_verso', 'selfie']) {
-      const { rowCount } = await base.appli.query(
-        `INSERT INTO identity_document (id, user_id, type, encrypted_url, fingerprint)
-         VALUES (gen_random_uuid(), $1, $2, 'chiffre://x', $3)`,
-        [moi, type, unique('h')],
-      );
-      expect(rowCount).toBe(1);
-    }
-  });
-
-  it('redéposer la même pièce ne l’empile pas', async () => {
-    const moi = await creerUtilisateur();
-    await base.appli.query(
-      `INSERT INTO identity_document (id, user_id, type, encrypted_url, fingerprint)
-       VALUES (gen_random_uuid(), $1, 'cin_recto', 'chiffre://a', 'a')`,
-      [moi],
-    );
-    await expect(
-      base.appli.query(
-        `INSERT INTO identity_document (id, user_id, type, encrypted_url, fingerprint)
-         VALUES (gen_random_uuid(), $1, 'cin_recto', 'chiffre://b', 'b')`,
-        [moi],
-      ),
-    ).rejects.toMatchObject({ code: DOUBLON });
-  });
-});
-
 describe('article et variante — le facultatif du direct, le garde-fou du stock', () => {
   it('un article publiable sans mesures ni état — le cas du direct', async () => {
     // En direct, la vendeuse essaie le vêtement devant la caméra. Exiger les

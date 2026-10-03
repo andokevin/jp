@@ -185,7 +185,9 @@ erDiagram
     UTILISATEUR ||--o{ IDENTITE_EXTERNE : "rattache"
     UTILISATEUR ||--o{ SESSION : "ouvre — une par appareil"
     SESSION ||--o{ JETON_ACCES : "émet"
-    UTILISATEUR ||--o{ DOCUMENT_IDENTITE : "fournit"
+    UTILISATEUR ||--o{ EMPREINTE_IDENTITE : "porte — une pièce, un compte"
+    UTILISATEUR ||--o{ DEMANDE_VERIFICATION : "dépose"
+    DEMANDE_VERIFICATION ||--o{ TENTATIVE_VERIFICATION : "une par passage chez le prestataire"
     UTILISATEUR ||--o{ ADRESSE : "enregistre"
     UTILISATEUR ||--o{ DEMANDE_RECUPERATION : "demande"
     UTILISATEUR ||--o{ DEMANDE_CHANGEMENT_EMAIL : "demande"
@@ -258,12 +260,31 @@ erDiagram
         int nb_abonnes
         int nb_ventes_generees
     }
-    DOCUMENT_IDENTITE {
-        uuid id PK
+    EMPREINTE_IDENTITE {
+        string empreinte PK "HMAC-SHA256 du numéro de pièce, CHECK 64 hex (D4)"
         uuid utilisateur_id FK
-        enum type "cin_recto | cin_verso | selfie | nif_stat"
-        string url_chiffree "chiffré au repos (R-V5)"
-        string empreinte
+        timestamp vu_le
+    }
+    DEMANDE_VERIFICATION {
+        uuid id PK
+        uuid demandeur_id FK
+        enum statut
+        string msisdn_declare "recopié dans boutique à l'approbation seulement"
+        string nom_titulaire_declare "expected_details (D6)"
+        bool refus_definitif "CHECK : implique statut = rejected (R-V6)"
+    }
+    TENTATIVE_VERIFICATION {
+        uuid id PK
+        uuid demande_id FK
+        string session_prestataire UK "idempotence du webhook"
+        string statut_prestataire "texte brut, pas d'enum (D10)"
+        bool piece_ok
+        bool vivacite_ok
+        bool visage_ok
+        bool aml_ok
+        bool majeur
+        bool nom_concordant
+        timestamp decide_le "condition du compare-and-swap"
     }
     SESSION {
         uuid id PK
@@ -1229,7 +1250,7 @@ L'ordre suit les dépendances de clés étrangères. Chaque migration est nommé
 | 2c | `f0_2_retrait_famille` | retrait de `session.famille` — **après** la livraison backend *(expansion / contraction)* | — |
 | 3 | `f0_13_identite_externe` | `identite_externe` | — |
 | 4 | `f0_4_profils` | `profil_acheteur`, `boutique`, `profil_createur`, `membre_equipe` | catalogue |
-| 5 | `f0_6_verification` | `document_identite`, `demande_verification` | encaissement |
+| 5 | **`f0_6_verification_boutique`** | `tentative_verification` *(+ index unique partiel « une approuvée par demande », `REVOKE DELETE`)*, `empreinte_identite` *(+ `CHECK` de forme, `REVOKE UPDATE, DELETE`)* ; `demande_verification` gagne `msisdn_declare`, `nom_titulaire_declare`, `refus_definitif` ; **`document_identite` supprimée** *(D1 : JP ne détient plus aucune pièce)* | encaissement |
 | 5b | **`univers`** | `univers` — 5 lignes, 2 ouvertes ✅ **appliquée** | **articles, commande, litige** |
 | 6 | `f1_4_categories` | `categorie` | articles |
 | 7 | `f1_1_article_variante` | `article` *(+ `univers_cle` immuable, `attributs jsonb`, `peremption_le` générée)*, `variante`, `mouvement_stock` | **stock** |
