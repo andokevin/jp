@@ -1,0 +1,2180 @@
+From 4cc9727f5cdf9ba6d8d9568ef316f3e83f56f1bc Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Sun, 27 Sep 2026 05:40:15 +0300
+Subject: [PATCH 5/6] =?UTF-8?q?feat(api):=20F0.11=20=E2=80=94=20d=C3=A9sac?=
+ =?UTF-8?q?tivation,=20suppression=20programm=C3=A9e,=20anonymisation=20no?=
+ =?UTF-8?q?cturne=20(#27)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Ce qui est construit
+- Routes /moi/compte, /moi/desactivation, /moi/reactivation,
+  /moi/suppression (POST : mot confirmé puis fenêtre de confiance R-C17,
+  409 + blocages ; DELETE : annulation).
+- modules/identite/compte.ts : état chiffré (cagnotte, commandes, avis,
+  boutique), blocages (commande en cours comme acheteuse ou comme boutique),
+  transitions idempotentes, anonymiserEchus.
+- repository.ts › depotCompte : l'anonymisation table par table (spec §4),
+  en SQL qui nomme les colonnes réelles.
+- File suppression-compte (8e), balayage chaque nuit à 2 h (Madagascar).
+- normaliserConfirmation / confirmationValide dans @jp/contracts : une règle
+  pour le serveur et pour l'écran.
+
+Pourquoi ces choix, et pas d'autres
+- SQL à la main plutôt que Prisma : plusieurs tables ont divergé de leur
+  modèle (address.label, wallet.balance) ; un appel Prisma échouerait au
+  moment d'anonymiser.
+- Balayage nocturne plutôt qu'un travail retardé de 30 jours par demande :
+  une annulation laisserait un travail orphelin ; Redis n'est jamais
+  l'autorité, la date est en base.
+- Une transaction par compte, ligne verrouillée, blocages re-vérifiés :
+  jamais un compte à moitié anonymisé ; une commande née pendant les 30
+  jours reporte au lieu d'annuler.
+- Pagination par curseur (date, id) plutôt que LIMIT : cent comptes reportés
+  en tête bloqueraient les suivants pour toujours.
+- Le mot vérifié avant la fenêtre de confiance : une faute de frappe ne
+  coûte pas une preuve d'identité.
+- Compteurs d'abonnés décrémentés par type (shop / creator) : défaut trouvé
+  par l'agent testeur, corrigé.
+
+Tests : 68 sur PostgreSQL réel (compte.test.ts, compte-routes.test.ts).
+
+Closes #27
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/backend-suppression-compte.md    |  31 +
+ apps/api/src/jobs/index.ts                  |   4 +-
+ apps/api/src/jobs/suppression-compte.ts     |  26 +-
+ apps/api/src/modules/identite/compte.ts     | 247 ++++-
+ apps/api/src/modules/identite/erreurs.ts    |  16 +
+ apps/api/src/modules/identite/index.ts      |   3 +
+ apps/api/src/modules/identite/repository.ts | 209 +++++
+ apps/api/src/modules/identite/routes.ts     |  78 ++
+ apps/api/src/travailleurs.ts                |  15 +
+ apps/api/test/compte-routes.test.ts         | 249 ++++++
+ apps/api/test/compte.test.ts                | 942 +++++++++++++++++++-
+ apps/api/test/jobs.test.ts                  |   4 +-
+ docs/specs/F0.11-suppression-compte.md      |  34 +
+ packages/contracts/src/account.ts           |  13 +
+ packages/i18n/src/messages.ts               |  20 +
+ packages/identite/src/account-flow.ts       |   4 +-
+ 16 files changed, 1857 insertions(+), 38 deletions(-)
+ create mode 100644 .changeset/backend-suppression-compte.md
+ create mode 100644 apps/api/test/compte-routes.test.ts
+
+diff --git a/.changeset/backend-suppression-compte.md b/.changeset/backend-suppression-compte.md
+new file mode 100644
+index 0000000..95cb333
+--- /dev/null
++++ b/.changeset/backend-suppression-compte.md
+@@ -0,0 +1,31 @@
++---
++'@jp/api': minor
++'@jp/contracts': minor
++'@jp/i18n': minor
++---
++
++# F0.11 — backend : désactivation et suppression de compte
++
++Issue #27.
++
++- **Cinq routes** : `GET /moi/compte`, `POST /moi/desactivation`,
++  `POST /moi/reactivation`, `POST /moi/suppression` (fenêtre de confiance
++  exigée, 409 avec les blocages), `DELETE /moi/suppression`.
++- **L'anonymisation**, table par table (spec §4), dans une transaction par
++  compte, en SQL qui nomme les colonnes réelles.
++- **Un balayage chaque nuit** (file `suppression-compte`, la huitième) : pages
++  par curseur, blocages re-vérifiés, report plutôt qu'annulation.
++- La règle du mot de confirmation vit dans `@jp/contracts`, partagée avec l'écran.
++- Quatre messages d'erreur en/fr/mg.
++
++## Pourquoi ces choix
++
++- **SQL à la main** : plusieurs tables ont divergé de leur modèle Prisma ; un
++  appel Prisma y échouerait au moment de l'anonymisation.
++- **Balayage plutôt que travail retardé** : une demande annulée laisserait un
++  travail orphelin dans Redis ; la date est en base.
++- **Curseur plutôt que `LIMIT`** : cent comptes reportés bloqueraient les suivants
++  pour toujours.
++
++Tests : 68 sur PostgreSQL réel — blocages, avant/après de chaque table,
++conservation des écritures, report, idempotence, pagination, routes, débit.
+diff --git a/apps/api/src/jobs/index.ts b/apps/api/src/jobs/index.ts
+index 640bb39..b590730 100644
+--- a/apps/api/src/jobs/index.ts
++++ b/apps/api/src/jobs/index.ts
+@@ -12,7 +12,7 @@
+  */
+ import { Queue, Worker, type ConnectionOptions, type Job, type JobsOptions } from 'bullmq';
+ 
+-/** Les sept files, et ce que chacune porte. */
++/** Les huit files, et ce que chacune porte. */
+ export const FILES = {
+   'expiration-reservation':
+     'le travail le plus critique du projet — si elle prend du retard, le stock se bloque (RB1)',
+@@ -23,6 +23,8 @@ export const FILES = {
+   'promotion-programmee': 'ouverture et clôture des promotions et des événements',
+   verification:
+     'relecture des décisions du prestataire KYC et réconciliation des webhooks perdus (F0.6, R-V4)',
++  'suppression-compte':
++    'anonymisation, chaque nuit, des comptes dont le délai de 30 jours est échu (F0.11)',
+ } as const;
+ 
+ export type NomFile = keyof typeof FILES;
+diff --git a/apps/api/src/jobs/suppression-compte.ts b/apps/api/src/jobs/suppression-compte.ts
+index f11f23a..e756a18 100644
+--- a/apps/api/src/jobs/suppression-compte.ts
++++ b/apps/api/src/jobs/suppression-compte.ts
+@@ -1,5 +1,27 @@
+ /**
+- * La file `suppression-compte` — F0.11. Squelette (#24) : l'adaptateur BullMQ
+- * du balayage quotidien arrive avec #27.
++ * La file `suppression-compte` — F0.11
++ *
++ * Un balayage par nuit. Aucune logique ici : le module `identite` décide,
++ * l'adaptateur relaie. Pourquoi un balayage et pas un travail retardé de 30
++ * jours par demande : une demande annulée laisserait un travail orphelin dans
++ * Redis, et Redis n'est jamais l'autorité — la date est en base, le balayage
++ * la lit.
+  */
++import type { Job } from 'bullmq';
++import type { PrismaClient } from '../genere/prisma/client.js';
++import { compte } from '../modules/identite/index.js';
++
+ export const TACHE_BALAYAGE = 'balayage' as const;
++
++/** Chaque nuit à 2 h, heure de Madagascar (23 h UTC) : le creux du trafic. */
++export const MOTIF_BALAYAGE = '0 23 * * *';
++
++export function traiterSuppressionCompte(
++  db: PrismaClient,
++  maintenant: () => Date = () => new Date(),
++) {
++  return async (job: Job): Promise<void> => {
++    if (job.name !== TACHE_BALAYAGE) return;
++    await compte.anonymiserEchus(db, maintenant());
++  };
++}
+diff --git a/apps/api/src/modules/identite/compte.ts b/apps/api/src/modules/identite/compte.ts
+index d76f492..8aba28c 100644
+--- a/apps/api/src/modules/identite/compte.ts
++++ b/apps/api/src/modules/identite/compte.ts
+@@ -1,40 +1,241 @@
+ /**
+  * Le compte : désactivation, suppression, anonymisation — F0.11
+  *
+- * Spec : `docs/specs/F0.11-suppression-compte.md`. Squelette (#24) : les
+- * signatures ; la logique arrive avec #27.
++ * Spec : `docs/specs/F0.11-suppression-compte.md`. Les requêtes sont dans
++ * `repository.ts` › `depotCompte`, en SQL écrit à la main (voir l'en-tête de
++ * la section).
++ *
++ * **Le déroulé d'une suppression** :
++ *   1. `demanderSuppression` — mot confirmé, blocages vérifiés, compte
++ *      désactivé et daté. La fenêtre de confiance (R-C17) est exigée par la
++ *      route, avant l'appel.
++ *   2. Trente jours passent. Se connecter puis `annulerSuppression` (ou
++ *      `reactiver`) arrête tout.
++ *   3. `anonymiserEchus` — chaque nuit, pour chaque compte échu : une
++ *      transaction, la ligne verrouillée, les blocages RE-vérifiés (une
++ *      commande a pu naître), puis l'anonymisation ou le report.
+  */
+-import type { account } from '@jp/contracts';
++import { account } from '@jp/contracts';
+ import type { PrismaClient } from '../../genere/prisma/client.js';
++import { depotCompte as depot, type LigneCompte } from './repository.js';
++import { ERREURS } from './erreurs.js';
++import { erreurs as erreursPlateforme } from '../../plateforme/erreurs.js';
++import { journaliser } from '../../plateforme/audit.js';
++import { journal, mesures } from '../../observabilite/index.js';
++
++/** Les statuts qu'une vue publique affiche. Les vues à venir filtrent par eux (spec §8). */
++export const STATUTS_VISIBLES = ['active'] as const;
++
++export const ACTIONS_COMPTE = {
++  desactive: 'compte.desactive',
++  reactive: 'compte.reactive',
++  suppressionDemandee: 'compte.suppression.demandee',
++  suppressionAnnulee: 'compte.suppression.annulee',
++  supprime: 'compte.supprime',
++} as const;
++
++const JOUR_MS = 24 * 3_600_000;
++
++type Tx = Parameters<typeof depot.lire>[0];
++
++async function blocages(db: Tx, userId: string): Promise<account.Blocker[]> {
++  const [achats, ventes] = await Promise.all([
++    depot.commandesAchatEnCours(db, userId),
++    depot.commandesVenteEnCours(db, userId),
++  ]);
++  const liste: account.Blocker[] = [];
++  if (achats.length > 0) {
++    liste.push({
++      code: 'COMMANDE_EN_COURS_ACHAT',
++      nombre: achats.length,
++      // Le lien ouvre LA commande quand il n'y en a qu'une, la liste sinon.
++      commandeId: achats.length === 1 ? achats[0]! : null,
++    });
++  }
++  if (ventes > 0) liste.push({ code: 'COMMANDE_EN_COURS_VENTE', nombre: ventes, commandeId: null });
++  return liste;
++}
++
++/** L'erreur 409, avec ses blocages pour que l'écran n'ait pas à relire l'état. */
++export class SuppressionBloquee extends Error {
++  override readonly name = 'SuppressionBloquee';
++  constructor(readonly blocages: account.Blocker[]) {
++    super('suppression bloquée');
++  }
++}
++
++function exigerCompte(ligne: LigneCompte | null): LigneCompte {
++  // Un compte supprimé n'a plus de session : arriver ici sans ligne vivante
++  // est une identité périmée, pas un cas métier.
++  if (!ligne || ligne.status === 'deleted') throw erreursPlateforme.nonAuthentifie();
++  return ligne;
++}
++
++async function etat(
++  db: PrismaClient,
++  userId: string,
++  maintenant: Date,
++): Promise<account.AccountStatusResponse> {
++  const ligne = exigerCompte(await depot.lire(db, userId));
++  const [consequences, liste] = await Promise.all([
++    depot.consequences(db, userId),
++    blocages(db, userId),
++  ]);
++  const prevue = ligne.deletion_requested_at
++    ? new Date(ligne.deletion_requested_at.getTime() + account.DELETION_DELAY_DAYS * JOUR_MS)
++    : null;
++  return {
++    statut: ligne.status as account.AccountStatus,
++    suppressionPrevueLe: prevue?.toISOString() ?? null,
++    suppressionReportee: prevue !== null && prevue <= maintenant && liste.length > 0,
++    consequences,
++    blocages: liste,
++  };
++}
++
++export interface DependancesCompte {
++  readonly maintenant?: () => Date;
++}
++
++const horloge = (d?: DependancesCompte) => (d?.maintenant ?? (() => new Date()))();
+ 
+ export const compte = {
+-  async etat(_db: PrismaClient, _userId: string): Promise<account.AccountStatusResponse> {
+-    throw new Error('F0.11 #27 — non implémenté');
++  /** `GET /moi/compte` — état, conséquences chiffrées, blocages. */
++  etat(db: PrismaClient, userId: string, d?: DependancesCompte) {
++    return etat(db, userId, horloge(d));
+   },
+-  async desactiver(_db: PrismaClient, _userId: string): Promise<account.AccountStatusResponse> {
+-    throw new Error('F0.11 #27 — non implémenté');
++
++  /** `POST /moi/desactivation` — idempotent : désactiver un compte désactivé ne change rien. */
++  async desactiver(db: PrismaClient, userId: string, d?: DependancesCompte) {
++    const maintenant = horloge(d);
++    const ligne = exigerCompte(await depot.lire(db, userId));
++    if (ligne.status === 'suspended') throw ERREURS.COMPTE_SUSPENDU();
++    if (ligne.status === 'active') {
++      await depot.desactiver(db, userId, maintenant);
++      await journaliser(db, {
++        action: ACTIONS_COMPTE.desactive,
++        cibleType: 'app_user',
++        targetId: userId,
++      });
++    }
++    return etat(db, userId, maintenant);
+   },
+-  async reactiver(_db: PrismaClient, _userId: string): Promise<account.AccountStatusResponse> {
+-    throw new Error('F0.11 #27 — non implémenté');
++
++  /** `POST /moi/reactivation` — la personne revient ; une suppression programmée tombe avec. */
++  async reactiver(db: PrismaClient, userId: string, d?: DependancesCompte) {
++    const maintenant = horloge(d);
++    const ligne = exigerCompte(await depot.lire(db, userId));
++    // La suspension est une décision de la plateforme : on ne se la lève pas soi-même.
++    if (ligne.status === 'suspended') throw ERREURS.COMPTE_SUSPENDU();
++    if (ligne.status === 'deactivated') {
++      await depot.reactiver(db, userId);
++      await journaliser(db, {
++        action: ACTIONS_COMPTE.reactive,
++        cibleType: 'app_user',
++        targetId: userId,
++      });
++    }
++    return etat(db, userId, maintenant);
+   },
++
++  /**
++   * `POST /moi/suppression` — idempotent : une seconde demande rend la même
++   * échéance, elle ne la repousse pas.
++   */
+   async demanderSuppression(
+-    _db: PrismaClient,
+-    _userId: string,
+-    _corps: account.DeletionRequest,
+-  ): Promise<account.AccountStatusResponse> {
+-    throw new Error('F0.11 #27 — non implémenté');
++    db: PrismaClient,
++    userId: string,
++    corps: account.DeletionRequest,
++    d?: DependancesCompte,
++  ) {
++    const maintenant = horloge(d);
++    if (!account.confirmationValide(corps.confirmation)) throw ERREURS.CONFIRMATION_INVALIDE();
++    const ligne = exigerCompte(await depot.lire(db, userId));
++    if (ligne.deletion_requested_at) return etat(db, userId, maintenant);
++
++    const liste = await blocages(db, userId);
++    if (liste.length > 0) throw new SuppressionBloquee(liste);
++
++    await depot.programmerSuppression(db, userId, maintenant);
++    await journaliser(db, {
++      action: ACTIONS_COMPTE.suppressionDemandee,
++      cibleType: 'app_user',
++      targetId: userId,
++    });
++    mesures.compter('compte.suppression.demandee');
++    return etat(db, userId, maintenant);
+   },
+-  async annulerSuppression(
+-    _db: PrismaClient,
+-    _userId: string,
+-  ): Promise<account.AccountStatusResponse> {
+-    throw new Error('F0.11 #27 — non implémenté');
++
++  /** `DELETE /moi/suppression` — annuler dans les trente jours. */
++  async annulerSuppression(db: PrismaClient, userId: string, d?: DependancesCompte) {
++    const maintenant = horloge(d);
++    const ligne = exigerCompte(await depot.lire(db, userId));
++    if (!ligne.deletion_requested_at) throw ERREURS.SUPPRESSION_ABSENTE();
++    await depot.annulerSuppression(db, userId);
++    await journaliser(db, {
++      action: ACTIONS_COMPTE.suppressionAnnulee,
++      cibleType: 'app_user',
++      targetId: userId,
++    });
++    mesures.compter('compte.suppression.annulee');
++    return etat(db, userId, maintenant);
+   },
+-  /** Le travailleur : anonymise les comptes dont l'échéance est passée, sans blocage. */
++
++  /**
++   * Le balayage (file `suppression-compte`, chaque nuit).
++   *
++   * **Une transaction par compte** : un compte en échec ne bloque pas les
++   * autres, et un processus tué au milieu laisse chaque compte soit intact,
++   * soit entièrement anonymisé — jamais à moitié.
++   *
++   * **Idempotent** : un compte déjà anonymisé n'a plus de
++   * `deletion_requested_at`, il ne sort plus de `echus`.
++   */
+   async anonymiserEchus(
+-    _db: PrismaClient,
+-    _maintenant: Date,
++    db: PrismaClient,
++    maintenant: Date,
+   ): Promise<{ anonymises: number; reportes: number }> {
+-    throw new Error('F0.11 #27 — non implémenté');
++    const avant = new Date(maintenant.getTime() - account.DELETION_DELAY_DAYS * JOUR_MS);
++    let anonymises = 0;
++    let reportes = 0;
++    const echus: string[] = [];
++    // Toutes les pages, par curseur : un compte reporté ne cache pas les suivants.
++    for (let curseur: { le: Date; id: string } | null = null; ;) {
++      const page = await depot.echus(db, avant, curseur);
++      echus.push(...page.map((p) => p.id));
++      if (page.length < 100) break;
++      curseur = page[page.length - 1]!;
++    }
++    for (const userId of echus) {
++      try {
++        const issue = await db.$transaction(async (tx) => {
++          const ligne = await depot.lireVerrouille(tx, userId);
++          // Annulée entre la liste et le verrou : rien à faire.
++          if (!ligne?.deletion_requested_at || ligne.deletion_requested_at > avant)
++            return 'annulee';
++          // Second contrôle : une commande a pu naître pendant les trente jours.
++          if ((await blocages(tx, userId)).length > 0) return 'reportee';
++          await depot.anonymiser(tx, userId, ligne.email, maintenant);
++          return 'anonymisee';
++        });
++        if (issue === 'anonymisee') {
++          anonymises += 1;
++          // Après COMMIT : l'identifiant seul, il ne désigne plus personne.
++          await journaliser(db, {
++            action: ACTIONS_COMPTE.supprime,
++            cibleType: 'app_user',
++            targetId: userId,
++          });
++        } else if (issue === 'reportee') reportes += 1;
++      } catch (e) {
++        journal('error', 'compte: anonymisation en échec', {
++          userId,
++          erreur: e instanceof Error ? e.message : 'inconnue',
++        });
++      }
++    }
++    if (anonymises > 0) mesures.compter('compte.supprime', anonymises);
++    if (reportes > 0) mesures.compter('compte.suppression.reportee', reportes);
++    return { anonymises, reportes };
+   },
+ };
+diff --git a/apps/api/src/modules/identite/erreurs.ts b/apps/api/src/modules/identite/erreurs.ts
+index 62e2258..76cc511 100644
+--- a/apps/api/src/modules/identite/erreurs.ts
++++ b/apps/api/src/modules/identite/erreurs.ts
+@@ -58,6 +58,22 @@ export const ERREURS = {
+   PRESTATAIRE_INDISPONIBLE: () =>
+     new ErreurMetier('PRESTATAIRE_INDISPONIBLE', 503, 'verification.prestataire_indisponible'),
+ 
++  // ── Compte (F0.11) ────────────────────────────────────────────────────────
++
++  CONFIRMATION_INVALIDE: () =>
++    new ErreurMetier('CONFIRMATION_INVALIDE', 400, 'compte.confirmation_invalide', {
++      champs: { confirmation: 'mot' },
++    }),
++
++  /** 409 : la route y ajoute `blocages[]`, pour que l'écran n'ait pas à relire l'état. */
++  SUPPRESSION_BLOQUEE: () =>
++    new ErreurMetier('SUPPRESSION_BLOQUEE', 409, 'compte.suppression_bloquee'),
++
++  SUPPRESSION_ABSENTE: () =>
++    new ErreurMetier('SUPPRESSION_ABSENTE', 404, 'compte.suppression_absente'),
++
++  COMPTE_SUSPENDU: () => new ErreurMetier('COMPTE_SUSPENDU', 403, 'compte.suspendu'),
++
+   MOTIF_OBLIGATOIRE: () =>
+     new ErreurMetier('MOTIF_OBLIGATOIRE', 400, 'verification.motif_obligatoire'),
+ } as const;
+diff --git a/apps/api/src/modules/identite/index.ts b/apps/api/src/modules/identite/index.ts
+index de39b8a..ee7ded7 100644
+--- a/apps/api/src/modules/identite/index.ts
++++ b/apps/api/src/modules/identite/index.ts
+@@ -42,3 +42,6 @@ export function dependancesVerification(cfg: ConfigVerification): DependancesVer
+ // ── F0.7 — le résumé de boutique, pour tout module qui en affiche une ───────
+ export { SELECT_RESUME_BOUTIQUE, resumeBoutique } from './boutique.js';
+ export type { LigneResumeBoutique } from './boutique.js';
++
++// ── F0.11 — le compte ───────────────────────────────────────────────────────
++export { compte, STATUTS_VISIBLES } from './compte.js';
+diff --git a/apps/api/src/modules/identite/repository.ts b/apps/api/src/modules/identite/repository.ts
+index 0854853..346458a 100644
+--- a/apps/api/src/modules/identite/repository.ts
++++ b/apps/api/src/modules/identite/repository.ts
+@@ -395,3 +395,212 @@ export const depotVerification = {
+     return r.count;
+   },
+ } as const;
++
++// ═══════════════════════════════════════════════════════════════════════════
++// F0.11 — le compte : désactivation, suppression, anonymisation
++//
++// **En SQL écrit à la main, et c'est délibéré.** L'anonymisation touche seize
++// tables, dont plusieurs dont le schéma Prisma a divergé de la base à
++// l'anglicisation (`address.label`, `wallet.balance`…) : un appel Prisma sur
++// l'une d'elles échouerait au moment où il ne faut pas. Le SQL nomme les
++// colonnes réelles ; les tests le jouent sur la base réelle, sous `jp_app`.
++// ═══════════════════════════════════════════════════════════════════════════
++
++/** Les statuts d'une commande « en cours » : ni brouillon, ni close (spec F0.11 §3). */
++export const STATUTS_COMMANDE_EN_COURS = [
++  'paid',
++  'awaiting_threshold',
++  'preparing',
++  'shipped',
++  'delivered',
++] as const;
++
++export interface LigneCompte {
++  readonly id: string;
++  readonly email: string;
++  readonly status: 'active' | 'deactivated' | 'suspended' | 'deleted';
++  readonly deactivated_at: Date | null;
++  readonly deletion_requested_at: Date | null;
++}
++
++export const depotCompte = {
++  async lire(db: Tx, userId: string): Promise<LigneCompte | null> {
++    const lignes = await db.$queryRaw<LigneCompte[]>`
++      SELECT id, email, status::text AS status, deactivated_at, deletion_requested_at
++        FROM app_user WHERE id = ${userId}::uuid`;
++    return lignes[0] ?? null;
++  },
++
++  /** Verrouille la ligne du compte le temps de la transaction. */
++  async lireVerrouille(db: Prisma.TransactionClient, userId: string): Promise<LigneCompte | null> {
++    const lignes = await db.$queryRaw<LigneCompte[]>`
++      SELECT id, email, status::text AS status, deactivated_at, deletion_requested_at
++        FROM app_user WHERE id = ${userId}::uuid FOR UPDATE`;
++    return lignes[0] ?? null;
++  },
++
++  /** Les commandes en cours comme ACHETEUSE — rend leurs identifiants. */
++  async commandesAchatEnCours(db: Tx, userId: string): Promise<string[]> {
++    const lignes = await db.$queryRaw<{ id: string }[]>`
++      SELECT id FROM sales_order
++       WHERE buyer_id = ${userId}::uuid
++         AND status::text = ANY(${[...STATUTS_COMMANDE_EN_COURS]}::text[])
++       ORDER BY created_at`;
++    return lignes.map((l) => l.id);
++  },
++
++  /** Les commandes en cours qui contiennent une ligne de SA boutique. */
++  async commandesVenteEnCours(db: Tx, userId: string): Promise<number> {
++    const [l] = await db.$queryRaw<{ n: bigint }[]>`
++      SELECT count(DISTINCT o.id) AS n
++        FROM sales_order o
++        JOIN order_line ol ON ol.order_id = o.id
++        JOIN shop s ON s.id = ol.shop_id
++       WHERE s.user_id = ${userId}::uuid
++         AND o.status::text = ANY(${[...STATUTS_COMMANDE_EN_COURS]}::text[])`;
++    return Number(l?.n ?? 0);
++  },
++
++  async consequences(db: Tx, userId: string) {
++    const [l] = await db.$queryRaw<
++      { cagnotte: number | null; commandes: bigint; avis: bigint; boutique: boolean }[]
++    >`
++      SELECT
++        (SELECT balance FROM wallet WHERE user_id = ${userId}::uuid) AS cagnotte,
++        (SELECT count(*) FROM sales_order
++          WHERE buyer_id = ${userId}::uuid AND status::text <> 'draft') AS commandes,
++        (SELECT count(*) FROM review WHERE author_id = ${userId}::uuid) AS avis,
++        EXISTS (SELECT 1 FROM shop WHERE user_id = ${userId}::uuid AND deleted_at IS NULL) AS boutique`;
++    return {
++      cagnotte: Math.max(0, l?.cagnotte ?? 0),
++      commandesPassees: Number(l?.commandes ?? 0),
++      avis: Number(l?.avis ?? 0),
++      boutique: l?.boutique ?? false,
++    };
++  },
++
++  async desactiver(db: Tx, userId: string, maintenant: Date) {
++    await db.$executeRaw`
++      UPDATE app_user SET status = 'deactivated', deactivated_at = ${maintenant}
++       WHERE id = ${userId}::uuid AND status = 'active'`;
++  },
++
++  /** Réactiver annule aussi une suppression programmée : on revient, on reste. */
++  async reactiver(db: Tx, userId: string) {
++    await db.$executeRaw`
++      UPDATE app_user SET status = 'active', deactivated_at = NULL, deletion_requested_at = NULL
++       WHERE id = ${userId}::uuid AND status = 'deactivated'`;
++  },
++
++  /** Un compte actif passe désactivé ; un compte suspendu le reste (la sanction ne s'efface pas). */
++  async programmerSuppression(db: Tx, userId: string, maintenant: Date) {
++    await db.$executeRaw`
++      UPDATE app_user SET
++        status = CASE WHEN status = 'active' THEN 'deactivated'::user_status ELSE status END,
++        deactivated_at = CASE WHEN status = 'active' THEN ${maintenant} ELSE deactivated_at END,
++        deletion_requested_at = ${maintenant}
++       WHERE id = ${userId}::uuid AND status IN ('active', 'deactivated', 'suspended')`;
++  },
++
++  async annulerSuppression(db: Tx, userId: string) {
++    await db.$executeRaw`
++      UPDATE app_user SET
++        status = CASE WHEN status = 'deactivated' THEN 'active'::user_status ELSE status END,
++        deactivated_at = CASE WHEN status = 'deactivated' THEN NULL ELSE deactivated_at END,
++        deletion_requested_at = NULL
++       WHERE id = ${userId}::uuid AND deletion_requested_at IS NOT NULL`;
++  },
++
++  /**
++   * Une page de comptes échus, les plus anciens d'abord, APRÈS le curseur.
++   * La pagination par curseur n'est pas un luxe : avec un simple `LIMIT`,
++   * cent comptes reportés (commande en cours) en tête de liste bloqueraient
++   * pour toujours tous ceux qui les suivent.
++   */
++  async echus(
++    db: Tx,
++    avant: Date,
++    apres: { readonly le: Date; readonly id: string } | null,
++    limite = 100,
++  ): Promise<{ id: string; le: Date }[]> {
++    return apres
++      ? db.$queryRaw<{ id: string; le: Date }[]>`
++          SELECT id, deletion_requested_at AS le FROM app_user
++           WHERE deletion_requested_at IS NOT NULL AND deletion_requested_at <= ${avant}
++             AND (deletion_requested_at, id) > (${apres.le}, ${apres.id}::uuid)
++           ORDER BY deletion_requested_at, id LIMIT ${limite}`
++      : db.$queryRaw<{ id: string; le: Date }[]>`
++          SELECT id, deletion_requested_at AS le FROM app_user
++           WHERE deletion_requested_at IS NOT NULL AND deletion_requested_at <= ${avant}
++           ORDER BY deletion_requested_at, id LIMIT ${limite}`;
++  },
++
++  /**
++   * L'anonymisation, table par table — spec F0.11 §4. L'ordre compte : les
++   * lignes qui en référencent d'autres partent d'abord, la ligne `app_user`
++   * en dernier (la contrainte « supprimé ⇒ anonyme » la vérifie).
++   */
++  async anonymiser(
++    db: Prisma.TransactionClient,
++    userId: string,
++    emailActuel: string,
++    maintenant: Date,
++  ) {
++    const u = userId;
++    // Plus aucun appareil connecté.
++    await db.$executeRaw`DELETE FROM access_token WHERE session_id IN (SELECT id FROM session WHERE user_id = ${u}::uuid)`;
++    await db.$executeRaw`DELETE FROM session WHERE user_id = ${u}::uuid`;
++    // Ce qui désigne la personne ou porte son adresse en clair.
++    await db.$executeRaw`DELETE FROM external_identity WHERE user_id = ${u}::uuid`;
++    await db.$executeRaw`DELETE FROM otp_code WHERE email = ${emailActuel}`;
++    await db.$executeRaw`DELETE FROM email_change_request WHERE user_id = ${u}::uuid`;
++    // Préférences et intentions, sans valeur de preuve.
++    await db.$executeRaw`DELETE FROM buyer_profile WHERE user_id = ${u}::uuid`;
++    await db.$executeRaw`DELETE FROM notification_preference WHERE user_id = ${u}::uuid`;
++    await db.$executeRaw`DELETE FROM stock_alert WHERE user_id = ${u}::uuid`;
++    await db.$executeRaw`DELETE FROM event_reminder WHERE user_id = ${u}::uuid`;
++    await db.$executeRaw`DELETE FROM cart_line WHERE cart_id IN (SELECT id FROM cart WHERE user_id = ${u}::uuid)`;
++    await db.$executeRaw`DELETE FROM cart WHERE user_id = ${u}::uuid`;
++    // Les listes d'abonnés restent justes (US-SOCIAL-04) : compteurs d'abord.
++    // Le TYPE d'abonnement dit quel compteur baisse : suivre une personne
++    // comme créatrice ne compte pas pour sa boutique, et inversement.
++    await db.$executeRaw`
++      UPDATE shop SET followers_count = GREATEST(0, followers_count - 1)
++       WHERE deleted_at IS NULL AND user_id IN (
++         SELECT followed_id FROM follow WHERE follower_id = ${u}::uuid AND type = 'shop')`;
++    await db.$executeRaw`
++      UPDATE creator_profile SET followers_count = GREATEST(0, followers_count - 1)
++       WHERE user_id IN (
++         SELECT followed_id FROM follow WHERE follower_id = ${u}::uuid AND type = 'creator')`;
++    await db.$executeRaw`DELETE FROM follow WHERE follower_id = ${u}::uuid OR followed_id = ${u}::uuid`;
++    // La liste de clientes d'une boutique ne garde pas une personne partie (US-FID-03).
++    await db.$executeRaw`DELETE FROM customer_rank WHERE user_id = ${u}::uuid`;
++    await db.$executeRaw`DELETE FROM customer_note WHERE user_id = ${u}::uuid`;
++    await db.$executeRaw`DELETE FROM club_membership WHERE user_id = ${u}::uuid`;
++    // Référencées par les commandes (RESTRICT) : la ligne reste, l'adresse part.
++    await db.$executeRaw`
++      UPDATE address SET label = '', neighborhood = '', landmarks = NULL, recipient_phone = NULL,
++             deleted_at = COALESCE(deleted_at, ${maintenant})
++       WHERE user_id = ${u}::uuid`;
++    // La boutique disparaît ; ses commandes, factures et avis restent.
++    await db.$executeRaw`
++      UPDATE shop SET deleted_at = COALESCE(deleted_at, ${maintenant}), mobile_money_msisdn = NULL
++       WHERE user_id = ${u}::uuid`;
++    // Les valeurs DÉCLARÉES de la vérification ; le verdict reste (F0.6).
++    await db.$executeRaw`
++      UPDATE verification_request SET declared_msisdn = NULL, declared_holder_name = NULL
++       WHERE requester_id = ${u}::uuid
++         AND (declared_msisdn IS NOT NULL OR declared_holder_name IS NOT NULL)`;
++    // Retirés de la vue, conservés pour un éventuel signalement (R-X9).
++    await db.$executeRaw`
++      UPDATE content SET deleted_at = ${maintenant} WHERE author_id = ${u}::uuid AND deleted_at IS NULL`;
++    // Enfin l'identité elle-même.
++    await db.$executeRaw`
++      UPDATE app_user SET
++        status = 'deleted', email = 'supprime+' || id || '@jp.invalid',
++        first_name = NULL, last_name = NULL, phone = NULL, photo_url = NULL,
++        birth_date = NULL, gender = NULL, password_fingerprint = NULL,
++        deactivated_at = NULL, deletion_requested_at = NULL, deleted_at = ${maintenant}
++       WHERE id = ${u}::uuid`;
++  },
++} as const;
+diff --git a/apps/api/src/modules/identite/routes.ts b/apps/api/src/modules/identite/routes.ts
+index 2c1b165..f10c146 100644
+--- a/apps/api/src/modules/identite/routes.ts
++++ b/apps/api/src/modules/identite/routes.ts
+@@ -12,6 +12,7 @@
+ import type { FastifyInstance, FastifyRequest } from 'fastify';
+ import type { PrismaClient } from '../../genere/prisma/client.js';
+ import {
++  account,
+   auth,
+   HEADERS,
+   idempotencyKeySchema,
+@@ -24,6 +25,7 @@ import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
+ import { exigerIdentite, fenetreConfianceOuverte, type Identite } from '../../plateforme/auth.js';
+ import { ERREURS } from './erreurs.js';
+ import { verification, type DependancesVerification } from './verification.js';
++import { compte, SuppressionBloquee } from './compte.js';
+ import { recevoirWebhook } from './webhook-didit.js';
+ import { PRESTATAIRE_ABSENT } from './prestataire/didit.js';
+ import { journal, mesures } from '../../observabilite/index.js';
+@@ -89,6 +91,19 @@ export const routes = [
+     chemin: contratVerification.PATHS.tentative,
+     quoi: 'Reprendre ou recommencer la vérification (F0.6)',
+   },
++  {
++    methode: 'GET',
++    chemin: account.PATHS.compte,
++    quoi: 'État du compte, conséquences, blocages (F0.11)',
++  },
++  { methode: 'POST', chemin: account.PATHS.desactivation, quoi: 'Désactiver son compte (F0.11)' },
++  { methode: 'POST', chemin: account.PATHS.reactivation, quoi: 'Réactiver son compte (F0.11)' },
++  {
++    methode: 'POST',
++    chemin: account.PATHS.suppression,
++    quoi: 'Demander la suppression — 30 jours pour annuler (F0.11)',
++  },
++  { methode: 'DELETE', chemin: account.PATHS.suppression, quoi: 'Annuler la suppression (F0.11)' },
+   {
+     methode: 'POST',
+     chemin: '/prestataires/didit/webhook',
+@@ -146,6 +161,7 @@ export function enregistrerRoutes(
+ ) {
+   const limiteur = new Limiteur();
+   enregistrerRoutesVerification(app, db, limiteur, optionsVerification);
++  enregistrerRoutesCompte(app, db, limiteur);
+ 
+   // 1. Send an OTP
+   app.post('/identite/otp/emettre', async (req, reply) => {
+@@ -451,6 +467,68 @@ function enregistrerRoutesVerification(
+   });
+ }
+ 
++// ═══════════════════════════════════════════════════════════════════════════
++// F0.11 — le compte
++//
++// Pas d'`executerUneSeuleFois` non plus : chaque geste est idempotent par
++// l'état (désactiver un compte désactivé, redemander une suppression déjà
++// programmée ne change rien), et la clé ne protégerait que d'un double envoi
++// qui ne fait déjà rien.
++// ═══════════════════════════════════════════════════════════════════════════
++
++function enregistrerRoutesCompte(app: FastifyInstance, db: PrismaClient, limiteur: Limiteur) {
++  app.get(account.PATHS.compte, async (req, reply) => {
++    const identite = exigerIdentite(req.identite);
++    return reply.code(200).send(await compte.etat(db, identite.userId));
++  });
++
++  app.post(account.PATHS.desactivation, async (req, reply) => {
++    const identite = exigerIdentite(req.identite);
++    return reply.code(200).send(await compte.desactiver(db, identite.userId));
++  });
++
++  app.post(account.PATHS.reactivation, async (req, reply) => {
++    const identite = exigerIdentite(req.identite);
++    return reply.code(200).send(await compte.reactiver(db, identite.userId));
++  });
++
++  app.post(account.PATHS.suppression, async (req, reply) => {
++    const identite = exigerIdentite(req.identite);
++    // Débit strict : c'est le geste le plus lourd du produit.
++    const verdict = await limiteur.verifier(`suppression:${identite.userId}`, {
++      max: 5,
++      fenetreMs: 600_000,
++    });
++    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
++    const parse = account.DeletionRequestSchema.safeParse(req.body);
++    if (!parse.success) throw ERREURS.CONFIRMATION_INVALIDE();
++    // R-C17 : une session volée ne doit pas suffire à effacer un compte. Le
++    // mot est vérifié AVANT, pour qu'une faute de frappe ne coûte pas une
++    // preuve d'identité.
++    if (!account.confirmationValide(parse.data.confirmation)) throw ERREURS.CONFIRMATION_INVALIDE();
++    await exigerFenetreDeConfiance(db, identite);
++    try {
++      return reply
++        .code(202)
++        .send(await compte.demanderSuppression(db, identite.userId, parse.data));
++    } catch (e) {
++      if (e instanceof SuppressionBloquee) {
++        const langue = req.contexte?.language ?? 'fr';
++        return reply.code(409).send({
++          ...ERREURS.SUPPRESSION_BLOQUEE().versReponse(langue, req.contexte?.correlation),
++          blocages: e.blocages,
++        });
++      }
++      throw e;
++    }
++  });
++
++  app.delete(account.PATHS.suppression, async (req, reply) => {
++    const identite = exigerIdentite(req.identite);
++    return reply.code(200).send(await compte.annulerSuppression(db, identite.userId));
++  });
++}
++
+ /**
+  * Exige une preuve d'identité récente avant de couper *(R-C17, D10)*.
+  *
+diff --git a/apps/api/src/travailleurs.ts b/apps/api/src/travailleurs.ts
+index 3098e9b..242575a 100644
+--- a/apps/api/src/travailleurs.ts
++++ b/apps/api/src/travailleurs.ts
+@@ -16,12 +16,27 @@ import { dependancesVerification } from './modules/identite/index.js';
+ import type { Worker } from 'bullmq';
+ import { fermerFiles, file, travailleur } from './jobs/index.js';
+ import { PERIODE_RECONCILIATION_MS, TACHES, traiterVerification } from './jobs/verification.js';
++import {
++  MOTIF_BALAYAGE,
++  TACHE_BALAYAGE,
++  traiterSuppressionCompte,
++} from './jobs/suppression-compte.js';
+ 
+ const base = db();
+ const cfg = configVerification(process.env);
+ 
+ const travailleurs: Worker[] = [];
+ 
++// F0.11 — toujours actif : l'anonymisation ne dépend d'aucun prestataire.
++travailleurs.push(
++  travailleur('suppression-compte', traiterSuppressionCompte(base), { concurrence: 1 }),
++);
++await file('suppression-compte').upsertJobScheduler(
++  TACHE_BALAYAGE,
++  { pattern: MOTIF_BALAYAGE },
++  { name: TACHE_BALAYAGE, data: {} },
++);
++
+ if (cfg) {
+   const deps = dependancesVerification(cfg);
+   // Deux à la fois : chaque travail appelle Didit, et un débit de sortie
+diff --git a/apps/api/test/compte-routes.test.ts b/apps/api/test/compte-routes.test.ts
+new file mode 100644
+index 0000000..f061323
+--- /dev/null
++++ b/apps/api/test/compte-routes.test.ts
+@@ -0,0 +1,249 @@
++/**
++ * compte-routes.test.ts — le câblage HTTP du compte (F0.11, spec §6)
++ *
++ * Les règles métier sont éprouvées dans `compte.test.ts`. Ici, seulement ce
++ * que la route ajoute : l'authentification, les codes HTTP, la fenêtre de
++ * confiance (R-C17) et son ORDRE par rapport au mot de confirmation, le corps
++ * 409 avec ses blocages, le débit de la demande de suppression.
++ *
++ * Même montage qu'`identite-routes.test.ts` : l'application Fastify réelle,
++ * PostgreSQL réel sous `jp_app`.
++ */
++import { randomUUID } from 'node:crypto';
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import type { FastifyInstance } from 'fastify';
++import { account } from '@jp/contracts';
++import { creerServeur } from '../src/plateforme/serveur.js';
++import { enregistrerRoutes } from '../src/modules/identite/routes.js';
++import { marquerReverifiee } from '../src/plateforme/auth.js';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++import { creerUtilisateur, enTeteBearer, ouvrirUneSession, unEmailNeuf } from './fixtures.js';
++
++let base: BaseDeTest;
++let app: FastifyInstance;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++  app = await creerServeur({
++    db: base.prisma,
++    journaux: false,
++    modules: (fastify, db) => {
++      enregistrerRoutes(fastify, db);
++    },
++  });
++  await app.ready();
++});
++
++afterAll(async () => {
++  await app?.close();
++  await base?.arreter();
++});
++
++async function unCompteConnecte() {
++  const utilisateur = await creerUtilisateur(base.prisma, unEmailNeuf('cpt-route'));
++  const session = await ouvrirUneSession(base.prisma, utilisateur.id);
++  return { utilisateur, session, entetes: enTeteBearer(session.jetonAcces) };
++}
++
++async function statutEnBase(userId: string) {
++  const { rows } = await base.proprietaire.query(
++    `SELECT status::text AS status, deletion_requested_at FROM app_user WHERE id = $1`,
++    [userId],
++  );
++  return rows[0]!;
++}
++
++const demanderSuppression = (entetes: Record<string, string>, confirmation: unknown) =>
++  app.inject({
++    method: 'POST',
++    url: account.PATHS.suppression,
++    headers: entetes,
++    payload: { confirmation },
++  });
++
++describe('F0.11 routes — authentification', () => {
++  it.each([
++    ['GET', account.PATHS.compte],
++    ['POST', account.PATHS.desactivation],
++    ['POST', account.PATHS.reactivation],
++    ['POST', account.PATHS.suppression],
++    ['DELETE', account.PATHS.suppression],
++  ] as const)('%s %s sans jeton : 401', async (method, url) => {
++    const reponse = await app.inject({
++      method,
++      url,
++      ...(method === 'POST' ? { payload: { confirmation: 'SUPPRIMER' } } : {}),
++    });
++    expect(reponse.statusCode).toBe(401);
++  });
++});
++
++describe('GET /moi/compte', () => {
++  it('200, conforme à AccountStatusResponseSchema', async () => {
++    const { entetes } = await unCompteConnecte();
++    const reponse = await app.inject({
++      method: 'GET',
++      url: account.PATHS.compte,
++      headers: entetes,
++    });
++    expect(reponse.statusCode).toBe(200);
++    const corps = account.AccountStatusResponseSchema.parse(reponse.json());
++    expect(corps).toMatchObject({ statut: 'active', suppressionPrevueLe: null, blocages: [] });
++  });
++});
++
++describe('POST /moi/desactivation et /moi/reactivation', () => {
++  it('désactiver puis réactiver : 200 + état, à chaque fois', async () => {
++    const { utilisateur, entetes } = await unCompteConnecte();
++    const off = await app.inject({
++      method: 'POST',
++      url: account.PATHS.desactivation,
++      headers: entetes,
++    });
++    expect(off.statusCode).toBe(200);
++    expect(account.AccountStatusResponseSchema.parse(off.json()).statut).toBe('deactivated');
++    // Désactivée, elle se connecte encore : c'est ainsi qu'on réactive.
++    const on = await app.inject({
++      method: 'POST',
++      url: account.PATHS.reactivation,
++      headers: entetes,
++    });
++    expect(on.statusCode).toBe(200);
++    expect(account.AccountStatusResponseSchema.parse(on.json()).statut).toBe('active');
++    expect((await statutEnBase(utilisateur.id)).status).toBe('active');
++  });
++
++  it('compte suspendu : réactivation 403 COMPTE_SUSPENDU', async () => {
++    const { utilisateur, entetes } = await unCompteConnecte();
++    await base.proprietaire.query(`UPDATE app_user SET status = 'suspended' WHERE id = $1`, [
++      utilisateur.id,
++    ]);
++    const reponse = await app.inject({
++      method: 'POST',
++      url: account.PATHS.reactivation,
++      headers: entetes,
++    });
++    expect(reponse.statusCode).toBe(403);
++    expect(reponse.json().code).toBe('COMPTE_SUSPENDU');
++  });
++});
++
++describe('POST /moi/suppression', () => {
++  it('mot juste, sans fenêtre de confiance : 403 REVERIFICATION_REQUISE, rien de programmé', async () => {
++    const { utilisateur, entetes } = await unCompteConnecte();
++    const reponse = await demanderSuppression(entetes, 'SUPPRIMER');
++    expect(reponse.statusCode).toBe(403);
++    expect(reponse.json().code).toBe('REVERIFICATION_REQUISE');
++    expect(await statutEnBase(utilisateur.id)).toEqual({
++      status: 'active',
++      deletion_requested_at: null,
++    });
++  });
++
++  it('mot faux SANS fenêtre : 400 CONFIRMATION_INVALIDE, pas 403 — le mot est vérifié d’abord', async () => {
++    const { entetes } = await unCompteConnecte();
++    const reponse = await demanderSuppression(entetes, 'SUPPRIME');
++    expect(reponse.statusCode).toBe(400);
++    expect(reponse.json()).toMatchObject({
++      code: 'CONFIRMATION_INVALIDE',
++      champs: { confirmation: 'mot' },
++    });
++  });
++
++  it('corps invalide (confirmation absente ou trop longue) : 400 CONFIRMATION_INVALIDE', async () => {
++    const { entetes } = await unCompteConnecte();
++    const absente = await app.inject({
++      method: 'POST',
++      url: account.PATHS.suppression,
++      headers: entetes,
++      payload: {},
++    });
++    expect(absente.statusCode).toBe(400);
++    expect(absente.json().code).toBe('CONFIRMATION_INVALIDE');
++    const longue = await demanderSuppression(entetes, 'S'.repeat(41));
++    expect(longue.statusCode).toBe(400);
++    expect(longue.json().code).toBe('CONFIRMATION_INVALIDE');
++  });
++
++  it('fenêtre ouverte et mot juste : 202 + échéance à 30 jours', async () => {
++    const { utilisateur, session, entetes } = await unCompteConnecte();
++    await marquerReverifiee(base.prisma, session.sessionId);
++    const avant = Date.now();
++    const reponse = await demanderSuppression(entetes, 'fafao');
++    expect(reponse.statusCode).toBe(202);
++    const corps = account.AccountStatusResponseSchema.parse(reponse.json());
++    expect(corps.statut).toBe('deactivated');
++    const prevue = new Date(corps.suppressionPrevueLe!).getTime();
++    const trenteJours = account.DELETION_DELAY_DAYS * 24 * 3_600_000;
++    expect(prevue).toBeGreaterThanOrEqual(avant + trenteJours - 1_000);
++    expect(prevue).toBeLessThanOrEqual(Date.now() + trenteJours + 1_000);
++    expect((await statutEnBase(utilisateur.id)).deletion_requested_at).not.toBeNull();
++  });
++
++  it('une commande en cours : 409 SUPPRESSION_BLOQUEE, blocages dans le corps', async () => {
++    const { utilisateur, session, entetes } = await unCompteConnecte();
++    await marquerReverifiee(base.prisma, session.sessionId);
++    const { rows } = await base.proprietaire.query<{ id: string }>(
++      `INSERT INTO sales_order (id, numero, buyer_id, status, universe_key, subtotal, total, updated_at)
++       VALUES (gen_random_uuid(), $1, $2, 'paid', 'mode', 10000, 10000, now()) RETURNING id`,
++      [`C-${randomUUID()}`, utilisateur.id],
++    );
++    const reponse = await demanderSuppression(entetes, 'SUPPRIMER');
++    expect(reponse.statusCode).toBe(409);
++    const corps = reponse.json();
++    expect(corps.code).toBe('SUPPRESSION_BLOQUEE');
++    expect(corps.message).toEqual(expect.any(String));
++    expect(account.DeletionBlockedSchema.parse(corps).blocages).toEqual([
++      { code: 'COMMANDE_EN_COURS_ACHAT', nombre: 1, commandeId: rows[0]!.id },
++    ]);
++    expect((await statutEnBase(utilisateur.id)).deletion_requested_at).toBeNull();
++  });
++
++  it('débit : la 6e demande en 10 minutes est refusée (429), même si les précédentes ont échoué', async () => {
++    const { entetes } = await unCompteConnecte();
++    for (let i = 0; i < 5; i += 1) {
++      expect((await demanderSuppression(entetes, 'faux')).statusCode).toBe(400);
++    }
++    const sixieme = await demanderSuppression(entetes, 'SUPPRIMER');
++    expect(sixieme.statusCode).toBe(429);
++    expect(sixieme.json().code).toBe('DEBIT_DEPASSE');
++  });
++
++  it('le débit est par compte : une autre personne n’est pas freinée', async () => {
++    const a = await unCompteConnecte();
++    for (let i = 0; i < 6; i += 1) await demanderSuppression(a.entetes, 'faux');
++    const b = await unCompteConnecte();
++    expect((await demanderSuppression(b.entetes, 'faux')).statusCode).toBe(400);
++  });
++});
++
++describe('DELETE /moi/suppression', () => {
++  it('annuler : 200 + état actif, puis de nouveau : 404 SUPPRESSION_ABSENTE', async () => {
++    const { utilisateur, session, entetes } = await unCompteConnecte();
++    await marquerReverifiee(base.prisma, session.sessionId);
++    expect((await demanderSuppression(entetes, 'SUPPRIMER')).statusCode).toBe(202);
++
++    const annulee = await app.inject({
++      method: 'DELETE',
++      url: account.PATHS.suppression,
++      headers: entetes,
++    });
++    expect(annulee.statusCode).toBe(200);
++    expect(account.AccountStatusResponseSchema.parse(annulee.json())).toMatchObject({
++      statut: 'active',
++      suppressionPrevueLe: null,
++    });
++    expect(await statutEnBase(utilisateur.id)).toEqual({
++      status: 'active',
++      deletion_requested_at: null,
++    });
++
++    const encore = await app.inject({
++      method: 'DELETE',
++      url: account.PATHS.suppression,
++      headers: entetes,
++    });
++    expect(encore.statusCode).toBe(404);
++    expect(encore.json().code).toBe('SUPPRESSION_ABSENTE');
++  });
++});
+diff --git a/apps/api/test/compte.test.ts b/apps/api/test/compte.test.ts
+index 8c19731..d8ec91e 100644
+--- a/apps/api/test/compte.test.ts
++++ b/apps/api/test/compte.test.ts
+@@ -1,11 +1,939 @@
+ /**
+- * F0.11 — désactivation, suppression, anonymisation. Squelette (#24).
++ * compte.test.ts — le service du compte : désactivation, suppression,
++ * anonymisation (F0.11)
++ *
++ * Spec : `docs/specs/F0.11-suppression-compte.md` (§2 états, §3 blocages, §4
++ * anonymisation table par table). PostgreSQL réel ; le service tourne sous le
++ * rôle restreint `jp_app` (`base.prisma`) — c'est sous ce rôle que chaque
++ * `DELETE` et chaque `UPDATE` de l'anonymisation doit passer.
++ *
++ * Les données de départ (commandes, boutiques, avis, écritures…) sont posées
++ * en SQL brut avec le PROPRIÉTAIRE : le schéma Prisma a divergé de la base
++ * sur plusieurs tables, et ces tests lisent ce que la base contient, pas ce
++ * que Prisma veut bien renvoyer.
++ *
++ * L'horloge est injectée (`d.maintenant`, argument `maintenant` du balayage) :
++ * trente jours ne se dorment pas.
+  */
+-import { describe, it } from 'vitest';
++import { randomUUID } from 'node:crypto';
++import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
++import { account } from '@jp/contracts';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++import { ouvrirUneSession } from './fixtures.js';
++import { compte, SuppressionBloquee, ACTIONS_COMPTE } from '../src/modules/identite/compte.js';
+ 
+-describe('compte (F0.11)', () => {
+-  it.todo('désactiver puis réactiver rend le compte à l’identique');
+-  it.todo('la suppression est refusée avec une commande en cours, et dit laquelle');
+-  it.todo('l’anonymisation vide l’identité et garde les écritures financières');
+-  it.todo('l’annulation dans les 30 jours rend le compte actif');
++let base: BaseDeTest;
++let univers: string;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++  const { rows } = await base.proprietaire.query<{ key: string }>(
++    `SELECT key FROM universe ORDER BY rank LIMIT 1`,
++  );
++  univers = rows[0]!.key;
++});
++
++afterAll(async () => {
++  await base?.arreter();
++});
++
++const JOUR_MS = 24 * 3_600_000;
++/** La date de la demande, fixe : tout le reste s'en déduit. */
++const DEMANDE = new Date('2026-03-02T08:00:00.000Z');
++const a = (jours: number) => new Date(DEMANDE.getTime() + jours * JOUR_MS);
++const horlogeA = (date: Date) => ({ maintenant: () => date });
++
++// ═══════════════════════════════════════════════════════════════════════════
++// Fabriques — SQL brut, colonnes RÉELLES
++// ═══════════════════════════════════════════════════════════════════════════
++
++const sql = (texte: string, valeurs: unknown[] = []) => base.proprietaire.query(texte, valeurs);
++
++async function utilisateur(
++  options: { email?: string; status?: 'active' | 'suspended' } = {},
++): Promise<{ id: string; email: string }> {
++  const email = options.email ?? `cpt-${randomUUID()}@jp.test`;
++  const { rows } = await sql(
++    `INSERT INTO app_user (id, email, first_name, last_name, phone, photo_url, birth_date,
++                           gender, password_fingerprint, status)
++     VALUES (gen_random_uuid(), $1, 'Rasoa', 'Rakoto', '0341234567', 'https://img/p.jpg',
++             '1995-04-12', 'female', 'empreinte-mdp', $2::user_status)
++     RETURNING id`,
++    [email, options.status ?? 'active'],
++  );
++  return { id: rows[0]!.id as string, email };
++}
++
++async function boutique(userId: string, followers = 0): Promise<string> {
++  const { rows } = await sql(
++    `INSERT INTO shop (id, user_id, name, slug, mobile_money_msisdn, followers_count, updated_at)
++     VALUES (gen_random_uuid(), $1, 'Boutique', $2, '0340000000', $3, now()) RETURNING id`,
++    [userId, `b-${randomUUID()}`, followers],
++  );
++  return rows[0]!.id as string;
++}
++
++async function variante(shopId: string): Promise<string> {
++  const { rows: art } = await sql(
++    `INSERT INTO article (id, shop_id, universe_key, name, price_ariary, updated_at)
++     VALUES (gen_random_uuid(), $1, $2, 'Robe', 20000, now()) RETURNING id`,
++    [shopId, univers],
++  );
++  const { rows } = await sql(
++    `INSERT INTO variant (id, article_id, updated_at) VALUES (gen_random_uuid(), $1, now())
++     RETURNING id`,
++    [art[0]!.id],
++  );
++  return rows[0]!.id as string;
++}
++
++/** Une commande ; avec `shopId`, une ligne de cette boutique. */
++async function commande(
++  buyerId: string,
++  status: string,
++  options: { shopId?: string; addressId?: string } = {},
++): Promise<string> {
++  const { rows } = await sql(
++    `INSERT INTO sales_order (id, numero, buyer_id, status, universe_key, subtotal, total,
++                              address_id, updated_at)
++     VALUES (gen_random_uuid(), $1, $2, $3::order_status, $4, 20000, 20000, $5, now())
++     RETURNING id`,
++    [`C-${randomUUID()}`, buyerId, status, univers, options.addressId ?? null],
++  );
++  const id = rows[0]!.id as string;
++  if (options.shopId) {
++    await sql(
++      `INSERT INTO order_line (id, order_id, variant_id, shop_id, quantity, unit_price)
++       VALUES (gen_random_uuid(), $1, $2, $3, 1, 20000)`,
++      [id, await variante(options.shopId), options.shopId],
++    );
++  }
++  return id;
++}
++
++async function lireCompte(id: string) {
++  const { rows } = await sql(
++    `SELECT id, email, first_name, last_name, phone, photo_url, birth_date, gender,
++            password_fingerprint, status::text AS status, deactivated_at,
++            deletion_requested_at, deleted_at
++       FROM app_user WHERE id = $1`,
++    [id],
++  );
++  return rows[0]!;
++}
++
++async function compter(table: string, where: string, valeurs: unknown[]): Promise<number> {
++  const { rows } = await sql(`SELECT count(*)::int AS n FROM ${table} WHERE ${where}`, valeurs);
++  return rows[0]!.n as number;
++}
++
++async function actionsAudit(userId: string): Promise<string[]> {
++  const { rows } = await sql(
++    `SELECT action FROM audit_log WHERE target_id = $1 ORDER BY occurred_at`,
++    [userId],
++  );
++  return rows.map((r) => r.action as string);
++}
++
++/** Un compte dont la suppression a été demandée à `DEMANDE`, par le service. */
++async function compteProgramme(options: { status?: 'active' | 'suspended' } = {}) {
++  const u = await utilisateur(options);
++  await compte.demanderSuppression(
++    base.prisma,
++    u.id,
++    { confirmation: 'SUPPRIMER' },
++    horlogeA(DEMANDE),
++  );
++  return u;
++}
++
++// ═══════════════════════════════════════════════════════════════════════════
++// etat — ce que l'écran annonce (§5)
++// ═══════════════════════════════════════════════════════════════════════════
++
++describe('compte.etat', () => {
++  it('compte actif neuf : active, sans date, conséquences à zéro, aucun blocage', async () => {
++    const u = await utilisateur();
++    const e = await compte.etat(base.prisma, u.id);
++    expect(e).toEqual({
++      statut: 'active',
++      suppressionPrevueLe: null,
++      suppressionReportee: false,
++      consequences: { cagnotte: 0, commandesPassees: 0, avis: 0, boutique: false },
++      blocages: [],
++    });
++    expect(account.AccountStatusResponseSchema.safeParse(e).success).toBe(true);
++  });
++
++  it('conséquences chiffrées : cagnotte réelle, commandes hors brouillon, avis, boutique', async () => {
++    const u = await utilisateur();
++    const vendeuse = await utilisateur();
++    const s = await boutique(vendeuse.id);
++    await boutique(u.id);
++    await sql(`INSERT INTO wallet (user_id, balance) VALUES ($1, 4500)`, [u.id]);
++    await commande(u.id, 'draft');
++    const confirmee = await commande(u.id, 'confirmed', { shopId: s });
++    await commande(u.id, 'cancelled');
++    await sql(
++      `INSERT INTO review (id, order_id, author_id, shop_id, note)
++       VALUES (gen_random_uuid(), $1, $2, $3, 5)`,
++      [confirmee, u.id, s],
++    );
++
++    const e = await compte.etat(base.prisma, u.id);
++    // Le brouillon n'est pas une commande passée ; confirmée ET annulée le sont.
++    expect(e.consequences).toEqual({
++      cagnotte: 4500,
++      commandesPassees: 2,
++      avis: 1,
++      boutique: true,
++    });
++    expect(e.blocages).toEqual([]);
++  });
++
++  it('une boutique supprimée ne compte pas', async () => {
++    const u = await utilisateur();
++    const s = await boutique(u.id);
++    await sql(`UPDATE shop SET deleted_at = now() WHERE id = $1`, [s]);
++    expect((await compte.etat(base.prisma, u.id)).consequences.boutique).toBe(false);
++  });
++});
++
++// ═══════════════════════════════════════════════════════════════════════════
++// Désactiver / réactiver (§2)
++// ═══════════════════════════════════════════════════════════════════════════
++
++describe('compte.desactiver / reactiver', () => {
++  it('désactiver : deactivated et daté ; journalisé', async () => {
++    const u = await utilisateur();
++    const e = await compte.desactiver(base.prisma, u.id, horlogeA(DEMANDE));
++    expect(e.statut).toBe('deactivated');
++    const l = await lireCompte(u.id);
++    expect(l.status).toBe('deactivated');
++    expect(l.deactivated_at).toEqual(DEMANDE);
++    expect(l.deletion_requested_at).toBeNull();
++    expect(await actionsAudit(u.id)).toEqual([ACTIONS_COMPTE.desactive]);
++  });
++
++  it('désactiver deux fois ne change rien : la date reste la première, un seul audit', async () => {
++    const u = await utilisateur();
++    await compte.desactiver(base.prisma, u.id, horlogeA(DEMANDE));
++    const e = await compte.desactiver(base.prisma, u.id, horlogeA(a(5)));
++    expect(e.statut).toBe('deactivated');
++    expect((await lireCompte(u.id)).deactivated_at).toEqual(DEMANDE);
++    expect(await actionsAudit(u.id)).toEqual([ACTIONS_COMPTE.desactive]);
++  });
++
++  it('réactiver : active, date effacée', async () => {
++    const u = await utilisateur();
++    await compte.desactiver(base.prisma, u.id, horlogeA(DEMANDE));
++    const e = await compte.reactiver(base.prisma, u.id);
++    expect(e.statut).toBe('active');
++    const l = await lireCompte(u.id);
++    expect(l.status).toBe('active');
++    expect(l.deactivated_at).toBeNull();
++    expect(await actionsAudit(u.id)).toEqual([ACTIONS_COMPTE.desactive, ACTIONS_COMPTE.reactive]);
++  });
++
++  it('réactiver un compte actif ne fait rien (pas d’audit)', async () => {
++    const u = await utilisateur();
++    expect((await compte.reactiver(base.prisma, u.id)).statut).toBe('active');
++    expect(await actionsAudit(u.id)).toEqual([]);
++  });
++
++  it('compte suspendu : ni désactiver ni réactiver — COMPTE_SUSPENDU (403), rien ne bouge', async () => {
++    const u = await utilisateur({ status: 'suspended' });
++    await expect(compte.desactiver(base.prisma, u.id)).rejects.toMatchObject({
++      code: 'COMPTE_SUSPENDU',
++      statut: 403,
++    });
++    await expect(compte.reactiver(base.prisma, u.id)).rejects.toMatchObject({
++      code: 'COMPTE_SUSPENDU',
++      statut: 403,
++    });
++    expect((await lireCompte(u.id)).status).toBe('suspended');
++  });
++
++  it('compte inconnu : NON_AUTHENTIFIE (401) — une identité périmée, pas un cas métier', async () => {
++    await expect(compte.etat(base.prisma, randomUUID())).rejects.toMatchObject({
++      code: 'NON_AUTHENTIFIE',
++      statut: 401,
++    });
++  });
++});
++
++// ═══════════════════════════════════════════════════════════════════════════
++// Demander la suppression (§1, §5)
++// ═══════════════════════════════════════════════════════════════════════════
++
++describe('compte.demanderSuppression — le mot de confirmation', () => {
++  it.each(['supprimer', 'Supprimer  ', 'FAFAO', ' s u p p r i m e r '])(
++    '« %s » accepté (casse ignorée, espaces retirés)',
++    async (mot) => {
++      const u = await utilisateur();
++      const e = await compte.demanderSuppression(
++        base.prisma,
++        u.id,
++        { confirmation: mot },
++        horlogeA(DEMANDE),
++      );
++      expect(e.statut).toBe('deactivated');
++    },
++  );
++
++  it.each(['SUPPRIME', '', 'DELETE', 'SUPPRIMERR'])(
++    '« %s » refusé : CONFIRMATION_INVALIDE (400), compte intact',
++    async (mot) => {
++      const u = await utilisateur();
++      await expect(
++        compte.demanderSuppression(base.prisma, u.id, { confirmation: mot }),
++      ).rejects.toMatchObject({ code: 'CONFIRMATION_INVALIDE', statut: 400 });
++      const l = await lireCompte(u.id);
++      expect(l.status).toBe('active');
++      expect(l.deletion_requested_at).toBeNull();
++    },
++  );
++});
++
++describe('compte.demanderSuppression — programmation', () => {
++  it('compte actif : deactivated, daté, échéance = demande + 30 jours, audit', async () => {
++    const u = await utilisateur();
++    const e = await compte.demanderSuppression(
++      base.prisma,
++      u.id,
++      { confirmation: 'SUPPRIMER' },
++      horlogeA(DEMANDE),
++    );
++    expect(e.statut).toBe('deactivated');
++    expect(e.suppressionPrevueLe).toBe(a(account.DELETION_DELAY_DAYS).toISOString());
++    expect(e.suppressionPrevueLe).toBe('2026-04-01T08:00:00.000Z');
++    expect(e.suppressionReportee).toBe(false);
++    const l = await lireCompte(u.id);
++    expect(l.status).toBe('deactivated');
++    expect(l.deactivated_at).toEqual(DEMANDE);
++    expect(l.deletion_requested_at).toEqual(DEMANDE);
++    expect(await actionsAudit(u.id)).toEqual([ACTIONS_COMPTE.suppressionDemandee]);
++  });
++
++  it('compte déjà désactivé : la date de désactivation reste la sienne', async () => {
++    const u = await utilisateur();
++    await compte.desactiver(base.prisma, u.id, horlogeA(a(-10)));
++    await compte.demanderSuppression(
++      base.prisma,
++      u.id,
++      { confirmation: 'FAFAO' },
++      horlogeA(DEMANDE),
++    );
++    const l = await lireCompte(u.id);
++    expect(l.deactivated_at).toEqual(a(-10));
++    expect(l.deletion_requested_at).toEqual(DEMANDE);
++  });
++
++  it('seconde demande : même échéance, pas repoussée, un seul audit', async () => {
++    const u = await compteProgramme();
++    const e = await compte.demanderSuppression(
++      base.prisma,
++      u.id,
++      { confirmation: 'SUPPRIMER' },
++      horlogeA(a(10)),
++    );
++    expect(e.suppressionPrevueLe).toBe(a(30).toISOString());
++    expect((await lireCompte(u.id)).deletion_requested_at).toEqual(DEMANDE);
++    expect(await actionsAudit(u.id)).toEqual([ACTIONS_COMPTE.suppressionDemandee]);
++  });
++
++  it('compte suspendu : la demande est admise et la sanction reste', async () => {
++    const u = await compteProgramme({ status: 'suspended' });
++    const l = await lireCompte(u.id);
++    expect(l.status).toBe('suspended');
++    expect(l.deletion_requested_at).toEqual(DEMANDE);
++  });
++});
++
++// ═══════════════════════════════════════════════════════════════════════════
++// Blocages (§3)
++// ═══════════════════════════════════════════════════════════════════════════
++
++async function blocagesDe(userId: string): Promise<account.Blocker[]> {
++  try {
++    await compte.demanderSuppression(base.prisma, userId, { confirmation: 'SUPPRIMER' });
++  } catch (e) {
++    if (e instanceof SuppressionBloquee) return e.blocages;
++    throw e;
++  }
++  return [];
++}
++
++describe('compte.demanderSuppression — blocages', () => {
++  it('une commande payée comme acheteuse : COMMANDE_EN_COURS_ACHAT, nombre 1, lien vers elle ; rien de programmé', async () => {
++    const u = await utilisateur();
++    const c = await commande(u.id, 'paid');
++    const bloque = compte.demanderSuppression(base.prisma, u.id, { confirmation: 'SUPPRIMER' });
++    await expect(bloque).rejects.toBeInstanceOf(SuppressionBloquee);
++    expect(await blocagesDe(u.id)).toEqual([
++      { code: 'COMMANDE_EN_COURS_ACHAT', nombre: 1, commandeId: c },
++    ]);
++    const l = await lireCompte(u.id);
++    expect(l.status).toBe('active');
++    expect(l.deletion_requested_at).toBeNull();
++    // L'état montre le même blocage, sans avoir à tenter la suppression.
++    expect((await compte.etat(base.prisma, u.id)).blocages).toEqual([
++      { code: 'COMMANDE_EN_COURS_ACHAT', nombre: 1, commandeId: c },
++    ]);
++  });
++
++  it('deux commandes en cours : nombre 2, commandeId null (le lien ouvre la liste)', async () => {
++    const u = await utilisateur();
++    await commande(u.id, 'paid');
++    await commande(u.id, 'shipped');
++    expect(await blocagesDe(u.id)).toEqual([
++      { code: 'COMMANDE_EN_COURS_ACHAT', nombre: 2, commandeId: null },
++    ]);
++  });
++
++  it.each(['paid', 'awaiting_threshold', 'preparing', 'shipped', 'delivered'])(
++    'statut %s : bloquant',
++    async (statut) => {
++      const u = await utilisateur();
++      await commande(u.id, statut);
++      expect((await blocagesDe(u.id)).map((b) => b.code)).toEqual(['COMMANDE_EN_COURS_ACHAT']);
++    },
++  );
++
++  it.each(['confirmed', 'cancelled', 'draft', 'refunded'])(
++    'statut %s : pas bloquant',
++    async (statut) => {
++      const u = await utilisateur();
++      await commande(u.id, statut);
++      expect(await blocagesDe(u.id)).toEqual([]);
++      expect((await lireCompte(u.id)).deletion_requested_at).not.toBeNull();
++    },
++  );
++
++  it('une commande en cours qui contient une ligne de SA boutique : COMMANDE_EN_COURS_VENTE', async () => {
++    const vendeuse = await utilisateur();
++    const acheteuse = await utilisateur();
++    const s = await boutique(vendeuse.id);
++    await commande(acheteuse.id, 'shipped', { shopId: s });
++    expect(await blocagesDe(vendeuse.id)).toEqual([
++      { code: 'COMMANDE_EN_COURS_VENTE', nombre: 1, commandeId: null },
++    ]);
++  });
++
++  it('l’acheteuse d’une commande de boutique n’est bloquée que pour l’achat, pas pour la vente', async () => {
++    const vendeuse = await utilisateur();
++    const acheteuse = await utilisateur();
++    const s = await boutique(vendeuse.id);
++    const c = await commande(acheteuse.id, 'preparing', { shopId: s });
++    expect(await blocagesDe(acheteuse.id)).toEqual([
++      { code: 'COMMANDE_EN_COURS_ACHAT', nombre: 1, commandeId: c },
++    ]);
++  });
++
++  it('une commande de sa boutique déjà confirmée : pas bloquant', async () => {
++    const vendeuse = await utilisateur();
++    const acheteuse = await utilisateur();
++    const s = await boutique(vendeuse.id);
++    await commande(acheteuse.id, 'confirmed', { shopId: s });
++    expect(await blocagesDe(vendeuse.id)).toEqual([]);
++  });
++
++  it('un signalement ouvert sur une commande confirmée n’est PAS un blocage (spec §3)', async () => {
++    const u = await utilisateur();
++    const c = await commande(u.id, 'confirmed');
++    await sql(
++      `INSERT INTO order_dispute (id, order_id, opened_by_id, reason, status, universe_key, updated_at)
++       VALUES (gen_random_uuid(), $1, $2, 'damaged', 'open', $3, now())`,
++      [c, u.id, univers],
++    );
++    expect(await blocagesDe(u.id)).toEqual([]);
++  });
++});
++
++// ═══════════════════════════════════════════════════════════════════════════
++// Annuler (§2)
++// ═══════════════════════════════════════════════════════════════════════════
++
++describe('compte.annulerSuppression', () => {
++  it('dans les 30 jours : active, dates effacées, audit', async () => {
++    const u = await compteProgramme();
++    const e = await compte.annulerSuppression(base.prisma, u.id, horlogeA(a(29)));
++    expect(e).toMatchObject({ statut: 'active', suppressionPrevueLe: null });
++    const l = await lireCompte(u.id);
++    expect(l.status).toBe('active');
++    expect(l.deactivated_at).toBeNull();
++    expect(l.deletion_requested_at).toBeNull();
++    expect(await actionsAudit(u.id)).toEqual([
++      ACTIONS_COMPTE.suppressionDemandee,
++      ACTIONS_COMPTE.suppressionAnnulee,
++    ]);
++  });
++
++  it('sans demande : SUPPRESSION_ABSENTE (404)', async () => {
++    const u = await utilisateur();
++    await expect(compte.annulerSuppression(base.prisma, u.id)).rejects.toMatchObject({
++      code: 'SUPPRESSION_ABSENTE',
++      statut: 404,
++    });
++  });
++
++  it('compte suspendu avec demande : la date tombe, la suspension reste', async () => {
++    const u = await compteProgramme({ status: 'suspended' });
++    const e = await compte.annulerSuppression(base.prisma, u.id);
++    expect(e).toMatchObject({ statut: 'suspended', suppressionPrevueLe: null });
++    const l = await lireCompte(u.id);
++    expect(l.status).toBe('suspended');
++    expect(l.deletion_requested_at).toBeNull();
++  });
++
++  it('réactiver annule aussi la demande', async () => {
++    const u = await compteProgramme();
++    const e = await compte.reactiver(base.prisma, u.id);
++    expect(e).toMatchObject({ statut: 'active', suppressionPrevueLe: null });
++    const l = await lireCompte(u.id);
++    expect(l.deletion_requested_at).toBeNull();
++    expect(l.deactivated_at).toBeNull();
++  });
++});
++
++// ═══════════════════════════════════════════════════════════════════════════
++// Le balayage — anonymiserEchus (§4)
++// ═══════════════════════════════════════════════════════════════════════════
++
++/**
++ * Tout compte de la table dont l'échéance est passée est balayé, quel que soit
++ * le test qui l'a créé. Chaque test du balayage part donc d'une table sans
++ * autre demande en cours, pour que `anonymises` et `reportes` ne comptent que
++ * les siens. (Effacer la date seule respecte les contraintes : un compte
++ * désactivé sans demande est un état valide.)
++ */
++async function neutraliserLesAutresDemandes() {
++  await sql(
++    `UPDATE app_user SET deletion_requested_at = NULL WHERE deletion_requested_at IS NOT NULL`,
++  );
++}
++
++describe('compte.anonymiserEchus — ce qui est vidé, ce qui est gardé', () => {
++  beforeEach(neutraliserLesAutresDemandes);
++
++  it('AVANT/APRÈS, table par table (§4)', async () => {
++    // ── La personne, son monde ──────────────────────────────────────────────
++    const u = await utilisateur();
++    const vendeuse = await utilisateur(); // une boutique qu'elle suit, où elle a acheté
++    const suivie = await boutique(vendeuse.id, 3);
++    const vendeuseZero = await utilisateur(); // compteur déjà à 0 : jamais négatif
++    const suivieZero = await boutique(vendeuseZero.id, 0);
++    const abonnee = await utilisateur(); // quelqu'un qui LA suit
++    const autreEmail = await utilisateur(); // un OTP d'une autre adresse ne part pas
++
++    const saBoutique = await boutique(u.id, 1);
++    const v = await variante(suivie);
++
++    const session = await ouvrirUneSession(base.prisma, u.id);
++    await sql(`INSERT INTO wallet (user_id, balance) VALUES ($1, 1200)`, [u.id]);
++    await sql(
++      `INSERT INTO external_identity (id, user_id, provider, external_subject)
++       VALUES (gen_random_uuid(), $1, 'google', $2)`,
++      [u.id, `g-${randomUUID()}`],
++    );
++    for (const email of [u.email, autreEmail.email]) {
++      await sql(
++        `INSERT INTO otp_code (id, email, code_hash, expires_at)
++         VALUES (gen_random_uuid(), $1, 'h', now() + interval '5 minutes')`,
++        [email],
++      );
++    }
++    await sql(
++      `INSERT INTO email_change_request (id, user_id, new_email, expires_at)
++       VALUES (gen_random_uuid(), $1, $2, now() + interval '1 day')`,
++      [u.id, `nouvelle-${randomUUID()}@jp.test`],
++    );
++    await sql(`INSERT INTO buyer_profile (user_id, updated_at) VALUES ($1, now())`, [u.id]);
++    await sql(
++      `INSERT INTO notification_preference (user_id, type, channel) VALUES ($1, 'promo', 'push')`,
++      [u.id],
++    );
++    await sql(`INSERT INTO stock_alert (variant_id, user_id) VALUES ($1, $2)`, [v, u.id]);
++    const { rows: paniers } = await sql(
++      `INSERT INTO cart (id, user_id, updated_at) VALUES (gen_random_uuid(), $1, now()) RETURNING id`,
++      [u.id],
++    );
++    await sql(
++      `INSERT INTO cart_line (id, cart_id, variant_id) VALUES (gen_random_uuid(), $1, $2)`,
++      [paniers[0]!.id, v],
++    );
++    await sql(
++      `INSERT INTO follow (follower_id, followed_id, type) VALUES ($1, $2, 'shop'), ($1, $3, 'shop'),
++                                                               ($4, $1, 'shop')`,
++      [u.id, vendeuse.id, vendeuseZero.id, abonnee.id],
++    );
++    await sql(
++      `INSERT INTO customer_rank (id, shop_id, user_id) VALUES (gen_random_uuid(), $1, $2)`,
++      [suivie, u.id],
++    );
++    await sql(`INSERT INTO customer_note (shop_id, user_id, text) VALUES ($1, $2, 'fidèle')`, [
++      suivie,
++      u.id,
++    ]);
++    await sql(
++      `INSERT INTO club_membership (user_id, amount, free_shipping_threshold, due_at)
++       VALUES ($1, 5000, 30000, now() + interval '30 days')`,
++      [u.id],
++    );
++    const { rows: adresses } = await sql(
++      `INSERT INTO address (id, user_id, label, neighborhood, landmarks, recipient_phone, updated_at)
++       VALUES (gen_random_uuid(), $1, 'Maison', 'Ambatovory', 'près du marché', '0341111111', now())
++       RETURNING id`,
++      [u.id],
++    );
++    const adresse = adresses[0]!.id as string;
++    // Une commande passée, close : elle référence l'adresse (RESTRICT).
++    const c = await commande(u.id, 'confirmed', { shopId: suivie, addressId: adresse });
++    await sql(`INSERT INTO invoice (id, order_id, number) VALUES (gen_random_uuid(), $1, $2)`, [
++      c,
++      `F-${randomUUID()}`,
++    ]);
++    await sql(
++      `INSERT INTO review (id, order_id, author_id, shop_id, note, text)
++       VALUES (gen_random_uuid(), $1, $2, $3, 4, 'belle robe')`,
++      [c, u.id, suivie],
++    );
++    await sql(
++      `INSERT INTO ledger_entry (id, type, amount, direction, account, holder_id)
++       VALUES (gen_random_uuid(), 'cagnotte', 1200, 'credit', 'wallet', $1)`,
++      [u.id],
++    );
++    const empreinte = (randomUUID() + randomUUID()).replace(/-/g, '');
++    await sql(`INSERT INTO identity_fingerprint (fingerprint, user_id) VALUES ($1, $2)`, [
++      empreinte,
++      u.id,
++    ]);
++    await sql(
++      `INSERT INTO verification_request (id, requester_id, state, declared_msisdn, declared_holder_name)
++       VALUES (gen_random_uuid(), $1, 'accepted', '0340000000', 'RASOA Rakoto')`,
++      [u.id],
++    );
++    // Le dossier refusé définitivement pour minorité : figé par déclencheur,
++    // sauf pour ce seul geste (spec §9).
++    await sql(
++      `INSERT INTO verification_request (id, requester_id, state, decision_reason, definitive_refusal,
++                                         declared_msisdn, declared_holder_name)
++       VALUES (gen_random_uuid(), $1, 'rejected', 'MINEUR', true, '0349999999', 'RASOA R.')`,
++      [u.id],
++    );
++    await sql(
++      `INSERT INTO content (id, author_id, type, media_url, updated_at)
++       VALUES (gen_random_uuid(), $1, 'clip', 'https://cdn/clip.mp4', now())`,
++      [u.id],
++    );
++    await sql(
++      `INSERT INTO audit_log (id, actor_id, action, target_type, target_id)
++       VALUES (gen_random_uuid(), $1::uuid, 'test.trace', 'app_user', $1::text)`,
++      [u.id],
++    );
++
++    // ── La demande, puis 31 jours ────────────────────────────────────────────
++    await compte.demanderSuppression(
++      base.prisma,
++      u.id,
++      { confirmation: 'SUPPRIMER' },
++      horlogeA(DEMANDE),
++    );
++    const APRES = a(31);
++    const r = await compte.anonymiserEchus(base.prisma, APRES);
++    expect(r).toEqual({ anonymises: 1, reportes: 0 });
++
++    // ── app_user : vide, supprimé ───────────────────────────────────────────
++    expect(await lireCompte(u.id)).toEqual({
++      id: u.id,
++      email: `supprime+${u.id}@jp.invalid`,
++      first_name: null,
++      last_name: null,
++      phone: null,
++      photo_url: null,
++      birth_date: null,
++      gender: null,
++      password_fingerprint: null,
++      status: 'deleted',
++      deactivated_at: null,
++      deletion_requested_at: null,
++      deleted_at: APRES,
++    });
++
++    // ── Supprimé ────────────────────────────────────────────────────────────
++    expect(await compter('session', 'user_id = $1', [u.id])).toBe(0);
++    expect(await compter('access_token', 'session_id = $1', [session.sessionId])).toBe(0);
++    expect(await compter('external_identity', 'user_id = $1', [u.id])).toBe(0);
++    expect(await compter('otp_code', 'email = $1', [u.email])).toBe(0);
++    expect(await compter('otp_code', 'email = $1', [autreEmail.email])).toBe(1);
++    expect(await compter('email_change_request', 'user_id = $1', [u.id])).toBe(0);
++    expect(await compter('buyer_profile', 'user_id = $1', [u.id])).toBe(0);
++    expect(await compter('notification_preference', 'user_id = $1', [u.id])).toBe(0);
++    expect(await compter('stock_alert', 'user_id = $1', [u.id])).toBe(0);
++    expect(await compter('cart', 'user_id = $1', [u.id])).toBe(0);
++    expect(await compter('cart_line', 'cart_id = $1', [paniers[0]!.id])).toBe(0);
++    expect(await compter('follow', 'follower_id = $1 OR followed_id = $1', [u.id])).toBe(0);
++    expect(await compter('customer_rank', 'user_id = $1', [u.id])).toBe(0);
++    expect(await compter('customer_note', 'user_id = $1', [u.id])).toBe(0);
++    expect(await compter('club_membership', 'user_id = $1', [u.id])).toBe(0);
++
++    // ── Compteurs d'abonnés : décrémentés, jamais négatifs ───────────────────
++    const { rows: compteurs } = await sql(
++      `SELECT id, followers_count FROM shop WHERE id = ANY($1::uuid[])`,
++      [[suivie, suivieZero]],
++    );
++    const parId = new Map(compteurs.map((l) => [l.id as string, l.followers_count as number]));
++    expect(parId.get(suivie)).toBe(2);
++    expect(parId.get(suivieZero)).toBe(0);
++
++    // ── Vidé, ligne gardée ──────────────────────────────────────────────────
++    const { rows: adr } = await sql(
++      `SELECT label, neighborhood, landmarks, recipient_phone, deleted_at FROM address WHERE id = $1`,
++      [adresse],
++    );
++    expect(adr[0]).toEqual({
++      label: '',
++      neighborhood: '',
++      landmarks: null,
++      recipient_phone: null,
++      deleted_at: APRES,
++    });
++    const { rows: shp } = await sql(
++      `SELECT deleted_at, mobile_money_msisdn FROM shop WHERE id = $1`,
++      [saBoutique],
++    );
++    expect(shp[0]).toEqual({ deleted_at: APRES, mobile_money_msisdn: null });
++    const { rows: dossiers } = await sql(
++      `SELECT state::text AS state, definitive_refusal, decision_reason, declared_msisdn,
++              declared_holder_name
++         FROM verification_request WHERE requester_id = $1 ORDER BY definitive_refusal`,
++      [u.id],
++    );
++    expect(dossiers).toEqual([
++      {
++        state: 'accepted',
++        definitive_refusal: false,
++        decision_reason: null,
++        declared_msisdn: null,
++        declared_holder_name: null,
++      },
++      {
++        state: 'rejected',
++        definitive_refusal: true,
++        decision_reason: 'MINEUR',
++        declared_msisdn: null,
++        declared_holder_name: null,
++      },
++    ]);
++    const { rows: contenus } = await sql(`SELECT deleted_at FROM content WHERE author_id = $1`, [
++      u.id,
++    ]);
++    expect(contenus).toEqual([{ deleted_at: APRES }]);
++
++    // ── Gardé tel quel ──────────────────────────────────────────────────────
++    expect(await compter('ledger_entry', 'holder_id = $1 AND amount = 1200', [u.id])).toBe(1);
++    expect(await compter('invoice', 'order_id = $1', [c])).toBe(1);
++    expect(
++      await compter('sales_order', `id = $1 AND buyer_id = $2 AND status = 'confirmed'`, [c, u.id]),
++    ).toBe(1);
++    expect(await compter('order_line', 'order_id = $1', [c])).toBe(1);
++    expect(
++      await compter('review', `author_id = $1 AND text = 'belle robe' AND note = 4`, [u.id]),
++    ).toBe(1);
++    expect(
++      await compter('identity_fingerprint', 'fingerprint = $1 AND user_id = $2', [empreinte, u.id]),
++    ).toBe(1);
++    expect(await compter('audit_log', `actor_id = $1 AND action = 'test.trace'`, [u.id])).toBe(1);
++    expect(await actionsAudit(u.id)).toContain(ACTIONS_COMPTE.supprime);
++  });
++
++  it('suivre comme créatrice fait baisser le compteur de créatrice, pas celui de sa boutique', async () => {
++    // Défaut trouvé par ce test, corrigé : le décrément ignorait `follow.type`.
++    const u = await utilisateur();
++    const creatrice = await utilisateur();
++    const s = await boutique(creatrice.id, 5);
++    await sql(
++      `INSERT INTO creator_profile (id, user_id, public_name, slug, followers_count)
++       VALUES (gen_random_uuid(), $1, 'Créatrice', $2, 7)`,
++      [creatrice.id, `c-${crypto.randomUUID()}`],
++    );
++    await sql(`INSERT INTO follow (follower_id, followed_id, type) VALUES ($1, $2, 'creator')`, [
++      u.id,
++      creatrice.id,
++    ]);
++    await compte.demanderSuppression(
++      base.prisma,
++      u.id,
++      { confirmation: 'SUPPRIMER' },
++      horlogeA(DEMANDE),
++    );
++    await compte.anonymiserEchus(base.prisma, a(31));
++    const shop = await sql(`SELECT followers_count FROM shop WHERE id = $1`, [s]);
++    expect(shop.rows[0]!.followers_count).toBe(5);
++    const cp = await sql(`SELECT followers_count FROM creator_profile WHERE user_id = $1`, [
++      creatrice.id,
++    ]);
++    expect(cp.rows[0]!.followers_count).toBe(6);
++  });
++});
++
++describe('compte.anonymiserEchus — quand, et quand pas', () => {
++  beforeEach(neutraliserLesAutresDemandes);
++
++  it('non échu (demande + 29 jours) : rien', async () => {
++    const u = await compteProgramme();
++    expect(await compte.anonymiserEchus(base.prisma, a(29))).toEqual({
++      anonymises: 0,
++      reportes: 0,
++    });
++    const l = await lireCompte(u.id);
++    expect(l.status).toBe('deactivated');
++    expect(l.email).toBe(u.email);
++  });
++
++  it('pile à l’échéance (demande + 30 jours) : anonymisé', async () => {
++    const u = await compteProgramme();
++    expect(await compte.anonymiserEchus(base.prisma, a(30))).toEqual({
++      anonymises: 1,
++      reportes: 0,
++    });
++    expect((await lireCompte(u.id)).status).toBe('deleted');
++  });
++
++  it('échu mais une commande en cours est apparue : reporté, rien d’anonymisé, et l’état le dit', async () => {
++    const u = await compteProgramme();
++    await commande(u.id, 'paid'); // née pendant les trente jours
++    expect(await compte.anonymiserEchus(base.prisma, a(31))).toEqual({
++      anonymises: 0,
++      reportes: 1,
++    });
++    const l = await lireCompte(u.id);
++    expect(l.status).toBe('deactivated');
++    expect(l.email).toBe(u.email);
++    expect(l.first_name).toBe('Rasoa');
++    expect(l.deletion_requested_at).toEqual(DEMANDE); // reporté, pas annulé
++    const e = await compte.etat(base.prisma, u.id, horlogeA(a(31)));
++    expect(e.suppressionReportee).toBe(true);
++    expect(e.blocages.map((b) => b.code)).toEqual(['COMMANDE_EN_COURS_ACHAT']);
++    // Avant l'échéance, le même blocage n'est pas un report.
++    expect((await compte.etat(base.prisma, u.id, horlogeA(a(10)))).suppressionReportee).toBe(false);
++  });
++
++  it('reporté puis la commande se confirme : le balayage suivant anonymise', async () => {
++    const u = await compteProgramme();
++    const c = await commande(u.id, 'delivered');
++    expect((await compte.anonymiserEchus(base.prisma, a(31))).reportes).toBe(1);
++    await sql(`UPDATE sales_order SET status = 'confirmed' WHERE id = $1`, [c]);
++    expect(await compte.anonymiserEchus(base.prisma, a(32))).toEqual({
++      anonymises: 1,
++      reportes: 0,
++    });
++    expect((await lireCompte(u.id)).status).toBe('deleted');
++  });
++
++  it('annulé entre-temps : rien', async () => {
++    const u = await compteProgramme();
++    await compte.annulerSuppression(base.prisma, u.id);
++    expect(await compte.anonymiserEchus(base.prisma, a(31))).toEqual({
++      anonymises: 0,
++      reportes: 0,
++    });
++    expect((await lireCompte(u.id)).status).toBe('active');
++  });
++
++  it('rejouer le balayage après anonymisation : 0 (idempotent), un seul audit compte.supprime', async () => {
++    const u = await compteProgramme();
++    expect((await compte.anonymiserEchus(base.prisma, a(31))).anonymises).toBe(1);
++    expect(await compte.anonymiserEchus(base.prisma, a(31))).toEqual({
++      anonymises: 0,
++      reportes: 0,
++    });
++    expect(await compte.anonymiserEchus(base.prisma, a(60))).toEqual({
++      anonymises: 0,
++      reportes: 0,
++    });
++    expect((await actionsAudit(u.id)).filter((x) => x === ACTIONS_COMPTE.supprime)).toHaveLength(1);
++  });
++
++  it('un compte suspendu programmé est anonymisé à l’échéance', async () => {
++    const u = await compteProgramme({ status: 'suspended' });
++    expect((await compte.anonymiserEchus(base.prisma, a(31))).anonymises).toBe(1);
++    expect((await lireCompte(u.id)).status).toBe('deleted');
++  });
++
++  it('un compte en échec n’empêche pas le suivant, et reste intact (pas à moitié anonymisé)', async () => {
++    // Provoquer l'échec : un contenu publié SANS article, posé en contournant
++    // les déclencheurs (superutilisateur, `session_replication_role = replica`).
++    // L'`UPDATE content SET deleted_at` de l'anonymisation refait passer le
++    // déclencheur différé `contenu_doit_avoir_article`, qui lève au COMMIT :
++    // toute la transaction de CE compte est annulée.
++    const enEchec = await utilisateur();
++    const session = await ouvrirUneSession(base.prisma, enEchec.id);
++    await sql(`SET session_replication_role = replica`);
++    try {
++      await sql(
++        `INSERT INTO content (id, author_id, type, media_url, status, published_at, updated_at)
++         VALUES (gen_random_uuid(), $1, 'clip', 'https://cdn/x.mp4', 'published', now(), now())`,
++        [enEchec.id],
++      );
++    } finally {
++      await sql(`SET session_replication_role = DEFAULT`);
++    }
++    await compte.demanderSuppression(
++      base.prisma,
++      enEchec.id,
++      { confirmation: 'SUPPRIMER' },
++      horlogeA(a(-1)), // le plus ancien : traité en premier
++    );
++    const suivant = await compteProgramme();
++
++    expect(await compte.anonymiserEchus(base.prisma, a(31))).toEqual({
++      anonymises: 1,
++      reportes: 0,
++    });
++    const l = await lireCompte(enEchec.id);
++    expect(l.status).toBe('deactivated');
++    expect(l.email).toBe(enEchec.email);
++    expect(l.deletion_requested_at).toEqual(a(-1)); // re-tenté au prochain balayage
++    // Les suppressions antérieures au déclencheur ont été annulées avec le reste.
++    expect(await compter('session', 'id = $1', [session.sessionId])).toBe(1);
++    expect((await lireCompte(suivant.id)).status).toBe('deleted');
++  });
++});
++
++describe('compte.anonymiserEchus — l’adresse redevient disponible (§4)', () => {
++  beforeEach(neutraliserLesAutresDemandes);
++
++  it('après anonymisation, une nouvelle inscription avec la même adresse réussit (sous jp_app)', async () => {
++    const u = await compteProgramme();
++    await compte.anonymiserEchus(base.prisma, a(31));
++    const { rows } = await base.appli.query<{ id: string }>(
++      `INSERT INTO app_user (id, email) VALUES (gen_random_uuid(), $1) RETURNING id`,
++      [u.email],
++    );
++    expect(rows[0]!.id).not.toBe(u.id);
++    // Et c'est bien un compte neuf, sans lien avec l'ancien.
++    expect((await compte.etat(base.prisma, rows[0]!.id)).statut).toBe('active');
++  });
++});
++
++describe('compte.anonymiserEchus — la pagination', () => {
++  beforeEach(neutraliserLesAutresDemandes);
++
++  it('cent comptes reportés en tête ne cachent pas un compte échu qui les suit', async () => {
++    // Avec un simple LIMIT 100, les cent plus anciens (bloqués par une
++    // commande en cours) occuperaient la page à chaque nuit, pour toujours.
++    for (let i = 0; i < 101; i += 1) {
++      const bloque = await compteProgramme();
++      await commande(bloque.id, 'paid');
++    }
++    const libre = await compteProgramme();
++    await sql(
++      `UPDATE app_user SET deletion_requested_at = deletion_requested_at + interval '1 second' WHERE id = $1`,
++      [libre.id],
++    );
++    const r = await compte.anonymiserEchus(base.prisma, a(31));
++    expect(r).toEqual({ anonymises: 1, reportes: 101 });
++    expect((await lireCompte(libre.id)).status).toBe('deleted');
++  }, 60_000);
+ });
+diff --git a/apps/api/test/jobs.test.ts b/apps/api/test/jobs.test.ts
+index 45d2b1e..72bf84d 100644
+--- a/apps/api/test/jobs.test.ts
++++ b/apps/api/test/jobs.test.ts
+@@ -30,8 +30,8 @@ afterAll(async () => {
+ const attendre = (ms: number) => new Promise((r) => setTimeout(r, ms));
+ 
+ describe('les files', () => {
+-  it('déclare les sept files du projet', () => {
+-    expect(Object.keys(FILES)).toHaveLength(7);
++  it('déclare les huit files du projet', () => {
++    expect(Object.keys(FILES)).toHaveLength(8);
+     expect(FILES).toHaveProperty('expiration-reservation');
+   });
+ 
+diff --git a/docs/specs/F0.11-suppression-compte.md b/docs/specs/F0.11-suppression-compte.md
+index d86ee4b..1801c08 100644
+--- a/docs/specs/F0.11-suppression-compte.md
++++ b/docs/specs/F0.11-suppression-compte.md
+@@ -181,3 +181,37 @@ annoncer ce qui sera perdu.
+ **Écarté** : un statut `deletion_scheduled`. Une suppression programmée est un
+ compte désactivé avec une date ; une valeur de plus serait à traiter dans chaque
+ `switch` pour ne rien dire de plus.
++
++## 10. Livré — backend *(issue #27)*
++
++| Fichier | Fonction : entrée → sortie | Appelée par |
++|---|---|---|
++| `packages/contracts/src/account.ts` | `normaliserConfirmation(saisie)`, `confirmationValide(saisie)` — **une** règle pour le client et le serveur | la route, le service, l'écran |
++| `modules/identite/compte.ts` | `compte.etat`, `desactiver`, `reactiver`, `demanderSuppression`, `annulerSuppression` → `AccountStatusResponse` ; `anonymiserEchus(db, maintenant) → { anonymises, reportes }` | les routes, le travailleur |
++| `modules/identite/repository.ts` › `depotCompte` | lectures, transitions, `echus` paginé par curseur, `anonymiser` | le service |
++| `modules/identite/routes.ts` › `enregistrerRoutesCompte` | les cinq routes `/moi/*` | `main.ts` |
++| `jobs/suppression-compte.ts` | `traiterSuppressionCompte(db)` — tâche `balayage` | `travailleurs.ts`, chaque nuit à 2 h (Madagascar) |
++
++**Ordre d'exécution d'une demande** : mot vérifié → fenêtre de confiance
++(R-C17) → blocages → compte désactivé et daté → journal → 202. **D'un
++balayage** : pages de comptes échus par curseur → pour chacun, une transaction :
++ligne verrouillée (`FOR UPDATE`), annulation re-vérifiée, blocages re-vérifiés,
++anonymisation → après COMMIT, journal.
++
++**Décisions — retenu, écarté, pourquoi.**
++
++| Retenu | Écarté | Pourquoi |
++|---|---|---|
++| **SQL écrit à la main** pour l'anonymisation | les modèles Prisma | seize tables, dont plusieurs dont le schéma Prisma a divergé de la base (`address.label`, `wallet.balance`) : un appel Prisma échouerait au moment où il ne faut pas ; le SQL nomme les colonnes réelles, et les tests le jouent sous `jp_app` |
++| **Un balayage nocturne** qui lit la date en base | un travail BullMQ retardé de 30 jours par demande | une demande annulée laisserait un travail orphelin ; Redis n'est jamais l'autorité, la date est en base |
++| **Une transaction par compte** | une transaction pour tout le balayage | un compte en échec ne bloque pas les autres ; un processus tué laisse chaque compte intact ou entièrement anonymisé, jamais à moitié |
++| **Pagination par curseur** `(deletion_requested_at, id)` | `LIMIT 100` | cent comptes reportés en tête occuperaient la page chaque nuit, pour toujours |
++| **Le mot vérifié avant la fenêtre de confiance** | l'inverse | une faute de frappe ne coûte pas une preuve d'identité |
++| **Réactiver annule la suppression** | deux gestes séparés | « je reviens » et « je reste » sont la même intention |
++| **Une sanction survit à la demande** : un compte suspendu reste suspendu, annulation comprise | lever la suspension en annulant | la suspension est une décision de la plateforme (F6.8) |
++| **Compteurs d'abonnés par type** (`shop` / `creator`) | un seul décrément | suivre une personne comme créatrice ne compte pas pour sa boutique — défaut trouvé par le testeur, corrigé |
++| **Pas d'`executerUneSeuleFois`** | la mécanique RB10 | chaque geste est idempotent par l'état |
++
++**Correctif d'un test existant** : `attributs.test.ts` marquait un compte
++`deleted` sans l'anonymiser ; la contrainte F0.11 le refuse désormais — le test
++marque comme le fait le service.
+diff --git a/packages/contracts/src/account.ts b/packages/contracts/src/account.ts
+index e1bf91a..24a5c8c 100644
+--- a/packages/contracts/src/account.ts
++++ b/packages/contracts/src/account.ts
+@@ -48,6 +48,19 @@ export type AccountStatusResponse = z.infer<typeof AccountStatusResponseSchema>;
+ /** Les mots de confirmation acceptés, un par langue d'écran. */
+ export const CONFIRMATION_WORDS = ['SUPPRIMER', 'FAFAO'] as const;
+ 
++/**
++ * Casse ignorée, espaces retirés : « supprimer » et « SUPPRIMER » se valent.
++ * Écrite UNE fois, ici : le client désactive le bouton avec la même règle que
++ * le serveur applique — deux règles finiraient par diverger.
++ */
++export function normaliserConfirmation(saisie: string): string {
++  return saisie.replace(/\s+/g, '').toUpperCase();
++}
++
++export function confirmationValide(saisie: string): boolean {
++  return (CONFIRMATION_WORDS as readonly string[]).includes(normaliserConfirmation(saisie));
++}
++
+ export const DeletionRequestSchema = z.object({ confirmation: z.string().max(40) });
+ export type DeletionRequest = z.infer<typeof DeletionRequestSchema>;
+ 
+diff --git a/packages/i18n/src/messages.ts b/packages/i18n/src/messages.ts
+index 0a4da2c..7dd43d8 100644
+--- a/packages/i18n/src/messages.ts
++++ b/packages/i18n/src/messages.ts
+@@ -66,6 +66,12 @@ const EN = {
+   'verification.prestataire_indisponible':
+     'Verification is briefly unavailable. Nothing was lost: try again in a few minutes.',
+   'verification.motif_obligatoire': 'Write down why you need to see this document.',
++
++  // ── Compte : désactivation et suppression (F0.11) ────────────────────────
++  'compte.confirmation_invalide': 'Type the requested word exactly to confirm.',
++  'compte.suppression_bloquee': 'Your account cannot be deleted yet. See what to settle first.',
++  'compte.suppression_absente': 'There is no deletion to cancel.',
++  'compte.suspendu': 'Your account was suspended by JP: you cannot change it yourself.',
+ } as const;
+ 
+ type Messages = Record<keyof typeof EN, string>;
+@@ -120,6 +126,13 @@ const FR: Messages = {
+   'verification.prestataire_indisponible':
+     'La vérification est momentanément indisponible. Rien n’est perdu : réessayez dans quelques minutes.',
+   'verification.motif_obligatoire': 'Écrivez pourquoi vous devez consulter cette pièce.',
++
++  // ── Compte : désactivation et suppression (F0.11) ────────────────────────
++  'compte.confirmation_invalide': 'Tapez exactement le mot demandé pour confirmer.',
++  'compte.suppression_bloquee':
++    'Suppression impossible pour l’instant. Voyez ce qu’il reste à régler.',
++  'compte.suppression_absente': 'Il n’y a aucune suppression à annuler.',
++  'compte.suspendu': 'Votre compte est suspendu par JP : vous ne pouvez pas le modifier.',
+ };
+ 
+ /**
+@@ -177,6 +190,13 @@ const MG: Messages = {
+   'verification.prestataire_indisponible':
+     'Tsy azo atao vetivety ny fanamarinana. Tsy misy very : andramo indray afaka minitra vitsy.',
+   'verification.motif_obligatoire': 'Soraty ny antony tokony hijerenao ity taratasy ity.',
++
++  // ── Kaonty : fampiatoana sy famafana (F0.11) — à faire relire ────────────
++  'compte.confirmation_invalide': 'Soraty tsara ilay teny angatahina hanamafisana.',
++  'compte.suppression_bloquee':
++    'Tsy azo fafana aloha ny kaontinao. Jereo izay mbola tokony havaha.',
++  'compte.suppression_absente': 'Tsy misy famafana hofoanana.',
++  'compte.suspendu': 'Nampiatoin’ny JP ny kaontinao : tsy azonao ovaina irery.',
+ };
+ 
+ export const CATALOGS: Record<Language, Messages> = { en: EN, fr: FR, mg: MG };
+diff --git a/packages/identite/src/account-flow.ts b/packages/identite/src/account-flow.ts
+index 7ae3838..2cca573 100644
+--- a/packages/identite/src/account-flow.ts
++++ b/packages/identite/src/account-flow.ts
+@@ -1,6 +1,4 @@
+ /**
+  * Le parcours « Mon compte » — logique partagée (F0.11). Squelette (#24).
+  */
+-export function normaliserConfirmation(saisie: string): string {
+-  return saisie;
+-}
++export {};
+-- 
+2.43.0
+

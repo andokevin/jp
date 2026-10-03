@@ -1,0 +1,533 @@
+From bc6147197441cc1430002cb132d8cf701d611911 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Sun, 27 Sep 2026 05:25:14 +0300
+Subject: [PATCH 3/6] =?UTF-8?q?feat(bdd):=20F0.11=20=E2=80=94=20statut=20d?=
+ =?UTF-8?q?=C3=A9sactiv=C3=A9,=20suppression=20programm=C3=A9e,=20anonymat?=
+ =?UTF-8?q?=20garanti=20(#25)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Ce qui est construit
+- Migration 20260927100000 : valeur `deactivated` de user_status, seule.
+- Migration 20260927100100 (transaction, inverse dans down.sql) :
+  deactivated_at, deletion_requested_at, deleted_at ; CHECK suppression
+  programmée ⇒ compte inactif ; CHECK désactivé ⇔ daté ; CHECK supprimé ⇒
+  anonyme ; déclencheur « supprimé est définitif » ; index partiel.
+- Le déclencheur F0.6 du dossier fermé pour minorité admet un seul geste :
+  numéro et nom déclarés à NULL, tout le reste identique.
+- Prisma : UserStatus.deactivated, trois champs, Wallet.solde @map("balance").
+
+Pourquoi ces choix, et pas d'autres
+- Valeur d'énumération dans sa propre migration : PostgreSQL refuse de
+  l'utiliser dans la transaction qui l'a créée (« unsafe use of new value »).
+- L'anonymat en CHECK plutôt que dans le seul code : c'est la promesse faite
+  à la personne ; aucun code futur ne peut marquer « supprimé » en gardant
+  son nom.
+- Déclencheur de définitivité : une « restauration » rendrait une coquille
+  vide et laisserait croire que les données existent encore.
+- Assouplir le déclencheur F0.6 d'un geste précis plutôt que le désactiver
+  le temps de l'anonymisation : DISABLE TRIGGER exige le propriétaire, et un
+  oubli de le réactiver rouvrirait R-V6 à tous.
+- Pas de statut deletion_scheduled : c'est un compte désactivé avec une date.
+- Wallet.solde → balance : Prisma cherchait une colonne disparue à
+  l'anglicisation ; l'écran de suppression doit annoncer la cagnotte perdue.
+
+Closes #25
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/bdd-suppression-compte.md          |  21 ++
+ apps/api/test/attributs.test.ts               |   9 +-
+ apps/api/test/compte-schema.test.ts           | 179 ++++++++++++++++++
+ docs/specs/F0.11-suppression-compte.md        |  34 ++++
+ .../migration.sql                             |  12 ++
+ .../down.sql                                  |  35 ++++
+ .../migration.sql                             |  87 +++++++++
+ prisma/schema.prisma                          |  21 +-
+ 8 files changed, 393 insertions(+), 5 deletions(-)
+ create mode 100644 .changeset/bdd-suppression-compte.md
+ create mode 100644 apps/api/test/compte-schema.test.ts
+ create mode 100644 prisma/migrations/20260927100000_f0_11_statut_desactive/migration.sql
+ create mode 100644 prisma/migrations/20260927100100_f0_11_suppression_compte/down.sql
+ create mode 100644 prisma/migrations/20260927100100_f0_11_suppression_compte/migration.sql
+
+diff --git a/.changeset/bdd-suppression-compte.md b/.changeset/bdd-suppression-compte.md
+new file mode 100644
+index 0000000..7a2b9ff
+--- /dev/null
++++ b/.changeset/bdd-suppression-compte.md
+@@ -0,0 +1,21 @@
++---
++'@jp/api': minor
++---
++
++# F0.11 — base de données : désactivation et suppression de compte
++
++Issue #25.
++
++- Valeur `deactivated` de `user_status`, dans sa propre migration (PostgreSQL
++  refuse d'utiliser une valeur d'énumération dans la transaction qui la crée).
++- `app_user` gagne `deactivated_at`, `deletion_requested_at`, `deleted_at`.
++- **La base tient les promesses** : suppression programmée seulement sur un
++  compte inactif ; désactivé ⇔ daté ; **supprimé ⇒ anonyme** (adresse
++  `@jp.invalid`, huit colonnes vides) ; supprimé est définitif (déclencheur,
++  tous rôles) ; index partiel pour le balayage.
++- Le déclencheur F0.6 qui fige un dossier fermé pour minorité admet désormais un
++  seul geste : effacer le numéro et le nom déclarés. Rouvrir reste impossible.
++- Correctif : `Wallet.solde` → `@map("balance")`, toute lecture de la cagnotte
++  échouait depuis l'anglicisation.
++
++Tests : `apps/api/test/compte-schema.test.ts`, 11 tests sur PostgreSQL réel.
+diff --git a/apps/api/test/attributs.test.ts b/apps/api/test/attributs.test.ts
+index d5ddcda..2ab6dfc 100644
+--- a/apps/api/test/attributs.test.ts
++++ b/apps/api/test/attributs.test.ts
+@@ -338,10 +338,15 @@ describe('suppression douce — le REVOKE, pas le commentaire', () => {
+     });
+   });
+ 
+-  it('marquer un compte supprimé passe, lui', async () => {
++  it('marquer un compte supprimé passe, lui — anonymisé (F0.11)', async () => {
++    // Depuis F0.11, « supprimé » exige l'anonymat (contrainte
++    // app_user_supprime_anonyme) : on marque comme le fait le service.
+     const moi = await creerUtilisateur();
+     const { rowCount } = await base.appli.query(
+-      `UPDATE app_user SET status = 'deleted' WHERE id = $1`,
++      `UPDATE app_user SET status = 'deleted', email = 'supprime+' || id || '@jp.invalid',
++         first_name = NULL, last_name = NULL, phone = NULL, photo_url = NULL, birth_date = NULL,
++         gender = NULL, password_fingerprint = NULL, deleted_at = now()
++       WHERE id = $1`,
+       [moi],
+     );
+     expect(rowCount).toBe(1);
+diff --git a/apps/api/test/compte-schema.test.ts b/apps/api/test/compte-schema.test.ts
+new file mode 100644
+index 0000000..5dc772b
+--- /dev/null
++++ b/apps/api/test/compte-schema.test.ts
+@@ -0,0 +1,179 @@
++/**
++ * F0.11 — ce que la base garantit seule sur le cycle de vie d'un compte
++ *
++ * Même règle que `verification-schema.test.ts` : chaque test répond à
++ * « qu'est-ce qui casse si on retire cette ligne de la migration ? ».
++ * `jp_app` pour prouver le refus, le propriétaire quand le refus doit valoir
++ * pour tous les rôles.
++ */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++
++let base: BaseDeTest;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++});
++
++afterAll(async () => {
++  await base?.arreter();
++});
++
++const CHECK = '23514';
++const LEVEE = 'P0001';
++
++async function utilisateur(): Promise<string> {
++  const { rows } = await base.appli.query<{ id: string }>(
++    `INSERT INTO app_user (id, email, first_name, phone)
++     VALUES (gen_random_uuid(), $1, 'Rasoa', '0341234567') RETURNING id`,
++    [`c-${crypto.randomUUID()}@jp.mg`],
++  );
++  return rows[0]!.id;
++}
++
++/** Ce que fera le service à l'anonymisation — la forme que la contrainte exige. */
++const ANONYMISER = `
++  UPDATE app_user SET
++    status = 'deleted', email = 'supprime+' || id || '@jp.invalid',
++    first_name = NULL, last_name = NULL, phone = NULL, photo_url = NULL,
++    birth_date = NULL, gender = NULL, password_fingerprint = NULL,
++    deactivated_at = NULL, deletion_requested_at = NULL, deleted_at = now()
++  WHERE id = $1`;
++
++describe('F0.11 — la valeur deactivated et sa date', () => {
++  it('désactiver avec une date passe ; réactiver en effaçant la date passe', async () => {
++    const id = await utilisateur();
++    await base.appli.query(
++      `UPDATE app_user SET status = 'deactivated', deactivated_at = now() WHERE id = $1`,
++      [id],
++    );
++    await base.appli.query(
++      `UPDATE app_user SET status = 'active', deactivated_at = NULL WHERE id = $1`,
++      [id],
++    );
++  });
++
++  it('désactivé sans date, ou actif avec une date : refusé', async () => {
++    const id = await utilisateur();
++    await expect(
++      base.appli.query(`UPDATE app_user SET status = 'deactivated' WHERE id = $1`, [id]),
++    ).rejects.toMatchObject({ code: CHECK });
++    await expect(
++      base.appli.query(`UPDATE app_user SET deactivated_at = now() WHERE id = $1`, [id]),
++    ).rejects.toMatchObject({ code: CHECK });
++  });
++});
++
++describe('F0.11 — une suppression programmée n’existe que sur un compte inactif', () => {
++  it('sur un compte actif : refusé (le balayage anonymiserait un compte qui vend)', async () => {
++    const id = await utilisateur();
++    await expect(
++      base.appli.query(`UPDATE app_user SET deletion_requested_at = now() WHERE id = $1`, [id]),
++    ).rejects.toMatchObject({ code: CHECK });
++  });
++
++  it('sur un compte désactivé ou suspendu : admis', async () => {
++    const a = await utilisateur();
++    await base.appli.query(
++      `UPDATE app_user SET status = 'deactivated', deactivated_at = now(),
++         deletion_requested_at = now() WHERE id = $1`,
++      [a],
++    );
++    const b = await utilisateur();
++    await base.appli.query(
++      `UPDATE app_user SET status = 'suspended', deletion_requested_at = now() WHERE id = $1`,
++      [b],
++    );
++  });
++});
++
++describe('F0.11 — supprimé ⇒ anonyme, et définitif', () => {
++  it('marquer supprimé en gardant le nom, le téléphone ou l’adresse : refusé', async () => {
++    const id = await utilisateur();
++    await expect(
++      base.appli.query(`UPDATE app_user SET status = 'deleted', deleted_at = now() WHERE id = $1`, [
++        id,
++      ]),
++    ).rejects.toMatchObject({ code: CHECK });
++  });
++
++  it('l’anonymisation complète passe', async () => {
++    const id = await utilisateur();
++    await base.appli.query(ANONYMISER, [id]);
++    const { rows } = await base.appli.query(
++      `SELECT email, first_name FROM app_user WHERE id = $1`,
++      [id],
++    );
++    expect(rows[0]).toEqual({ email: `supprime+${id}@jp.invalid`, first_name: null });
++  });
++
++  it('un compte supprimé ne se modifie plus, même par le propriétaire', async () => {
++    const id = await utilisateur();
++    await base.appli.query(ANONYMISER, [id]);
++    await expect(
++      base.appli.query(`UPDATE app_user SET status = 'active', deleted_at = NULL WHERE id = $1`, [
++        id,
++      ]),
++    ).rejects.toMatchObject({ code: LEVEE });
++    await expect(
++      base.proprietaire.query(`UPDATE app_user SET language = 'mg' WHERE id = $1`, [id]),
++    ).rejects.toMatchObject({ code: LEVEE });
++  });
++
++  it('jp_app ne peut toujours pas supprimer la ligne (elle porte l’histoire)', async () => {
++    const id = await utilisateur();
++    await expect(
++      base.appli.query(`DELETE FROM app_user WHERE id = $1`, [id]),
++    ).rejects.toMatchObject({
++      code: '42501',
++    });
++  });
++});
++
++describe('F0.11 — le dossier F0.6 fermé pour minorité', () => {
++  async function dossierMineur(): Promise<string> {
++    const u = await utilisateur();
++    const { rows } = await base.appli.query<{ id: string }>(
++      `INSERT INTO verification_request
++         (id, requester_id, state, declared_msisdn, declared_holder_name, definitive_refusal, decision_reason)
++       VALUES (gen_random_uuid(), $1, 'rejected', '0341234567', 'Rasoa', true, 'MINEUR')
++       RETURNING id`,
++      [u],
++    );
++    return rows[0]!.id;
++  }
++
++  it('l’anonymisation peut effacer le numéro et le nom déclarés', async () => {
++    const id = await dossierMineur();
++    const r = await base.appli.query(
++      `UPDATE verification_request SET declared_msisdn = NULL, declared_holder_name = NULL WHERE id = $1`,
++      [id],
++    );
++    expect(r.rowCount).toBe(1);
++  });
++
++  it('mais rien d’autre : rouvrir le dossier reste refusé (R-V6)', async () => {
++    const id = await dossierMineur();
++    await expect(
++      base.appli.query(
++        `UPDATE verification_request SET declared_msisdn = NULL, declared_holder_name = NULL,
++           definitive_refusal = false, state = 'pending' WHERE id = $1`,
++        [id],
++      ),
++    ).rejects.toMatchObject({ code: LEVEE });
++    await expect(
++      base.appli.query(`UPDATE verification_request SET decision_reason = NULL WHERE id = $1`, [
++        id,
++      ]),
++    ).rejects.toMatchObject({ code: LEVEE });
++  });
++});
++
++describe('F0.11 — la cagnotte se lit par Prisma (@map rétabli)', () => {
++  it('Prisma lit wallet.balance', async () => {
++    const id = await utilisateur();
++    await base.appli.query(`INSERT INTO wallet (user_id, balance) VALUES ($1, 4500)`, [id]);
++    const w = await base.prisma.wallet.findUniqueOrThrow({ where: { userId: id } });
++    expect(w.solde).toBe(4500);
++  });
++});
+diff --git a/docs/specs/F0.11-suppression-compte.md b/docs/specs/F0.11-suppression-compte.md
+index e3be82d..d86ee4b 100644
+--- a/docs/specs/F0.11-suppression-compte.md
++++ b/docs/specs/F0.11-suppression-compte.md
+@@ -147,3 +147,37 @@ d'effacer.
+ - **Export des données** (droit d'accès) — fonctionnalité distincte.
+ - **Courriel de confirmation** de la demande et de rappel à J-3 : le module
+   `notification` n'existe pas encore.
++
++---
++
++## 9. Livré — base de données *(issue #25)*
++
++| Migration | Contenu |
++|---|---|
++| `20260927100000_f0_11_statut_desactive` | `ALTER TYPE user_status ADD VALUE 'deactivated'` — **seule** : PostgreSQL refuse d'utiliser une valeur d'énumération dans la transaction qui l'a créée |
++| `20260927100100_f0_11_suppression_compte` | trois colonnes, trois `CHECK`, un déclencheur, un index partiel, et l'assouplissement du déclencheur F0.6 ; inverse dans `down.sql` |
++
++| Garantie | Mécanisme | Ce qu'elle empêche |
++|---|---|---|
++| Suppression programmée ⇒ compte inactif | `CHECK` | anonymiser un compte encore actif, qui vend |
++| Désactivé ⇔ daté | `CHECK` | un écran qui dirait « désactivé depuis — » |
++| Supprimé ⇒ anonyme | `CHECK` sur l'adresse `@jp.invalid` et huit colonnes à `NULL` | un code futur qui marquerait « supprimé » en gardant le nom |
++| Supprimé est définitif | déclencheur, tous rôles | une « restauration » qui ne rendrait qu'une coquille vide et ferait croire à la personne que ses données existent encore |
++| Balayage rapide | index partiel `WHERE deletion_requested_at IS NOT NULL` | un parcours de toute la table chaque nuit |
++
++**Le déclencheur F0.6 assoupli d'un seul geste.** Il figeait tout dossier fermé
++pour minorité ; l'anonymisation doit pourtant effacer le numéro et le nom
++**déclarés**. La nouvelle version n'admet que ce geste : les deux colonnes à
++`NULL`, tout le reste identique. Rouvrir le dossier reste impossible *(R-V6)*.
++*Écarté* : désactiver le déclencheur le temps de l'anonymisation — un
++`ALTER TABLE … DISABLE TRIGGER` exige le propriétaire, et un oubli de le
++réactiver ouvrirait R-V6 à tous.
++
++**Correctif inclus** : `Wallet.solde` gagne `@map("balance")`. Depuis
++l'anglicisation, Prisma cherchait une colonne `solde` qui n'existe plus : toute
++lecture de la cagnotte échouait. L'écran de suppression en a besoin pour
++annoncer ce qui sera perdu.
++
++**Écarté** : un statut `deletion_scheduled`. Une suppression programmée est un
++compte désactivé avec une date ; une valeur de plus serait à traiter dans chaque
++`switch` pour ne rien dire de plus.
+diff --git a/prisma/migrations/20260927100000_f0_11_statut_desactive/migration.sql b/prisma/migrations/20260927100000_f0_11_statut_desactive/migration.sql
+new file mode 100644
+index 0000000..e73986d
+--- /dev/null
++++ b/prisma/migrations/20260927100000_f0_11_statut_desactive/migration.sql
+@@ -0,0 +1,12 @@
++-- F0.11 — la valeur `deactivated` de `user_status`.
++--
++-- Seule dans sa migration, exprès : PostgreSQL refuse d'UTILISER une valeur
++-- d'énumération dans la transaction qui l'a créée (« unsafe use of new
++-- value »). Les contraintes qui la citent sont dans la migration suivante.
++--
++-- `suspended` reste la sanction de la plateforme (F6.8) ; `deactivated` est le
++-- choix de la personne, et elle seule peut le défaire.
++--
++-- Irréversible sans recréer le type : PostgreSQL ne sait pas retirer une
++-- valeur d'énumération. Voir `down.sql` de la migration suivante.
++ALTER TYPE "user_status" ADD VALUE IF NOT EXISTS 'deactivated' BEFORE 'suspended';
+diff --git a/prisma/migrations/20260927100100_f0_11_suppression_compte/down.sql b/prisma/migrations/20260927100100_f0_11_suppression_compte/down.sql
+new file mode 100644
+index 0000000..08ea1f9
+--- /dev/null
++++ b/prisma/migrations/20260927100100_f0_11_suppression_compte/down.sql
+@@ -0,0 +1,35 @@
++-- Inverse de 20260927100100_f0_11_suppression_compte/migration.sql.
++-- À jouer à la main (psql, propriétaire), puis :
++--   DELETE FROM _prisma_migrations WHERE migration_name IN
++--     ('20260927100100_f0_11_suppression_compte', '20260927100000_f0_11_statut_desactive');
++-- La valeur 'deactivated' de user_status RESTE : PostgreSQL ne sait pas la
++-- retirer. Elle est inerte sans les colonnes ; les comptes qui la portent
++-- doivent repasser 'active' AVANT ce script (sinon le type reste utilisé).
++BEGIN;
++
++UPDATE "app_user" SET "status" = 'active' WHERE "status" = 'deactivated';
++
++-- Le déclencheur F0.6, dans sa version d'origine.
++CREATE OR REPLACE FUNCTION "verification_request_refus_definitif_fige"() RETURNS trigger AS $$
++BEGIN
++  IF OLD."definitive_refusal" THEN
++    RAISE EXCEPTION
++      'Dossier de verification ferme definitivement (R-V6), il ne se modifie plus.';
++  END IF;
++  RETURN NEW;
++END;
++$$ LANGUAGE plpgsql;
++
++DROP INDEX "app_user_deletion_requested_at_idx";
++DROP TRIGGER "app_user_supprime_fige" ON "app_user";
++DROP FUNCTION "app_user_suppression_definitive"();
++
++ALTER TABLE "app_user"
++  DROP CONSTRAINT "app_user_supprime_anonyme",
++  DROP CONSTRAINT "app_user_desactive_date",
++  DROP CONSTRAINT "app_user_suppression_sur_compte_inactif",
++  DROP COLUMN "deleted_at",
++  DROP COLUMN "deletion_requested_at",
++  DROP COLUMN "deactivated_at";
++
++COMMIT;
+diff --git a/prisma/migrations/20260927100100_f0_11_suppression_compte/migration.sql b/prisma/migrations/20260927100100_f0_11_suppression_compte/migration.sql
+new file mode 100644
+index 0000000..62bb6dc
+--- /dev/null
++++ b/prisma/migrations/20260927100100_f0_11_suppression_compte/migration.sql
+@@ -0,0 +1,87 @@
++-- F0.11 — désactivation et suppression de compte, étape base de données.
++-- Spécification : docs/specs/F0.11-suppression-compte.md §2 et §4.
++-- Inverse exact dans `down.sql` (sauf la valeur d'énumération, voir la
++-- migration précédente).
++BEGIN;
++
++-- 1. Les trois dates du cycle de vie.
++ALTER TABLE "app_user"
++  ADD COLUMN "deactivated_at"        TIMESTAMPTZ(6),
++  ADD COLUMN "deletion_requested_at" TIMESTAMPTZ(6),
++  ADD COLUMN "deleted_at"            TIMESTAMPTZ(6);
++
++-- 2. Une suppression programmée n'existe que sur un compte inactif. Sans
++--    cette contrainte, un compte « actif » avec une date de suppression
++--    serait anonymisé par le balayage alors qu'il vend encore.
++--    `suspended` est admis : une sanction pendant le délai ne doit pas effacer
++--    la demande de la personne.
++ALTER TABLE "app_user"
++  ADD CONSTRAINT "app_user_suppression_sur_compte_inactif"
++  CHECK ("deletion_requested_at" IS NULL OR "status" IN ('deactivated', 'suspended'));
++
++-- 3. Désactivé ⇔ daté : l'écran dit « depuis le … », la date doit exister.
++ALTER TABLE "app_user"
++  ADD CONSTRAINT "app_user_desactive_date"
++  CHECK (("status" = 'deactivated') = ("deactivated_at" IS NOT NULL));
++
++-- 4. Supprimé ⇒ anonyme. C'est la promesse faite à la personne, tenue par la
++--    base : aucun code, présent ou futur, ne peut marquer un compte supprimé
++--    en y laissant son nom.
++ALTER TABLE "app_user"
++  ADD CONSTRAINT "app_user_supprime_anonyme"
++  CHECK (
++    "status" <> 'deleted' OR (
++      "email" LIKE 'supprime+%@jp.invalid'
++      AND "first_name" IS NULL AND "last_name" IS NULL
++      AND "phone" IS NULL AND "photo_url" IS NULL
++      AND "birth_date" IS NULL AND "gender" IS NULL
++      AND "password_fingerprint" IS NULL
++      AND "deleted_at" IS NOT NULL
++      AND "deletion_requested_at" IS NULL
++    )
++  );
++
++-- 5. Supprimé est définitif — tous rôles, propriétaire compris.
++CREATE OR REPLACE FUNCTION "app_user_suppression_definitive"() RETURNS trigger AS $$
++BEGIN
++  IF OLD."status" = 'deleted' THEN
++    RAISE EXCEPTION 'Compte supprimé (F0.11) : il ne se modifie plus.';
++  END IF;
++  RETURN NEW;
++END;
++$$ LANGUAGE plpgsql;
++
++CREATE TRIGGER "app_user_supprime_fige"
++  BEFORE UPDATE ON "app_user"
++  FOR EACH ROW EXECUTE FUNCTION "app_user_suppression_definitive"();
++
++-- 6. Le balayage quotidien ne lit que les comptes en attente : index partiel.
++CREATE INDEX "app_user_deletion_requested_at_idx"
++  ON "app_user"("deletion_requested_at")
++  WHERE "deletion_requested_at" IS NOT NULL;
++
++-- 7. Le déclencheur F0.6 figeait TOUT dossier fermé pour minorité — y compris
++--    l'effacement des valeurs déclarées qu'exige l'anonymisation (spec F0.11
++--    §4). On l'assouplit de ce seul geste : passer le numéro et le nom
++--    déclarés à NULL, rien d'autre. Le verdict, le motif et le refus
++--    définitif restent intouchables.
++CREATE OR REPLACE FUNCTION "verification_request_refus_definitif_fige"() RETURNS trigger AS $$
++BEGIN
++  IF OLD."definitive_refusal" THEN
++    IF NEW."declared_msisdn" IS NULL
++       AND NEW."declared_holder_name" IS NULL
++       AND NEW."state" = OLD."state"
++       AND NEW."definitive_refusal" = OLD."definitive_refusal"
++       AND NEW."decision_reason" IS NOT DISTINCT FROM OLD."decision_reason"
++       AND NEW."requester_id" = OLD."requester_id"
++       AND NEW."created_at" = OLD."created_at" THEN
++      RETURN NEW;
++    END IF;
++    RAISE EXCEPTION
++      'Dossier de verification ferme definitivement (R-V6), il ne se modifie plus.';
++  END IF;
++  RETURN NEW;
++END;
++$$ LANGUAGE plpgsql;
++
++COMMIT;
+diff --git a/prisma/schema.prisma b/prisma/schema.prisma
+index 912f4fb..e8f4316 100644
+--- a/prisma/schema.prisma
++++ b/prisma/schema.prisma
+@@ -574,6 +574,9 @@ enum VerificationStatus {
+ 
+ enum UserStatus {
+   active
++  /// Le choix de la personne, réversible par elle seule (F0.11).
++  deactivated
++  /// La sanction de la plateforme (F6.8) — pas la désactivation.
+   suspended
+   deleted
+ 
+@@ -635,6 +638,16 @@ model User {
+   status         UserStatus @default(active)
+   publicRankings Boolean    @default(true) @map("public_rankings")
+ 
++  /// F0.11 — `deactivated` ⇔ daté (contrainte en base).
++  deactivatedAt       DateTime? @map("deactivated_at") @db.Timestamptz(6)
++  /// F0.11 — la demande de suppression. N'existe que sur un compte
++  /// `deactivated` ou `suspended` (contrainte) ; l'anonymisation a lieu
++  /// trente jours après, si aucune commande n'est en cours.
++  deletionRequestedAt DateTime? @map("deletion_requested_at") @db.Timestamptz(6)
++  /// F0.11 — posée à l'anonymisation. `deleted` ⇒ anonyme, et définitif
++  /// (contrainte et déclencheur).
++  deletedAt           DateTime? @map("deleted_at") @db.Timestamptz(6)
++
+   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+   /// `@default(now())` s'ajoute à `@updatedAt` : le second est tenu par le
+   /// client Prisma, le premier par la base. Sans lui, un INSERT écrit à la main
+@@ -2929,10 +2942,12 @@ model CustomerNote {
+ /// test le recalcule par relecture du journal : un solde qu'on ne sait pas
+ /// reconstituer est un solde qu'on ne peut pas défendre.
+ model Wallet {
+-  user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
+-  userId String @id @map("user_id") @db.Uuid
++  user   User   @relation(fields: [userId], references: [id], onDelete: Restrict, map: "cagnotte_utilisateur_id_fkey")
++  userId String @id(map: "cagnotte_pkey") @map("user_id") @db.Uuid
+ 
+-  solde Int @default(0)
++  /// `@map` rétabli en F0.11 : la colonne s'appelle `balance` depuis
++  /// l'anglicisation, Prisma cherchait `solde` et toute lecture échouait.
++  solde Int @default(0) @map("balance")
+ 
+   majLe DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+ 
+-- 
+2.43.0
+

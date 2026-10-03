@@ -1,0 +1,520 @@
+From af9451521de861718b0854eaa22a6163009d2159 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Sun, 27 Sep 2026 00:58:26 +0300
+Subject: [PATCH 3/6] =?UTF-8?q?docs(design):=20F0.7=20=E2=80=94=20badge=20?=
+ =?UTF-8?q?=C2=AB=20Boutique=20v=C3=A9rifi=C3=A9e=20=C2=BB,=20tailles,=20f?=
+ =?UTF-8?q?euille,=20microcopie=20(#20)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+docs/design/F0.7-badge.md : anatomie (bouclier coché en SVG), trois tailles
+(18/26/32 dp, hitSlop jusqu'à 48 — RB-6), couleurs et contrastes calculés
+avec contrast() de @jp/ui, feuille explicative, microcopie FR/MG, prompt
+Stitch corrigé.
+
+Retenu / écarté / pourquoi
+- Violet plein et texte blanc (7,93:1), inversé sur identityDeep : une
+  pastille violette sur fond violet profond n'aurait que 1,44:1.
+- Bouclier coché plutôt qu'une coche seule : la coche seule dit déjà « lu »,
+  « livré », « fait » ailleurs dans le produit.
+- Badge tappable ouvrant une feuille plutôt qu'une info-bulle : l'info-bulle
+  n'existe pas au doigt, et la feuille est lue par le lecteur d'écran.
+- Mode compact icône seule plutôt qu'un libellé tronqué dans les vignettes.
+- Bouton de la feuille en framboise : D-22 interdit un bouton violet.
+- Prompt Stitch : une seule variante (DP-01), plus de « Non vérifié » (RB-3).
+
+À trancher : « Fivarotana voamarina » (retenu) contre « Mpivarotra azo
+antoka » (CDC), qui promet « digne de confiance ».
+
+Closes #20
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/design-badge-verifie.md |  29 ++
+ docs/design/F0.7-badge.md          | 436 +++++++++++++++++++++++++++++
+ 2 files changed, 465 insertions(+)
+ create mode 100644 .changeset/design-badge-verifie.md
+ create mode 100644 docs/design/F0.7-badge.md
+
+diff --git a/.changeset/design-badge-verifie.md b/.changeset/design-badge-verifie.md
+new file mode 100644
+index 0000000..2b0275d
+--- /dev/null
++++ b/.changeset/design-badge-verifie.md
+@@ -0,0 +1,29 @@
++---
++---
++
++# F0.7 — design : badge « Boutique vérifiée »
++
++Issue #20. `docs/design/F0.7-badge.md` : anatomie, trois tailles avec leur zone
++tactile étendue à 48, couleurs et contrastes calculés, feuille explicative,
++microcopie FR/MG, prompt Stitch corrigé.
++
++## Ce qui est décidé
++
++- **Violet plein, texte blanc** (7,93:1) ; **inversé sur fond sombre** : une
++  pastille violette sur l'en-tête de facture n'aurait que 1,44:1 et
++  disparaîtrait.
++- **Bouclier coché** plutôt qu'une coche seule : la coche seule se lit « fait »,
++  « lu », « livré » — elle est déjà prise ailleurs dans le produit.
++- **Tappable, avec une feuille** plutôt qu'une info-bulle : l'info-bulle n'existe
++  pas au doigt, et la feuille est lue par le lecteur d'écran.
++- **Mode compact** (icône seule) dans les vignettes étroites : le libellé n'est
++  jamais tronqué.
++- **Bouton de la feuille en framboise** : D-22 interdit un bouton violet.
++- Le prompt Stitch du mini-plan est corrigé : une seule variante (DP-01), plus
++  de « Non vérifié », titre accordé.
++
++## À trancher
++
++Le libellé malgache : « Fivarotana voamarina » (retenu, déjà en F0.6) contre
++« Mpivarotra azo antoka » (CDC R-Z2), qui promet « digne de confiance » — plus
++que ce que F0.6 contrôle.
+diff --git a/docs/design/F0.7-badge.md b/docs/design/F0.7-badge.md
+new file mode 100644
+index 0000000..8d451e9
+--- /dev/null
++++ b/docs/design/F0.7-badge.md
+@@ -0,0 +1,436 @@
++# F0.7 — Badge « Boutique vérifiée » · design
++
++> Issue #20 · étape `design` de F0.7. **La spec fait foi** :
++> [docs/specs/F0.7-badge.md](../specs/F0.7-badge.md) (§1 la promesse, RB-1 à RB-7).
++> Ce document fixe ce que le frontend (issue #22) écrit dans
++> `packages/ui` (`verifiedBadge(taille)`), `packages/identite` (libellés),
++> `apps/mobile/src/design/BadgeVerifie.tsx` et `apps/web/src/design/BadgeVerifie.tsx`.
++>
++> **Ce qui change par rapport au mini-plan** ([plan/EP00-identite.md §F0.7](../../plan/EP00-identite.md#f07--badge-boutique-vérifiée)) :
++> la phrase « Identité et compte mobile money vérifiés par JP » est **abandonnée
++> car fausse** (spec §1) ; les variantes « Particulier vérifié » et « Non
++> vérifié » **n'existent pas** (RB-2, RB-3) ; le titre de la feuille est
++> « Boutique vérifi**ée** », accordé.
++>
++> Toutes les valeurs sont en **dp** (mobile) = **px CSS** (web).
++
++---
++
++## 1. Anatomie de la pastille
++
++```
++ ┌──────────────────────────────────────┐
++ │ ( ⛊✓ )  Boutique vérifiée            │   ← pastille, rayon RADIUS.round
++ └──────────────────────────────────────┘
++   │  │    │
++   │  │    └─ libellé : badgeLabel, une ligne, jamais tronqué ni replié
++   │  └────── écart icône → libellé : SPACING.xs (4)
++   └───────── icône : bouclier plein + coche évidée
++```
++
++| Élément | Valeur | Jeton |
++|---|---|---|
++| Ordre | **icône puis libellé**, de gauche à droite, alignés au centre vertical | — |
++| Fond | violet d'identité `#7C2D92` | `COLORS.identity` |
++| Libellé | blanc `#FFFFFF` | `COLORS.textInverse` |
++| Bouclier (icône) | blanc, **plein** | `COLORS.textInverse` |
++| Coche (icône) | **couleur du fond de la pastille** (elle « perce » le bouclier) | `COLORS.identity` (ou `identityDeep` au pressé) |
++| Rayon | pilule | `RADIUS.round` (9999) |
++| Graisse | `'700'` | `TYPOGRAPHY.heading.weight` (voir §9, D-5) |
++| Bordure | aucune | — |
++| Ombre | aucune | — |
++
++**Jamais framboise** (RB-4, `D-22`). **Jamais gris** : il n'y a pas d'état
++« non vérifié » (§5).
++
++### L'icône — bouclier coché, lisible à 12 dp
++
++Une seule source SVG, reprise telle quelle par le web (`<svg>`) et le mobile
++(`react-native-svg`, `<Svg>`/`<Path>`).
++
++```svg
++<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" focusable="false">
++  <!-- Le bouclier : pointe en haut, flancs droits, base en ogive. Plein. -->
++  <path
++    d="M12 2.5 19.5 5.5V11.5C19.5 16.1 16.3 20.1 12 21.5 7.7 20.1 4.5 16.1 4.5 11.5V5.5Z"
++    fill="#FFFFFF"
++  />
++  <!-- La coche : tracée dans la couleur du fond, elle se lit comme un trou. -->
++  <path
++    d="M8.3 12.1 10.9 14.7 15.8 9.6"
++    fill="none"
++    stroke="#7C2D92"
++    stroke-width="2.4"
++    stroke-linecap="round"
++    stroke-linejoin="round"
++  />
++</svg>
++```
++
++- **Pourquoi plein et pas en contour** : à 12 dp, un contour de 2 unités fait
++  1 dp — il s'efface en plein soleil et la coche intérieure se noie dedans. Un
++  aplat blanc avec une coche évidée garde deux formes nettes : une masse, une
++  entaille.
++- **Épaisseur de la coche** : 2,4 unités × 12/24 = **1,2 dp** à la petite
++  taille, **2,4 dp** à 24 dp. Bouts et angles ronds pour qu'elle ne
++  « scintille » pas à l'anticrénelage.
++- **Les deux couleurs sont des props**, pas des littéraux :
++  `couleurBouclier` et `couleurCoche`, alimentées par la description
++  `verifiedBadge()` (§3). Les hexadécimaux ci-dessus illustrent la surface claire.
++- L'icône est **décorative** pour le lecteur d'écran (`aria-hidden`,
++  `accessibilityElementsHidden` / `importantForAccessibility="no"`) : c'est le
++  libellé qui se lit (RB-7).
++
++---
++
++## 2. Trois tailles
++
++| | **petite** | **moyenne** | **grande** |
++|---|---|---|---|
++| Où | ligne de liste, vignette de direct, fil, panier, profil créatrice | fiche produit, carte produit, écran de paiement, facture | en-tête de vitrine, verdict de vérification (F0.6 écran E) |
++| Hauteur visuelle | **18** | **26** | **32** |
++| Icône | **12** | **14** | **18** |
++| Police | `TYPOGRAPHY.small` 13 / 18 | `TYPOGRAPHY.small` 13 / 18 | `TYPOGRAPHY.body` 16 / 24 |
++| Graisse | 700 | 700 | 700 |
++| Marge verticale | 0 (la ligne de 18 fait la hauteur) | `SPACING.xs` 4 | `SPACING.xs` 4 |
++| Marge horizontale | `SPACING.s` 8 | `SPACING.s` 8 | `SPACING.m` 16 |
++| Écart icône → texte | `SPACING.xs` 4 | `SPACING.xs` 4 | `SPACING.xs` 4 |
++| Largeur estimée FR / MG ¹ | ≈ 150 / 170 | ≈ 150 / 172 | ≈ 198 / 224 |
++| **hitSlop vertical** (RB-6) | **15** haut + 15 bas | **11** + 11 | **8** + 8 |
++| hitSlop horizontal | 0 (largeur ≫ 48) | 0 | 0 |
++| Zone tactile résultante | ≥ 48 × 150 | ≥ 48 × 150 | ≥ 48 × 198 |
++
++¹ Estimation sur Roboto gras (≈ 0,53 em par caractère) : 17 caractères FR,
++20 MG. **Le frontend mesure** (`onLayout` / `getBoundingClientRect`), il ne se
++fie pas à ces nombres.
++
++**Le calcul du hitSlop, écrit pour que la description le fasse, pas un humain** :
++
++```
++hitSlopVertical = max(0, (MIN_TAP_TARGET − hauteur) / 2)
++                = (48 − 18) / 2 = 15   ·   (48 − 26) / 2 = 11   ·   (48 − 32) / 2 = 8
++hitSlopHorizontal = max(0, (MIN_TAP_TARGET − largeurMesurée) / 2)   → 0 avec libellé, 15 en compact
++```
++
++- **Mobile** : `<Pressable hitSlop={{ top, bottom, left, right }}>`. Piège : sur
++  Android, un toucher hors des limites **du parent** n'arrive pas à l'enfant. Le
++  conteneur direct du badge doit donc offrir la place (une ligne de liste fait
++  déjà 48 de haut, `listRow`) ; sinon, donner `minHeight: 48` au conteneur.
++- **Web** : pas de `hitSlop`. Un pseudo-élément
++  `button::before { content: ''; position: absolute; inset: -15px 0; }` (inset
++  selon la taille) sur un bouton en `position: relative`.
++- **Petite taille, Android** : `includeFontPadding: false` et
++  `textAlignVertical: 'center'`, sinon le texte descend de 2 dp dans sa pilule de 18.
++
++### Le mode compact — petite taille seulement
++
++Une vignette de direct en grille de deux colonnes fait ≈ 160 dp de large, moins
++ses marges : le libellé MG (≈ 170) n'y tient pas. **Le libellé n'est jamais
++tronqué** (« Fivarotana voam… » ne dit plus rien) **ni replié sur deux lignes**.
++Si la largeur disponible est inférieure à la largeur mesurée :
++
++- la pastille devient un **disque de 18 × 18** (`RADIUS.round`), icône 12 centrée ;
++- hitSlop **15 de chaque côté** → cible 48 × 48 ;
++- le libellé accessible reste « Boutique vérifiée » (RB-7) — seul le texte
++  visible disparaît.
++
++Les tailles moyenne et grande n'ont pas de mode compact : leurs emplacements
++ont toujours la largeur.
++
++---
++
++## 3. Couleurs et contrastes
++
++**Aucun jeton nouveau.** Contrastes calculés avec `luminance()` / `contrast()`
++de `packages/ui/src/tokens.ts`, reproduites à l'identique en `node -e`
++(luminances : blanc 1,0000 · `identity` 0,0824 · `identityDeep` 0,0421 ·
++`backgroundSecondary` 0,9053 · `action` 0,0928).
++
++### Surface claire (par défaut — tous les emplacements sauf en-tête sombre)
++
++| Couple | Rôle | Contraste | Seuil | |
++|---|---|---|---|---|
++| `textInverse` sur `identity` | libellé, repos | **7,93:1** | 4,5 | ✅ |
++| `textInverse` sur `identityDeep` | libellé, pressé | **11,40:1** | 4,5 | ✅ |
++| `identity` sur `background` | bord de la pastille sur page blanche, anneau de focus | **7,93:1** | 3 (non-texte) | ✅ |
++| `identity` sur `backgroundSecondary` | pastille posée sur un bandeau gris | **7,22:1** | 3 | ✅ |
++
++7,93:1 dépasse de loin 4,5:1 **et** 7:1 (AAA) : le libellé de 13 dp reste
++lisible en plein soleil, ce qui compte plus qu'ailleurs pour un texte en petite
++taille.
++
++### Surface sombre — oui, une variante de fond est nécessaire
++
++Le jeton `identityDeep` sert d'**en-tête de facture** et de carré partageable
++(`tokens.ts`), et la facture est un emplacement du badge (taille moyenne).
++Une pastille violette posée dessus :
++
++| Couple | Contraste | |
++|---|---|---|
++| `identity` sur `identityDeep` (bord de la pastille) | **1,44:1** | ❌ la pastille disparaît, il ne reste qu'un texte blanc flottant |
++
++D'où la variante de **surface** `sombre` — **même icône, même libellé, même
++sens** ; ce n'est pas une variante au sens de RB-2, seulement l'inversion des
++deux couleurs :
++
++| Élément | Surface `claire` | Surface `sombre` |
++|---|---|---|
++| Fond | `identity` | `textInverse` (blanc) |
++| Libellé, bouclier | `textInverse` | `identity` |
++| Coche | `identity` | `textInverse` |
++| Fond pressé | `identityDeep` | `backgroundSecondary` |
++| Anneau de focus (web) | `identity` | `textInverse` |
++
++| Couple (surface sombre) | Contraste | |
++|---|---|---|
++| `identity` sur `textInverse` (libellé) | **7,93:1** | ✅ |
++| `identity` sur `backgroundSecondary` (libellé, pressé) | **7,22:1** | ✅ |
++| `textInverse` sur `identityDeep` (bord de la pastille) | **11,40:1** | ✅ |
++
++**Règle d'usage** : `surface: 'sombre'` uniquement sur un fond `identityDeep`
++ou plus sombre. Sur une photo (couverture de vitrine), rester en `claire` : la
++pastille porte son propre fond plein, elle ne dépend pas de l'image.
++
++### Signature proposée pour `packages/ui`
++
++```ts
++verifiedBadge(taille: 'petite' | 'moyenne' | 'grande', surface?: 'claire' | 'sombre')
++→ {
++  hauteur, icone, typographie, paddingVertical, paddingHorizontal, ecart, rayon,
++  fond, fondPresse, texte, couleurBouclier, couleurCoche, anneauFocus,
++  hitSlopVertical, // (MIN_TAP_TARGET − hauteur) / 2
++  tailleCompacte,  // 18, petite seulement ; null sinon
++}
++```
++
++Le test de `packages/ui` vérifie, pour les 3 × 2 combinaisons :
++`contrast(texte, fond) ≥ MIN_CONTRAST`, `contrast(texte, fondPresse) ≥ MIN_CONTRAST`,
++`hauteur + 2 × hitSlopVertical ≥ MIN_TAP_TARGET`, et `fond !== COLORS.action`.
++
++---
++
++## 4. La feuille explicative (RB-5)
++
++Un appui sur le badge ouvre une explication. **Elle ne contient rien d'autre** :
++pas de lien vers le dossier, pas de date, pas de nom (RB-5).
++
++### Contenu, dans l'ordre vertical
++
++| # | Élément | Valeurs |
++|---|---|---|
++| 1 | Icône grande | bouclier coché **48 dp**, bouclier `identity`, coche `textInverse`, centré, **sans pastille autour** (7,93:1 sur blanc) |
++| 2 | Titre | `badgeSheetTitle` — « Boutique vérifiée » · `TYPOGRAPHY.heading` 22 / 28 / 700 · `COLORS.text` · centré |
++| 3 | Corps | `badgeSheetBody` — la phrase de la spec §1 · `TYPOGRAPHY.body` 16 / 24 / 400 · `COLORS.text` (17,72:1) · centré |
++| 4 | Bouton | `badgeSheetButton` — « J'ai compris » · primitive `PRIMARY_BUTTON` : pleine largeur, 48, `RADIUS.medium`, **framboise** `action` (texte blanc 7,35:1) |
++
++Espacements : icône → titre `SPACING.m` 16 · titre → corps `SPACING.s` 8 ·
++corps → bouton `SPACING.l` 24.
++
++> **Le bouton est framboise, pas violet.** C'est un bouton : `D-22` interdit un
++> bouton violet. Le violet reste sur l'icône, qui est la preuve.
++
++### Mobile — feuille du bas
++
++| | |
++|---|---|
++| Conteneur | `Modal` React Native, `transparent`, `statusBarTranslucent` |
++| Voile | `COLORS.text` à 50 % d'opacité (`${COLORS.text}80`) — dérivé d'un jeton, pas un jeton nouveau |
++| Feuille | fond `COLORS.background`, rayons **haut** `RADIUS.large` 16, bas 0 |
++| Marges | haut `SPACING.l` 24, côtés `SPACING.m` 16 (la gouttière des écrans), bas `SPACING.m` 16 **+ l'encart de zone sûre** (`useSafeAreaInsets().bottom`) |
++| Poignée | **aucune** — voir §9, D-6 |
++| Apparition | `animationType="slide"` ; `"none"` si « animations réduites » (`AccessibilityInfo.isReduceMotionEnabled()`) |
++
++### Web — boîte de dialogue ancrée
++
++| | |
++|---|---|
++| Élément | `<dialog>` ouvert par `showModal()` (focus piégé, Échap et couche supérieure fournis par le navigateur) |
++| Position (≥ 600 px de large) | sous le badge, écart `SPACING.s` 8, bord gauche aligné sur celui du badge ; **retournée au-dessus** si elle déborde en bas ; bornée à `SPACING.m` 16 des bords de la fenêtre |
++| Largeur | `min(320px, 100vw − 2 × 16px)` — 320 est une dimension de mise en page, pas une couleur ni un espacement : elle tient la phrase en ~5 lignes |
++| Fond, rayon, marges | `COLORS.background`, `RADIUS.large` 16, `SPACING.l` 24 partout |
++| Bordure | 1 px `COLORS.border` (le dialogue se détache d'un fond blanc sans ombre lourde) |
++| Voile (`::backdrop`) | transparent — la page reste visible, le dialogue est ancré |
++| < 600 px (web sur téléphone) | même mise en page que la feuille du bas mobile, collée en bas, voile 50 % |
++
++### Comportements (les deux plateformes)
++
++| Geste | Effet |
++|---|---|
++| « J'ai compris » | ferme |
++| Toucher / clic **hors** de la feuille | ferme (mobile : `Pressable` plein écran sur le voile ; web : clic sur `::backdrop`, détecté par `event.target === dialog`) |
++| Retour Android | ferme (`onRequestClose` du `Modal`) — **ne quitte pas l'écran** |
++| Échap (web) | ferme (natif à `<dialog>`) |
++| Ouverture | le **focus du lecteur d'écran** va sur le **titre** (mobile : `AccessibilityInfo.setAccessibilityFocus(findNodeHandle(titreRef))` après l'apparition ; web : titre en `tabIndex={-1}` puis `.focus()`). Le titre puis le corps sont lus, un balayage / Tab mène au bouton |
++| Fermeture | le focus **revient au badge** qui l'a ouverte (mobile : `setAccessibilityFocus` sur le badge ; web : `badgeRef.current.focus()` — explicite, sans compter sur le navigateur) |
++| Pendant l'ouverture | le reste de l'écran est inerte : `Modal` le masque nativement au lecteur d'écran ; `showModal()` rend le reste `inert` |
++| Hors ligne | la feuille est **statique** : elle s'ouvre sans réseau |
++
++---
++
++## 5. États
++
++**Il n'y a pas d'état « non vérifié ».** (RB-3.) Une boutique dont
++`verifiee = false` n'affiche **rien** : pas de pastille grise, pas de
++pastille barrée, pas d'emplacement réservé. Le composant renvoie `null` —
++mieux, l'appelant ne le monte pas.
++
++| État | Rendu |
++|---|---|
++| Repos | §1 et §3 |
++| **Pressé** (mobile, et `:active` web) | fond `identityDeep` (surface claire) / `backgroundSecondary` (surface sombre) ; la coche suit le fond. Pas d'échelle, pas d'animation |
++| **Focus clavier** (web, `:focus-visible` seulement) | anneau **2 px** `identity` (surface sombre : `textInverse`), **décalé de 2 px** (`outline-offset: 2px`), suit le rayon pilule. Jamais `outline: none` sans remplacement |
++| Survol (web) | pointeur `cursor: pointer` ; **pas de changement de couleur** — le survol ne doit pas ressembler au pressé |
++| Désactivé | n'existe pas |
++| Chargement de l'écran | **pas de squelette de badge** : un gris à la place du badge promettrait un badge que la boutique n'a peut-être pas. Le badge apparaît avec la donnée |
++| Hors ligne | le badge suit la donnée en cache, comme le reste de la carte |
++
++Les quatre états obligatoires d'écran (vide, chargement, erreur, hors ligne)
++appartiennent aux **écrans hôtes**, pas au badge.
++
++---
++
++## 6. Accessibilité
++
++| | Mobile (RN) | Web |
++|---|---|---|
++| Élément | `Pressable` | `<button type="button">` |
++| Rôle | `accessibilityRole="button"` | `button` (natif) |
++| Libellé | `accessibilityLabel={badgeLabel}` | texte visible du bouton ; en compact : `aria-label={badgeLabel}` |
++| Indication | `accessibilityHint={badgeA11yHint}` | `aria-describedby` vers un texte masqué visuellement contenant `badgeA11yHint` |
++| Popup | — | `aria-haspopup="dialog"`, `aria-expanded` |
++| Icône | masquée (`importantForAccessibility="no-hide-descendants"` sur l'`Svg`) | `aria-hidden="true"` |
++| Feuille | titre `accessibilityRole="header"` ; `accessibilityViewIsModal` sur la feuille (iOS) | `<dialog aria-labelledby=titre aria-describedby=corps>` |
++
++**Ce qu'on entend** (FR ; MG identique avec les textes du §7) :
++
++- TalkBack, sur le badge : « Boutique vérifiée, bouton. Affiche ce que JP a
++  vérifié. » *(le mot « bouton » est ajouté par le système, dans sa langue)*
++- VoiceOver, sur le badge : « Boutique vérifiée, bouton. Affiche ce que JP a vérifié. »
++- À l'ouverture : « Boutique vérifiée, en-tête. » puis, au balayage, le corps,
++  puis « J'ai compris, bouton ».
++
++**Ordre de lecture** : le badge se lit **juste après le nom de la boutique**
++qu'il qualifie (« Miora Boutique », puis « Boutique vérifiée »), jamais avant,
++jamais en fin de carte après le prix.
++
++**Badge dans une carte touchable** (carte produit, vignette de direct, ligne de
++panier) — c'est le cas le plus fréquent et le plus facile à casser :
++
++- **Mobile** : la carte ne doit pas être un unique élément `accessible={true}`,
++  sinon le badge devient inatteignable. La carte garde son `Pressable`, le badge
++  le sien ; React Native donne le toucher au `Pressable` le plus profond, donc
++  appuyer sur le badge ouvre la feuille **et n'ouvre pas le produit**.
++- **Web** : jamais un `<button>` dans un `<a>` (HTML invalide, comportement
++  imprévisible). Le lien est posé sur le **titre du produit** et étendu à toute
++  la carte par un `::after` en `position: absolute; inset: 0` ; le badge est
++  frère, en `position: relative; z-index: 1`, au-dessus.
++- Le hitSlop du badge **prend le pas** sur la carte dans sa zone étendue : c'est
++  voulu (RB-6), et c'est pour ça que l'écart de 8 dp entre cibles (PLAN_SOCLE §7)
++  se mesure depuis la zone étendue, pas depuis la pastille.
++
++---
++
++## 7. Microcopie
++
++À placer dans `packages/identite/src/badge-labels.ts` (objet `BADGE_LABELS`,
++`Record<ScreenLanguage, BadgeLabels>`, même forme que `VERIFICATION_LABELS`).
++**Le malgache est proposé, à faire relire par un locuteur** — même statut que
++les chaînes de F0.1 et F0.6.
++
++| Clé | FR | MG *(à faire relire)* | Long. FR / MG | Rapport |
++|---|---|---|---|---|
++| `badgeLabel` | Boutique vérifiée | Fivarotana voamarina | 17 / 20 | **1,18** ✅ |
++| `badgeSheetTitle` | Boutique vérifiée | Fivarotana voamarina | 17 / 20 | **1,18** ✅ |
++| `badgeSheetBody` | L’identité de la personne qui tient cette boutique a été vérifiée par JP, sur pièce d’identité et photo du visage. | Nohamarinin’ny JP ny maha-izy azy ny tompon’ity fivarotana ity, tamin’ny karapanondro sy ny sarin’ny tavany. | 114 / 108 | 0,95 (texte long, règle non applicable) |
++| `badgeSheetButton` | J’ai compris | Azoko | 12 / 5 | 0,42 ✅ |
++| `badgeA11yHint` | Affiche ce que JP a vérifié. | Mampiseho izay nohamarinin’ny JP. | 28 / 33 | **1,18** ✅ |
++
++- **Règle de largeur** (≤ ~1,3× pour les libellés courts, PLAN_SOCLE §7 « prévoir
++  30 % ») : respectée partout. Le seul libellé qui compte pour la mise en page,
++  `badgeLabel`, est à 1,18 ; c'est lui qui déclenche le mode compact en petite
++  taille (§2), dans les deux langues.
++- **`badgeSheetBody` est recopié mot pour mot de la spec §1**, apostrophes
++  typographiques `’` comme dans `verification-labels.ts`. Il ne s'allonge que le
++  jour où le titulaire Mobile Money sera réellement vérifié (spec §1).
++- **`verifiedBadge`** de `verification-labels.ts` (même texte) : le frontend le
++  remplace par `badgeLabel` lors du branchement du verdict F0.6, pour qu'il n'y
++  ait qu'une source (spec §6).
++- **Écart à signaler** : le CDC (R-Z2) et le commentaire de `tokens.ts` citent
++  « Mpivarotra azo antoka » comme libellé MG du badge. On **garde « Fivarotana
++  voamarina »** (déjà en production dans F0.6) : « azo antoka » signifie « digne
++  de confiance », une promesse sur la conduite du vendeur que F0.6 ne contrôle
++  pas — exactement l'excès de promesse que la spec §1 refuse. Et « mpivarotra »
++  désigne la personne vendeuse, pas la boutique. **À trancher avec le
++  relecteur MG**, puis corriger le CDC et `tokens.ts` (hors de cette issue).
++
++---
++
++## 8. Prompt Stitch corrigé
++
++**Préambule** : le bloc commun de [plan/PLAN_SOCLE.md §8](../../plan/PLAN_SOCLE.md#8-préambule-stitch-commun),
++copié tel quel, puis le corps ci-dessous. Il remplace celui du mini-plan
++(3 variantes, phrase fausse, « Boutique vérifié »).
++
++```
++Component sheet — the "Boutique vérifiée" verified badge. ONE variant only.
++Do NOT draw any "Particulier vérifié" badge, any "Non vérifié" badge, or any
++grey / disabled / crossed-out badge: an unverified shop simply shows no badge.
++Override the preamble: this sheet has no loading, empty or error frames.
++
++The badge: a solid violet #7C2D92 pill (fully rounded ends, no border, no
++shadow). Left: a small white filled shield icon with a check mark cut out in
++violet. Right: the white bold label "Boutique vérifiée". Never raspberry.
++
++Row 1 — the three sizes, each shown in context, top to bottom:
++1. SMALL (18dp tall, 12dp icon, 13sp bold text) inside a cart list row:
++   48dp avatar, "Miora Boutique", the small badge right after the shop name,
++   then "Robe wax · 50 000 Ar".
++   Next to it, the same small badge in COMPACT form: an 18dp violet circle
++   with only the shield icon, on a live-stream thumbnail card
++   ("Miora Boutique", "En direct" raspberry tag).
++2. MEDIUM (26dp tall, 14dp icon, 13sp bold) on a product card: photo
++   placeholder, "Robe wax", "50 000 Ar" (larger than the label),
++   "Miora Boutique" followed by the medium badge.
++3. LARGE (32dp tall, 18dp icon, 16sp bold) on a shop header: cover photo
++   placeholder, round logo, "Miora Boutique" in 22sp bold, the large badge
++   under the name.
++
++Row 2 — on a dark violet #5B1D6D invoice header ("Facture n° 1024",
++"Miora Boutique"): the medium badge INVERTED — white pill, violet shield,
++white check, violet text "Boutique vérifiée". Then the pressed state of the
++normal badge: darker violet #5B1D6D fill.
++
++Row 3 — the bottom sheet that opens when the badge is tapped, over a 50%
++dark scrim on the product card screen. White sheet, 16dp top corners, no
++drag handle. Centered, top to bottom: a 48dp violet shield icon with a white
++check (no circle behind it); title "Boutique vérifiée" (22sp bold); body
++"L’identité de la personne qui tient cette boutique a été vérifiée par JP,
++sur pièce d’identité et photo du visage." (16sp regular, dark text); a
++full-width raspberry #A31A5B button "J’ai compris" pinned to the bottom of
++the sheet. No link, no date, no person's name on the sheet.
++```
++
++---
++
++## 9. Décisions — retenu / écarté / pourquoi
++
++| # | Sujet | Retenu | Écarté | Pourquoi |
++|---|---|---|---|---|
++| D-1 | Icône | **Bouclier plein, coche évidée** | Coche seule `✓` (le badge F0.6 actuel) | La coche seule veut dire « fait » partout — tâche cochée, message lu, étape passée ; elle ne dit pas « prouvé ». Le bouclier est le signe reconnu de la protection. Et le caractère `✓` dépend de la police du téléphone : sur certaines surcouches il sort en emoji vert. Un SVG est identique partout |
++| D-2 | Remplissage | **Violet plein, texte blanc** | Contour violet sur fond blanc, texte violet | Le contour de 1 dp disparaît en plein soleil et, à côté d'une étiquette de promotion framboise en contour, les deux se confondent (1,08:1, `R-Z1`) — seul l'aplat violet + le bouclier distinguent la preuve de l'action. Contraste identique (7,93:1) dans les deux cas : c'est la **masse** qui fait la différence à 18 dp. Le contour survit en une seule place : la surface sombre, où il faut inverser (§3) |
++| D-3 | Interaction | **Badge touchable** (RB-5) | Badge statique | Un signe de confiance qu'on ne peut pas interroger est une affirmation ; un signe qui explique ce qu'il couvre — et ce qu'il ne couvre pas — est une preuve. C'est aussi ce qui permet de dire « identité », pas « tout », sans l'écrire sur la pastille. Coût : une cible tactile de 48 dp à loger dans des cartes déjà touchables (§6) |
++| D-4 | Explication | **Feuille du bas (mobile) / dialogue ancré (web)** | Info-bulle | Une info-bulle n'existe pas au toucher (pas de survol), se ferme d'elle-même avant qu'une phrase de 114 caractères soit lue, et n'est pas annoncée de façon fiable par TalkBack. La feuille tient la phrase entière en police de corps, sous le pouce, avec un bouton explicite, et se ferme par les trois gestes habituels |
++| D-5 | Graisse | **700** (celle de `TYPOGRAPHY.heading`) | 600 (badge F0.6 actuel) ; 400 (`TYPOGRAPHY.small`) | Le design system impose **deux graisses** (400, 700) : 600 en crée une troisième. 400 blanc à 13 dp sur violet s'amincit à l'anticrénelage ; 700 tient |
++| D-6 | Poignée de feuille | **Aucune** | Poignée 32 × 4 et glisser vers le bas | Une poignée promet un geste de glissement ; l'implémenter demande une bibliothèque de gestes pour une feuille de quatre éléments. Trois fermetures (bouton, voile, retour) suffisent et ne mentent pas |
++| D-7 | Largeur insuffisante | **Mode compact : icône seule** (petite taille) | Troncature ; retour à la ligne ; police réduite | « Fivarotana voam… » ne se lit plus ; deux lignes cassent la hauteur de la vignette ; une 4e taille de police viole « trois tailles ». L'icône seule garde le signe et le libellé accessible |
++| D-8 | Fond sombre | **Inversion blanc / violet** | Violet sur `identityDeep` ; bordure blanche 1 dp | Violet sur violet profond : 1,44:1, la pastille disparaît. Une bordure de 1 dp ne tient pas à 18 dp. L'inversion donne 11,40:1 au bord et 7,93:1 au texte, avec deux jetons existants |
++| D-9 | Libellé MG | **« Fivarotana voamarina »** | « Mpivarotra azo antoka » (CDC R-Z2) | Voir §7 : « azo antoka » promet la fiabilité, pas l'identité (spec §1) ; « mpivarotra » est la personne, pas la boutique. À confirmer par la relecture MG |
++
++---
++
++_Sources lues_ : spec F0.7, mini-plan EP00 §F0.7, PLAN_SOCLE §7–8,
++`packages/ui/src/tokens.ts` et `primitives.ts`, `blocs.tsx` (F0.6),
++`verification-labels.ts`, CDC R-Z2. Le dossier `docs/marque/` cité par le
++README est **absent du dépôt local** : le ton retenu (sobre, « la confiance
++avant la décoration », promesse exacte) vient du préambule Stitch et de la
++spec §1.
+-- 
+2.43.0
+

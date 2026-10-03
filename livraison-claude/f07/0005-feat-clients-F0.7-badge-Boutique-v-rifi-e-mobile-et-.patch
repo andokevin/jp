@@ -1,0 +1,1437 @@
+From 3d3da42a162179b90ec4c456e8465537d3640415 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Sun, 27 Sep 2026 01:04:18 +0300
+Subject: [PATCH 5/6] =?UTF-8?q?feat(clients):=20F0.7=20=E2=80=94=20badge?=
+ =?UTF-8?q?=20=C2=AB=20Boutique=20v=C3=A9rifi=C3=A9e=20=C2=BB,=20mobile=20?=
+ =?UTF-8?q?et=20web,=20avec=20sa=20feuille=20(#22)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Ce qui est construit
+- @jp/ui : verifiedBadge(taille, surface) → dimensions, couleurs,
+  typographie, hitSlop (RB-6) ; VERIFIED_BADGE_ICON, bouclier coché, une
+  seule source SVG ; compactHitSlop.
+- @jp/identite : BADGE_LABELS fr/mg (libellé, feuille, indication a11y) ;
+  verifiedBadge retiré des libellés F0.6, doublon.
+- Mobile : design/BadgeVerifie.tsx — Pressable + hitSlop, feuille du bas en
+  Modal, focus du lecteur d'écran porté au titre puis rendu au badge, retour
+  Android ferme la feuille, animations réduites suivies en direct, mode
+  compact ; focus rendu APRÈS le retrait du Modal (runAfterInteractions),
+  feuille montée à la première ouverture seulement.
+- Web : design/BadgeVerifie.tsx — <button> + <dialog> showModal(), ancrée sous le badge au-delà de 600 px (positionAncree), feuille du
+  bas sous 600 px, variables CSS alimentées par @jp/ui.
+- L'écran de verdict F0.6 utilise le badge partagé ; le badge local de
+  blocs.tsx est supprimé.
+
+Pourquoi ces choix, et pas d'autres
+- Un composant par plateforme plutôt qu'un BadgeVerifie.tsx dans packages/ui
+  (mini-plan) : le paquet partage les décisions, pas le rendu ; RN et DOM
+  n'ont ni les mêmes éléments ni les mêmes styles.
+- <dialog> natif plutôt qu'une boîte maison : piège à focus, Échap, couche
+  supérieure et inertie fournis par le navigateur.
+- Variables CSS plutôt que valeurs recopiées : la feuille de style ne peut
+  pas dériver de @jp/ui.
+- Surface sombre inversée : violet sur identityDeep ne ferait que 1,44:1.
+- Bouton de feuille framboise : D-22 interdit un bouton violet.
+
+Revue : nom accessible exact (indication hors du bouton), clic dans la
+boîte ≠ clic sur le fond (marge sur un enfant), aria-expanded, cible
+Android garantie par un conteneur de 48 sur l'écran de verdict.
+
+Tests : @jp/ui (contraste, 48 dp, jamais framboise, 6 combinaisons) ; web
+(renderToStaticMarkup : bouton, feuille fermée, malgache, compact) ; mobile
+(aucune seconde définition du badge ni libellé en dur dans les deux apps) ;
+identite (aucun libellé ne promet le compte ni un opérateur).
+
+Closes #22
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/frontend-badge-verifie.md          |  45 +++
+ apps/mobile/src/design/BadgeVerifie.tsx       | 324 +++++++++++++++++-
+ apps/mobile/src/design/badge.test.ts          |  66 ++++
+ .../verification/composants/blocs.tsx         |  20 +-
+ .../verification/ecrans/EcranVerification.tsx |  15 +-
+ apps/web/src/design/BadgeVerifie.tsx          | 242 ++++++++++++-
+ apps/web/src/design/badge.css                 | 131 +++++++
+ apps/web/src/design/badge.test.tsx            | 109 +++++-
+ packages/identite/src/badge-labels.test.ts    |  44 +++
+ packages/identite/src/badge-labels.ts         |  42 +++
+ packages/identite/src/index.ts                |   1 +
+ packages/identite/src/verification-labels.ts  |   3 -
+ packages/ui/src/verified-badge.test.ts        |  64 +++-
+ packages/ui/src/verified-badge.ts             |  86 ++++-
+ 14 files changed, 1151 insertions(+), 41 deletions(-)
+ create mode 100644 .changeset/frontend-badge-verifie.md
+ create mode 100644 apps/mobile/src/design/badge.test.ts
+ create mode 100644 apps/web/src/design/badge.css
+ create mode 100644 packages/identite/src/badge-labels.test.ts
+ create mode 100644 packages/identite/src/badge-labels.ts
+
+diff --git a/.changeset/frontend-badge-verifie.md b/.changeset/frontend-badge-verifie.md
+new file mode 100644
+index 0000000..b909044
+--- /dev/null
++++ b/.changeset/frontend-badge-verifie.md
+@@ -0,0 +1,45 @@
++---
++'@jp/ui': minor
++'@jp/identite': minor
++'@jp/mobile': minor
++'@jp/web': minor
++---
++
++# F0.7 — frontend : badge « Boutique vérifiée »
++
++Issue #22.
++
++## Ce qui a été construit
++
++- `verifiedBadge(taille, surface)` dans `@jp/ui` : dimensions, couleurs,
++  typographie, zone tactile — la description que les deux plateformes rendent.
++  `VERIFIED_BADGE_ICON` : le bouclier coché, une seule source SVG.
++- `BADGE_LABELS` dans `@jp/identite` : libellé, feuille, indication
++  d'accessibilité, en français et en malgache. **`verifiedBadge` est retiré de
++  `VERIFICATION_LABELS`** (doublon) : la forme publique de l'objet exporté
++  change — tout code qui le lirait doit passer à `BADGE_LABELS[langue].badgeLabel`.
++- `apps/mobile/src/design/BadgeVerifie.tsx` : `Pressable` + `hitSlop`, feuille
++  du bas en `Modal`, focus du lecteur d'écran déplacé puis rendu, animations
++  réduites respectées.
++- `apps/web/src/design/BadgeVerifie.tsx` : `<button>` + `<dialog>`
++  (`showModal()`), ancrée sous le badge au-delà de 600 px (`positionAncree`,
++  pure et testée), feuille du bas en deçà.
++- L'écran de verdict F0.6 utilise le badge partagé ; son badge local est supprimé.
++
++## Pourquoi ces choix, et pas d'autres
++
++- **Un composant par plateforme**, pas un dans `@jp/ui` : le paquet partage les
++  décisions, pas le rendu.
++- **`<dialog>` natif** plutôt qu'une boîte maison : piège à focus, Échap, couche
++  supérieure et inertie fournis par le navigateur.
++- **Variables CSS alimentées par `@jp/ui`** : la feuille de style ne recopie aucun
++  nombre ni aucune couleur.
++- **Une surface sombre** (couleurs inversées) : violet sur l'en-tête violet
++  profond ne ferait que 1,44:1.
++
++## Tests
++
++`@jp/ui` : contraste, cible 48 et frontière violet/framboise pour les six
++combinaisons. Web : rendu du bouton, de la feuille fermée, du malgache, du mode
++compact. Mobile : un test qui refuse toute seconde définition du badge et tout
++libellé écrit en dur dans les deux applications.
+diff --git a/apps/mobile/src/design/BadgeVerifie.tsx b/apps/mobile/src/design/BadgeVerifie.tsx
+index 9ab892c..c320d13 100644
+--- a/apps/mobile/src/design/BadgeVerifie.tsx
++++ b/apps/mobile/src/design/BadgeVerifie.tsx
+@@ -1,8 +1,324 @@
+ /**
+- * Le badge « Boutique vérifiée » — mobile (F0.7). Squelette (#19), rendu en #22.
++ * Le badge « Boutique vérifiée » — mobile (F0.7)
++ *
++ * **Un composant, utilisé partout, jamais réimplémenté** *(mini-plan §2)*. Les
++ * valeurs viennent de `verifiedBadge()` (`@jp/ui`) ; ce fichier ne décide que
++ * du rendu React Native. Design : `docs/design/F0.7-badge.md`.
++ *
++ * L'appelant ne le monte que si `boutique.verifiee` : il n'existe pas d'état
++ * « non vérifié » *(RB-3)*.
++ *
++ * Cycle de vie d'un appui :
++ *   1. `Pressable` reçoit le toucher (cible étendue à 48 par `hitSlop`, RB-6) ;
++ *   2. `ouvert` passe à vrai → le `Modal` monte, la feuille glisse (ou pas,
++ *      si les animations sont réduites) ;
++ *   3. `onShow` → le focus du lecteur d'écran va sur le titre ;
++ *   4. « J'ai compris », toucher sur le voile ou retour Android → `ouvert`
++ *      faux → le `Modal` se retire → APRÈS son retrait (`runAfterInteractions`),
++ *      le focus revient au badge. Le demander plus tôt, pendant que le `Modal`
++ *      masque encore l'écran au lecteur, le ferait perdre.
++ *
++ * La feuille n'est montée qu'à la première ouverture : sur une grille de
++ * cinquante vignettes, cinquante `Modal` et leurs effets dès le premier rendu
++ * coûteraient sur un Android d'entrée de gamme.
++ *
++ * **Piège Android du parent** : un toucher hors des limites du PARENT n'arrive
++ * pas à l'enfant, `hitSlop` ou pas. L'appelant donne au conteneur direct du
++ * badge une hauteur d'au moins 48 (une ligne de liste l'a déjà).
+  */
+-import type { VerifiedBadgeSize } from '@jp/ui';
++import { useEffect, useRef, useState, type RefObject } from 'react';
++import {
++  AccessibilityInfo,
++  InteractionManager,
++  Modal,
++  Pressable,
++  StyleSheet,
++  Text,
++  View,
++  type View as VueNative,
++} from 'react-native';
++import { useSafeAreaInsets } from 'react-native-safe-area-context';
++import { Path, Svg } from 'react-native-svg';
++import {
++  COLORS,
++  PRIMARY_BUTTON,
++  RADIUS,
++  SPACING,
++  TYPOGRAPHY,
++  VERIFIED_BADGE_ICON as ICONE,
++  compactHitSlop,
++  verifiedBadge,
++  type VerifiedBadgeSize,
++  type VerifiedBadgeSurface,
++} from '@jp/ui';
++import { BADGE_LABELS, type ScreenLanguage } from '@jp/identite';
+ 
+-export function BadgeVerifie(_props: { readonly taille: VerifiedBadgeSize }) {
+-  return null;
++export interface BadgeVerifieProps {
++  readonly taille: VerifiedBadgeSize;
++  readonly langue: ScreenLanguage;
++  readonly surface?: VerifiedBadgeSurface;
++  /** Icône seule, quand le libellé ne tient pas (petite taille seulement). */
++  readonly compact?: boolean;
+ }
++
++/** Porte le focus du lecteur d'écran sur un élément monté. */
++function focaliser(ref: RefObject<VueNative | Text | null>) {
++  if (ref.current) AccessibilityInfo.sendAccessibilityEvent(ref.current, 'focus');
++}
++
++export function IconeBouclier({
++  taille,
++  bouclier,
++  coche,
++}: {
++  readonly taille: number;
++  readonly bouclier: string;
++  readonly coche: string;
++}) {
++  return (
++    // Décorative : c'est le libellé qui se lit (RB-7).
++    <Svg
++      width={taille}
++      height={taille}
++      viewBox={ICONE.viewBox}
++      accessibilityElementsHidden
++      importantForAccessibility="no"
++    >
++      <Path d={ICONE.bouclier} fill={bouclier} />
++      <Path
++        d={ICONE.coche}
++        fill="none"
++        stroke={coche}
++        strokeWidth={ICONE.epaisseurCoche}
++        strokeLinecap="round"
++        strokeLinejoin="round"
++      />
++    </Svg>
++  );
++}
++
++export function BadgeVerifie({
++  taille,
++  langue,
++  surface = 'claire',
++  compact = false,
++}: BadgeVerifieProps) {
++  const spec = verifiedBadge(taille, surface);
++  const t = BADGE_LABELS[langue];
++  const [ouvert, setOuvert] = useState(false);
++  const [montee, setMontee] = useState(false);
++  const aEteOuvert = useRef(false);
++  const badgeRef = useRef<VueNative>(null);
++  const enCompact = compact && spec.tailleCompacte !== null;
++  const horizontal = enCompact ? compactHitSlop(spec.tailleCompacte!) : 0;
++
++  useEffect(() => {
++    if (ouvert) {
++      aEteOuvert.current = true;
++      return;
++    }
++    if (!aEteOuvert.current) return;
++    // Le focus revient là où la personne était — une fois le Modal retiré.
++    const tache = InteractionManager.runAfterInteractions(() => focaliser(badgeRef));
++    return () => tache.cancel();
++  }, [ouvert]);
++
++  const ouvrir = () => {
++    setMontee(true);
++    setOuvert(true);
++  };
++  const fermer = () => setOuvert(false);
++
++  return (
++    <>
++      <Pressable
++        ref={badgeRef}
++        onPress={ouvrir}
++        accessibilityRole="button"
++        accessibilityLabel={t.badgeLabel}
++        accessibilityHint={t.badgeA11yHint}
++        hitSlop={{
++          top: spec.hitSlopVertical,
++          bottom: spec.hitSlopVertical,
++          left: horizontal,
++          right: horizontal,
++        }}
++        style={({ pressed }) => [
++          styles.pastille,
++          {
++            backgroundColor: pressed ? spec.fondPresse : spec.fond,
++            height: spec.hauteur,
++            borderRadius: spec.rayon,
++            paddingHorizontal: enCompact ? 0 : spec.paddingHorizontal,
++            paddingVertical: spec.paddingVertical,
++            gap: spec.ecart,
++          },
++          enCompact && { width: spec.tailleCompacte!, justifyContent: 'center' },
++        ]}
++      >
++        {({ pressed }) => (
++          <>
++            <IconeBouclier
++              taille={spec.icone}
++              bouclier={spec.couleurBouclier}
++              coche={pressed ? spec.couleurCochePressee : spec.couleurCoche}
++            />
++            {enCompact ? null : (
++              <Text
++                numberOfLines={1}
++                style={[
++                  styles.libelle,
++                  {
++                    color: spec.texte,
++                    fontSize: spec.typographie.size,
++                    lineHeight: spec.typographie.lineHeight,
++                    fontWeight: spec.typographie.weight,
++                  },
++                ]}
++              >
++                {t.badgeLabel}
++              </Text>
++            )}
++          </>
++        )}
++      </Pressable>
++      {montee ? <FeuilleBadge ouverte={ouvert} langue={langue} fermer={fermer} /> : null}
++    </>
++  );
++}
++
++/** La feuille explicative (RB-5). Statique : elle s'ouvre hors ligne. */
++export function FeuilleBadge({
++  ouverte,
++  langue,
++  fermer,
++}: {
++  readonly ouverte: boolean;
++  readonly langue: ScreenLanguage;
++  readonly fermer: () => void;
++}) {
++  const t = BADGE_LABELS[langue];
++  const encarts = useSafeAreaInsets();
++  const titreRef = useRef<Text>(null);
++  const [animationsReduites, setAnimationsReduites] = useState(false);
++
++  useEffect(() => {
++    let actif = true;
++    void AccessibilityInfo.isReduceMotionEnabled().then((v) => {
++      if (actif) setAnimationsReduites(v);
++    });
++    // Le réglage peut changer pendant que l'écran est ouvert.
++    const abonnement = AccessibilityInfo.addEventListener(
++      'reduceMotionChanged',
++      setAnimationsReduites,
++    );
++    return () => {
++      actif = false;
++      abonnement.remove();
++    };
++  }, []);
++
++  return (
++    <Modal
++      visible={ouverte}
++      transparent
++      statusBarTranslucent
++      animationType={animationsReduites ? 'none' : 'slide'}
++      // Retour Android : ferme la feuille, ne quitte pas l'écran.
++      onRequestClose={fermer}
++      onShow={() => {
++        InteractionManager.runAfterInteractions(() => focaliser(titreRef));
++      }}
++    >
++      <View style={styles.voileConteneur}>
++        {/* Le voile ferme au toucher, mais il n'existe pas pour le lecteur
++            d'écran : un second « J'ai compris » lu avant la feuille égarerait. */}
++        <Pressable
++          style={styles.voile}
++          onPress={fermer}
++          accessible={false}
++          importantForAccessibility="no"
++        />
++        <View
++          style={[styles.feuille, { paddingBottom: SPACING.m + encarts.bottom }]}
++          accessibilityViewIsModal
++          // Le geste « Z » de VoiceOver ferme la feuille.
++          onAccessibilityEscape={fermer}
++        >
++          <IconeBouclier taille={48} bouclier={COLORS.identity} coche={COLORS.textInverse} />
++          <Text ref={titreRef} accessibilityRole="header" style={styles.titre}>
++            {t.badgeSheetTitle}
++          </Text>
++          <Text style={styles.corps}>{t.badgeSheetBody}</Text>
++          <Pressable
++            onPress={fermer}
++            accessibilityRole="button"
++            style={({ pressed }) => [
++              styles.bouton,
++              {
++                backgroundColor: pressed
++                  ? PRIMARY_BUTTON.backgroundPressed
++                  : PRIMARY_BUTTON.background,
++              },
++            ]}
++          >
++            <Text style={styles.boutonTexte}>{t.badgeSheetButton}</Text>
++          </Pressable>
++        </View>
++      </View>
++    </Modal>
++  );
++}
++
++const styles = StyleSheet.create({
++  // Pas d'`alignSelf` : c'est l'appelant qui place le badge.
++  pastille: { flexDirection: 'row', alignItems: 'center' },
++  // Android pousse le texte de 2 dp vers le bas dans une pilule de 18 sans cela.
++  libelle: { includeFontPadding: false, textAlignVertical: 'center' },
++  voileConteneur: { flex: 1, justifyContent: 'flex-end' },
++  // Voile dérivé d'un jeton (texte à 50 %), pas un jeton nouveau.
++  voile: {
++    position: 'absolute',
++    top: 0,
++    right: 0,
++    bottom: 0,
++    left: 0,
++    backgroundColor: `${COLORS.text}80`,
++  },
++  feuille: {
++    backgroundColor: COLORS.background,
++    borderTopLeftRadius: RADIUS.large,
++    borderTopRightRadius: RADIUS.large,
++    paddingTop: SPACING.l,
++    paddingHorizontal: SPACING.m,
++    alignItems: 'center',
++  },
++  titre: {
++    marginTop: SPACING.m,
++    fontSize: TYPOGRAPHY.heading.size,
++    lineHeight: TYPOGRAPHY.heading.lineHeight,
++    fontWeight: TYPOGRAPHY.heading.weight,
++    color: COLORS.text,
++    textAlign: 'center',
++  },
++  corps: {
++    marginTop: SPACING.s,
++    fontSize: TYPOGRAPHY.body.size,
++    lineHeight: TYPOGRAPHY.body.lineHeight,
++    color: COLORS.text,
++    textAlign: 'center',
++  },
++  bouton: {
++    marginTop: SPACING.l,
++    alignSelf: 'stretch',
++    height: PRIMARY_BUTTON.height,
++    borderRadius: PRIMARY_BUTTON.radius,
++    alignItems: 'center',
++    justifyContent: 'center',
++  },
++  boutonTexte: {
++    color: PRIMARY_BUTTON.text,
++    fontSize: PRIMARY_BUTTON.typography.size,
++    fontWeight: TYPOGRAPHY.heading.weight,
++  },
++});
+diff --git a/apps/mobile/src/design/badge.test.ts b/apps/mobile/src/design/badge.test.ts
+new file mode 100644
+index 0000000..f489333
+--- /dev/null
++++ b/apps/mobile/src/design/badge.test.ts
+@@ -0,0 +1,66 @@
++/**
++ * F0.7 — un badge, jamais réimplémenté
++ *
++ * Le mobile n'a pas de moteur de rendu de test ; ce qui peut casser sans bruit
++ * ici n'est pas le rendu mais la RÈGLE du mini-plan : « un composant, utilisé
++ * partout, jamais réimplémenté ». Ce test parcourt les sources des deux
++ * applications et refuse toute seconde définition du badge, ou le libellé
++ * écrit en dur hors des libellés partagés.
++ */
++import { readdirSync, readFileSync, statSync } from 'node:fs';
++import { join, relative } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { describe, expect, it } from 'vitest';
++import { BADGE_LABELS } from '@jp/identite';
++
++const APPS = fileURLToPath(new URL('../../..', import.meta.url));
++
++function sources(dossier: string): string[] {
++  return readdirSync(dossier).flatMap((nom) => {
++    const chemin = join(dossier, nom);
++    if (nom === 'node_modules' || nom.startsWith('.')) return [];
++    if (statSync(chemin).isDirectory()) return sources(chemin);
++    return /\.(tsx?)$/.test(nom) && !/\.test\.tsx?$/.test(nom) ? [chemin] : [];
++  });
++}
++
++const FICHIERS = ['mobile/src', 'mobile/app', 'web/src'].flatMap((d) => {
++  try {
++    return sources(join(APPS, d));
++  } catch {
++    return [];
++  }
++});
++
++const AUTORISES = new Set([
++  'mobile/src/design/BadgeVerifie.tsx',
++  'web/src/design/BadgeVerifie.tsx',
++]);
++
++describe('F0.7 — un seul badge par plateforme', () => {
++  it('le parcours voit bien les sources (sinon il ne prouverait rien)', () => {
++    expect(FICHIERS.length).toBeGreaterThan(10);
++  });
++
++  it('aucune autre définition de BadgeVerifie', () => {
++    const fautes = FICHIERS.map((f) => relative(APPS, f))
++      .filter((f) => !AUTORISES.has(f))
++      .filter((f) =>
++        /function\s+BadgeVerifie\b|const\s+BadgeVerifie\b/.test(
++          readFileSync(join(APPS, f), 'utf8'),
++        ),
++      );
++    expect(fautes).toEqual([]);
++  });
++
++  it('le libellé du badge n’est écrit en dur nulle part dans les applications', () => {
++    const libelles = [BADGE_LABELS.fr.badgeLabel, BADGE_LABELS.mg.badgeLabel];
++    const fautes = FICHIERS.filter((f) => {
++      const code = readFileSync(f, 'utf8');
++      return libelles.some(
++        (l) => code.includes(`'${l}'`) || code.includes(`"${l}"`) || code.includes(`>${l}<`),
++      );
++    }).map((f) => relative(APPS, f));
++    expect(fautes).toEqual([]);
++  });
++});
+diff --git a/apps/mobile/src/features/verification/composants/blocs.tsx b/apps/mobile/src/features/verification/composants/blocs.tsx
+index 6437a4f..e5b8e90 100644
+--- a/apps/mobile/src/features/verification/composants/blocs.tsx
++++ b/apps/mobile/src/features/verification/composants/blocs.tsx
+@@ -16,7 +16,7 @@ import type { ReactNode } from 'react';
+ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+ import { COLORS } from '@jp/ui';
+ 
+-import { ESPACE, PALETTE, RAYONS } from '../../identite/theme.js';
++import { ESPACE, PALETTE } from '../../identite/theme.js';
+ 
+ export type Ton = 'preuve' | 'alerte' | 'succes' | 'neutre';
+ 
+@@ -109,15 +109,6 @@ export function BlocStatut({
+   );
+ }
+ 
+-/** Le badge « Boutique vérifiée » — violet, jamais framboise *(`D-22`)*. */
+-export function BadgeVerifie({ texte }: { readonly texte: string }) {
+-  return (
+-    <View style={styles.badge}>
+-      <Text style={styles.badgeTexte}>✓ {texte}</Text>
+-    </View>
+-  );
+-}
+-
+ /**
+  * La bannière permanente du studio — écran D.
+  *
+@@ -199,15 +190,6 @@ const styles = StyleSheet.create({
+     color: PALETTE.texteSecondaire,
+   },
+ 
+-  badge: {
+-    marginTop: 4,
+-    paddingVertical: 7,
+-    paddingHorizontal: 14,
+-    borderRadius: RAYONS.pilule,
+-    backgroundColor: PALETTE.identite,
+-  },
+-  badgeTexte: { fontSize: 13, fontWeight: '600', color: PALETTE.texteInverse },
+-
+   banniere: {
+     flexDirection: 'row',
+     alignItems: 'center',
+diff --git a/apps/mobile/src/features/verification/ecrans/EcranVerification.tsx b/apps/mobile/src/features/verification/ecrans/EcranVerification.tsx
+index b652407..3941c05 100644
+--- a/apps/mobile/src/features/verification/ecrans/EcranVerification.tsx
++++ b/apps/mobile/src/features/verification/ecrans/EcranVerification.tsx
+@@ -16,6 +16,7 @@
+  */
+ import { useCallback, useMemo, useState } from 'react';
+ import { StyleSheet, Text, View } from 'react-native';
++import { MIN_TAP_TARGET, SPACING } from '@jp/ui';
+ import { getLocales } from 'expo-localization';
+ import {
+   refusalMessage,
+@@ -29,7 +30,8 @@ import { BoutonPrincipal, MessageErreur } from '../../identite/composants/champs
+ import { ESPACE, PALETTE } from '../../identite/theme.js';
+ import { langueDepuisEtiquettes } from '../../../noyau/langue.js';
+ import { ordinaire } from '../../../noyau/stockage.js';
+-import { BadgeVerifie, BlocStatut } from '../composants/blocs.js';
++import { BlocStatut } from '../composants/blocs.js';
++import { BadgeVerifie } from '../../../design/BadgeVerifie.js';
+ import { PageVerification, Ressort } from '../composants/cadre.js';
+ import { useVerification } from '../hooks/useVerification.js';
+ import { EcranDepot } from './EcranDepot.js';
+@@ -263,7 +265,10 @@ export function EcranVerification(props: {
+ 
+         {view === 'verifiee' ? (
+           <BlocStatut ton="succes" symbole="✓" titre={t.verifiedTitle} corps={t.verifiedBody}>
+-            <BadgeVerifie texte={t.verifiedBadge} />
++            {/* 48 de haut : sans place sous lui, Android ignorerait le hitSlop du bas (RB-6). */}
++            <View style={styles.porteBadge}>
++              <BadgeVerifie taille="grande" langue={language} />
++            </View>
+           </BlocStatut>
+         ) : null}
+       </View>
+@@ -358,6 +363,12 @@ function Squelette() {
+ }
+ 
+ const styles = StyleSheet.create({
++  porteBadge: {
++    minHeight: MIN_TAP_TARGET,
++    justifyContent: 'center',
++    alignItems: 'center',
++    marginTop: SPACING.s,
++  },
+   squelette: { marginTop: ESPACE.l, gap: 14 },
+   os: { height: 18, borderRadius: 6, backgroundColor: PALETTE.fondBandeau },
+   // L'opacité, pas une couleur de texte : elle vaut pour tout ce qu'elle
+diff --git a/apps/web/src/design/BadgeVerifie.tsx b/apps/web/src/design/BadgeVerifie.tsx
+index bb54d98..4477a46 100644
+--- a/apps/web/src/design/BadgeVerifie.tsx
++++ b/apps/web/src/design/BadgeVerifie.tsx
+@@ -1,8 +1,242 @@
+ /**
+- * Le badge « Boutique vérifiée » — web (F0.7). Squelette (#19), rendu en #22.
++ * Le badge « Boutique vérifiée » — web (F0.7)
++ *
++ * **Un composant, utilisé partout, jamais réimplémenté.** Valeurs :
++ * `verifiedBadge()` de `@jp/ui` ; rendu : ce fichier ; design :
++ * `docs/design/F0.7-badge.md`. L'appelant ne le monte que si
++ * `boutique.verifiee` *(RB-3)*.
++ *
++ * **`<dialog>` et `showModal()`** plutôt qu'une boîte maison : le navigateur
++ * fournit le piège à focus, Échap, la couche supérieure et l'inertie du reste
++ * de la page. Une boîte maison refait les quatre, et en oublie un.
++ *
++ * Cycle d'un clic : `ouvrir` → `showModal()` → focus sur le titre ; « J'ai
++ * compris », Échap ou clic sur le fond → `close()` → événement `close` →
++ * focus rendu au badge.
+  */
+-import type { VerifiedBadgeSize } from '@jp/ui';
++import { useId, useRef, useState, type CSSProperties } from 'react';
++import {
++  COLORS,
++  PRIMARY_BUTTON,
++  RADIUS,
++  SPACING,
++  TYPOGRAPHY,
++  VERIFIED_BADGE_ICON as ICONE,
++  verifiedBadge,
++  type VerifiedBadgeSize,
++  type VerifiedBadgeSurface,
++} from '@jp/ui';
++import { BADGE_LABELS, type ScreenLanguage } from '@jp/identite';
+ 
+-export function BadgeVerifie(_props: { readonly taille: VerifiedBadgeSize }) {
+-  return null;
++import './badge.css';
++
++export interface BadgeVerifieProps {
++  readonly taille: VerifiedBadgeSize;
++  readonly langue: ScreenLanguage;
++  readonly surface?: VerifiedBadgeSurface;
++  /** Icône seule, quand le libellé ne tient pas (petite taille seulement). */
++  readonly compact?: boolean;
++}
++
++export interface Rect {
++  readonly top: number;
++  readonly left: number;
++  readonly bottom: number;
++  readonly width: number;
++  readonly height: number;
++}
++
++/**
++ * Où poser la boîte ancrée au badge (design §4, écrans ≥ 600 px) : sous le
++ * badge, écart de 8, bord gauche aligné ; retournée au-dessus si elle déborde
++ * en bas ; bornée à 16 des bords de la fenêtre. Pure, donc testée sans DOM.
++ */
++export function positionAncree(
++  badge: Rect,
++  boite: { readonly width: number; readonly height: number },
++  fenetre: { readonly width: number; readonly height: number },
++): { top: number; left: number } {
++  const ecart = SPACING.s;
++  const bord = SPACING.m;
++  const dessous = badge.bottom + ecart;
++  const top =
++    dessous + boite.height <= fenetre.height - bord
++      ? dessous
++      : Math.max(bord, badge.top - ecart - boite.height);
++  const left = Math.min(Math.max(bord, badge.left), fenetre.width - bord - boite.width);
++  return { top, left: Math.max(bord, left) };
++}
++
++function Bouclier(p: {
++  readonly taille: number;
++  readonly bouclier: string;
++  readonly coche: string;
++}) {
++  return (
++    <svg
++      viewBox={ICONE.viewBox}
++      width={p.taille}
++      height={p.taille}
++      aria-hidden="true"
++      focusable="false"
++    >
++      <path d={ICONE.bouclier} fill={p.bouclier} />
++      <path
++        className="jp-badge-coche"
++        d={ICONE.coche}
++        fill="none"
++        stroke={p.coche}
++        strokeWidth={ICONE.epaisseurCoche}
++        strokeLinecap="round"
++        strokeLinejoin="round"
++      />
++    </svg>
++  );
++}
++
++export function BadgeVerifie({
++  taille,
++  langue,
++  surface = 'claire',
++  compact = false,
++}: BadgeVerifieProps) {
++  const spec = verifiedBadge(taille, surface);
++  const t = BADGE_LABELS[langue];
++  const enCompact = compact && spec.tailleCompacte !== null;
++  const badgeRef = useRef<HTMLButtonElement>(null);
++  const dialogRef = useRef<HTMLDialogElement>(null);
++  const titreRef = useRef<HTMLHeadingElement>(null);
++  const idTitre = useId();
++  const idCorps = useId();
++  const idIndice = useId();
++  const [ouvert, setOuvert] = useState(false);
++
++  // Les valeurs de `@jp/ui` passent par des variables CSS : la feuille de
++  // style ne recopie aucun nombre, elle les lit.
++  const variables = {
++    '--jp-badge-fond': spec.fond,
++    '--jp-badge-fond-presse': spec.fondPresse,
++    '--jp-badge-texte': spec.texte,
++    '--jp-badge-coche-presse': spec.couleurCochePressee,
++    '--jp-badge-anneau': spec.anneauFocus,
++    '--jp-badge-hauteur': `${enCompact ? spec.tailleCompacte : spec.hauteur}px`,
++    '--jp-badge-padding-x': `${enCompact ? 0 : spec.paddingHorizontal}px`,
++    '--jp-badge-padding-y': `${spec.paddingVertical}px`,
++    '--jp-badge-ecart': `${spec.ecart}px`,
++    '--jp-badge-police': `${spec.typographie.size}px`,
++    '--jp-badge-interligne': `${spec.typographie.lineHeight}px`,
++    '--jp-badge-graisse': spec.typographie.weight,
++    // RB-6 : la zone tactile est étendue par un pseudo-élément, pas par la pastille.
++    '--jp-badge-extension': `${spec.hitSlopVertical}px`,
++  } as CSSProperties;
++
++  const ouvrir = () => {
++    const dialog = dialogRef.current;
++    if (!dialog) return;
++    dialog.showModal();
++    setOuvert(true);
++    // ≥ 600 px : ancrée sous le badge. En dessous, la feuille du bas (CSS).
++    const large = window.matchMedia('(min-width: 600px)').matches;
++    dialog.classList.toggle('jp-badge-feuille--ancree', large);
++    if (!large) {
++      // Une ouverture ancrée précédente (paysage) ne doit pas déplacer la
++      // feuille du bas (portrait).
++      dialog.style.removeProperty('top');
++      dialog.style.removeProperty('left');
++    } else if (badgeRef.current) {
++      const { top, left } = positionAncree(
++        badgeRef.current.getBoundingClientRect(),
++        dialog.getBoundingClientRect(),
++        { width: window.innerWidth, height: window.innerHeight },
++      );
++      dialog.style.top = `${top}px`;
++      dialog.style.left = `${left}px`;
++    }
++    titreRef.current?.focus();
++  };
++  const fermer = () => dialogRef.current?.close();
++
++  return (
++    <>
++      <button
++        ref={badgeRef}
++        type="button"
++        className={`jp-badge${enCompact ? ' jp-badge--compact' : ''}`}
++        style={variables}
++        aria-haspopup="dialog"
++        aria-expanded={ouvert}
++        aria-describedby={idIndice}
++        {...(enCompact ? { 'aria-label': t.badgeLabel } : {})}
++        onClick={ouvrir}
++      >
++        <Bouclier taille={spec.icone} bouclier={spec.couleurBouclier} coche={spec.couleurCoche} />
++        {enCompact ? null : <span>{t.badgeLabel}</span>}
++      </button>
++      {/* HORS du bouton : dedans, l'indication entrerait dans son nom accessible
++          et serait lue deux fois (RB-7). */}
++      <span id={idIndice} className="jp-visuellement-masque">
++        {t.badgeA11yHint}
++      </span>
++
++      <dialog
++        ref={dialogRef}
++        className="jp-badge-feuille"
++        aria-labelledby={idTitre}
++        aria-describedby={idCorps}
++        // Le focus revient au badge, explicitement : ne pas compter sur le navigateur.
++        onClose={() => {
++          setOuvert(false);
++          badgeRef.current?.focus();
++        }}
++        // Un clic sur le fond (::backdrop) arrive sur le <dialog> lui-même. Le
++        // dialog n'a AUCUNE marge intérieure (elle est sur l'enfant) : un clic
++        // dans la boîte a toujours pour cible un de ses enfants.
++        onClick={(e) => {
++          if (e.target === e.currentTarget) fermer();
++        }}
++        style={
++          {
++            '--jp-feuille-rayon': `${RADIUS.large}px`,
++            '--jp-feuille-marge': `${SPACING.l}px`,
++            '--jp-feuille-bordure': COLORS.border,
++            // Voile dérivé d'un jeton (texte à 50 %), pas un jeton nouveau.
++            '--jp-feuille-voile': `${COLORS.text}80`,
++          } as CSSProperties
++        }
++      >
++        <div className="jp-badge-feuille-contenu">
++          <Bouclier taille={48} bouclier={COLORS.identity} coche={COLORS.textInverse} />
++          <h2
++            ref={titreRef}
++            id={idTitre}
++            tabIndex={-1}
++            style={{
++              fontSize: TYPOGRAPHY.heading.size,
++              lineHeight: `${TYPOGRAPHY.heading.lineHeight}px`,
++              fontWeight: TYPOGRAPHY.heading.weight,
++            }}
++          >
++            {t.badgeSheetTitle}
++          </h2>
++          <p id={idCorps}>{t.badgeSheetBody}</p>
++          <button
++            type="button"
++            className="jp-badge-feuille-bouton"
++            style={{
++              height: PRIMARY_BUTTON.height,
++              borderRadius: PRIMARY_BUTTON.radius,
++              color: PRIMARY_BUTTON.text,
++              ...({
++                '--jp-bouton-fond': PRIMARY_BUTTON.background,
++                '--jp-bouton-fond-presse': PRIMARY_BUTTON.backgroundPressed,
++              } as CSSProperties),
++            }}
++            onClick={fermer}
++          >
++            {t.badgeSheetButton}
++          </button>
++        </div>
++      </dialog>
++    </>
++  );
+ }
+diff --git a/apps/web/src/design/badge.css b/apps/web/src/design/badge.css
+new file mode 100644
+index 0000000..4ad0088
+--- /dev/null
++++ b/apps/web/src/design/badge.css
+@@ -0,0 +1,131 @@
++/*
++ * Le badge « Boutique vérifiée » — web (F0.7). Aucune valeur recopiée : les
++ * nombres et couleurs arrivent de @jp/ui par les variables --jp-badge-*.
++ */
++.jp-badge {
++  position: relative;
++  display: inline-flex;
++  align-items: center;
++  gap: var(--jp-badge-ecart);
++  height: var(--jp-badge-hauteur);
++  padding: var(--jp-badge-padding-y) var(--jp-badge-padding-x);
++  border: 0;
++  border-radius: 9999px;
++  background: var(--jp-badge-fond);
++  color: var(--jp-badge-texte);
++  font: inherit;
++  font-size: var(--jp-badge-police);
++  line-height: var(--jp-badge-interligne);
++  font-weight: var(--jp-badge-graisse);
++  white-space: nowrap; /* jamais replié sur deux lignes */
++  cursor: pointer;
++  /* Au-dessus du ::after d'une carte cliquable : toucher le badge ouvre la
++     feuille, pas le produit (design §6). */
++  z-index: 1;
++}
++
++/* RB-6 : la cible fait 48 de haut, la pastille 18 à 32. */
++.jp-badge::before {
++  content: '';
++  position: absolute;
++  inset: calc(-1 * var(--jp-badge-extension)) 0;
++}
++
++.jp-badge--compact {
++  justify-content: center;
++  width: var(--jp-badge-hauteur);
++}
++.jp-badge--compact::before {
++  inset: calc(-1 * var(--jp-badge-extension));
++}
++
++/* Pressé : le fond fonce, la coche le suit. Le survol ne change rien. */
++.jp-badge:active {
++  background: var(--jp-badge-fond-presse);
++}
++.jp-badge:active .jp-badge-coche {
++  stroke: var(--jp-badge-coche-presse);
++}
++
++.jp-badge:focus-visible {
++  outline: 2px solid var(--jp-badge-anneau);
++  outline-offset: 2px;
++}
++
++.jp-visuellement-masque {
++  position: absolute;
++  width: 1px;
++  height: 1px;
++  overflow: hidden;
++  clip-path: inset(50%);
++  white-space: nowrap;
++}
++
++.jp-badge-feuille {
++  width: min(320px, calc(100vw - 32px));
++  /* Aucune marge ici : elle est sur l'enfant, pour que la cible d'un clic
++     dans la boîte ne soit jamais le <dialog> lui-même. */
++  padding: 0;
++  border: 1px solid var(--jp-feuille-bordure);
++  border-radius: var(--jp-feuille-rayon);
++  text-align: center;
++}
++.jp-badge-feuille-contenu {
++  padding: var(--jp-feuille-marge);
++}
++/* ≥ 600 px : ancrée sous le badge, la page reste visible. */
++.jp-badge-feuille--ancree {
++  position: fixed;
++  margin: 0;
++}
++.jp-badge-feuille--ancree::backdrop {
++  background: transparent;
++}
++.jp-badge-feuille h2 {
++  margin: 16px 0 8px;
++}
++.jp-badge-feuille h2:focus {
++  outline: none; /* le focus est programmatique : il annonce, il ne s'affiche pas */
++}
++.jp-badge-feuille p {
++  margin: 0 0 24px;
++}
++.jp-badge-feuille-bouton {
++  width: 100%;
++  background: var(--jp-bouton-fond);
++  border: 0;
++  font: inherit;
++  font-weight: 700;
++  cursor: pointer;
++}
++.jp-badge-feuille-bouton:active {
++  background: var(--jp-bouton-fond-presse);
++}
++
++/* Web sur téléphone : la même feuille du bas que l'application. */
++@media (max-width: 599px) {
++  .jp-badge-feuille {
++    width: 100%;
++    max-width: none;
++    margin: auto 0 0;
++    border-radius: var(--jp-feuille-rayon) var(--jp-feuille-rayon) 0 0;
++  }
++  .jp-badge-feuille::backdrop {
++    /* Repli : les navigateurs d'avant 2024 ne transmettent pas les variables
++       au ::backdrop. Valeur = COLORS.text à 50 %. */
++    background: rgb(24 24 27 / 50%);
++    background: var(--jp-feuille-voile, rgb(24 24 27 / 50%));
++  }
++}
++
++@media (prefers-reduced-motion: no-preference) {
++  .jp-badge-feuille[open] {
++    animation: jp-feuille-entree 160ms ease-out;
++  }
++}
++@keyframes jp-feuille-entree {
++  from {
++    transform: translateY(8px);
++    opacity: 0;
++  }
++}
+diff --git a/apps/web/src/design/badge.test.tsx b/apps/web/src/design/badge.test.tsx
+index da08207..8e76bc7 100644
+--- a/apps/web/src/design/badge.test.tsx
++++ b/apps/web/src/design/badge.test.tsx
+@@ -1,8 +1,111 @@
+ /**
+- * F0.7 — le badge web, rendu. Squelette (#19).
++ * F0.7 — le badge web, rendu pour de vrai
++ *
++ * `renderToStaticMarkup`, comme la page de retour F0.6 : le dépôt n'a pas de
++ * bibliothèque de test DOM, et ce qu'on vérifie est ce que le navigateur
++ * reçoit — le bouton, son libellé accessible, la feuille fermée et son texte.
++ * L'ouverture (`showModal`) relève d'un test de navigateur, hors de ce dépôt.
+  */
+-import { describe, it } from 'vitest';
++import { renderToStaticMarkup } from 'react-dom/server';
++import { describe, expect, it } from 'vitest';
++import { BADGE_LABELS } from '@jp/identite';
++import { COLORS, verifiedBadge } from '@jp/ui';
++
++import { BadgeVerifie, positionAncree } from './BadgeVerifie.js';
++
++const rendre = (props: Partial<Parameters<typeof BadgeVerifie>[0]> = {}) =>
++  renderToStaticMarkup(<BadgeVerifie taille="moyenne" langue="fr" {...props} />);
+ 
+ describe('BadgeVerifie web (F0.7)', () => {
+-  it.todo('rend un bouton libellé « Boutique vérifiée » qui ouvre la feuille');
++  it('rend un vrai bouton, libellé « Boutique vérifiée », qui annonce une boîte de dialogue', () => {
++    const html = rendre();
++    expect(html).toMatch(/<button type="button" class="jp-badge"/);
++    expect(html).toContain('aria-haspopup="dialog"');
++    expect(html).toContain(`<span>${BADGE_LABELS.fr.badgeLabel}</span>`);
++    expect(html).toContain('aria-expanded="false"');
++    expect(html).toContain(BADGE_LABELS.fr.badgeA11yHint);
++  });
++
++  it('le nom accessible du bouton est EXACTEMENT le libellé : l’indication est hors du bouton', () => {
++    const html = rendre();
++    const bouton = html.slice(html.indexOf('<button'), html.indexOf('</button>'));
++    expect(bouton).not.toContain(BADGE_LABELS.fr.badgeA11yHint);
++    // Texte du bouton, balises retirées : le libellé seul.
++    expect(bouton.replace(/<[^>]+>/g, '')).toBe(BADGE_LABELS.fr.badgeLabel);
++  });
++
++  it('la boîte est décrite par son corps, et sa marge est sur un enfant (clic dedans ≠ fond)', () => {
++    const html = rendre();
++    const dialog = html.slice(html.indexOf('<dialog'));
++    expect(dialog).toMatch(/aria-describedby="[^"]+"/);
++    expect(dialog).toContain('class="jp-badge-feuille-contenu"');
++  });
++
++  it('la feuille est présente mais FERMÉE, et dit exactement la phrase de la spec §1', () => {
++    const html = rendre();
++    expect(html).toMatch(/<dialog class="jp-badge-feuille"/);
++    expect(html).not.toMatch(/<dialog[^>]* open/);
++    // Les apostrophes typographiques échappées par React restent lisibles.
++    expect(html).toContain(BADGE_LABELS.fr.badgeSheetBody);
++    expect(html).toContain(BADGE_LABELS.fr.badgeSheetButton);
++  });
++
++  it('ne promet pas le compte Mobile Money (spec F0.7 §1)', () => {
++    for (const langue of ['fr', 'mg'] as const) {
++      expect(rendre({ langue }).toLowerCase()).not.toContain('mobile money');
++    }
++  });
++
++  it('parle malgache quand l’écran est en malgache', () => {
++    const html = rendre({ langue: 'mg' });
++    expect(html).toContain(BADGE_LABELS.mg.badgeLabel);
++    expect(html).toContain(BADGE_LABELS.mg.badgeSheetBody);
++  });
++
++  it('les couleurs viennent de @jp/ui, violet et jamais framboise sur la pastille', () => {
++    const html = rendre({ taille: 'grande' });
++    expect(html).toContain(`--jp-badge-fond:${verifiedBadge('grande').fond}`);
++    expect(html).not.toContain(`--jp-badge-fond:${COLORS.action}`);
++  });
++
++  it('la cible est étendue à 48 : extension de 15 en petite, 8 en grande', () => {
++    expect(rendre({ taille: 'petite' })).toContain('--jp-badge-extension:15px');
++    expect(rendre({ taille: 'grande' })).toContain('--jp-badge-extension:8px');
++  });
++
++  it('en compact, le texte visible disparaît mais le libellé accessible reste', () => {
++    const html = rendre({ taille: 'petite', compact: true });
++    expect(html).toContain('jp-badge--compact');
++    expect(html).toContain(`aria-label="${BADGE_LABELS.fr.badgeLabel}"`);
++    expect(html).not.toContain(`<span>${BADGE_LABELS.fr.badgeLabel}</span>`);
++  });
++
++  it('le mode compact n’existe pas hors de la petite taille', () => {
++    expect(rendre({ taille: 'grande', compact: true })).not.toContain('jp-badge--compact');
++  });
++});
++
++describe('positionAncree (≥ 600 px)', () => {
++  const fenetre = { width: 1024, height: 768 };
++  const boite = { width: 320, height: 240 };
++  const badge = (top: number, left: number) => ({
++    top,
++    left,
++    bottom: top + 26,
++    width: 150,
++    height: 26,
++  });
++
++  it('sous le badge, écart de 8, bord gauche aligné', () => {
++    expect(positionAncree(badge(100, 200), boite, fenetre)).toEqual({ top: 134, left: 200 });
++  });
++
++  it('retournée au-dessus quand elle déborderait en bas', () => {
++    expect(positionAncree(badge(600, 200), boite, fenetre).top).toBe(600 - 8 - 240);
++  });
++
++  it('bornée à 16 des bords de la fenêtre', () => {
++    expect(positionAncree(badge(100, 900), boite, fenetre).left).toBe(1024 - 16 - 320);
++    expect(positionAncree(badge(100, 2), boite, fenetre).left).toBe(16);
++  });
+ });
+diff --git a/packages/identite/src/badge-labels.test.ts b/packages/identite/src/badge-labels.test.ts
+new file mode 100644
+index 0000000..971a74c
+--- /dev/null
++++ b/packages/identite/src/badge-labels.test.ts
+@@ -0,0 +1,44 @@
++/**
++ * F0.7 — le badge ne promet que ce que F0.6 vérifie
++ *
++ * Le texte vit ici ; c'est donc ici qu'on garde la promesse *(spec F0.7 §1)* :
++ * le titulaire Mobile Money est DÉCLARÉ, pas vérifié. Un libellé qui citerait
++ * le compte ou un opérateur affirmerait un contrôle qui n'a pas eu lieu.
++ */
++import { describe, expect, it } from 'vitest';
++import { BADGE_LABELS } from './badge-labels.js';
++
++const INTERDITS = ['mobile money', 'mvola', 'orange', 'airtel', 'compte', 'kaonty'];
++
++describe('libellés du badge (F0.7)', () => {
++  it.each(['fr', 'mg'] as const)(
++    '%s : aucun libellé ne promet le compte ni un opérateur',
++    (langue) => {
++      const textes = Object.values(BADGE_LABELS[langue]).join(' ').toLowerCase();
++      for (const mot of INTERDITS) expect(textes).not.toContain(mot);
++    },
++  );
++
++  it.each(['fr', 'mg'] as const)(
++    '%s : le malgache ne dépasse pas 1,3 × le français (libellés courts)',
++    (langue) => {
++      if (langue === 'fr') return;
++      for (const cle of [
++        'badgeLabel',
++        'badgeSheetTitle',
++        'badgeSheetButton',
++        'badgeA11yHint',
++      ] as const) {
++        expect(BADGE_LABELS.mg[cle].length).toBeLessThanOrEqual(
++          Math.ceil(BADGE_LABELS.fr[cle].length * 1.3),
++        );
++      }
++    },
++  );
++
++  it('le libellé et le titre de la feuille disent la même chose', () => {
++    for (const l of ['fr', 'mg'] as const) {
++      expect(BADGE_LABELS[l].badgeSheetTitle).toBe(BADGE_LABELS[l].badgeLabel);
++    }
++  });
++});
+diff --git a/packages/identite/src/badge-labels.ts b/packages/identite/src/badge-labels.ts
+new file mode 100644
+index 0000000..f7271bc
+--- /dev/null
++++ b/packages/identite/src/badge-labels.ts
+@@ -0,0 +1,42 @@
++/**
++ * Les libellés du badge « Boutique vérifiée » — F0.7
++ *
++ * **Le corps de la feuille ne dit que ce que F0.6 contrôle** *(spec F0.7 §1)* :
++ * l'identité, sur pièce et visage. Pas le compte Mobile Money — il est déclaré,
++ * pas vérifié. Changer cette phrase, c'est changer une promesse faite aux
++ * acheteuses : à ne faire qu'avec la spec.
++ *
++ * Malgache à faire relire. « Fivarotana voamarina » est retenu contre
++ * « Mpivarotra azo antoka » (CDC R-Z2), qui promet « digne de confiance » —
++ * plus que ce qui est vérifié *(design F0.7, « À trancher »)*.
++ */
++import type { ScreenLanguage } from './labels.js';
++
++export interface BadgeLabels {
++  readonly badgeLabel: string;
++  readonly badgeSheetTitle: string;
++  readonly badgeSheetBody: string;
++  readonly badgeSheetButton: string;
++  readonly badgeA11yHint: string;
++}
++
++const FR: BadgeLabels = {
++  badgeLabel: 'Boutique vérifiée',
++  badgeSheetTitle: 'Boutique vérifiée',
++  badgeSheetBody:
++    'L’identité de la personne qui tient cette boutique a été vérifiée par JP, sur pièce d’identité et photo du visage.',
++  badgeSheetButton: 'J’ai compris',
++  badgeA11yHint: 'Affiche ce que JP a vérifié.',
++};
++
++const MG: BadgeLabels = {
++  badgeLabel: 'Fivarotana voamarina',
++  badgeSheetTitle: 'Fivarotana voamarina',
++  badgeSheetBody:
++    'Nohamarinin’ny JP ny maha-izy azy ny tompon’ity fivarotana ity, tamin’ny karapanondro sy ny sarin’ny tavany.',
++  badgeSheetButton: 'Azoko',
++  badgeA11yHint: 'Mampiseho izay nohamarinin’ny JP.',
++};
++
++/** MG et FR seulement : les libellés d'écran suivent la frontière posée par F0.1. */
++export const BADGE_LABELS: Readonly<Record<ScreenLanguage, BadgeLabels>> = { mg: MG, fr: FR };
+diff --git a/packages/identite/src/index.ts b/packages/identite/src/index.ts
+index c364676..fb64a7a 100644
+--- a/packages/identite/src/index.ts
++++ b/packages/identite/src/index.ts
+@@ -37,4 +37,5 @@ export * from './request-cache.js';
+ export * from './verification-flow.js';
+ export * from './verification-api.js';
+ export * from './verification-labels.js';
++export * from './badge-labels.js';
+ export * from './verification-hook.js';
+diff --git a/packages/identite/src/verification-labels.ts b/packages/identite/src/verification-labels.ts
+index f213c5c..2b03580 100644
+--- a/packages/identite/src/verification-labels.ts
++++ b/packages/identite/src/verification-labels.ts
+@@ -58,7 +58,6 @@ interface VerificationLabels {
+   readonly retryButton: string;
+   readonly verifiedTitle: string;
+   readonly verifiedBody: string;
+-  readonly verifiedBadge: string;
+   readonly verifiedButton: string;
+ 
+   // ── Les états techniques ─────────────────────────────────────────────────
+@@ -127,7 +126,6 @@ const FR: VerificationLabels = {
+   retryButton: 'Recommencer',
+   verifiedTitle: 'Boutique vérifiée',
+   verifiedBody: 'Vous pouvez mettre vos articles en vente.',
+-  verifiedBadge: 'Boutique vérifiée',
+   verifiedButton: 'Mettre un article en vente',
+ 
+   errorTitle: 'Impossible d’afficher votre vérification',
+@@ -196,7 +194,6 @@ const MG: VerificationLabels = {
+   retryButton: 'Hamerina',
+   verifiedTitle: 'Voamarina ny fivarotana',
+   verifiedBody: 'Afaka mampiditra entana hamidy amin’izay ianao.',
+-  verifiedBadge: 'Fivarotana voamarina',
+   verifiedButton: 'Hivarotra entana',
+ 
+   errorTitle: 'Tsy afaka naseho ny fanamarinanao',
+diff --git a/packages/ui/src/verified-badge.test.ts b/packages/ui/src/verified-badge.test.ts
+index 067f4f7..5b6c429 100644
+--- a/packages/ui/src/verified-badge.test.ts
++++ b/packages/ui/src/verified-badge.test.ts
+@@ -1,9 +1,65 @@
+ /**
+- * F0.7 — la description du badge. Squelette (#19).
++ * F0.7 — la description du badge tient ses promesses
++ *
++ * On n'éprouve pas « les couleurs sont jolies » mais les trois choses qu'une
++ * retouche de maquette pourrait casser sans que personne le voie : le
++ * contraste (4,5:1), la cible tactile (48), et la frontière violet / framboise
++ * de `D-22`. Pour les six combinaisons taille × surface.
+  */
+-import { describe, it } from 'vitest';
++import { describe, expect, it } from 'vitest';
++import { COLORS, MIN_CONTRAST, MIN_TAP_TARGET, contrast } from './tokens.js';
++import {
++  VERIFIED_BADGE_SIZES,
++  compactHitSlop,
++  verifiedBadge,
++  type VerifiedBadgeSurface,
++} from './verified-badge.js';
++
++const SURFACES: readonly VerifiedBadgeSurface[] = ['claire', 'sombre'];
++const COMBINAISONS = VERIFIED_BADGE_SIZES.flatMap((t) => SURFACES.map((s) => [t, s] as const));
+ 
+ describe('badge vérifié (F0.7)', () => {
+-  it.todo('la cible tactile fait 48 dp à toutes les tailles (RB-6)');
+-  it.todo('le texte tient 4,5:1 sur son fond, en clair comme en sombre');
++  it.each(COMBINAISONS)('%s / %s : le texte tient 4,5:1, au repos et pressé', (taille, surface) => {
++    const b = verifiedBadge(taille, surface);
++    expect(contrast(b.texte, b.fond)).toBeGreaterThanOrEqual(MIN_CONTRAST);
++    expect(contrast(b.texte, b.fondPresse)).toBeGreaterThanOrEqual(MIN_CONTRAST);
++  });
++
++  it.each(COMBINAISONS)('%s / %s : la cible tactile fait 48 (RB-6)', (taille, surface) => {
++    const b = verifiedBadge(taille, surface);
++    expect(b.hauteur + 2 * b.hitSlopVertical).toBeGreaterThanOrEqual(MIN_TAP_TARGET);
++  });
++
++  it.each(COMBINAISONS)('%s / %s : jamais framboise (D-22)', (taille, surface) => {
++    const b = verifiedBadge(taille, surface);
++    for (const c of [b.fond, b.fondPresse, b.texte, b.couleurBouclier, b.couleurCoche]) {
++      expect(c).not.toBe(COLORS.action);
++    }
++  });
++
++  it('la pastille claire se détache de la page, la sombre de l’en-tête violet', () => {
++    // Le cas qui a imposé la surface sombre : violet sur violet profond, 1,44:1.
++    expect(contrast(COLORS.identity, COLORS.identityDeep)).toBeLessThan(3);
++    expect(
++      contrast(verifiedBadge('moyenne', 'claire').fond, COLORS.background),
++    ).toBeGreaterThanOrEqual(3);
++    expect(
++      contrast(verifiedBadge('moyenne', 'sombre').fond, COLORS.identityDeep),
++    ).toBeGreaterThanOrEqual(3);
++  });
++
++  it('les hitSlop du design : 15, 11, 8', () => {
++    expect(VERIFIED_BADGE_SIZES.map((t) => verifiedBadge(t).hitSlopVertical)).toEqual([15, 11, 8]);
++  });
++
++  it('le mode compact n’existe qu’en petite taille, et fait 48 × 48 avec son hitSlop', () => {
++    expect(verifiedBadge('moyenne').tailleCompacte).toBeNull();
++    expect(verifiedBadge('grande').tailleCompacte).toBeNull();
++    const d = verifiedBadge('petite').tailleCompacte!;
++    expect(d + 2 * compactHitSlop(d)).toBe(MIN_TAP_TARGET);
++  });
++
++  it('une seule graisse forte : celle des titres', () => {
++    for (const t of VERIFIED_BADGE_SIZES) expect(verifiedBadge(t).typographie.weight).toBe('700');
++  });
+ });
+diff --git a/packages/ui/src/verified-badge.ts b/packages/ui/src/verified-badge.ts
+index 8ef435d..46a7219 100644
+--- a/packages/ui/src/verified-badge.ts
++++ b/packages/ui/src/verified-badge.ts
+@@ -2,8 +2,90 @@
+  * Le badge « Boutique vérifiée » — la description partagée (F0.7)
+  *
+  * Comme les sept primitives : une DESCRIPTION que `apps/mobile` et `apps/web`
+- * rendent chacune à leur façon. Squelette (#19) — les valeurs arrivent avec
+- * #22, d'après `docs/design/F0.7-badge.md`.
++ * rendent chacune à sa façon *(spec F0.7 §6)*. Les valeurs viennent de
++ * `docs/design/F0.7-badge.md` §2 et §3 ; le test de ce fichier vérifie, pour
++ * les six combinaisons, que le contraste et la cible tactile tiennent.
++ *
++ * **Violet d'identité, jamais framboise** *(RB-4, `D-22`)*. **Pas de variante
++ * « non vérifiée »** *(RB-3)* : une boutique non vérifiée n'affiche rien.
+  */
++import { COLORS, MIN_TAP_TARGET, RADIUS, SPACING, TYPOGRAPHY } from './tokens.js';
++
+ export const VERIFIED_BADGE_SIZES = ['petite', 'moyenne', 'grande'] as const;
+ export type VerifiedBadgeSize = (typeof VERIFIED_BADGE_SIZES)[number];
++
++/**
++ * `sombre` n'est PAS une seconde variante au sens de RB-2 : même icône, même
++ * libellé, couleurs inversées. Sur un fond `identityDeep`, une pastille violette
++ * n'aurait que 1,44:1 contre son fond et disparaîtrait.
++ */
++export type VerifiedBadgeSurface = 'claire' | 'sombre';
++
++/** Le bouclier coché, une seule source pour les deux plateformes (design §1). */
++export const VERIFIED_BADGE_ICON = {
++  viewBox: '0 0 24 24',
++  bouclier: 'M12 2.5 19.5 5.5V11.5C19.5 16.1 16.3 20.1 12 21.5 7.7 20.1 4.5 16.1 4.5 11.5V5.5Z',
++  coche: 'M8.3 12.1 10.9 14.7 15.8 9.6',
++  epaisseurCoche: 2.4,
++} as const;
++
++const TAILLES = {
++  petite: {
++    hauteur: 18,
++    icone: 12,
++    typo: TYPOGRAPHY.small,
++    paddingVertical: 0,
++    paddingHorizontal: SPACING.s,
++  },
++  moyenne: {
++    hauteur: 26,
++    icone: 14,
++    typo: TYPOGRAPHY.small,
++    paddingVertical: SPACING.xs,
++    paddingHorizontal: SPACING.s,
++  },
++  grande: {
++    hauteur: 32,
++    icone: 18,
++    typo: TYPOGRAPHY.body,
++    paddingVertical: SPACING.xs,
++    paddingHorizontal: SPACING.m,
++  },
++} as const;
++
++export function verifiedBadge(taille: VerifiedBadgeSize, surface: VerifiedBadgeSurface = 'claire') {
++  const t = TAILLES[taille];
++  const claire = surface === 'claire';
++  const fond = claire ? COLORS.identity : COLORS.textInverse;
++  const fondPresse = claire ? COLORS.identityDeep : COLORS.backgroundSecondary;
++  const texte = claire ? COLORS.textInverse : COLORS.identity;
++  return {
++    hauteur: t.hauteur,
++    icone: t.icone,
++    // Une seule graisse forte dans le design system : celle des titres.
++    typographie: { ...t.typo, weight: TYPOGRAPHY.heading.weight },
++    paddingVertical: t.paddingVertical,
++    paddingHorizontal: t.paddingHorizontal,
++    ecart: SPACING.xs,
++    rayon: RADIUS.round,
++    fond,
++    fondPresse,
++    texte,
++    couleurBouclier: texte,
++    // La coche « perce » le bouclier : elle prend la couleur du fond.
++    couleurCoche: fond,
++    couleurCochePressee: fondPresse,
++    anneauFocus: claire ? COLORS.identity : COLORS.textInverse,
++    /** RB-6 : la cible fait 48 même quand la pastille en fait 18. */
++    hitSlopVertical: Math.max(0, (MIN_TAP_TARGET - t.hauteur) / 2),
++    /** Le disque icône seule, quand le libellé ne tient pas (petite taille seulement). */
++    tailleCompacte: taille === 'petite' ? t.hauteur : null,
++  } as const;
++}
++
++export type VerifiedBadgeSpec = ReturnType<typeof verifiedBadge>;
++
++/** Le hitSlop horizontal du mode compact : la même règle, sur la largeur. */
++export function compactHitSlop(largeur: number): number {
++  return Math.max(0, (MIN_TAP_TARGET - largeur) / 2);
++}
+-- 
+2.43.0
+

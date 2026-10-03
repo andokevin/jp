@@ -1,0 +1,64 @@
+feat(bdd): F0.6 — tentatives de vérification et empreinte d'identité (#14)
+
+Ce qui est construit
+- Migration 20260926120000_f0_6_verification_tentatives (transaction,
+  inverse exact dans down.sql) :
+  - verification_request gagne declared_msisdn, declared_holder_name,
+    definitive_refusal ;
+  - table verification_session : une ligne par passage chez Didit, statut
+    brut en texte, un verdict booléen par contrôle, last_checked_at pour la
+    réconciliation ;
+  - table identity_fingerprint : HMAC-SHA256 du numéro de pièce, clé
+    primaire = « une pièce, un compte ».
+- Modèles Prisma VerificationSession et IdentityFingerprint, relations sur
+  VerificationRequest et User.
+- 20 tests sur PostgreSQL réel (apps/api/test/verification-schema.test.ts).
+- Cinq définitions d'agents dans .claude/agents (backend, frontend, design,
+  testeur, reviewer).
+
+Ce que la base garantit seule, et pourquoi en base
+- identity_fingerprint : REVOKE UPDATE, DELETE. Une empreinte effaçable,
+  c'est R-V6 contournable en une requête (un mineur refusé efface et
+  redépose sous un autre compte). CHECK ^[0-9a-f]{64}$ : un numéro en clair
+  ne peut pas y être rangé par erreur.
+- verification_session : CHECK decided_at posé ⇔ statut Approved/Declined,
+  parce que le compare-and-swap du §6.3 repose sur « decided_at IS NULL » ;
+  déclencheur qui fige une tentative décidée, tous rôles ; REVOKE DELETE,
+  la tentative étant la seule trace du décideur (DP-05).
+- verification_request : CHECK refus définitif ⇒ rejected, et déclencheur
+  qui fige un dossier fermé pour minorité. Sur le même compte l'empreinte
+  ne protège rien, ce booléen est le seul verrou.
+
+Options écartées
+- Compléter la migration 20260918… : une migration appliquée ne se réécrit
+  pas (somme de contrôle Prisma).
+- REVOKE UPDATE sur verification_session : les verdicts s'écrivent après
+  la création ; le déclencheur ne fige que les lignes décidées.
+- Index unique « une tentative Approved par dossier » : une tentative
+  approuvée par Didit peut être refusée par JP (nom non concordant,
+  réparable) et la suivante violerait l'index sur un dossier sain.
+- Empreinte en BYTEA : illisible en incident, sans gain à ce volume.
+- Statut prestataire en enum : un statut nouveau chez Didit ferait échouer
+  l'écriture (D10).
+
+Contrat laissé au backend (#16)
+Tout UPDATE verification_session porte AND decided_at IS NULL, et les
+verdicts s'écrivent dans la requête du compare-and-swap : un rejeu tardif
+touche alors zéro ligne au lieu de heurter le déclencheur.
+
+Correctifs inclus
+- schema.prisma ne compilait plus : relation PasswordRecoveryRequest.decidePar
+  rétablie telle que la base la porte (la récupération garde un décideur
+  humain, DP-05 ne la concerne pas).
+- verification_request.statut gagne @map("state") ; prisma migrate diff ne
+  voit plus d'écart sur les trois tables de vérification.
+- pnpm-lock.yaml réaligné sur les overrides de package.json
+  (--frozen-lockfile échouait).
+
+Docs : spec F0.6 §3.6 (livré, écarts, contrat), dictionnaire de données,
+conception BDD.
+
+Closes #14
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o

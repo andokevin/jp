@@ -1,0 +1,60 @@
+feat(api): F0.6 — backend de la vérification boutique chez Didit (#16)
+
+Ce qui est construit
+- Quatre routes : POST /boutique/verification (déposer), GET (suivre),
+  POST /boutique/verification/tentative (reprendre ou recommencer),
+  POST /prestataires/didit/webhook (public, signé).
+- Client Didit derrière l'interface Prestataire (creerSession, lireDecision,
+  lienPiece). Le schéma Zod ne garde que les champs qu'il nomme : nom, adresse,
+  liens d'images n'entrent jamais dans le processus (D3).
+- lireVerdict, pur : un motif par point de contrôle, la minorité d'abord,
+  empreinte HMAC-SHA256 du numéro de pièce (D4).
+- appliquerDecision en compare-and-swap : tentative, dossier, boutique et
+  empreinte dans une seule transaction.
+- Réconciliation toutes les dix minutes et purge à trente jours (§7).
+- accesDocument : motif écrit, journal d'abord, lien ensuite (§9).
+- Septième file BullMQ `verification`, consommée par un processus à part
+  (src/travailleurs.ts, pnpm --filter @jp/api travailleurs).
+- configVerification : aucune variable → API démarrée, vérification en 503 ;
+  à moitié posées → refus de démarrer.
+- Cinq messages d'erreur en/fr/mg ; nettoyeur de journaux étendu (§10).
+
+Pourquoi ces choix, et pas d'autres
+- Clé de travail `didit-<event_id>` plutôt qu'une par sessionId : BullMQ garde
+  les 1 000 derniers identifiants, une clé par session ignorerait les
+  transitions suivantes. Un tiret et non deux-points : BullMQ refuse « : »
+  hors de ses travaux répétés, chaque webhook aurait rendu 500.
+- Un verrou consultatif par utilisateur, PARTAGÉ entre le dépôt et la
+  décision, plutôt qu'un index unique : le second appui attend et reçoit le
+  même dossier, et un « Reprendre » concurrent ne peut plus réécrire
+  `pending` sur une boutique qu'on passe `verified`.
+- Seule la dernière tentative conclut le dossier, approbation comme refus :
+  une vieille approbation publierait un numéro jamais confronté au nom
+  (corrigé depuis). Coût accepté : une approbation qui tombe juste après
+  l'ouverture d'une session neuve est perdue, la personne refait le parcours
+  (compté : verification.decision.sans_effet).
+- Pas d'executerUneSeuleFois : il garderait 24 h en base une réponse qui
+  porte l'URL de session, un droit au porteur. L'idempotence vient de
+  vendor_data, de provider_session_id et du verrou.
+- Didit appelé avant la transaction : un prestataire en panne ne laisse rien,
+  aucun verrou n'est tenu pendant un appel sortant.
+- GET rend url: null : la route est interrogée toutes les quelques secondes ;
+  « Reprendre » passe par POST /tentative.
+- Webhook : octets bruts d'abord, X-Signature-V2 en secours, Simple refusée ;
+  analyseur de corps brut dans un contexte Fastify encapsulé, jamais global.
+- FULL_NAME_MISMATCH_WITH_PROVIDED et non DATA_INCONSISTENT pour la
+  discordance de nom (documentation Didit vérifiée ; spec corrigée).
+- Aucun paquet ajouté : fetch natif, node:crypto, Zod.
+
+Écarts et points ouverts : spec technique §8.6 (seize décisions avec l'option
+écartée, route admin §8.5 non écrite faute de rôle opérateur, découpage du
+nom en first/last à surveiller).
+
+Tests : environ 210 nouveaux — client, signature, verdict, service sur
+PostgreSQL réel (concurrence, rejeu, minorité, pièce déjà utilisée,
+réconciliation), routes HTTP, clé BullMQ, configuration.
+
+Closes #16
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o

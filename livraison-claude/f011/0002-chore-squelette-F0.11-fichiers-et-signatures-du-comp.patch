@@ -1,0 +1,303 @@
+From 0f842fd72fbefcba757dba4aebff6cc6a830006b Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Sun, 27 Sep 2026 05:22:39 +0300
+Subject: [PATCH 2/6] =?UTF-8?q?chore(squelette):=20F0.11=20=E2=80=94=20fic?=
+ =?UTF-8?q?hiers=20et=20signatures=20du=20compte=20(#24)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- packages/contracts/src/account.ts : le contrat complet — trois états
+  (active, deactivated, suspended), la suppression programmée comme une date
+  sur deactivated, les deux blocages, les conséquences chiffrées, les mots
+  de confirmation SUPPRIMER/FAFAO, les chemins /moi/*.
+- modules/identite/compte.ts : les six opérations du service (signatures).
+- jobs/suppression-compte.ts, packages/identite/src/account-flow.ts,
+  apps/mobile/src/features/reglages/ (trois écrans) : points d'entrée.
+- Tests en it.todo : ce que #25, #27 et #28 doivent prouver.
+
+Pourquoi compte.ts et non suppression.ts (mini-plan) : le fichier porte les
+deux gestes ; le nommer d'après un seul inviterait à ranger l'autre ailleurs.
+Pourquoi « suppression programmée » n'est pas un 4e état : c'est un compte
+désactivé avec une échéance ; un état de plus serait une valeur à traiter
+dans chaque switch pour rien.
+
+Closes #24
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/squelette-suppression-compte.md    | 18 ++++++
+ apps/api/src/jobs/suppression-compte.ts       |  5 ++
+ apps/api/src/modules/identite/compte.ts       | 40 ++++++++++++
+ apps/api/test/compte.test.ts                  | 11 ++++
+ .../features/reglages/ecrans/EcranCompte.tsx  |  6 ++
+ .../reglages/ecrans/EcranDesactivation.tsx    |  6 ++
+ .../reglages/ecrans/EcranSuppression.tsx      |  6 ++
+ apps/mobile/src/features/reglages/index.ts    |  8 +++
+ packages/contracts/src/account.ts             | 62 +++++++++++++++++++
+ packages/contracts/src/index.ts               |  1 +
+ packages/identite/src/account-flow.ts         |  6 ++
+ packages/identite/src/index.ts                |  1 +
+ 12 files changed, 170 insertions(+)
+ create mode 100644 .changeset/squelette-suppression-compte.md
+ create mode 100644 apps/api/src/jobs/suppression-compte.ts
+ create mode 100644 apps/api/src/modules/identite/compte.ts
+ create mode 100644 apps/api/test/compte.test.ts
+ create mode 100644 apps/mobile/src/features/reglages/ecrans/EcranCompte.tsx
+ create mode 100644 apps/mobile/src/features/reglages/ecrans/EcranDesactivation.tsx
+ create mode 100644 apps/mobile/src/features/reglages/ecrans/EcranSuppression.tsx
+ create mode 100644 apps/mobile/src/features/reglages/index.ts
+ create mode 100644 packages/contracts/src/account.ts
+ create mode 100644 packages/identite/src/account-flow.ts
+
+diff --git a/.changeset/squelette-suppression-compte.md b/.changeset/squelette-suppression-compte.md
+new file mode 100644
+index 0000000..c741053
+--- /dev/null
++++ b/.changeset/squelette-suppression-compte.md
+@@ -0,0 +1,18 @@
++---
++---
++
++# F0.11 — squelette : désactivation et suppression de compte
++
++Issue #24. Fichiers et signatures, sans logique.
++
++| Fichier | Rôle |
++|---|---|
++| `packages/contracts/src/account.ts` | le contrat complet : états, blocages, conséquences, mots de confirmation, chemins |
++| `apps/api/src/modules/identite/compte.ts` | le service : état, désactiver, réactiver, demander, annuler, anonymiser |
++| `apps/api/src/jobs/suppression-compte.ts` | la file du balayage quotidien |
++| `packages/identite/src/account-flow.ts` | la logique partagée du parcours |
++| `apps/mobile/src/features/reglages/` | les trois écrans : compte, désactivation, suppression |
++
++**Pourquoi `modules/identite/compte.ts` et non `suppression.ts`** (mini-plan) :
++le fichier porte les deux gestes, désactiver et supprimer ; le nommer d'après un
++seul inviterait à ranger l'autre ailleurs.
+diff --git a/apps/api/src/jobs/suppression-compte.ts b/apps/api/src/jobs/suppression-compte.ts
+new file mode 100644
+index 0000000..f11f23a
+--- /dev/null
++++ b/apps/api/src/jobs/suppression-compte.ts
+@@ -0,0 +1,5 @@
++/**
++ * La file `suppression-compte` — F0.11. Squelette (#24) : l'adaptateur BullMQ
++ * du balayage quotidien arrive avec #27.
++ */
++export const TACHE_BALAYAGE = 'balayage' as const;
+diff --git a/apps/api/src/modules/identite/compte.ts b/apps/api/src/modules/identite/compte.ts
+new file mode 100644
+index 0000000..d76f492
+--- /dev/null
++++ b/apps/api/src/modules/identite/compte.ts
+@@ -0,0 +1,40 @@
++/**
++ * Le compte : désactivation, suppression, anonymisation — F0.11
++ *
++ * Spec : `docs/specs/F0.11-suppression-compte.md`. Squelette (#24) : les
++ * signatures ; la logique arrive avec #27.
++ */
++import type { account } from '@jp/contracts';
++import type { PrismaClient } from '../../genere/prisma/client.js';
++
++export const compte = {
++  async etat(_db: PrismaClient, _userId: string): Promise<account.AccountStatusResponse> {
++    throw new Error('F0.11 #27 — non implémenté');
++  },
++  async desactiver(_db: PrismaClient, _userId: string): Promise<account.AccountStatusResponse> {
++    throw new Error('F0.11 #27 — non implémenté');
++  },
++  async reactiver(_db: PrismaClient, _userId: string): Promise<account.AccountStatusResponse> {
++    throw new Error('F0.11 #27 — non implémenté');
++  },
++  async demanderSuppression(
++    _db: PrismaClient,
++    _userId: string,
++    _corps: account.DeletionRequest,
++  ): Promise<account.AccountStatusResponse> {
++    throw new Error('F0.11 #27 — non implémenté');
++  },
++  async annulerSuppression(
++    _db: PrismaClient,
++    _userId: string,
++  ): Promise<account.AccountStatusResponse> {
++    throw new Error('F0.11 #27 — non implémenté');
++  },
++  /** Le travailleur : anonymise les comptes dont l'échéance est passée, sans blocage. */
++  async anonymiserEchus(
++    _db: PrismaClient,
++    _maintenant: Date,
++  ): Promise<{ anonymises: number; reportes: number }> {
++    throw new Error('F0.11 #27 — non implémenté');
++  },
++};
+diff --git a/apps/api/test/compte.test.ts b/apps/api/test/compte.test.ts
+new file mode 100644
+index 0000000..8c19731
+--- /dev/null
++++ b/apps/api/test/compte.test.ts
+@@ -0,0 +1,11 @@
++/**
++ * F0.11 — désactivation, suppression, anonymisation. Squelette (#24).
++ */
++import { describe, it } from 'vitest';
++
++describe('compte (F0.11)', () => {
++  it.todo('désactiver puis réactiver rend le compte à l’identique');
++  it.todo('la suppression est refusée avec une commande en cours, et dit laquelle');
++  it.todo('l’anonymisation vide l’identité et garde les écritures financières');
++  it.todo('l’annulation dans les 30 jours rend le compte actif');
++});
+diff --git a/apps/mobile/src/features/reglages/ecrans/EcranCompte.tsx b/apps/mobile/src/features/reglages/ecrans/EcranCompte.tsx
+new file mode 100644
+index 0000000..15d8858
+--- /dev/null
++++ b/apps/mobile/src/features/reglages/ecrans/EcranCompte.tsx
+@@ -0,0 +1,6 @@
++/**
++ * EcranCompte — F0.11. Squelette (#24), rendu en #28 d'après docs/design/F0.11-suppression.md.
++ */
++export function EcranCompte() {
++  return null;
++}
+diff --git a/apps/mobile/src/features/reglages/ecrans/EcranDesactivation.tsx b/apps/mobile/src/features/reglages/ecrans/EcranDesactivation.tsx
+new file mode 100644
+index 0000000..34b4cbc
+--- /dev/null
++++ b/apps/mobile/src/features/reglages/ecrans/EcranDesactivation.tsx
+@@ -0,0 +1,6 @@
++/**
++ * EcranDesactivation — F0.11. Squelette (#24), rendu en #28 d'après docs/design/F0.11-suppression.md.
++ */
++export function EcranDesactivation() {
++  return null;
++}
+diff --git a/apps/mobile/src/features/reglages/ecrans/EcranSuppression.tsx b/apps/mobile/src/features/reglages/ecrans/EcranSuppression.tsx
+new file mode 100644
+index 0000000..eb01038
+--- /dev/null
++++ b/apps/mobile/src/features/reglages/ecrans/EcranSuppression.tsx
+@@ -0,0 +1,6 @@
++/**
++ * EcranSuppression — F0.11. Squelette (#24), rendu en #28 d'après docs/design/F0.11-suppression.md.
++ */
++export function EcranSuppression() {
++  return null;
++}
+diff --git a/apps/mobile/src/features/reglages/index.ts b/apps/mobile/src/features/reglages/index.ts
+new file mode 100644
+index 0000000..9105309
+--- /dev/null
++++ b/apps/mobile/src/features/reglages/index.ts
+@@ -0,0 +1,8 @@
++/**
++ * Réglages — le compte (F0.11) : état, désactivation, suppression.
++ */
++export const DOMAINE = 'reglages' as const;
++
++export { EcranCompte } from './ecrans/EcranCompte.js';
++export { EcranDesactivation } from './ecrans/EcranDesactivation.js';
++export { EcranSuppression } from './ecrans/EcranSuppression.js';
+diff --git a/packages/contracts/src/account.ts b/packages/contracts/src/account.ts
+new file mode 100644
+index 0000000..e1bf91a
+--- /dev/null
++++ b/packages/contracts/src/account.ts
+@@ -0,0 +1,62 @@
++/**
++ * Contrat — le compte : désactivation et suppression (F0.11)
++ *
++ * Spec : `docs/specs/F0.11-suppression-compte.md` §6 ; champs attendus par les
++ * écrans : `docs/design/F0.11-suppression.md` §2. Clés JSON en français,
++ * identifiants de schéma en anglais — la convention du dépôt.
++ */
++import { z } from 'zod';
++
++/**
++ * Trois états visibles par la personne. « Suppression programmée » n'est pas un
++ * quatrième : c'est `deactivated` avec une date *(spec §2)*.
++ */
++export const ACCOUNT_STATUSES = ['active', 'deactivated', 'suspended'] as const;
++export type AccountStatus = (typeof ACCOUNT_STATUSES)[number];
++
++/** Le délai entre la demande et l'anonymisation *(spec §1)*. */
++export const DELETION_DELAY_DAYS = 30;
++
++export const BLOCKER_CODES = ['COMMANDE_EN_COURS_ACHAT', 'COMMANDE_EN_COURS_VENTE'] as const;
++export type BlockerCode = (typeof BLOCKER_CODES)[number];
++
++export const BlockerSchema = z.object({
++  code: z.enum(BLOCKER_CODES),
++  nombre: z.number().int().positive(),
++  /** Seulement pour l'achat, et seulement si `nombre = 1` : le lien ouvre la commande. */
++  commandeId: z.string().min(1).nullable(),
++});
++export type Blocker = z.infer<typeof BlockerSchema>;
++
++export const AccountStatusResponseSchema = z.object({
++  statut: z.enum(ACCOUNT_STATUSES),
++  /** Non nul ⇒ `statut` vaut `deactivated` ou `suspended` (contrainte en base). */
++  suppressionPrevueLe: z.string().datetime().nullable(),
++  /** L'échéance est passée mais un blocage l'a reportée (spec §3, second contrôle). */
++  suppressionReportee: z.boolean(),
++  consequences: z.object({
++    /** En Ariary, entier. */
++    cagnotte: z.number().int().nonnegative(),
++    commandesPassees: z.number().int().nonnegative(),
++    avis: z.number().int().nonnegative(),
++    boutique: z.boolean(),
++  }),
++  blocages: z.array(BlockerSchema),
++});
++export type AccountStatusResponse = z.infer<typeof AccountStatusResponseSchema>;
++
++/** Les mots de confirmation acceptés, un par langue d'écran. */
++export const CONFIRMATION_WORDS = ['SUPPRIMER', 'FAFAO'] as const;
++
++export const DeletionRequestSchema = z.object({ confirmation: z.string().max(40) });
++export type DeletionRequest = z.infer<typeof DeletionRequestSchema>;
++
++/** La réponse 409 : les mêmes blocages, pour que l'écran n'ait pas à refaire un GET. */
++export const DeletionBlockedSchema = z.object({ blocages: z.array(BlockerSchema).min(1) });
++
++export const PATHS = {
++  compte: '/moi/compte',
++  desactivation: '/moi/desactivation',
++  reactivation: '/moi/reactivation',
++  suppression: '/moi/suppression',
++} as const;
+diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
+index c14b647..284da84 100644
+--- a/packages/contracts/src/index.ts
++++ b/packages/contracts/src/index.ts
+@@ -37,3 +37,4 @@ export * as notification from './notification.js';
+ export * as exploitation from './exploitation.js';
+ export * as verification from './verification.js';
+ export * as shop from './shop.js';
++export * as account from './account.js';
+diff --git a/packages/identite/src/account-flow.ts b/packages/identite/src/account-flow.ts
+new file mode 100644
+index 0000000..7ae3838
+--- /dev/null
++++ b/packages/identite/src/account-flow.ts
+@@ -0,0 +1,6 @@
++/**
++ * Le parcours « Mon compte » — logique partagée (F0.11). Squelette (#24).
++ */
++export function normaliserConfirmation(saisie: string): string {
++  return saisie;
++}
+diff --git a/packages/identite/src/index.ts b/packages/identite/src/index.ts
+index fb64a7a..faaa794 100644
+--- a/packages/identite/src/index.ts
++++ b/packages/identite/src/index.ts
+@@ -38,4 +38,5 @@ export * from './verification-flow.js';
+ export * from './verification-api.js';
+ export * from './verification-labels.js';
+ export * from './badge-labels.js';
++export * from './account-flow.js';
+ export * from './verification-hook.js';
+-- 
+2.43.0
+

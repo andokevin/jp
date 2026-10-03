@@ -1,0 +1,510 @@
+From ee79e78f368ff3c2a693de34682c970e54bd2b2b Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Sun, 27 Sep 2026 00:59:44 +0300
+Subject: [PATCH 4/6] =?UTF-8?q?feat(api):=20F0.7=20=E2=80=94=20r=C3=A9sum?=
+ =?UTF-8?q?=C3=A9=20de=20boutique=20avec=20son=20badge,=20et=20test=20tran?=
+ =?UTF-8?q?sverse=20(#21)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Ce qui est construit
+- SELECT_RESUME_BOUTIQUE et resumeBoutique(ligne) → ShopSummary dans
+  modules/identite/boutique.ts, exposés par la façade du module pour
+  catalogue, direct, contenu, commande.
+- verifiee = verification_status === 'verified' (RB-1) ; le statut brut ne
+  sort pas.
+- Test transverse : parcourt tous les schémas de @jp/contracts et refuse tout
+  champ boutique/boutiques/shop/vendeur qui n'est pas ShopSummarySchema, à
+  toute profondeur ; contre-épreuves dans les deux sens.
+- RB-1 éprouvé sur PostgreSQL réel pour les quatre statuts.
+
+Pourquoi ces choix, et pas d'autres
+- Calculé à la lecture, sans colonne : un badge copié divergerait du statut.
+- `satisfies Prisma.ShopSelect` plutôt qu'une annotation : l'annotation
+  élargit le type, et ShopGetPayload ne saurait plus quels champs sont lus.
+- Comparaison du schéma par identité : une copie conforme dériverait au
+  premier champ ajouté.
+- Les projections des modules catalogue, direct, contenu, commande, facture
+  (mini-plan) ne sont pas écrites : ces modules n'ont encore aucune route. Le
+  test transverse les obligera à passer par ce contrat.
+
+Closes #21
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/backend-badge-verifie.md       |  29 ++
+ apps/api/src/modules/identite/boutique.ts |  40 ++-
+ apps/api/src/modules/identite/index.ts    |   4 +
+ apps/api/test/badge-boutique.test.ts      | 335 +++++++++++++++++++++-
+ packages/contracts/src/shop.ts            |   6 +-
+ 5 files changed, 402 insertions(+), 12 deletions(-)
+ create mode 100644 .changeset/backend-badge-verifie.md
+
+diff --git a/.changeset/backend-badge-verifie.md b/.changeset/backend-badge-verifie.md
+new file mode 100644
+index 0000000..4d8837d
+--- /dev/null
++++ b/.changeset/backend-badge-verifie.md
+@@ -0,0 +1,29 @@
++---
++'@jp/api': minor
++'@jp/contracts': minor
++---
++
++# F0.7 — backend : badge « Boutique vérifiée »
++
++Issue #21.
++
++## Ce qui a été construit
++
++- `ShopSummarySchema` (`@jp/contracts`, `shop`) : `{ id, nom, slug, logoUrl, verifiee }`.
++- `SELECT_RESUME_BOUTIQUE` et `resumeBoutique(ligne)` dans
++  `modules/identite/boutique.ts`, exposés par la façade du module.
++- Un **test transverse** qui parcourt tous les schémas de `@jp/contracts` et
++  refuse tout champ `boutique`/`boutiques`/`shop`/`vendeur` qui ne serait pas
++  `ShopSummarySchema`, à toute profondeur.
++
++## Pourquoi ces choix, et pas d'autres
++
++- **Calculé à la lecture, aucune colonne** : un badge copié divergerait du statut
++  le jour où l'un des deux change sans l'autre.
++- **`satisfies Prisma.ShopSelect`** plutôt qu'une annotation : l'annotation
++  élargirait le type et `ShopGetPayload` ne saurait plus quels champs sont lus.
++- **Comparaison par identité** du schéma dans le test transverse : une copie
++  conforme écrite à la main passerait aujourd'hui et dériverait demain.
++- **Les projections de catalogue, direct, contenu, commande et facture** que le
++  mini-plan citait **ne sont pas écrites** : ces modules n'ont encore aucune
++  route. Le test transverse les obligera à passer par ce contrat.
+diff --git a/apps/api/src/modules/identite/boutique.ts b/apps/api/src/modules/identite/boutique.ts
+index f96b3ca..fdec882 100644
+--- a/apps/api/src/modules/identite/boutique.ts
++++ b/apps/api/src/modules/identite/boutique.ts
+@@ -2,16 +2,44 @@
+  * Le résumé de boutique — F0.7 (spec §5)
+  *
+  * **Une sélection et une projection, écrites une fois.** Catalogue, direct,
+- * contenu et commande les importeront par la façade du module : une boutique
++ * contenu et commande les importent par la façade du module : une boutique
+  * affichée sans son badge serait une boutique projetée à la main.
+  *
+- * Squelette (#19) : signatures seulement, la logique arrive avec #21.
++ * **Aucune colonne nouvelle** : le badge se CALCULE à la lecture depuis
++ * `verification_status`. Rien n'est copié, donc rien ne peut diverger — le
++ * jour où une dévérification existera, le badge tombera tout seul.
+  */
++import type { Prisma } from '../../genere/prisma/client.js';
+ import type { shop } from '@jp/contracts';
+ 
+-/** La sélection Prisma à inclure dans toute requête qui affiche une boutique. */
+-export const SELECT_RESUME_BOUTIQUE = {} as const;
++/**
++ * La sélection Prisma à inclure dans **toute** requête qui affiche une
++ * boutique, listes comprises : `include: { shop: { select: SELECT_RESUME_BOUTIQUE } }`.
++ * Une jointure dans la requête de liste, pas une requête par vignette.
++ *
++ * `satisfies` et pas une annotation de type : l'annotation élargirait l'objet à
++ * `ShopSelect`, et `ShopGetPayload` ne saurait plus quels champs sont lus.
++ */
++export const SELECT_RESUME_BOUTIQUE = {
++  id: true,
++  name: true,
++  slug: true,
++  logoUrl: true,
++  verificationStatus: true,
++} as const satisfies Prisma.ShopSelect;
+ 
+-export function resumeBoutique(_ligne: unknown): shop.ShopSummary {
+-  throw new Error('F0.7 #21 — non implémenté');
++export type LigneResumeBoutique = Prisma.ShopGetPayload<{ select: typeof SELECT_RESUME_BOUTIQUE }>;
++
++/**
++ * La ligne → le contrat. `verifiee` si et seulement si `verified` *(RB-1)* :
++ * `pending` et `rejected` donnent tous deux `false`, et le statut ne sort pas.
++ */
++export function resumeBoutique(ligne: LigneResumeBoutique): shop.ShopSummary {
++  return {
++    id: ligne.id,
++    nom: ligne.name,
++    slug: ligne.slug,
++    logoUrl: ligne.logoUrl,
++    verifiee: ligne.verificationStatus === 'verified',
++  };
+ }
+diff --git a/apps/api/src/modules/identite/index.ts b/apps/api/src/modules/identite/index.ts
+index 4207f48..de39b8a 100644
+--- a/apps/api/src/modules/identite/index.ts
++++ b/apps/api/src/modules/identite/index.ts
+@@ -38,3 +38,7 @@ import { creerClientDidit } from './prestataire/didit.js';
+ export function dependancesVerification(cfg: ConfigVerification): DependancesVerification {
+   return { prestataire: creerClientDidit(cfg), poivre: cfg.poivreEmpreinte };
+ }
++
++// ── F0.7 — le résumé de boutique, pour tout module qui en affiche une ───────
++export { SELECT_RESUME_BOUTIQUE, resumeBoutique } from './boutique.js';
++export type { LigneResumeBoutique } from './boutique.js';
+diff --git a/apps/api/test/badge-boutique.test.ts b/apps/api/test/badge-boutique.test.ts
+index 44ed1fe..f2bbdd1 100644
+--- a/apps/api/test/badge-boutique.test.ts
++++ b/apps/api/test/badge-boutique.test.ts
+@@ -1,9 +1,334 @@
+ /**
+- * F0.7 — le résumé de boutique porte toujours son badge. Squelette (#19).
++ * F0.7 — le résumé de boutique porte toujours son badge
++ *
++ * Deux garanties, et la seconde compte plus que la première :
++ *
++ *   1. `verifiee` vaut vrai **si et seulement si** la boutique est `verified`
++ *      *(RB-1)* — éprouvé sur PostgreSQL réel, par la sélection que les
++ *      modules utiliseront, pas par un objet fabriqué à la main.
++ *   2. **Aucun schéma de réponse de `@jp/contracts` ne porte une boutique hors
++ *      de `ShopSummarySchema`** — ni par le nom du champ, ni par la forme de
++ *      l'objet. Limite : seuls les schémas EXPORTÉS par `@jp/contracts` sont
++ *      vus ; une réponse définie dans `apps/api` hors du contrat échappe au test
++ *      (et à la règle du dépôt, qui veut que tout contrat vive là). Aujourd'hui aucun n'en porte : ce test garde
++ *      la porte pour les sept écrans à venir *(spec F0.7 §3)*. Le jour où le
++ *      catalogue écrira `boutique: z.object({ nom })`, il échouera ici.
+  */
+-import { describe, it } from 'vitest';
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import { z } from 'zod';
++import * as contrats from '@jp/contracts';
++import { SELECT_RESUME_BOUTIQUE, resumeBoutique } from '../src/modules/identite/index.js';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++import { creerUtilisateur, unEmailNeuf } from './fixtures.js';
+ 
+-describe('résumé de boutique (F0.7)', () => {
+-  it.todo('verifiee vaut vrai si et seulement si la boutique est verified (RB-1)');
+-  it.todo('aucune réponse de l’API ne porte une boutique hors de ShopSummarySchema');
++const { ShopSummarySchema } = contrats.shop;
++
++// ═══════════════════════════════════════════════════════════════════════════
++// 2. Le test transverse — sans base
++// ═══════════════════════════════════════════════════════════════════════════
++
++/**
++ * Un champ dont le NOM annonce une boutique : `boutique`, `boutiques`,
++ * `boutiquesPartenaires` (profil créatrice), `shop`, `vendeuse`, `vendeurs`…
++ * La règle ne vaut que si le champ porte un OBJET : `boutiqueId: z.string()`
++ * reste permis.
++ */
++const NOM_BOUTIQUE = /^(boutique|shop|vendeu)/i;
++
++/** Un objet qui RESSEMBLE à une boutique, quel que soit le nom du champ qui le porte. */
++function ressembleABoutique(o: z.ZodObject): boolean {
++  const cles = Object.keys(o.shape);
++  // `slug` + `nom` seuls attraperaient articles, catégories, univers : il faut
++  // la signature complète d'une boutique, ou son badge.
++  return (
++    cles.includes('verifiee') ||
++    (cles.includes('slug') && cles.includes('nom') && cles.includes('logoUrl'))
++  );
++}
++
++type Def = { type: string } & Record<string, unknown>;
++const def = (s: z.ZodType) => (s as unknown as { def: Def }).def;
++
++/** Les types sans enfant. Tout type absent de cette liste ET du parcours fait échouer le test. */
++const FEUILLES = new Set([
++  'string',
++  'number',
++  'int',
++  'bigint',
++  'boolean',
++  'date',
++  'enum',
++  'literal',
++  'null',
++  'undefined',
++  'void',
++  'never',
++  'any',
++  'unknown',
++  'nan',
++  'symbol',
++  'file',
++  'template_literal',
++  'transform',
++  'success',
++  'function',
++  'custom',
++]);
++/** Les enveloppes : un seul enfant, `innerType`. */
++const ENVELOPPES = new Set([
++  'optional',
++  'nullable',
++  'default',
++  'prefault',
++  'catch',
++  'readonly',
++  'nonoptional',
++  'promise',
++]);
++
++/** Les enfants d'un schéma, avec le segment de chemin qui y mène. */
++function enfants(s: z.ZodType): [string, z.ZodType][] {
++  const d = def(s);
++  if (FEUILLES.has(d.type)) return [];
++  if (ENVELOPPES.has(d.type)) return [['', d['innerType'] as z.ZodType]];
++  switch (d.type) {
++    case 'object':
++      return Object.entries((s as z.ZodObject).shape as Record<string, z.ZodType>).map(([k, v]) => [
++        `.${k}`,
++        v,
++      ]);
++    case 'array':
++      return [['[]', d['element'] as z.ZodType]];
++    case 'union':
++      return (d['options'] as z.ZodType[]).map((o, i) => [`|${i}`, o]);
++    case 'intersection':
++      return [
++        ['&g', d['left'] as z.ZodType],
++        ['&d', d['right'] as z.ZodType],
++      ];
++    case 'record':
++    case 'map':
++      return [['{}', d['valueType'] as z.ZodType]];
++    case 'set':
++      return [['{}', d['valueType'] as z.ZodType]];
++    case 'tuple':
++      return [
++        ...(d['items'] as z.ZodType[]).map((it, i): [string, z.ZodType] => [`[${i}]`, it]),
++        ...(d['rest'] ? [['[…]', d['rest'] as z.ZodType] as [string, z.ZodType]] : []),
++      ];
++    case 'lazy':
++      return [['', (d['getter'] as () => z.ZodType)()]];
++    case 'pipe':
++      return [
++        ['>in', d['in'] as z.ZodType],
++        ['>out', d['out'] as z.ZodType],
++      ];
++    default:
++      // Un type que ce parcours ne sait pas traverser ne doit pas passer en silence.
++      throw new Error(`type Zod non parcouru par le test transverse : ${d.type}`);
++  }
++}
++
++/** Les objets que porte un champ, à travers enveloppes, tableaux et unions. */
++function objetsPortes(s: z.ZodType, vus = new Set<z.ZodType>()): z.ZodObject[] {
++  if (vus.has(s)) return [];
++  vus.add(s);
++  if (s instanceof z.ZodObject) return [s];
++  return enfants(s).flatMap(([, e]) => objetsPortes(e, vus));
++}
++
++/**
++ * Parcourt un schéma et rend les chemins des boutiques hors contrat.
++ * Comparaison par IDENTITÉ : une copie conforme recopiée à la main dériverait
++ * au premier champ ajouté. Effet voulu : un `.describe()` ou `.readonly()` posé
++ * sur `ShopSummarySchema` est signalé — c'est le bon sens d'erreur.
++ */
++export function boutiquesHorsContrat(
++  schema: z.ZodType,
++  chemin = '',
++  vus = new Set<z.ZodType>(),
++): string[] {
++  if (schema === ShopSummarySchema || vus.has(schema)) return [];
++  vus.add(schema);
++  const fautes: string[] = [];
++  if (schema instanceof z.ZodObject && ressembleABoutique(schema))
++    fautes.push(chemin || '(racine)');
++  for (const [segment, enfant] of enfants(schema)) {
++    const ici = `${chemin}${segment}`;
++    const cle = segment.startsWith('.') ? segment.slice(1) : null;
++    if (cle !== null && NOM_BOUTIQUE.test(cle)) {
++      const horsContrat = objetsPortes(enfant).filter((o) => o !== ShopSummarySchema);
++      if (horsContrat.length > 0 && !fautes.includes(ici)) fautes.push(ici);
++      continue;
++    }
++    fautes.push(...boutiquesHorsContrat(enfant, ici, vus).filter((f) => !fautes.includes(f)));
++  }
++  return fautes;
++}
++
++/** Tous les schémas Zod exportés par `@jp/contracts`, espaces de noms compris. */
++function tousLesSchemas(): [string, z.ZodType][] {
++  const trouves: [string, z.ZodType][] = [];
++  const visiter = (objet: Record<string, unknown>, prefixe: string) => {
++    for (const [nom, valeur] of Object.entries(objet)) {
++      if (valeur instanceof z.ZodType) trouves.push([`${prefixe}${nom}`, valeur]);
++      else if (
++        valeur !== null &&
++        typeof valeur === 'object' &&
++        !Array.isArray(valeur) &&
++        !prefixe
++      ) {
++        visiter(valeur as Record<string, unknown>, `${nom}.`);
++      }
++    }
++  };
++  visiter(contrats as unknown as Record<string, unknown>, '');
++  return trouves;
++}
++
++describe('F0.7 — aucune réponse ne porte une boutique hors de ShopSummary', () => {
++  it('le parcours voit bien les schémas du contrat (sinon il ne prouverait rien)', () => {
++    const noms = tousLesSchemas().map(([n]) => n);
++    expect(noms).toContain('verification.StatusResponseSchema');
++    expect(noms).toContain('shop.ShopSummarySchema');
++  });
++
++  it('tous les schémas de @jp/contracts respectent la règle', () => {
++    const fautes = tousLesSchemas().flatMap(([nom, s]) =>
++      boutiquesHorsContrat(s).map((c) => `${nom} → ${c}`),
++    );
++    expect(fautes).toEqual([]);
++  });
++
++  it('contre-épreuve : une boutique projetée à la main est attrapée, à toute profondeur', () => {
++    const fautif = z.object({
++      articles: z.array(z.object({ boutique: z.object({ nom: z.string() }) })),
++      vendeur: z.object({ id: z.string(), nom: z.string() }).nullable(),
++    });
++    expect(boutiquesHorsContrat(fautif)).toEqual(['.articles[].boutique', '.vendeur']);
++  });
++
++  it.each([
++    ['une union', z.union([z.object({ boutique: z.object({ nom: z.string() }) }), z.string()])],
++    [
++      'une intersection',
++      z.intersection(z.object({}), z.object({ shop: z.object({ nom: z.string() }) })),
++    ],
++    ['un transform', z.object({ boutique: z.object({ nom: z.string() }) }).transform((x) => x)],
++    ['un record', z.record(z.string(), z.object({ boutique: z.object({ nom: z.string() }) }))],
++    ['un tuple', z.tuple([z.object({ boutique: z.object({ nom: z.string() }) })])],
++    ['un lazy', z.lazy(() => z.object({ boutique: z.object({ nom: z.string() }) }))],
++    [
++      'un catch',
++      z.object({ boutique: z.object({ nom: z.string() }) }).catch({ boutique: { nom: '' } }),
++    ],
++    ['un nom composé', z.object({ boutiquesPartenaires: z.array(z.object({ nom: z.string() })) })],
++    ['une vendeuse', z.object({ vendeuse: z.object({ nom: z.string() }) })],
++    [
++      'un objet qui ressemble à une boutique',
++      z.object({ auteur: z.object({ slug: z.string(), nom: z.string(), logoUrl: z.string() }) }),
++    ],
++  ])('contre-épreuve : attrapée dans %s', (_cas, schema) => {
++    expect(boutiquesHorsContrat(schema).length).toBeGreaterThan(0);
++  });
++
++  it('contre-épreuve : le contrat, seul, en tableau, facultatif ou en union, passe', () => {
++    const correct = z.object({
++      boutique: ShopSummarySchema,
++      boutiques: z.array(ShopSummarySchema),
++      shop: ShopSummarySchema.nullable().optional(),
++      vendeuse: z.union([ShopSummarySchema, z.null()]),
++      boutiqueId: z.string(),
++    });
++    expect(boutiquesHorsContrat(correct)).toEqual([]);
++  });
++
++  it('contre-épreuve : un article, une catégorie ont un slug et un nom sans être des boutiques', () => {
++    const article = z.object({
++      id: z.string(),
++      nom: z.string(),
++      slug: z.string(),
++      prix: z.number().int(),
++      boutique: ShopSummarySchema,
++    });
++    const categorie = z.object({ id: z.string(), nom: z.string(), slug: z.string() });
++    expect(boutiquesHorsContrat(z.object({ articles: z.array(article), categorie }))).toEqual([]);
++  });
++
++  it('un type Zod que le parcours ne connaît pas fait échouer, il ne passe pas en silence', () => {
++    const inconnu = z.string() as unknown as z.ZodType;
++    (inconnu as unknown as { def: { type: string } }).def = { type: 'nouveau_type' };
++    expect(() => boutiquesHorsContrat(z.object({ x: inconnu }))).toThrow('nouveau_type');
++  });
++});
++
++// ═══════════════════════════════════════════════════════════════════════════
++// 1. RB-1 sur PostgreSQL réel
++// ═══════════════════════════════════════════════════════════════════════════
++
++let base: BaseDeTest;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++});
++
++afterAll(async () => {
++  await base?.arreter();
++});
++
++async function boutique(statut: 'unverified' | 'pending' | 'verified' | 'rejected') {
++  const u = await creerUtilisateur(base.prisma, unEmailNeuf('badge'));
++  return base.prisma.shop.create({
++    data: {
++      userId: u.id,
++      name: 'Chez Rasoa',
++      slug: `b-${crypto.randomUUID()}`,
++      verificationStatus: statut,
++    },
++  });
++}
++
++describe('F0.7 — verifiee si et seulement si verified (RB-1)', () => {
++  it.each([
++    ['verified', true],
++    ['pending', false],
++    ['rejected', false],
++    ['unverified', false],
++  ] as const)('%s → verifiee = %s', async (statut, attendu) => {
++    const cree = await boutique(statut);
++    const ligne = await base.prisma.shop.findUniqueOrThrow({
++      where: { id: cree.id },
++      select: SELECT_RESUME_BOUTIQUE,
++    });
++    const resume = resumeBoutique(ligne);
++    expect(resume.verifiee).toBe(attendu);
++    // La sortie est conforme au contrat que les clients parsent.
++    expect(ShopSummarySchema.parse(resume)).toEqual(resume);
++  });
++
++  it('le statut brut du dossier ne sort pas dans le résumé', async () => {
++    const ligne = await base.prisma.shop.findUniqueOrThrow({
++      where: { id: (await boutique('rejected')).id },
++      select: SELECT_RESUME_BOUTIQUE,
++    });
++    const json = JSON.stringify(resumeBoutique(ligne));
++    expect(json).not.toContain('rejected');
++    expect(Object.keys(resumeBoutique(ligne)).sort()).toEqual(
++      ['id', 'logoUrl', 'nom', 'slug', 'verifiee'].sort(),
++    );
++  });
++
++  it('une liste se projette par la même sélection, sans requête par ligne', async () => {
++    // On ne compte pas les requêtes (le client de test n'expose pas ses
++    // événements) : on prouve que la sélection s'emploie telle quelle dans un
++    // `findMany`, ce qui est la forme d'une requête unique.
++    const creees = [await boutique('verified'), await boutique('pending')];
++    const lignes = await base.prisma.shop.findMany({
++      where: { id: { in: creees.map((c) => c.id) } },
++      select: SELECT_RESUME_BOUTIQUE,
++    });
++    const parId = new Map(lignes.map((l) => [l.id, resumeBoutique(l).verifiee]));
++    expect(parId.get(creees[0]!.id)).toBe(true);
++    expect(parId.get(creees[1]!.id)).toBe(false);
++  });
+ });
+diff --git a/packages/contracts/src/shop.ts b/packages/contracts/src/shop.ts
+index 9e924b7..5679c01 100644
+--- a/packages/contracts/src/shop.ts
++++ b/packages/contracts/src/shop.ts
+@@ -13,7 +13,11 @@ export const ShopSummarySchema = z.object({
+   id: z.string().min(1),
+   nom: z.string().min(1),
+   slug: z.string().min(1),
+-  logoUrl: z.string().url().nullable(),
++  /**
++   * `https` seulement : un logo est fourni par une vendeuse, et `z.url()` nu
++   * accepterait `javascript:`.
++   */
++  logoUrl: z.url({ protocol: /^https$/ }).nullable(),
+   /**
+    * `shop.verification_status = 'verified'`, calculé **serveur** *(RB-1)*.
+    * Un booléen et pas le statut : `pending` ou `rejected` n'ont pas à être
+-- 
+2.43.0
+

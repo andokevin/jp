@@ -1,0 +1,4017 @@
+From d1803bc141507dc72ceb497480108e132d615de7 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Sun, 27 Sep 2026 05:57:23 +0300
+Subject: [PATCH 6/6] =?UTF-8?q?feat(clients):=20F0.11=20=E2=80=94=20=C2=AB?=
+ =?UTF-8?q?=20Mon=20compte=20=C2=BB,=20d=C3=A9sactivation,=20suppression?=
+ =?UTF-8?q?=20programm=C3=A9e=20(#28)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Quatre écrans mobiles (Mon compte, Désactiver, Supprimer, Suppression
+programmée), le bandeau « compte désactivé » et la modale de preuve
+d'identité, d'après docs/design/F0.11-suppression.md.
+
+Construit :
+- @jp/identite : ACCOUNT_LABELS fr/mg, AccountClient (statut HTTP gardé
+  dans AccountRequestFailed), reduceAccount et ses lectures pures,
+  useAccount qui rejoue la suppression après la preuve (403) sans faire
+  retaper le mot.
+- @jp/ui : COLORS.dangerPressed #991B1B, testé à 4,5:1.
+- @jp/mobile : pile app/compte/ avec un fournisseur d'état unique, bandeau
+  sur l'accueil, adresse du compte rangée et effacée avec le jeton.
+
+Pourquoi :
+- un contexte plutôt qu'un hook par écran : sinon le 202 de C n'est pas vu
+  par D (quatre GET, quatre copies) ;
+- les écrans suivent l'état au lieu d'attendre la promesse : un chemin pour
+  le 202 direct, le 202 après preuve, et la suppression demandée ailleurs ;
+- le statut HTTP remonte : 403, 409, 404 n'ont pas le même geste, un 5xx
+  sans corps n'est pas un refus métier ;
+- la règle du mot vient du contrat (confirmationValide) : même règle que
+  le serveur ;
+- options du hook dans une référence : un client construit en ligne
+  relancerait le chargement à chaque rendu.
+
+Écarts dits en spec §11 : bandeau sur l'accueil provisoire (pas encore
+d'onglets), cartes bloquantes sans lien (commandes et studio absents),
+pas de test de rendu (ni jsdom ni moteur RN de test).
+
+Revue (agent reviewer) : une preuve refermée pendant l'envoi ne rejoue
+plus la suppression (bloquant) ; « hors ligne » n'est posé que par
+l'abonnement réseau et levé par toute réponse ; lecture périmée jetée
+après un geste ; D revient à A par dismissTo ; D affiche l'erreur de
+chargement ; l'accueil relit l'état au retour du focus.
+
+Closes #28
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/frontend-suppression-compte.md     |  36 ++
+ apps/mobile/app/compte/_layout.tsx            |  62 ++
+ apps/mobile/app/compte/desactivation.tsx      |   8 +
+ apps/mobile/app/compte/index.tsx              |  15 +
+ apps/mobile/app/compte/programmee.tsx         |  15 +
+ apps/mobile/app/compte/suppression.tsx        |  24 +
+ apps/mobile/app/index.tsx                     |  85 ++-
+ .../reglages/composants/BandeauCompte.tsx     | 103 ++++
+ .../reglages/composants/PreuveIdentite.tsx    | 207 +++++++
+ .../features/reglages/composants/blocs.tsx    | 354 +++++++++++
+ .../mobile/src/features/reglages/contexte.tsx |  59 ++
+ .../features/reglages/ecrans/EcranCompte.tsx  | 199 ++++++-
+ .../reglages/ecrans/EcranDesactivation.tsx    |  67 ++-
+ .../reglages/ecrans/EcranSuppression.tsx      | 306 +++++++++-
+ .../ecrans/EcranSuppressionProgrammee.tsx     | 144 +++++
+ .../src/features/reglages/hooks/useCompte.ts  |  53 ++
+ apps/mobile/src/features/reglages/index.ts    |   7 +
+ .../src/features/reglages/reglages.test.ts    |  61 ++
+ .../verification/composants/cadre.tsx         |   6 +-
+ apps/mobile/src/index.test.ts                 |  12 +
+ apps/mobile/src/noyau/magasin.ts              |   7 +
+ apps/mobile/src/noyau/session.ts              |   8 +
+ docs/specs/F0.11-suppression-compte.md        |  64 ++
+ packages/identite/src/account-api.ts          | 140 +++++
+ packages/identite/src/account-flow.ts         | 498 +++++++++++++++-
+ packages/identite/src/account-hook.ts         | 208 +++++++
+ packages/identite/src/account-labels.ts       | 281 +++++++++
+ packages/identite/src/account.test.ts         | 558 ++++++++++++++++++
+ packages/identite/src/index.ts                |  10 +-
+ packages/ui/src/index.test.ts                 |   1 +
+ packages/ui/src/tokens.ts                     |   7 +
+ 31 files changed, 3581 insertions(+), 24 deletions(-)
+ create mode 100644 .changeset/frontend-suppression-compte.md
+ create mode 100644 apps/mobile/app/compte/_layout.tsx
+ create mode 100644 apps/mobile/app/compte/desactivation.tsx
+ create mode 100644 apps/mobile/app/compte/index.tsx
+ create mode 100644 apps/mobile/app/compte/programmee.tsx
+ create mode 100644 apps/mobile/app/compte/suppression.tsx
+ create mode 100644 apps/mobile/src/features/reglages/composants/BandeauCompte.tsx
+ create mode 100644 apps/mobile/src/features/reglages/composants/PreuveIdentite.tsx
+ create mode 100644 apps/mobile/src/features/reglages/composants/blocs.tsx
+ create mode 100644 apps/mobile/src/features/reglages/contexte.tsx
+ create mode 100644 apps/mobile/src/features/reglages/ecrans/EcranSuppressionProgrammee.tsx
+ create mode 100644 apps/mobile/src/features/reglages/hooks/useCompte.ts
+ create mode 100644 apps/mobile/src/features/reglages/reglages.test.ts
+ create mode 100644 packages/identite/src/account-api.ts
+ create mode 100644 packages/identite/src/account-hook.ts
+ create mode 100644 packages/identite/src/account-labels.ts
+ create mode 100644 packages/identite/src/account.test.ts
+
+diff --git a/.changeset/frontend-suppression-compte.md b/.changeset/frontend-suppression-compte.md
+new file mode 100644
+index 0000000..c7b6333
+--- /dev/null
++++ b/.changeset/frontend-suppression-compte.md
+@@ -0,0 +1,36 @@
++---
++'@jp/identite': minor
++'@jp/mobile': minor
++'@jp/ui': minor
++---
++
++# F0.11 — frontend : « Mon compte », désactivation, suppression programmée
++
++Issue #28. Quatre écrans mobiles — Mon compte, Désactiver, Supprimer,
++Suppression programmée —, le bandeau « compte désactivé » et la modale de preuve
++d'identité, d'après `docs/design/F0.11-suppression.md`.
++
++## Ce qui a été construit
++
++- **`@jp/identite`** : les libellés `ACCOUNT_LABELS` (fr/mg), le client
++  `AccountClient`, la machine `reduceAccount` et ses lectures pures
++  (`homeViewOf`, `daysLeft`, `consequenceLines`, `blockerCards`,
++  `canSubmitDeletion`…), et le hook `useAccount` qui rejoue la suppression
++  après la preuve d'identité, sans faire retaper le mot.
++- **`@jp/ui`** : le jeton `COLORS.dangerPressed` (`#991B1B`), testé à 4,5:1.
++- **`@jp/mobile`** : la pile `app/compte/` (un seul état partagé par les quatre
++  écrans), le bandeau sur l'accueil, l'adresse du compte rangée et effacée avec
++  le jeton.
++
++## Pourquoi ces choix, et pas d'autres
++
++- **Un fournisseur de contexte** plutôt qu'un hook par écran : sinon le 202 de
++  « Supprimer » ne serait pas vu par « Suppression programmée ».
++- **Les écrans suivent l'état** au lieu d'attendre la réponse : un seul chemin
++  pour le 202 direct, le 202 après preuve et la suppression demandée ailleurs.
++- **Le statut HTTP remonte** avec l'enveloppe : 403, 409 et 404 n'appellent pas
++  le même geste, et un 5xx sans corps n'est pas un refus métier.
++- **La règle du mot vient du contrat** (`account.confirmationValide`) : le
++  bouton s'active avec exactement la règle que le serveur applique.
++
++Détail — fichiers, ordre d'exécution, décisions et écarts — dans la spec §11.
+diff --git a/apps/mobile/app/compte/_layout.tsx b/apps/mobile/app/compte/_layout.tsx
+new file mode 100644
+index 0000000..bf53208
+--- /dev/null
++++ b/apps/mobile/app/compte/_layout.tsx
+@@ -0,0 +1,62 @@
++/**
++ * La pile « Mon compte » — F0.11
++ *
++ * Elle monte **une fois** le fournisseur d'état du compte *(voir
++ * `features/reglages/contexte.tsx`)* : A, B, C et D en sont quatre vues, et le
++ * 202 de C doit être vu par D sans second `GET`.
++ *
++ * Même lecture du trousseau que `app/verification.tsx` : le jeton est lu une
++ * fois puis rendu par une fonction, que le client rappelle à chaque requête.
++ */
++import { useEffect, useRef, useState } from 'react';
++import { View } from 'react-native';
++import { router, Stack } from 'expo-router';
++import { getLocales } from 'expo-localization';
++
++import { FournisseurCompte } from '../../src/features/reglages/index.js';
++import { PALETTE } from '../../src/features/identite/theme.js';
++import { baseApi } from '../../src/noyau/config.js';
++import { langueDepuisEtiquettes } from '../../src/noyau/langue.js';
++import { emailSession, etatSession } from '../../src/noyau/session.js';
++import { secret } from '../../src/noyau/stockage.js';
++
++const BASE = baseApi(process.env);
++
++export default function PileCompte() {
++  const jeton = useRef<string | null>(null);
++  const [email, setEmail] = useState<string | null>(null);
++  const [pret, setPret] = useState(false);
++
++  useEffect(() => {
++    let vivant = true;
++    void (async () => {
++      const session = await etatSession(secret);
++      if (!vivant) return;
++      if (session.quoi !== 'ouverte') {
++        router.replace('/');
++        return;
++      }
++      jeton.current = session.token;
++      const adresse = await emailSession(secret);
++      if (!vivant) return;
++      setEmail(adresse);
++      setPret(true);
++    })();
++    return () => {
++      vivant = false;
++    };
++  }, []);
++
++  if (!pret) return <View style={{ flex: 1, backgroundColor: PALETTE.fond }} />;
++
++  return (
++    <FournisseurCompte
++      base={BASE}
++      language={langueDepuisEtiquettes(getLocales().map((l) => l.languageTag))}
++      token={() => jeton.current}
++      email={email}
++    >
++      <Stack screenOptions={{ headerShown: false }} />
++    </FournisseurCompte>
++  );
++}
+diff --git a/apps/mobile/app/compte/desactivation.tsx b/apps/mobile/app/compte/desactivation.tsx
+new file mode 100644
+index 0000000..ee900fb
+--- /dev/null
++++ b/apps/mobile/app/compte/desactivation.tsx
+@@ -0,0 +1,8 @@
++/** La route « /compte/desactivation » — B (F0.11). Succès : B est retiré, A se montre. */
++import { router } from 'expo-router';
++
++import { EcranDesactivation } from '../../src/features/reglages/index.js';
++
++export default function Desactivation() {
++  return <EcranDesactivation surRetour={() => router.back()} surTermine={() => router.back()} />;
++}
+diff --git a/apps/mobile/app/compte/index.tsx b/apps/mobile/app/compte/index.tsx
+new file mode 100644
+index 0000000..98e3ec1
+--- /dev/null
++++ b/apps/mobile/app/compte/index.tsx
+@@ -0,0 +1,15 @@
++/** La route « /compte » — A · Mon compte (F0.11). Elle ne fait que brancher la navigation. */
++import { router } from 'expo-router';
++
++import { EcranCompte } from '../../src/features/reglages/index.js';
++
++export default function Compte() {
++  return (
++    <EcranCompte
++      surRetour={() => router.back()}
++      surDesactiver={() => router.push('/compte/desactivation')}
++      surSupprimer={() => router.push('/compte/suppression')}
++      surProgrammee={() => router.push('/compte/programmee')}
++    />
++  );
++}
+diff --git a/apps/mobile/app/compte/programmee.tsx b/apps/mobile/app/compte/programmee.tsx
+new file mode 100644
+index 0000000..bb96919
+--- /dev/null
++++ b/apps/mobile/app/compte/programmee.tsx
+@@ -0,0 +1,15 @@
++/** La route « /compte/programmee » — D (F0.11). Plus de suppression : D est retiré, A se montre. */
++import { useCallback } from 'react';
++import { router } from 'expo-router';
++
++import { EcranSuppressionProgrammee } from '../../src/features/reglages/index.js';
++
++export default function Programmee() {
++  // `dismissTo` et non `back` : arrivé par le bandeau de l'accueil, D est seul
++  // dans la pile `compte/` et `back` ramènerait à l'accueil. `dismissTo`
++  // revient à A s'il est dans la pile, et le met à la place de D sinon.
++  const versCompte = useCallback(() => router.dismissTo('/compte'), []);
++  return (
++    <EcranSuppressionProgrammee surRetour={() => router.back()} surPlusProgrammee={versCompte} />
++  );
++}
+diff --git a/apps/mobile/app/compte/suppression.tsx b/apps/mobile/app/compte/suppression.tsx
+new file mode 100644
+index 0000000..37841bb
+--- /dev/null
++++ b/apps/mobile/app/compte/suppression.tsx
+@@ -0,0 +1,24 @@
++/**
++ * La route « /compte/suppression » — C (F0.11).
++ *
++ * Deux sorties REMPLACENT C au lieu de l'empiler *(design §1, navigation)* :
++ * vers B (le retour ramène à A, pas à C) et vers D (le retour depuis D ne
++ * ramène jamais à la saisie). Les liens des cartes bloquantes ne sont pas
++ * branchés : commandes et studio n'ont pas encore d'écran.
++ */
++import { useCallback } from 'react';
++import { router } from 'expo-router';
++
++import { EcranSuppression } from '../../src/features/reglages/index.js';
++
++export default function Suppression() {
++  // Stable : l'écran l'appelle depuis un effet, qui ne doit pas se rejouer à chaque rendu.
++  const versProgrammee = useCallback(() => router.replace('/compte/programmee'), []);
++  return (
++    <EcranSuppression
++      surRetour={() => router.back()}
++      surAlternative={() => router.replace('/compte/desactivation')}
++      surProgrammee={versProgrammee}
++    />
++  );
++}
+diff --git a/apps/mobile/app/index.tsx b/apps/mobile/app/index.tsx
+index 208ace0..b45de6d 100644
+--- a/apps/mobile/app/index.tsx
++++ b/apps/mobile/app/index.tsx
+@@ -10,13 +10,23 @@
+  * la variable, pas produire une application qui s'ouvre et échoue à la
+  * première requête en accusant le réseau de la personne.
+  */
+-import { useCallback, useEffect, useState } from 'react';
+-import { StyleSheet, Text, View } from 'react-native';
++import { useCallback, useEffect, useRef, useState } from 'react';
++import { Pressable, StyleSheet, Text, View } from 'react-native';
+ import { SafeAreaView } from 'react-native-safe-area-context';
++import { router, useFocusEffect } from 'expo-router';
++import { getLocales } from 'expo-localization';
+ import type { auth } from '@jp/contracts';
++import { ACCOUNT_LABELS, screenLanguage } from '@jp/identite';
++import type { Language } from '@jp/i18n';
+ 
+ import { EcranConnexion } from '../src/features/identite/index.js';
++import {
++  BandeauCompte,
++  FournisseurCompte,
++  useContexteCompte,
++} from '../src/features/reglages/index.js';
+ import { PALETTE, SERIF } from '../src/features/identite/theme.js';
++import { langueDepuisEtiquettes } from '../src/noyau/langue.js';
+ import { baseApi } from '../src/noyau/config.js';
+ import { departDepuis, etatSession, fermerSession, ouvrirSession } from '../src/noyau/session.js';
+ import { secret } from '../src/noyau/stockage.js';
+@@ -63,12 +73,12 @@ export default function Accueil() {
+      * retenir l'écran. La conséquence est bornée : la session sera à rouvrir
+      * au prochain lancement, jamais une application bloquée sur un écran.
+      */
+-    void ouvrirSession(session.token, session.expiresAt, secret);
++    void ouvrirSession(session.token, session.expiresAt, secret, session.user.email);
+     setDepart({ quoi: 'accueil', token: session.token });
+   }, []);
+ 
+   if (depart.quoi === 'lecture') return <Attente />;
+-  if (depart.quoi === 'accueil') return <AccueilProvisoire />;
++  if (depart.quoi === 'accueil') return <AccueilProvisoire token={depart.token} />;
+ 
+   return (
+     <EcranConnexion
+@@ -106,14 +116,64 @@ function Attente() {
+  * serait pire — sans lui, `etape: 'termine'` ramène l'écran d'adresse, et une
+  * personne qui vient de se connecter croirait avoir échoué.
+  */
+-function AccueilProvisoire() {
++function AccueilProvisoire({ token }: { readonly token: string }) {
++  const langue = langueDepuisEtiquettes(getLocales().map((l) => l.languageTag));
+   return (
+-    <View style={styles.jalon}>
+-      <Text style={styles.jalonTitre}>Session ouverte</Text>
+-      <Text style={styles.jalonTexte}>
+-        L’accueil arrive avec la tranche 1. Le jeton est rangé dans le trousseau de l’appareil.
+-      </Text>
+-    </View>
++    // Le bandeau « compte désactivé » (F0.11) est posé ici, au-dessus du
++    // contenu, en attendant les onglets de la tranche 1 : il devra alors
++    // monter au-dessus de CHAQUE onglet (design D-12).
++    <FournisseurCompte base={BASE} language={langue} token={() => token} email={null}>
++      <SafeAreaView style={styles.page} edges={['top']}>
++        <RechargerAuRetour />
++        <BandeauCompte surAnnuler={() => router.push('/compte/programmee')} />
++        <View style={styles.jalon}>
++          <Text style={styles.jalonTitre}>Session ouverte</Text>
++          <Text style={styles.jalonTexte}>
++            L’accueil arrive avec la tranche 1. Le jeton est rangé dans le trousseau de l’appareil.
++          </Text>
++          <LienCompte langue={langue} />
++        </View>
++      </SafeAreaView>
++    </FournisseurCompte>
++  );
++}
++
++/**
++ * Relit l'état du compte quand l'accueil reprend le focus.
++ *
++ * L'accueil a SON fournisseur, la pile `compte/` le sien : une désactivation
++ * faite là-bas n'est pas vue ici. Relire au retour suffit tant qu'il n'y a que
++ * ces deux arbres ; le jour des onglets, un seul fournisseur au-dessus des deux
++ * remplacera ce composant. Le premier focus est sauté : le montage vient de
++ * charger.
++ */
++function RechargerAuRetour() {
++  const { compte } = useContexteCompte();
++  const premier = useRef(true);
++  const { reload } = compte;
++  useFocusEffect(
++    useCallback(() => {
++      if (premier.current) {
++        premier.current = false;
++        return;
++      }
++      void reload();
++    }, [reload]),
++  );
++  return null;
++}
++
++/** L'entrée vers « Mon compte », en attendant l'écran Réglages. */
++function LienCompte({ langue }: { readonly langue: Language }) {
++  const titre = ACCOUNT_LABELS[screenLanguage(langue)].accountTitle;
++  return (
++    <Pressable
++      onPress={() => router.push('/compte')}
++      accessibilityRole="link"
++      style={styles.lienCompte}
++    >
++      <Text style={styles.lienCompteTexte}>{titre}</Text>
++    </Pressable>
+   );
+ }
+ 
+@@ -129,6 +189,9 @@ const styles = StyleSheet.create({
+   },
+   marque: { fontFamily: SERIF, fontSize: 19, fontWeight: '600', color: PALETTE.identite },
+   marqueSuite: { fontWeight: '400' },
++  page: { flex: 1, backgroundColor: PALETTE.fond },
++  lienCompte: { minHeight: 48, justifyContent: 'center' },
++  lienCompteTexte: { fontSize: 16, color: PALETTE.action, textDecorationLine: 'underline' },
+   jalon: {
+     flex: 1,
+     alignItems: 'center',
+diff --git a/apps/mobile/src/features/reglages/composants/BandeauCompte.tsx b/apps/mobile/src/features/reglages/composants/BandeauCompte.tsx
+new file mode 100644
+index 0000000..7a750a1
+--- /dev/null
++++ b/apps/mobile/src/features/reglages/composants/BandeauCompte.tsx
+@@ -0,0 +1,103 @@
++/**
++ * Le bandeau « compte désactivé » — F0.11, design §3 « Bandeau »
++ *
++ * **Non refermable** (D-12) : une vendeuse désactivée qui l'aurait fermé ne
++ * comprendrait plus pourquoi sa boutique n'a plus de visites. **Il se tait
++ * devant le bandeau hors ligne**, qui prime : ce composant ne rend rien hors
++ * ligne, et réapparaît au retour du réseau.
++ *
++ * Trois variantes, décidées par `bannerOf` *(pur, testé)* :
++ *   · désactivé → « Réactiver », sur place ;
++ *   · suppression prévue → « Annuler » ouvre D (D-14 : on n'annule pas sans
++ *     voir la date) ;
++ *   · suspendu → aucune action.
++ */
++import { Pressable, StyleSheet, Text, View } from 'react-native';
++import { COLORS, MIN_TAP_TARGET, SPACING, TYPOGRAPHY } from '@jp/ui';
++import { ACCOUNT_LABELS, bannerOf, deletionDate, fill, LABELS } from '@jp/identite';
++
++import { PALETTE } from '../../identite/theme.js';
++import { useContexteCompte } from '../contexte.js';
++
++export function BandeauCompte({ surAnnuler }: { readonly surAnnuler: () => void }) {
++  const { compte, language } = useContexteCompte();
++  const { state } = compte;
++  const variante = bannerOf(state.account);
++  if (variante === null || state.offline) return null;
++  const t = ACCOUNT_LABELS[language];
++  const enCours = state.pending === 'reactivate';
++
++  const texte =
++    variante === 'deletion' && state.account?.suppressionPrevueLe
++      ? fill(t.accountBannerDeletion, {
++          date: deletionDate(language, state.account.suppressionPrevueLe),
++        })
++      : variante === 'suspended'
++        ? t.accountBannerSuspended
++        : t.accountBannerDeactivated;
++
++  const action =
++    variante === 'deactivated'
++      ? { libelle: t.accountBannerReactivate, surAppui: () => void compte.reactivate() }
++      : variante === 'deletion'
++        ? { libelle: t.accountBannerCancel, surAppui: surAnnuler }
++        : null;
++
++  return (
++    <View
++      style={[styles.bandeau, variante === 'deletion' && styles.bordDanger]}
++      accessibilityRole="alert"
++      accessibilityLiveRegion="polite"
++    >
++      <Text style={styles.texte}>{texte}</Text>
++      {action ? (
++        <Pressable
++          onPress={enCours ? undefined : action.surAppui}
++          accessibilityRole="button"
++          accessibilityState={{ disabled: enCours, busy: enCours }}
++          style={styles.action}
++        >
++          <Text style={enCours ? styles.attente : styles.actionTexte}>
++            {enCours ? LABELS[language].waiting : action.libelle}
++          </Text>
++        </Pressable>
++      ) : null}
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  bandeau: {
++    minHeight: MIN_TAP_TARGET,
++    flexDirection: 'row',
++    alignItems: 'center',
++    gap: SPACING.s,
++    paddingVertical: SPACING.s,
++    paddingLeft: SPACING.m,
++    borderLeftWidth: 4,
++    borderLeftColor: PALETTE.texteSecondaire,
++    backgroundColor: COLORS.backgroundSecondary,
++  },
++  bordDanger: { borderLeftColor: COLORS.danger },
++  // Une ou deux lignes, jamais tronqué : en malgache, le texte passe à la
++  // ligne AVANT que l'action ne rétrécisse.
++  texte: {
++    flex: 1,
++    fontSize: TYPOGRAPHY.body.size,
++    lineHeight: TYPOGRAPHY.body.lineHeight,
++    color: PALETTE.texte,
++  },
++  action: {
++    minHeight: MIN_TAP_TARGET,
++    minWidth: MIN_TAP_TARGET,
++    justifyContent: 'center',
++    paddingRight: SPACING.m,
++  },
++  actionTexte: {
++    fontSize: TYPOGRAPHY.body.size,
++    fontWeight: '700',
++    color: PALETTE.action,
++    textDecorationLine: 'underline',
++  },
++  attente: { fontSize: TYPOGRAPHY.body.size, color: PALETTE.texteSecondaire },
++});
+diff --git a/apps/mobile/src/features/reglages/composants/PreuveIdentite.tsx b/apps/mobile/src/features/reglages/composants/PreuveIdentite.tsx
+new file mode 100644
+index 0000000..2fa39fa
+--- /dev/null
++++ b/apps/mobile/src/features/reglages/composants/PreuveIdentite.tsx
+@@ -0,0 +1,207 @@
++/**
++ * La preuve d'identité, en modale — F0.2 RG-12, montée par F0.11
++ *
++ * **Elle n'apparaît qu'au moment d'envoyer** *(D-5)* : sur un 403
++ * `REVERIFICATION_REQUISE`, le réducteur passe `proofRequested` à vrai et cette
++ * modale s'ouvre par-dessus C. Au succès, le hook rejoue la suppression avec la
++ * saisie intacte ; à l'abandon, C revient tel quel avec un message.
++ *
++ * **Deux moyens, jamais les deux à la fois** *(contrat `reverifySchema`)* : le
++ * mot de passe, ou un code reçu par courriel — un compte ouvert par code n'a
++ * jamais choisi de mot de passe.
++ *
++ * Le frontend F0.2 n'étant pas livré, cet écran est le premier à exister ; ses
++ * mots sont les `reverify*` d'`ACCOUNT_LABELS`, à déplacer avec lui.
++ */
++import { useEffect, useRef, useState } from 'react';
++import { Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
++import { SafeAreaView } from 'react-native-safe-area-context';
++import { SPACING } from '@jp/ui';
++import { ACCOUNT_LABELS, fill, LABELS, type AccountFailure } from '@jp/identite';
++
++import { BoutonPrincipal, MessageErreur } from '../../identite/composants/champs.js';
++import { HAUTEUR_CONTROLE, PALETTE, RAYONS, SERIF } from '../../identite/theme.js';
++import { useContexteCompte } from '../contexte.js';
++import { Lien } from './blocs.js';
++
++type Moyen = 'mot-de-passe' | 'code';
++
++export function PreuveIdentite() {
++  const { compte, language, email } = useContexteCompte();
++  const t = ACCOUNT_LABELS[language];
++  const [moyen, setMoyen] = useState<Moyen>('mot-de-passe');
++  const [valeur, setValeur] = useState('');
++  const [enCours, setEnCours] = useState(false);
++  const [refus, setRefus] = useState<string | null>(null);
++
++  const ouvert = compte.state.proofRequested;
++
++  // Après un rejeu réussi, C est remplacé par D et cette modale disparaît
++  // pendant que `confirmer` attend encore : aucune écriture d'état après coup.
++  const vivant = useRef(true);
++  useEffect(() => {
++    vivant.current = true;
++    return () => {
++      vivant.current = false;
++    };
++  }, []);
++
++  const dire = (f: AccountFailure | null) =>
++    setRefus(
++      f === null
++        ? null
++        : f.kind === 'offline'
++          ? t.accountErrorOfflineAction
++          : f.kind === 'other' && f.message !== ''
++            ? f.message
++            : t.accountErrorSendFailed,
++    );
++
++  const fermer = () => {
++    // Pas de fermeture pendant l'envoi : la preuve partie, la personne ne
++    // saurait plus si elle a dit oui ou non. Le hook, lui, ne rejoue pas une
++    // preuve dont la modale a été refermée.
++    if (enCours) return;
++    setValeur('');
++    setRefus(null);
++    setMoyen('mot-de-passe');
++    compte.abandonProof();
++  };
++
++  const confirmer = async () => {
++    setEnCours(true);
++    const f = await compte.prove(moyen === 'code' ? { code: valeur } : { motDePasse: valeur });
++    if (!vivant.current) return;
++    setEnCours(false);
++    dire(f);
++    // La modale se ferme d'elle-même au succès (`proofRequested` repasse à
++    // faux) : on n'efface la saisie qu'alors, un mot de passe faux se corrige.
++    if (f === null) {
++      setValeur('');
++      setMoyen('mot-de-passe');
++    }
++  };
++
++  const demanderCode = async () => {
++    if (!email) return;
++    setEnCours(true);
++    const f = await compte.requestProofCode(email);
++    if (!vivant.current) return;
++    setEnCours(false);
++    dire(f);
++    if (f === null) {
++      setValeur('');
++      setMoyen('code');
++    }
++  };
++
++  const pret = moyen === 'code' ? /^\d{6}$/.test(valeur) : valeur.length > 0;
++
++  return (
++    <Modal visible={ouvert} animationType="slide" onRequestClose={fermer} transparent={false}>
++      <SafeAreaView style={styles.page} edges={['top', 'bottom']}>
++        <View style={styles.contenu} accessibilityViewIsModal>
++          <Text style={styles.titre} accessibilityRole="header">
++            {t.reverifyTitle}
++          </Text>
++          <Text style={styles.intro}>
++            {moyen === 'code' && email ? fill(t.reverifyCodeSent, { email }) : t.reverifyIntro}
++          </Text>
++
++          <Text style={styles.label}>
++            {moyen === 'code' ? t.reverifyCodeLabel : t.reverifyPasswordLabel}
++          </Text>
++          <TextInput
++            style={styles.champ}
++            value={valeur}
++            onChangeText={setValeur}
++            accessibilityLabel={moyen === 'code' ? t.reverifyCodeLabel : t.reverifyPasswordLabel}
++            autoCapitalize="none"
++            autoCorrect={false}
++            {...(moyen === 'code'
++              ? {
++                  keyboardType: 'number-pad' as const,
++                  maxLength: 6,
++                  textContentType: 'oneTimeCode' as const,
++                  autoComplete: 'one-time-code' as const,
++                }
++              : {
++                  secureTextEntry: true,
++                  textContentType: 'password' as const,
++                  autoComplete: 'current-password' as const,
++                })}
++          />
++          {refus ? <MessageErreur texte={refus} /> : null}
++
++          {email ? (
++            <Lien
++              texte={moyen === 'code' ? t.reverifyPasswordLink : t.reverifyCodeLink}
++              surAppui={() => {
++                if (moyen === 'code') {
++                  setMoyen('mot-de-passe');
++                  setValeur('');
++                  setRefus(null);
++                } else void demanderCode();
++              }}
++            />
++          ) : null}
++
++          <View style={styles.ressort} />
++          <BoutonPrincipal
++            libelle={t.reverifyPasswordButton}
++            libelleAttente={LABELS[language].waiting}
++            enCours={enCours}
++            actif={pret && !enCours && !compte.state.offline}
++            surAppui={() => void confirmer()}
++          />
++          <Pressable
++            onPress={fermer}
++            disabled={enCours}
++            accessibilityRole="button"
++            accessibilityState={{ disabled: enCours }}
++            style={styles.annuler}
++          >
++            <Text style={styles.annulerTexte}>{t.reverifyCancel}</Text>
++          </Pressable>
++        </View>
++      </SafeAreaView>
++    </Modal>
++  );
++}
++
++const styles = StyleSheet.create({
++  page: { flex: 1, backgroundColor: PALETTE.fond },
++  contenu: { flex: 1, paddingHorizontal: SPACING.m, paddingTop: SPACING.l },
++  titre: {
++    fontFamily: SERIF,
++    fontSize: 27,
++    lineHeight: 34,
++    fontWeight: '500',
++    color: PALETTE.texte,
++  },
++  intro: { marginTop: SPACING.s, fontSize: 16, lineHeight: 24, color: PALETTE.texteSecondaire },
++  label: {
++    marginTop: SPACING.l,
++    marginBottom: SPACING.s,
++    fontSize: 13,
++    letterSpacing: 13 * 0.08,
++    color: PALETTE.texteSecondaire,
++  },
++  champ: {
++    height: HAUTEUR_CONTROLE,
++    paddingHorizontal: 18,
++    borderRadius: RAYONS.champ,
++    borderWidth: 1,
++    borderColor: PALETTE.bordure,
++    fontSize: 16,
++    color: PALETTE.texte,
++  },
++  ressort: { flex: 1, minHeight: SPACING.m },
++  annuler: {
++    minHeight: 48,
++    alignItems: 'center',
++    justifyContent: 'center',
++    marginBottom: SPACING.s,
++  },
++  annulerTexte: { fontSize: 16, color: PALETTE.texteSecondaire },
++});
+diff --git a/apps/mobile/src/features/reglages/composants/blocs.tsx b/apps/mobile/src/features/reglages/composants/blocs.tsx
+new file mode 100644
+index 0000000..5ae7305
+--- /dev/null
++++ b/apps/mobile/src/features/reglages/composants/blocs.tsx
+@@ -0,0 +1,354 @@
++/**
++ * Les blocs de « Mon compte » — F0.11, d'après docs/design/F0.11-suppression.md
++ *
++ * Chacun porte une règle du design, et aucun n'en invente :
++ *
++ *   · **fond gris, bord gauche coloré, texte sombre** pour les deux cartes
++ *     (D-8). L'ambre ne porte JAMAIS de texte : `warning` sur le gris des cartes
++ *     fait 4,48:1, sous le seuil. Il colore le bord et le cadenas, rien d'autre ;
++ *   · **les deux cartes se distinguent aussi par l'icône** (✕ ou cadenas) :
++ *     rouge et ambre n'ont que 1,31:1 entre eux, un daltonien ne les séparerait
++ *     pas à la couleur *(R-Z1)* ;
++ *   · **le bouton destructif désactivé est gris, pas rouge pâli** (D-9), et
++ *     pressé il fonce (`dangerPressed`, D-10) au lieu de pâlir.
++ */
++import { forwardRef, type ReactNode } from 'react';
++import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
++import { Path, Svg } from 'react-native-svg';
++import { badge, COLORS, MIN_TAP_TARGET, RADIUS, SPACING, TYPOGRAPHY, listRow } from '@jp/ui';
++import type { ConsequenceLine } from '@jp/identite';
++
++import { IconeCadenas } from '../../identite/composants/icones.js';
++import { HAUTEUR_CONTROLE, PALETTE } from '../../identite/theme.js';
++
++const LIGNE = listRow({ touchable: true });
++
++/** Le ✕ des conséquences. Masqué au lecteur d'écran : la phrase dit déjà « sera perdue ». */
++function IconeCroix({ taille, couleur }: { readonly taille: number; readonly couleur: string }) {
++  return (
++    <Svg width={taille} height={taille} viewBox="0 0 24 24">
++      <Path
++        d="M6 6l12 12M18 6 6 18"
++        stroke={couleur}
++        strokeWidth={2.75}
++        strokeLinecap="round"
++        fill="none"
++      />
++    </Svg>
++  );
++}
++
++// ═══════════════════════════════════════════════════════════════════════════
++// A — pastille, lignes
++// ═══════════════════════════════════════════════════════════════════════════
++
++/** Surtitre + pastille, lus d'un trait : « État du compte : Désactivé ». */
++export function PastilleEtat({
++  surtitre,
++  libelle,
++  ton,
++}: {
++  readonly surtitre: string;
++  readonly libelle: string;
++  readonly ton: 'success' | 'neutral' | 'danger';
++}) {
++  const b = badge(ton, libelle);
++  return (
++    <View accessible accessibilityLabel={`${surtitre} : ${libelle}`} style={styles.etat}>
++      <Text style={styles.surtitre}>{surtitre}</Text>
++      <View style={[styles.pastille, { backgroundColor: b.background, borderRadius: b.radius }]}>
++        <Text style={[styles.pastilleTexte, { color: b.textColor }]}>{b.text}</Text>
++      </View>
++    </View>
++  );
++}
++
++export function LigneReglage({
++  titre,
++  aide,
++  danger,
++  surAppui,
++}: {
++  readonly titre: string;
++  readonly aide: string;
++  readonly danger?: boolean;
++  readonly surAppui: () => void;
++}) {
++  return (
++    <Pressable
++      onPress={surAppui}
++      accessibilityRole="button"
++      accessibilityLabel={`${titre}. ${aide}`}
++      style={({ pressed }) => [styles.ligne, pressed && styles.lignePressee]}
++    >
++      <View style={styles.ligneTextes}>
++        <Text style={[styles.ligneTitre, danger && styles.texteDanger]}>{titre}</Text>
++        <Text style={styles.ligneAide}>{aide}</Text>
++      </View>
++      <Text style={styles.chevron} importantForAccessibility="no">
++        ›
++      </Text>
++    </Pressable>
++  );
++}
++
++/** Une barre de squelette : on montre la forme, pas un tourniquet. */
++export function Barre({
++  largeur,
++  hauteur,
++}: {
++  readonly largeur: number | `${number}%`;
++  readonly hauteur: number;
++}) {
++  return <View style={[styles.barre, { width: largeur, height: hauteur }]} />;
++}
++
++// ═══════════════════════════════════════════════════════════════════════════
++// C — cartes
++// ═══════════════════════════════════════════════════════════════════════════
++
++export function CarteConsequences({
++  titre,
++  lignes,
++}: {
++  readonly titre: string;
++  readonly lignes: readonly ConsequenceLine[];
++}) {
++  return (
++    <View style={[styles.carte, styles.carteDanger]}>
++      <Text style={styles.carteTitre} accessibilityRole="header">
++        {titre}
++      </Text>
++      {lignes.map((l) => (
++        <View key={l.key} style={styles.consequence}>
++          <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
++            <IconeCroix taille={20} couleur={COLORS.danger} />
++          </View>
++          <Text style={styles.consequenceTexte}>
++            {l.amount ? <TexteAvecMontant texte={l.text} montant={l.amount} /> : l.text}
++          </Text>
++        </View>
++      ))}
++    </View>
++  );
++}
++
++/** Le montant en gras, au milieu de la phrase, sans découper la traduction. */
++function TexteAvecMontant({
++  texte,
++  montant,
++}: {
++  readonly texte: string;
++  readonly montant: string;
++}) {
++  const i = texte.indexOf(montant);
++  if (i < 0) return <>{texte}</>;
++  return (
++    <>
++      {texte.slice(0, i)}
++      <Text style={styles.montant}>{montant}</Text>
++      {texte.slice(i + montant.length)}
++    </>
++  );
++}
++
++export function CarteBlocage({
++  titre,
++  corps,
++  lien,
++  surAppui,
++}: {
++  readonly titre?: string;
++  readonly corps: string;
++  readonly lien?: string;
++  readonly surAppui?: () => void;
++}) {
++  return (
++    <View style={[styles.carte, styles.carteBlocage]}>
++      <View style={styles.blocageTete} accessibilityRole="summary">
++        <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
++          <IconeCadenas taille={20} couleur={COLORS.warning} />
++        </View>
++        <View style={styles.blocageTextes}>
++          {titre ? <Text style={styles.carteTitre}>{titre}</Text> : null}
++          <Text style={styles.carteCorps}>{corps}</Text>
++        </View>
++      </View>
++      {lien && surAppui ? <Lien texte={lien} surAppui={surAppui} /> : null}
++    </View>
++  );
++}
++
++/** Un lien texte framboise souligné, cible 48 de haut. */
++export function Lien({
++  texte,
++  surAppui,
++  centre,
++}: {
++  readonly texte: string;
++  readonly surAppui: () => void;
++  readonly centre?: boolean;
++}) {
++  return (
++    <Pressable
++      onPress={surAppui}
++      accessibilityRole="link"
++      style={[styles.lien, centre && styles.lienCentre]}
++    >
++      <Text style={styles.lienTexte}>{texte}</Text>
++    </Pressable>
++  );
++}
++
++// ═══════════════════════════════════════════════════════════════════════════
++// C — le bouton destructif
++// ═══════════════════════════════════════════════════════════════════════════
++
++/**
++ * « Supprimer définitivement ».
++ *
++ * **Il reste focalisable désactivé** *(design §6)* : le lecteur d'écran le
++ * trouve et entend pourquoi il ne s'active pas (`indice`). Un bouton
++ * désactivé qui disparaît de l'ordre de lecture laisse chercher la suite.
++ */
++export const BoutonDestructif = forwardRef<
++  View,
++  {
++    readonly libelle: string;
++    readonly libelleAttente: string;
++    readonly indice: string;
++    readonly actif: boolean;
++    readonly enCours: boolean;
++    readonly surAppui: () => void;
++  }
++>(function BoutonDestructif({ libelle, libelleAttente, indice, actif, enCours, surAppui }, ref) {
++  const eteint = !actif || enCours;
++  return (
++    <Pressable
++      ref={ref}
++      onPress={eteint ? undefined : surAppui}
++      accessibilityRole="button"
++      accessibilityState={{ disabled: eteint, busy: enCours }}
++      {...(!actif && !enCours ? { accessibilityHint: indice } : {})}
++      style={({ pressed }) => [
++        styles.destructif,
++        eteint
++          ? styles.destructifEteint
++          : pressed
++            ? styles.destructifPresse
++            : styles.destructifActif,
++      ]}
++    >
++      {enCours ? <ActivityIndicator size="small" color={PALETTE.texteSecondaire} /> : null}
++      <Text style={[styles.destructifTexte, eteint && styles.destructifTexteEteint]}>
++        {enCours ? libelleAttente : libelle}
++      </Text>
++    </Pressable>
++  );
++});
++
++/** Le message sous un bouton : région vivante polie. */
++export function MessageSous({
++  texte,
++  discret,
++}: {
++  readonly texte: string;
++  readonly discret?: boolean;
++}) {
++  return (
++    <Text
++      style={[styles.message, discret ? styles.messageDiscret : styles.texteDanger]}
++      accessibilityLiveRegion="polite"
++    >
++      {texte}
++    </Text>
++  );
++}
++
++/** Une puce ronde de 8 dp et sa phrase — les trois points de B. */
++export function Point({ children }: { readonly children: ReactNode }) {
++  return (
++    <View style={styles.point}>
++      <View style={styles.puce} importantForAccessibility="no" />
++      <Text style={styles.pointTexte}>{children}</Text>
++    </View>
++  );
++}
++
++const corps = { fontSize: TYPOGRAPHY.body.size, lineHeight: TYPOGRAPHY.body.lineHeight };
++const petit = { fontSize: TYPOGRAPHY.small.size, lineHeight: TYPOGRAPHY.small.lineHeight };
++
++const styles = StyleSheet.create({
++  etat: { marginTop: SPACING.l, gap: SPACING.s, alignItems: 'flex-start' },
++  surtitre: { ...petit, letterSpacing: 13 * 0.08, color: PALETTE.texteSecondaire },
++  pastille: { paddingHorizontal: 12, paddingVertical: 4 },
++  pastilleTexte: { ...petit, fontWeight: '600' },
++
++  ligne: {
++    minHeight: LIGNE.minHeight,
++    paddingVertical: LIGNE.paddingVertical + 4,
++    flexDirection: 'row',
++    alignItems: 'center',
++    gap: SPACING.s,
++    borderBottomWidth: StyleSheet.hairlineWidth,
++    borderColor: LIGNE.separator,
++  },
++  lignePressee: { backgroundColor: COLORS.backgroundSecondary },
++  ligneTextes: { flex: 1, gap: 2 },
++  ligneTitre: { ...corps, color: PALETTE.texte },
++  ligneAide: { ...petit, color: PALETTE.texteSecondaire },
++  chevron: { fontSize: 26, color: PALETTE.texteSecondaire },
++  texteDanger: { color: COLORS.danger },
++
++  barre: { borderRadius: RADIUS.small, backgroundColor: COLORS.backgroundSecondary },
++
++  carte: {
++    marginTop: SPACING.m,
++    padding: 14,
++    gap: SPACING.s,
++    borderLeftWidth: 4,
++    borderRadius: 10,
++    backgroundColor: COLORS.backgroundSecondary,
++  },
++  carteDanger: { borderLeftColor: COLORS.danger },
++  carteBlocage: { borderLeftColor: COLORS.warning },
++  carteTitre: { ...corps, fontWeight: '700', color: PALETTE.texte },
++  carteCorps: { ...corps, color: PALETTE.texte },
++  consequence: { flexDirection: 'row', alignItems: 'flex-start', gap: SPACING.s },
++  consequenceTexte: { ...corps, flex: 1, color: PALETTE.texte },
++  montant: { fontWeight: '700', color: COLORS.amount },
++  blocageTete: { flexDirection: 'row', alignItems: 'flex-start', gap: SPACING.s },
++  blocageTextes: { flex: 1, gap: 4 },
++
++  lien: { minHeight: MIN_TAP_TARGET, justifyContent: 'center' },
++  lienCentre: { alignItems: 'center' },
++  lienTexte: { ...corps, color: PALETTE.action, textDecorationLine: 'underline' },
++
++  destructif: {
++    height: HAUTEUR_CONTROLE,
++    flexDirection: 'row',
++    alignItems: 'center',
++    justifyContent: 'center',
++    gap: 10,
++    borderRadius: RADIUS.medium,
++    borderWidth: 1,
++  },
++  destructifActif: { backgroundColor: COLORS.danger, borderColor: COLORS.danger },
++  destructifPresse: { backgroundColor: COLORS.dangerPressed, borderColor: COLORS.dangerPressed },
++  destructifEteint: { backgroundColor: COLORS.backgroundSecondary, borderColor: COLORS.border },
++  destructifTexte: { fontSize: 16, fontWeight: '600', color: COLORS.textInverse },
++  destructifTexteEteint: { color: PALETTE.texteSecondaire },
++
++  message: { ...petit, marginTop: SPACING.s },
++  messageDiscret: { color: PALETTE.texteSecondaire },
++
++  point: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginTop: SPACING.m },
++  puce: {
++    width: 8,
++    height: 8,
++    marginTop: 8,
++    borderRadius: 4,
++    backgroundColor: PALETTE.texteSecondaire,
++  },
++  pointTexte: { ...corps, flex: 1, color: PALETTE.texte },
++});
+diff --git a/apps/mobile/src/features/reglages/contexte.tsx b/apps/mobile/src/features/reglages/contexte.tsx
+new file mode 100644
+index 0000000..d09bac9
+--- /dev/null
++++ b/apps/mobile/src/features/reglages/contexte.tsx
+@@ -0,0 +1,59 @@
++/**
++ * Un seul état de compte pour les quatre écrans et le bandeau — F0.11
++ *
++ * **Pourquoi un contexte, et pas un hook par écran.** A, B, C et D sont quatre
++ * routes d'`expo-router` ; si chacune appelait `useCompte`, chacune ferait son
++ * `GET /moi/compte` et tiendrait sa copie. Le 202 de C ne serait pas vu par D,
++ * la réactivation du bandeau ne changerait pas la pastille de A. Le fournisseur
++ * est monté UNE fois, par le `_layout` de la pile `compte/`, et les écrans le
++ * lisent.
++ */
++import { createContext, useCallback, useContext, useRef, type ReactNode } from 'react';
++import { screenLanguage, type ScreenLanguage, type UseAccount } from '@jp/identite';
++import type { Language } from '@jp/i18n';
++
++import { ordinaire } from '../../noyau/stockage.js';
++import { useCompte } from './hooks/useCompte.js';
++
++export interface ValeurCompte {
++  readonly compte: UseAccount;
++  readonly language: ScreenLanguage;
++  /** L'adresse du compte, pour la preuve par code. `null` : seul le mot de passe est proposé. */
++  readonly email: string | null;
++}
++
++const Contexte = createContext<ValeurCompte | null>(null);
++
++export function FournisseurCompte(props: {
++  readonly base: string;
++  readonly language: Language;
++  readonly token: () => string | null;
++  readonly email: string | null;
++  readonly children: ReactNode;
++}) {
++  const language = screenLanguage(props.language);
++  // `ordinaire` et non `secret` : l'économie de données n'est pas un secret.
++  // Le jeton est rendu par une fonction STABLE. Les appelants écrivent
++  // `token={() => jeton.current}` en ligne — une fonction neuve à chaque rendu ;
++  // passée telle quelle, elle reconstruirait le client, donc relancerait le
++  // chargement, donc un rendu : une boucle. On garde la dernière reçue dans une
++  // référence, et on en rend une seule, qui la rappelle.
++  const dernierJeton = useRef(props.token);
++  dernierJeton.current = props.token;
++  const token = useCallback(() => dernierJeton.current(), []);
++  const compte = useCompte({ base: props.base, language, token, magasin: ordinaire });
++  // Pas de `useMemo` : `compte` est un objet neuf à chaque rendu du hook (son
++  // état a changé, c'est pour ça qu'on rend), le mémoriser ne gagnerait rien.
++  return (
++    <Contexte.Provider value={{ compte, language, email: props.email }}>
++      {props.children}
++    </Contexte.Provider>
++  );
++}
++
++/** Lève si un écran de compte est rendu hors de sa pile : une erreur de câblage, pas un état. */
++export function useContexteCompte(): ValeurCompte {
++  const valeur = useContext(Contexte);
++  if (valeur === null) throw new Error('Écran de compte rendu hors de <FournisseurCompte>.');
++  return valeur;
++}
+diff --git a/apps/mobile/src/features/reglages/ecrans/EcranCompte.tsx b/apps/mobile/src/features/reglages/ecrans/EcranCompte.tsx
+index 15d8858..1f71435 100644
+--- a/apps/mobile/src/features/reglages/ecrans/EcranCompte.tsx
++++ b/apps/mobile/src/features/reglages/ecrans/EcranCompte.tsx
+@@ -1,6 +1,199 @@
+ /**
+- * EcranCompte — F0.11. Squelette (#24), rendu en #28 d'après docs/design/F0.11-suppression.md.
++ * A · « Mon compte » — F0.11, design §3 A
++ *
++ * Voir l'état de son compte, choisir entre les deux gestes. **Aucune règle
++ * n'est écrite ici** : quelles lignes, quelle pastille, quel bouton viennent de
++ * `homeViewOf` *(pur, testé dans `@jp/identite`)*. L'écran rend.
++ *
++ * Chargement : les lignes d'action ne sont **pas montées** — on ne propose pas
++ * « Supprimer » à un compte peut-être déjà en suppression.
+  */
+-export function EcranCompte() {
+-  return null;
++import { useEffect } from 'react';
++import { StyleSheet, Text, View } from 'react-native';
++import { SPACING, TYPOGRAPHY } from '@jp/ui';
++import {
++  ACCOUNT_LABELS,
++  deletionDate,
++  fill,
++  homeViewOf,
++  LABELS,
++  noticeText,
++  failureText,
++  VERIFICATION_LABELS,
++  type AccountNotice,
++  type AccountPhase,
++} from '@jp/identite';
++
++import { BoutonPrincipal } from '../../identite/composants/champs.js';
++import { PALETTE } from '../../identite/theme.js';
++import { PageVerification, Ressort } from '../../verification/composants/cadre.js';
++import { Barre, LigneReglage, MessageSous, PastilleEtat } from '../composants/blocs.js';
++import { useContexteCompte } from '../contexte.js';
++
++export function EcranCompte(props: {
++  readonly surRetour?: () => void;
++  readonly surDesactiver: () => void;
++  readonly surSupprimer: () => void;
++  readonly surProgrammee: () => void;
++}) {
++  const { compte, language } = useContexteCompte();
++  const { state } = compte;
++  const t = ACCOUNT_LABELS[language];
++  const tv = VERIFICATION_LABELS[language];
++
++  // Les annonces (« compte réactivé », « suppression annulée ») sont rendues
++  // une fois puis oubliées : sinon elles reviendraient à chaque visite de A.
++  //
++  // Seulement LES SIENNES : A reste monté sous C, et sa minuterie effacerait
++  // sinon le « une commande vient de commencer » que C est en train de montrer.
++  const sienne = state.notice !== null && ANNONCES_DE_A.has(state.notice);
++  const annonce = sienne && state.notice ? noticeText(language, state.notice) : null;
++  useEffect(() => {
++    if (!sienne) return undefined;
++    const minuterie = setTimeout(compte.readNotice, 6000);
++    return () => clearTimeout(minuterie);
++  }, [sienne, compte.readNotice]);
++
++  const cadre = (enfants: React.ReactNode) => (
++    <PageVerification
++      titre={t.accountTitle}
++      horsLigne={state.offline}
++      texteHorsLigne={LABELS[language].offline}
++      {...(props.surRetour ? { surRetour: props.surRetour } : {})}
++    >
++      {enfants}
++    </PageVerification>
++  );
++
++  if (state.account === null) {
++    if (state.loadFailed) {
++      return cadre(
++        <View style={styles.erreur}>
++          <Text style={styles.erreurTitre}>{t.accountErrorLoadTitle}</Text>
++          <Text style={styles.phrase}>{tv.errorBody}</Text>
++          <Ressort />
++          <BoutonPrincipal
++            libelle={tv.errorButton}
++            libelleAttente={LABELS[language].waiting}
++            enCours={state.loading}
++            actif={!state.loading}
++            surAppui={() => void compte.reload()}
++          />
++        </View>,
++      );
++    }
++    return cadre(
++      <View style={styles.squelette}>
++        <Barre largeur={96} hauteur={24} />
++        <Barre largeur="100%" hauteur={16} />
++      </View>,
++    );
++  }
++
++  const a = state.account;
++  const vue = homeViewOf(a);
++  const echeance = a.suppressionPrevueLe ? deletionDate(language, a.suppressionPrevueLe) : '';
++  const erreurReactivation = failureText(language, state, 'reactivate');
++
++  return cadre(
++    <>
++      <PastilleEtat
++        surtitre={t.accountStatusLabel}
++        libelle={libelleEtat(t, vue.phase)}
++        ton={vue.tone}
++      />
++      <Text style={styles.phrase}>{phraseEtat(t, vue.phase, echeance, a.statut)}</Text>
++
++      {annonce ? <MessageSous texte={annonce} discret /> : null}
++
++      <View style={styles.separateur} />
++      {vue.showScheduledRow ? (
++        <LigneReglage
++          titre={t.accountScheduledTitle}
++          aide={echeance}
++          surAppui={props.surProgrammee}
++        />
++      ) : null}
++      {vue.showDeactivate ? (
++        <LigneReglage
++          titre={t.accountDeactivateRow}
++          aide={t.accountDeactivateRowHelp}
++          surAppui={props.surDesactiver}
++        />
++      ) : null}
++      {vue.showDelete ? (
++        <LigneReglage
++          titre={t.accountDeleteRow}
++          aide={t.accountDeleteRowHelp}
++          danger
++          surAppui={props.surSupprimer}
++        />
++      ) : null}
++
++      <Ressort />
++      {vue.showReactivate ? (
++        <>
++          <BoutonPrincipal
++            libelle={t.accountReactivateButton}
++            libelleAttente={LABELS[language].waiting}
++            enCours={state.pending === 'reactivate'}
++            actif={state.pending === null && !state.offline}
++            surAppui={() => void compte.reactivate()}
++          />
++          {erreurReactivation ? <MessageSous texte={erreurReactivation} /> : null}
++        </>
++      ) : null}
++    </>,
++  );
+ }
++
++const ANNONCES_DE_A: ReadonlySet<AccountNotice> = new Set([
++  'reactivated',
++  'cancelled',
++  'nothing-to-cancel',
++]);
++
++type T = (typeof ACCOUNT_LABELS)['fr'];
++
++function libelleEtat(t: T, phase: AccountPhase): string {
++  switch (phase) {
++    case 'active':
++      return t.accountStatusActive;
++    case 'deactivated':
++      return t.accountStatusDeactivated;
++    case 'scheduled':
++      return t.accountStatusDeletionScheduled;
++    case 'suspended':
++      return t.accountStatusSuspended;
++  }
++}
++
++function phraseEtat(t: T, phase: AccountPhase, echeance: string, statut: string): string {
++  switch (phase) {
++    case 'active':
++      return t.accountStatusActiveHelp;
++    case 'deactivated':
++      return t.accountStatusDeactivatedHelp;
++    case 'scheduled':
++      // Suspendu ET programmé : la date d'abord, la sanction reste dite par le bandeau.
++      return (
++        fill(t.accountScheduledDate, { date: echeance }) +
++        (statut === 'suspended' ? ` ${t.accountBannerSuspended}.` : '')
++      );
++    case 'suspended':
++      return t.accountBannerSuspended;
++  }
++}
++
++const styles = StyleSheet.create({
++  phrase: {
++    marginTop: SPACING.s,
++    fontSize: TYPOGRAPHY.body.size,
++    lineHeight: TYPOGRAPHY.body.lineHeight,
++    color: PALETTE.texteSecondaire,
++  },
++  separateur: { marginTop: SPACING.l, height: 1, backgroundColor: PALETTE.bordure },
++  squelette: { marginTop: SPACING.l, gap: SPACING.s },
++  erreur: { flex: 1, marginTop: SPACING.l },
++  erreurTitre: { fontSize: 18, fontWeight: '600', color: PALETTE.texte },
++});
+diff --git a/apps/mobile/src/features/reglages/ecrans/EcranDesactivation.tsx b/apps/mobile/src/features/reglages/ecrans/EcranDesactivation.tsx
+index 34b4cbc..8f4bdf5 100644
+--- a/apps/mobile/src/features/reglages/ecrans/EcranDesactivation.tsx
++++ b/apps/mobile/src/features/reglages/ecrans/EcranDesactivation.tsx
+@@ -1,6 +1,67 @@
+ /**
+- * EcranDesactivation — F0.11. Squelette (#24), rendu en #28 d'après docs/design/F0.11-suppression.md.
++ * B · « Désactiver mon compte » — F0.11, design §3 B
++ *
++ * Une pause, confirmée en un geste. **Pas de preuve d'identité, pas de saisie**
++ * *(spec §1)* : c'est le geste qu'on veut rendre facile, pour qu'il soit choisi
++ * à la place de la suppression. Bouton framboise (D-13) : réversible, donc
++ * jamais peint en rouge.
+  */
+-export function EcranDesactivation() {
+-  return null;
++import { useCallback } from 'react';
++import { StyleSheet, Text } from 'react-native';
++import { SPACING, TYPOGRAPHY } from '@jp/ui';
++import { ACCOUNT_LABELS, failureText, LABELS } from '@jp/identite';
++
++import { BoutonPrincipal } from '../../identite/composants/champs.js';
++import { PALETTE } from '../../identite/theme.js';
++import { PageVerification, Ressort } from '../../verification/composants/cadre.js';
++import { MessageSous, Point } from '../composants/blocs.js';
++import { useContexteCompte } from '../contexte.js';
++
++export function EcranDesactivation(props: {
++  readonly surRetour: () => void;
++  /** Après le 200 : retour à A, qui montre l'état désactivé. */
++  readonly surTermine: () => void;
++}) {
++  const { compte, language } = useContexteCompte();
++  const { state } = compte;
++  const t = ACCOUNT_LABELS[language];
++  const erreur = failureText(language, state, 'deactivate');
++
++  const desactiver = useCallback(async () => {
++    // Idempotent côté serveur : un compte déjà désactivé ailleurs rend son
++    // état, sans erreur — on revient à A dans les deux cas.
++    if (await compte.deactivate()) props.surTermine();
++  }, [compte, props]);
++
++  return (
++    <PageVerification
++      titre={t.accountDeactivateTitle}
++      horsLigne={state.offline}
++      texteHorsLigne={LABELS[language].offline}
++      surRetour={props.surRetour}
++    >
++      <Text style={styles.intro}>{t.accountDeactivateIntro}</Text>
++      <Point>{t.accountDeactivatePointHidden}</Point>
++      <Point>{t.accountDeactivatePointKept}</Point>
++      <Point>{t.accountDeactivatePointReturn}</Point>
++      <Ressort />
++      <BoutonPrincipal
++        libelle={t.accountDeactivateButton}
++        libelleAttente={LABELS[language].waiting}
++        enCours={state.pending === 'deactivate'}
++        actif={state.pending === null && !state.offline}
++        surAppui={() => void desactiver()}
++      />
++      {erreur ? <MessageSous texte={erreur} /> : null}
++    </PageVerification>
++  );
+ }
++
++const styles = StyleSheet.create({
++  intro: {
++    marginTop: SPACING.m,
++    fontSize: TYPOGRAPHY.body.size,
++    lineHeight: TYPOGRAPHY.body.lineHeight,
++    color: PALETTE.texte,
++  },
++});
+diff --git a/apps/mobile/src/features/reglages/ecrans/EcranSuppression.tsx b/apps/mobile/src/features/reglages/ecrans/EcranSuppression.tsx
+index eb01038..eea2b6c 100644
+--- a/apps/mobile/src/features/reglages/ecrans/EcranSuppression.tsx
++++ b/apps/mobile/src/features/reglages/ecrans/EcranSuppression.tsx
+@@ -1,6 +1,306 @@
+ /**
+- * EcranSuppression — F0.11. Squelette (#24), rendu en #28 d'après docs/design/F0.11-suppression.md.
++ * C · « Supprimer mon compte » — F0.11, design §3 C
++ *
++ * **Volontairement peu fluide** *(spec §5)* : un écran, une saisie, un bouton,
++ * et l'alternative — désactiver — toujours visible.
++ *
++ * Trois choses que cet écran fait lui-même, parce qu'elles touchent le natif :
++ *
++ *   1. **Il suit l'état, il n'attend pas la réponse.** Dès que le compte passe
++ *      en « suppression programmée » — 202 direct, 202 après la preuve
++ *      d'identité, ou suppression déjà demandée depuis un autre appareil —
++ *      l'écran se remplace par D. Un seul chemin pour trois cas.
++ *   2. **Le retour Android est ignoré pendant l'envoi** : sinon la personne ne
++ *      sait pas si c'est parti.
++ *   3. **Les annonces au lecteur d'écran** : « mot correct » à la transition
++ *      seulement, et sur un 409, l'annonce assertive puis le focus sur le titre
++ *      des blocages.
+  */
+-export function EcranSuppression() {
+-  return null;
++import { useEffect, useRef, useState } from 'react';
++import type { ScrollView } from 'react-native';
++import {
++  AccessibilityInfo,
++  BackHandler,
++  Platform,
++  StyleSheet,
++  Text,
++  TextInput,
++  View,
++} from 'react-native';
++import { SPACING, TYPOGRAPHY } from '@jp/ui';
++import { ariary, format } from '@jp/money';
++import {
++  ACCOUNT_LABELS,
++  becameValid,
++  blockerCards,
++  canSubmitDeletion,
++  confirmationPrompt,
++  consequenceLines,
++  failureText,
++  fill,
++  LABELS,
++  noticeText,
++  phaseOf,
++  showMismatch,
++  VERIFICATION_LABELS,
++  type BlockerTarget,
++} from '@jp/identite';
++
++import { BoutonPrincipal } from '../../identite/composants/champs.js';
++import { HAUTEUR_CONTROLE, PALETTE, RAYONS } from '../../identite/theme.js';
++import { PageVerification, Ressort } from '../../verification/composants/cadre.js';
++import {
++  Barre,
++  BoutonDestructif,
++  CarteBlocage,
++  CarteConsequences,
++  Lien,
++  MessageSous,
++} from '../composants/blocs.js';
++import { PreuveIdentite } from '../composants/PreuveIdentite.js';
++import { useContexteCompte } from '../contexte.js';
++
++const formaterMontant = (n: number) => format(ariary(n));
++
++export function EcranSuppression(props: {
++  readonly surRetour: () => void;
++  /** « Désactiver temporairement à la place » — REMPLACE C par B. */
++  readonly surAlternative: () => void;
++  /** Suppression programmée — REMPLACE C par D : le retour ne ramène jamais à la saisie. */
++  readonly surProgrammee: () => void;
++  /**
++   * Ouvre la commande, la liste ou le studio. **Absent tant que ces écrans
++   * n'existent pas** (EP03, EP05) : la carte s'affiche alors sans lien — un
++   * lien qui ne mène nulle part est pire que son absence.
++   */
++  readonly surBlocage?: (cible: BlockerTarget) => void;
++}) {
++  const { compte, language } = useContexteCompte();
++  const { state } = compte;
++  const t = ACCOUNT_LABELS[language];
++  const defilement = useRef<ScrollView>(null);
++  const titreBlocages = useRef<Text>(null);
++  const [focus, setFocus] = useState(false);
++
++  // ── 1. Suivre l'état ──────────────────────────────────────────────────────
++  const programmee = state.account !== null && phaseOf(state.account) === 'scheduled';
++  const { surProgrammee } = props;
++  useEffect(() => {
++    if (programmee) surProgrammee();
++  }, [programmee, surProgrammee]);
++
++  // ── 2. Le retour Android pendant l'envoi ──────────────────────────────────
++  const envoi = state.pending === 'delete';
++  useEffect(() => {
++    if (!envoi) return undefined;
++    const abonnement = BackHandler.addEventListener('hardwareBackPress', () => true);
++    return () => abonnement.remove();
++  }, [envoi]);
++
++  // ── 3. Les annonces ───────────────────────────────────────────────────────
++  const precedente = useRef(state.confirmation);
++  useEffect(() => {
++    if (becameValid(precedente.current, state.confirmation)) {
++      AccessibilityInfo.announceForAccessibility(t.accountConfirmReadyA11y);
++    }
++    precedente.current = state.confirmation;
++  }, [state.confirmation, t.accountConfirmReadyA11y]);
++
++  useEffect(() => {
++    if (state.notice !== 'blocked-now') return;
++    defilement.current?.scrollTo({ y: 0, animated: false });
++    AccessibilityInfo.announceForAccessibilityWithOptions(t.accountErrorBlockedNow, {
++      queue: false,
++    });
++    if (titreBlocages.current) {
++      AccessibilityInfo.sendAccessibilityEvent(titreBlocages.current, 'focus');
++    }
++  }, [state.notice, t.accountErrorBlockedNow]);
++
++  const cadre = (enfants: React.ReactNode) => (
++    <PageVerification
++      titre={t.accountDeleteTitle}
++      horsLigne={state.offline}
++      texteHorsLigne={LABELS[language].offline}
++      surRetour={envoi ? () => undefined : props.surRetour}
++      defilement={defilement}
++    >
++      <Text style={styles.intro}>{t.accountDeleteIntro}</Text>
++      {enfants}
++      <PreuveIdentite />
++    </PageVerification>
++  );
++
++  // ── Chargement / erreur : ni champ, ni bouton ─────────────────────────────
++  if (state.account === null) {
++    if (state.loadFailed) {
++      const tv = VERIFICATION_LABELS[language];
++      return cadre(
++        <>
++          <Text style={styles.erreurTitre}>{t.accountErrorLoadTitle}</Text>
++          <Text style={styles.secondaire}>{tv.errorBody}</Text>
++          <Ressort />
++          <BoutonPrincipal
++            libelle={tv.errorButton}
++            libelleAttente={LABELS[language].waiting}
++            enCours={state.loading}
++            actif={!state.loading}
++            surAppui={() => void compte.reload()}
++          />
++        </>,
++      );
++    }
++    return cadre(
++      <View style={styles.squelette}>
++        <Barre largeur="60%" hauteur={20} />
++        <Barre largeur="100%" hauteur={16} />
++        <Barre largeur="100%" hauteur={16} />
++        <Barre largeur="80%" hauteur={16} />
++      </View>,
++    );
++  }
++
++  const a = state.account;
++  const conseq = (
++    <CarteConsequences
++      titre={t.accountDeleteConsequencesTitle}
++      lignes={consequenceLines(language, a.consequences, formaterMontant)}
++    />
++  );
++  const alternative = (
++    <View style={styles.alternative}>
++      <Lien texte={t.accountDeleteAlternative} surAppui={props.surAlternative} centre />
++    </View>
++  );
++  const annonce = state.notice ? noticeText(language, state.notice) : null;
++
++  // ── Cas bloqué : blocages AU-DESSUS des conséquences (D-7), sans champ (D-6)
++  if (a.blocages.length > 0) {
++    return cadre(
++      <>
++        <Text ref={titreBlocages} style={styles.section} accessibilityRole="header">
++          {t.accountDeleteBlockersTitle}
++        </Text>
++        {state.notice === 'blocked-now' && annonce ? (
++          <Text style={styles.alerte} accessibilityLiveRegion="assertive">
++            {annonce}
++          </Text>
++        ) : null}
++        {blockerCards(language, a.blocages).map((c) => (
++          <CarteBlocage
++            key={c.code}
++            titre={c.title}
++            corps={c.body}
++            {...(props.surBlocage
++              ? { lien: c.action, surAppui: () => props.surBlocage?.(c.target) }
++              : {})}
++          />
++        ))}
++        {conseq}
++        <Text style={[styles.secondaire, styles.pied]}>{t.accountDeleteBlockedFooter}</Text>
++        <Ressort />
++        {alternative}
++      </>,
++    );
++  }
++
++  // ── Cas nominal ───────────────────────────────────────────────────────────
++  const mauvaisMot = showMismatch(state);
++  const libelleChamp = confirmationPrompt(language);
++  const erreur = failureText(language, state, 'delete');
++
++  return cadre(
++    <>
++      {conseq}
++
++      <Text style={styles.label}>{libelleChamp}</Text>
++      <TextInput
++        style={[styles.champ, focus && styles.champFocus, mauvaisMot && styles.champFautif]}
++        value={state.confirmation}
++        onChangeText={compte.setConfirmation}
++        onFocus={() => setFocus(true)}
++        onBlur={() => {
++          setFocus(false);
++          compte.blurConfirmation();
++        }}
++        editable={!envoi}
++        accessibilityLabel={libelleChamp}
++        accessibilityHint={t.accountConfirmHelp}
++        // Les réglages du design §5, un par un : le clavier s'ouvre en
++        // majuscules, rien ne corrige ni ne propose, et « Entrée » ferme le
++        // clavier sans JAMAIS envoyer — la destruction passe par le bouton.
++        autoCapitalize="characters"
++        autoCorrect={false}
++        spellCheck={false}
++        autoComplete="off"
++        importantForAutofill="no"
++        textContentType="none"
++        // Seul moyen fiable de couper la barre de suggestions de Gboard ; le
++        // texte reste visible (pas de `secureTextEntry`).
++        keyboardType={Platform.OS === 'android' ? 'visible-password' : 'default'}
++        returnKeyType="done"
++        maxLength={24}
++      />
++      <Text style={[styles.aide, mauvaisMot && styles.aideFautive]}>
++        {mauvaisMot
++          ? fill(t.accountConfirmMismatch, { mot: t.accountConfirmWord })
++          : t.accountConfirmHelp}
++      </Text>
++
++      <Ressort />
++      <BoutonDestructif
++        libelle={t.accountDeleteButton}
++        libelleAttente={LABELS[language].waiting}
++        indice={t.accountDeleteButtonHintDisabled}
++        actif={canSubmitDeletion(state)}
++        enCours={envoi}
++        surAppui={() => void compte.requestDeletion()}
++      />
++      {erreur ? <MessageSous texte={erreur} /> : null}
++      {state.notice === 'reverify-abandoned' && annonce ? <MessageSous texte={annonce} /> : null}
++      {alternative}
++    </>,
++  );
+ }
++
++const corps = { fontSize: TYPOGRAPHY.body.size, lineHeight: TYPOGRAPHY.body.lineHeight };
++
++const styles = StyleSheet.create({
++  intro: { ...corps, marginTop: SPACING.m, color: PALETTE.texte },
++  section: { ...corps, marginTop: SPACING.l, fontWeight: '700', color: PALETTE.texte },
++  alerte: { ...corps, marginTop: SPACING.s, color: PALETTE.danger },
++  secondaire: { ...corps, color: PALETTE.texteSecondaire },
++  pied: { marginTop: SPACING.m },
++  erreurTitre: { marginTop: SPACING.l, fontSize: 18, fontWeight: '600', color: PALETTE.texte },
++  squelette: { marginTop: SPACING.m, gap: SPACING.s },
++  label: {
++    marginTop: SPACING.l,
++    marginBottom: SPACING.s,
++    fontSize: TYPOGRAPHY.small.size,
++    lineHeight: TYPOGRAPHY.small.lineHeight,
++    color: PALETTE.texteSecondaire,
++  },
++  champ: {
++    height: HAUTEUR_CONTROLE,
++    paddingHorizontal: 18,
++    borderRadius: RAYONS.champ,
++    borderWidth: 1,
++    borderColor: PALETTE.bordure,
++    fontSize: 16,
++    color: PALETTE.texte,
++  },
++  // Le focus et la faute se disent par une bordure de 2 : l'épaisseur change,
++  // pas seulement la teinte *(R-Z1)*.
++  champFocus: { borderWidth: 2, borderColor: PALETTE.texte },
++  champFautif: { borderWidth: 2, borderColor: PALETTE.danger },
++  aide: {
++    marginTop: SPACING.s,
++    fontSize: TYPOGRAPHY.small.size,
++    lineHeight: TYPOGRAPHY.small.lineHeight,
++    color: PALETTE.texteSecondaire,
++  },
++  aideFautive: { color: PALETTE.danger },
++  // 16 sous le bouton, jamais 8 : un doigt qui vise le lien ne doit pas
++  // toucher la destruction *(design §3 C, élément 9)*.
++  alternative: { marginTop: SPACING.m },
++});
+diff --git a/apps/mobile/src/features/reglages/ecrans/EcranSuppressionProgrammee.tsx b/apps/mobile/src/features/reglages/ecrans/EcranSuppressionProgrammee.tsx
+new file mode 100644
+index 0000000..bc53bb7
+--- /dev/null
++++ b/apps/mobile/src/features/reglages/ecrans/EcranSuppressionProgrammee.tsx
+@@ -0,0 +1,144 @@
++/**
++ * D · « Suppression programmée » — F0.11, design §3 D
++ *
++ * Dire quand, et laisser revenir en arrière d'un geste.
++ *
++ * **Le nombre ET la date** (D-4) : « Dans 27 jours » dit l'urgence, la date —
++ * venue du serveur — reste vraie quand l'horloge du téléphone dérive. Le nombre
++ * est calculé par `daysLeft` *(pur, borné à [0, 30])*. Si la suppression a été
++ * **reportée** par une commande en cours, le nombre disparaît : il mentirait.
++ *
++ * **Comme C, l'écran suit l'état** : dès que le compte n'est plus en
++ * suppression — annulation réussie, déjà annulée ailleurs (404, puis
++ * rechargement), ou arrivée sur D sans suppression — il rend la main à A.
++ */
++import { useEffect } from 'react';
++import { StyleSheet, Text, View } from 'react-native';
++import { COLORS, SPACING, TYPOGRAPHY } from '@jp/ui';
++import {
++  ACCOUNT_LABELS,
++  countdownLabel,
++  daysLeft,
++  deletionDate,
++  failureText,
++  fill,
++  LABELS,
++  phaseOf,
++  VERIFICATION_LABELS,
++} from '@jp/identite';
++
++import { BoutonPrincipal } from '../../identite/composants/champs.js';
++import { PALETTE } from '../../identite/theme.js';
++import { PageVerification, Ressort } from '../../verification/composants/cadre.js';
++import { Barre, CarteBlocage, MessageSous } from '../composants/blocs.js';
++import { useContexteCompte } from '../contexte.js';
++
++export function EcranSuppressionProgrammee(props: {
++  readonly surRetour: () => void;
++  /** Le compte n'est plus en suppression : retour à A. */
++  readonly surPlusProgrammee: () => void;
++  /** Injectable pour les tests ; l'horloge de l'appareil sinon. */
++  readonly maintenant?: () => number;
++}) {
++  const { compte, language } = useContexteCompte();
++  const { state } = compte;
++  const t = ACCOUNT_LABELS[language];
++
++  const plusProgrammee = state.account !== null && phaseOf(state.account) !== 'scheduled';
++  const { surPlusProgrammee } = props;
++  useEffect(() => {
++    if (plusProgrammee) surPlusProgrammee();
++  }, [plusProgrammee, surPlusProgrammee]);
++
++  const cadre = (enfants: React.ReactNode) => (
++    <PageVerification
++      titre={t.accountScheduledTitle}
++      horsLigne={state.offline}
++      texteHorsLigne={LABELS[language].offline}
++      surRetour={props.surRetour}
++    >
++      {enfants}
++    </PageVerification>
++  );
++
++  const a = state.account;
++  if (a === null && state.loadFailed) {
++    // Arrivée par le bandeau, `GET` en échec : comme A, un message et « Réessayer ».
++    const tv = VERIFICATION_LABELS[language];
++    return cadre(
++      <>
++        <Text style={styles.erreurTitre}>{t.accountErrorLoadTitle}</Text>
++        <Text style={styles.explication}>{tv.errorBody}</Text>
++        <Ressort />
++        <BoutonPrincipal
++          libelle={tv.errorButton}
++          libelleAttente={LABELS[language].waiting}
++          enCours={state.loading}
++          actif={!state.loading}
++          surAppui={() => void compte.reload()}
++        />
++      </>,
++    );
++  }
++  if (a === null || a.suppressionPrevueLe === null) {
++    // Chargement (ou transition vers A) : squelettes, bouton non monté.
++    return cadre(
++      <View style={styles.squelette}>
++        <Barre largeur={160} hauteur={28} />
++        <Barre largeur="100%" hauteur={16} />
++      </View>,
++    );
++  }
++
++  const jours = daysLeft(a.suppressionPrevueLe, (props.maintenant ?? Date.now)());
++  const erreur = failureText(language, state, 'cancel');
++
++  return cadre(
++    <>
++      {a.suppressionReportee ? null : (
++        <Text style={styles.compte}>{countdownLabel(language, jours)}</Text>
++      )}
++      <Text style={styles.date}>
++        {fill(t.accountScheduledDate, { date: deletionDate(language, a.suppressionPrevueLe) })}
++      </Text>
++      <Text style={styles.explication}>{t.accountScheduledBody}</Text>
++      {a.suppressionReportee ? <CarteBlocage corps={t.accountScheduledPostponed} /> : null}
++
++      <Ressort />
++      <Text style={styles.aide}>{t.accountCancelHelp}</Text>
++      <BoutonPrincipal
++        libelle={t.accountCancelButton}
++        libelleAttente={LABELS[language].waiting}
++        enCours={state.pending === 'cancel'}
++        actif={state.pending === null && !state.offline}
++        surAppui={() => void compte.cancelDeletion()}
++      />
++      {erreur ? <MessageSous texte={erreur} /> : null}
++    </>,
++  );
++}
++
++const corps = { fontSize: TYPOGRAPHY.body.size, lineHeight: TYPOGRAPHY.body.lineHeight };
++
++const styles = StyleSheet.create({
++  squelette: { marginTop: SPACING.l, gap: SPACING.s },
++  erreurTitre: { marginTop: SPACING.l, fontSize: 18, fontWeight: '600', color: PALETTE.texte },
++  // 22 / 28 / 700 en `danger` : 6,47:1 sur blanc. Il passe à la ligne plutôt
++  // que de rétrécir avec une grande taille de police système.
++  compte: {
++    marginTop: SPACING.l,
++    fontSize: TYPOGRAPHY.heading.size,
++    lineHeight: TYPOGRAPHY.heading.lineHeight,
++    fontWeight: '700',
++    color: COLORS.danger,
++  },
++  date: { ...corps, marginTop: SPACING.s, color: PALETTE.texte },
++  explication: { ...corps, marginTop: SPACING.s, color: PALETTE.texteSecondaire },
++  aide: {
++    marginBottom: SPACING.s,
++    textAlign: 'center',
++    fontSize: TYPOGRAPHY.small.size,
++    lineHeight: TYPOGRAPHY.small.lineHeight,
++    color: PALETTE.texteSecondaire,
++  },
++});
+diff --git a/apps/mobile/src/features/reglages/hooks/useCompte.ts b/apps/mobile/src/features/reglages/hooks/useCompte.ts
+new file mode 100644
+index 0000000..7cab1f2
+--- /dev/null
++++ b/apps/mobile/src/features/reglages/hooks/useCompte.ts
+@@ -0,0 +1,53 @@
++/**
++ * L'adaptateur natif de « Mon compte » — F0.11
++ *
++ * Le jumeau de `verification/hooks/useVerification.ts`. Tout le parcours —
++ * transitions, refus, rejeu après la preuve — vit dans `@jp/identite` ; ce
++ * fichier ne fait que ce qui est proprement natif : construire le client sur
++ * l'URL de base, lire le jeton du trousseau à chaque requête, et brancher
++ * l'écoute du réseau de l'appareil.
++ */
++import { useEffect, useMemo, useState } from 'react';
++import { AccountClient, useAccount, type NetworkSubscription } from '@jp/identite';
++import type { Language } from '@jp/i18n';
++
++import { ecouterReseau } from '../../../noyau/abonnements.js';
++import { CLES, type MagasinLecture } from '../../../noyau/magasin.js';
++
++export interface OptionsCompte {
++  readonly base: string;
++  readonly language: Language;
++  /** Appelée à chaque requête : le jeton peut tourner pendant que l'écran est ouvert. */
++  readonly token: () => string | null;
++  readonly fetch?: typeof fetch;
++  readonly subscribeNetwork?: NetworkSubscription;
++  readonly magasin?: MagasinLecture;
++}
++
++export function useCompte(options: OptionsCompte) {
++  const [economieDonnees, setEconomieDonnees] = useState(false);
++  useEffect(() => {
++    if (!options.magasin) return undefined;
++    let annule = false;
++    void options.magasin.lire(CLES.economieDonnees).then((valeur) => {
++      if (!annule) setEconomieDonnees(valeur === 'true');
++    });
++    return () => {
++      annule = true;
++    };
++  }, [options.magasin]);
++
++  const client = useMemo(
++    () =>
++      new AccountClient({
++        base: options.base,
++        language: options.language,
++        token: options.token,
++        dataSaver: economieDonnees,
++        ...(options.fetch ? { fetch: options.fetch } : {}),
++      }),
++    [options.base, options.language, options.token, options.fetch, economieDonnees],
++  );
++
++  return useAccount({ client, subscribeNetwork: options.subscribeNetwork ?? ecouterReseau });
++}
+diff --git a/apps/mobile/src/features/reglages/index.ts b/apps/mobile/src/features/reglages/index.ts
+index 9105309..7ad5746 100644
+--- a/apps/mobile/src/features/reglages/index.ts
++++ b/apps/mobile/src/features/reglages/index.ts
+@@ -1,8 +1,15 @@
+ /**
+  * Réglages — le compte (F0.11) : état, désactivation, suppression.
++ *
++ * Quatre écrans (A à D) et un bandeau, qui lisent UN état partagé fourni par
++ * `FournisseurCompte` *(voir `contexte.tsx`)*. Les règles sont dans
++ * `@jp/identite` ; ce dossier ne porte que le rendu React Native.
+  */
+ export const DOMAINE = 'reglages' as const;
+ 
++export { FournisseurCompte, useContexteCompte } from './contexte.js';
++export { BandeauCompte } from './composants/BandeauCompte.js';
+ export { EcranCompte } from './ecrans/EcranCompte.js';
+ export { EcranDesactivation } from './ecrans/EcranDesactivation.js';
+ export { EcranSuppression } from './ecrans/EcranSuppression.js';
++export { EcranSuppressionProgrammee } from './ecrans/EcranSuppressionProgrammee.js';
+diff --git a/apps/mobile/src/features/reglages/reglages.test.ts b/apps/mobile/src/features/reglages/reglages.test.ts
+new file mode 100644
+index 0000000..e49e2f6
+--- /dev/null
++++ b/apps/mobile/src/features/reglages/reglages.test.ts
+@@ -0,0 +1,61 @@
++/**
++ * F0.11 — ce qui peut casser sans bruit dans les écrans du compte
++ *
++ * Le mobile n'a pas de moteur de rendu de test *(voir `design/badge.test.ts`)*.
++ * Les règles du parcours sont testées dans `@jp/identite` ; ce fichier garde
++ * les quatre règles du DESIGN qui vivent dans le rendu et qu'une retouche
++ * ferait tomber sans qu'aucun test du paquet ne bronche.
++ */
++import { readdirSync, readFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { describe, expect, it } from 'vitest';
++import { ACCOUNT_LABELS } from '@jp/identite';
++
++const ICI = fileURLToPath(new URL('.', import.meta.url));
++const lire = (chemin: string) => readFileSync(join(ICI, chemin), 'utf8');
++/** Le code sans ses commentaires : un commentaire peut citer un libellé, le rendu non. */
++const code = (chemin: string) =>
++  lire(chemin)
++    .replace(/\/\*[\s\S]*?\*\//g, '')
++    .replace(/^\s*\/\/.*$/gm, '');
++const ECRANS = ['ecrans', 'composants'].flatMap((d) =>
++  readdirSync(join(ICI, d)).map((f) => `${d}/${f}`),
++);
++
++describe('F0.11 — les écrans du compte', () => {
++  it('« Entrée » ferme le clavier et n’envoie JAMAIS la suppression (design §5)', () => {
++    const c = lire('ecrans/EcranSuppression.tsx');
++    expect(c).toContain('returnKeyType="done"');
++    expect(c).not.toContain('onSubmitEditing');
++  });
++
++  it('le bouton destructif n’est jamais framboise (D-22) et fonce pressé (D-10)', () => {
++    const b = lire('composants/blocs.tsx');
++    const bloc = b.slice(b.indexOf('destructif: {'), b.indexOf('destructifTexteEteint:'));
++    expect(bloc).not.toMatch(/action/i);
++    expect(bloc).toContain('COLORS.dangerPressed');
++  });
++
++  it('la règle du mot n’est jamais réécrite dans un écran : elle vient du contrat', () => {
++    for (const f of ECRANS) {
++      const c = code(f);
++      expect(c, f).not.toMatch(/toUpperCase|SUPPRIMER|FAFAO/);
++    }
++  });
++
++  it('aucun libellé du compte n’est écrit en dur hors d’ACCOUNT_LABELS', () => {
++    const phrases = Object.values(ACCOUNT_LABELS.fr).filter((v) => v.length > 12);
++    for (const f of ECRANS) {
++      const c = code(f);
++      for (const p of phrases) expect(c.includes(p), `${f} : « ${p} »`).toBe(false);
++    }
++  });
++
++  it('l’ambre ne porte jamais de texte : 4,48:1 sur le gris des cartes (design §4)', () => {
++    for (const f of ECRANS) {
++      const c = lire(f);
++      expect(c, f).not.toMatch(/color:\s*COLORS\.warning/);
++    }
++  });
++});
+diff --git a/apps/mobile/src/features/verification/composants/cadre.tsx b/apps/mobile/src/features/verification/composants/cadre.tsx
+index 9d27e25..a572bd8 100644
+--- a/apps/mobile/src/features/verification/composants/cadre.tsx
++++ b/apps/mobile/src/features/verification/composants/cadre.tsx
+@@ -11,7 +11,7 @@
+  * tout. Hors ligne prime sur erreur *(les quatre états de `@jp/ui`)*, et une
+  * information qui prime se lit en premier.
+  */
+-import type { ReactNode } from 'react';
++import type { ReactNode, RefObject } from 'react';
+ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+ import { SafeAreaView } from 'react-native-safe-area-context';
+ 
+@@ -23,12 +23,15 @@ export function PageVerification({
+   horsLigne,
+   texteHorsLigne,
+   surRetour,
++  defilement,
+   children,
+ }: {
+   readonly titre: string;
+   readonly horsLigne: boolean;
+   readonly texteHorsLigne: string;
+   readonly surRetour?: () => void;
++  /** Pour remonter en haut de l'écran depuis l'appelant *(F0.11 : un 409 reçu)*. */
++  readonly defilement?: RefObject<ScrollView | null>;
+   readonly children: ReactNode;
+ }) {
+   return (
+@@ -54,6 +57,7 @@ export function PageVerification({
+           </Pressable>
+         ) : null}
+         <ScrollView
++          {...(defilement ? { ref: defilement } : {})}
+           contentContainerStyle={styles.defilement}
+           showsVerticalScrollIndicator={false}
+           keyboardShouldPersistTaps="handled"
+diff --git a/apps/mobile/src/index.test.ts b/apps/mobile/src/index.test.ts
+index 4598a3e..f14899c 100644
+--- a/apps/mobile/src/index.test.ts
++++ b/apps/mobile/src/index.test.ts
+@@ -21,6 +21,7 @@ import {
+   ouvrirSession,
+   etatSession,
+   fermerSession,
++  emailSession,
+   departDepuis,
+   verifierTailleSecret,
+ } from './index.js';
+@@ -335,6 +336,17 @@ describe('S8.2 — la session dans le trousseau', () => {
+     expect(await etatSession(m)).toEqual({ quoi: 'aucune' });
+   });
+ 
++  it('F0.11 — l’adresse du compte est rangée et effacée avec le jeton', async () => {
++    // Elle ne sert qu'à demander un code de preuve d'identité ; un appareil
++    // déconnecté ne doit pas la garder, ni l'offrir au compte suivant.
++    const m = magasinFactice();
++    expect(await emailSession(m)).toBeNull();
++    await ouvrirSession('abc', Date.now() + 3_600_000, m, 'hanta@jp.mg');
++    expect(await emailSession(m)).toBe('hanta@jp.mg');
++    await fermerSession(m);
++    expect(await emailSession(m)).toBeNull();
++  });
++
+   it('refuse d’écrire un CACHE dans le trousseau', async () => {
+     // Le trousseau est limité à 2 048 octets. La contrainte impose le bon
+     // usage : ce qui ne tient pas dedans n'est pas un secret.
+diff --git a/apps/mobile/src/noyau/magasin.ts b/apps/mobile/src/noyau/magasin.ts
+index f4c9a85..0bf1c2a 100644
+--- a/apps/mobile/src/noyau/magasin.ts
++++ b/apps/mobile/src/noyau/magasin.ts
+@@ -29,6 +29,13 @@ export type MagasinEcriture = Pick<Magasin, 'lire' | 'ecrire'>;
+ export const CLES = {
+   token: 'jp.session.token',
+   tokenExpiresAt: 'jp.session.expire',
++  /**
++   * L'adresse du compte ouvert *(F0.11)*. Seul besoin : demander un code de
++   * preuve d'identité par courriel *(RG-12)* à un compte sans mot de passe —
++   * aucune route ne rend l'adresse d'une session. Rangée et effacée AVEC le
++   * jeton : elle n'a pas de sens sans lui.
++   */
++  sessionEmail: 'jp.session.email',
+   universCourant: 'jp.univers.courant',
+   universVus: 'jp.univers.vus',
+   fileEcritures: 'jp.hors-ligne.file',
+diff --git a/apps/mobile/src/noyau/session.ts b/apps/mobile/src/noyau/session.ts
+index ba887df..a3880f0 100644
+--- a/apps/mobile/src/noyau/session.ts
++++ b/apps/mobile/src/noyau/session.ts
+@@ -28,10 +28,17 @@ export async function ouvrirSession(
+   token: string,
+   expiresAt: number,
+   magasin: Magasin,
++  email?: string,
+ ): Promise<void> {
+   verifierTailleSecret(token);
+   await magasin.ecrire(CLES.token, token);
+   await magasin.ecrire(CLES.tokenExpiresAt, String(expiresAt));
++  if (email !== undefined) await magasin.ecrire(CLES.sessionEmail, email);
++}
++
++/** L'adresse du compte ouvert, ou `null` (session ouverte avant F0.11). */
++export async function emailSession(magasin: Magasin): Promise<string | null> {
++  return (await magasin.lire(CLES.sessionEmail)) || null;
+ }
+ 
+ export async function etatSession(magasin: Magasin): Promise<EtatSession> {
+@@ -59,6 +66,7 @@ export async function etatSession(magasin: Magasin): Promise<EtatSession> {
+ export async function fermerSession(magasin: Magasin): Promise<void> {
+   await magasin.effacer(CLES.token);
+   await magasin.effacer(CLES.tokenExpiresAt);
++  await magasin.effacer(CLES.sessionEmail);
+ }
+ 
+ // ═══════════════════════════════════════════════════════════════════════════
+diff --git a/docs/specs/F0.11-suppression-compte.md b/docs/specs/F0.11-suppression-compte.md
+index 1801c08..5d73c74 100644
+--- a/docs/specs/F0.11-suppression-compte.md
++++ b/docs/specs/F0.11-suppression-compte.md
+@@ -215,3 +215,67 @@ anonymisation → après COMMIT, journal.
+ **Correctif d'un test existant** : `attributs.test.ts` marquait un compte
+ `deleted` sans l'anonymiser ; la contrainte F0.11 le refuse désormais — le test
+ marque comme le fait le service.
++
++## 11. Livré — frontend *(issue #28)*
++
++Quatre écrans (A à D), un bandeau, et la modale de preuve d'identité, sur
++mobile. **Aucune règle n'est écrite dans un écran** : elles sont dans
++`@jp/identite`, pures et testées ; les écrans rendent.
++
++| Fichier | Ce qu'il porte | Appelé par |
++|---|---|---|
++| `packages/ui/src/tokens.ts` | `COLORS.dangerPressed` `#991B1B` (8,31:1 sous le blanc) | le bouton destructif |
++| `packages/identite/src/account-labels.ts` | `ACCOUNT_LABELS` fr/mg — les 70 clés du design §7, plus neuf `reverify*` | tous les écrans du compte |
++| `packages/identite/src/account-api.ts` | `AccountClient` : `status`, `deactivate`, `reactivate`, `requestDeletion(saisie)`, `cancelDeletion`, `reverify(corps)`, `requestReverifyCode(email)` ; lève `AccountRequestFailed(status, enveloppe)` | le hook |
++| `packages/identite/src/account-flow.ts` | `failureOf(erreur) → AccountFailure` ; `reduceAccount(état, évènement)` ; lectures : `phaseOf`, `homeViewOf`, `bannerOf`, `daysLeft`, `countdownLabel`, `deletionDate`, `consequenceLines`, `blockerCards`, `confirmationPrompt`, `canSubmitDeletion`, `showMismatch`, `becameValid`, `noticeText`, `failureText` | le hook, les écrans |
++| `packages/identite/src/account-hook.ts` | `useAccount({ client, subscribeNetwork })` : charger, envoyer, **rejouer la suppression après la preuve** | l'adaptateur mobile |
++| `apps/mobile/src/features/reglages/` | `useCompte` (client + trousseau + réseau), `FournisseurCompte` (un état pour quatre écrans), `EcranCompte`, `EcranDesactivation`, `EcranSuppression`, `EcranSuppressionProgrammee`, `BandeauCompte`, `PreuveIdentite` | `app/compte/*`, `app/index.tsx` |
++| `apps/mobile/app/compte/` | `_layout` (fournisseur + pile), `index` (A), `desactivation` (B), `suppression` (C), `programmee` (D) | `expo-router` |
++| `apps/mobile/src/noyau/session.ts` | `ouvrirSession(…, email?)`, `emailSession(magasin)` ; `fermerSession` efface aussi l'adresse | `app/index.tsx`, `app/compte/_layout.tsx` |
++
++**Ordre d'exécution d'une suppression, côté écran** : frappe → `type` (le bouton
++se recalcule par `confirmationValide`, la règle du contrat) → appui → `send` →
++`POST /moi/suppression` →
++- **202** : `sent` → l'état passe en « programmée » → l'effet de C remplace C par D ;
++- **403 `REVERIFICATION_REQUISE`** : `send-failed/reverify` → `proofRequested` →
++  la modale s'ouvre ; preuve → `POST /identite/reverifier` → `proof-ok` → le hook
++  relit la saisie (référence à jour) et rejoue le `POST` → 202 comme ci-dessus.
++  Abandon → `proof-abandoned` : champ intact, message ;
++- **409** : les blocages reçus remplacent ceux du chargement, champ vidé, C
++  bascule en « bloqué », remonte en haut, annonce et focus sur le titre ;
++- réseau / 5xx : message sous le bouton, saisie gardée.
++
++**Décisions — retenu, écarté, pourquoi.**
++
++| Retenu | Écarté | Pourquoi |
++|---|---|---|
++| **Un fournisseur de contexte** par pile `compte/` | un `useCompte` par écran | quatre `GET`, quatre copies : le 202 de C ne serait pas vu par D |
++| **Les écrans suivent l'état** (effet sur la phase) pour aller vers D ou A | naviguer au retour de la promesse | un seul chemin couvre le 202 direct, le 202 après preuve, et la suppression déjà demandée ailleurs |
++| **Le rejeu dans le hook**, saisie lue par référence | l'écran garde le mot et rejoue | une seconde copie du mot, qui finirait par différer du champ |
++| **`AccountRequestFailed` porte le statut** | l'enveloppe seule, comme `VerificationClient` | un 5xx sans corps ne doit pas être pris pour un refus métier |
++| **Options du hook dans une référence** | dépendre du client | l'appelant construit le client en ligne : dépendre de lui relancerait le chargement à chaque rendu — une boucle |
++| **`formatAmount` injecté** dans `consequenceLines` | `@jp/money` en dépendance d'`@jp/identite` | seul `@jp/money` écrit des Ariary ; le paquet d'identité n'a pas à en dépendre pour une ligne |
++| **La preuve d'identité montée ici**, libellés `reverify*` | attendre le frontend F0.2 | la suppression en a besoin (R-C17) ; préfixe à part pour la déplacer d'un bloc |
++| **L'adresse rangée avec le jeton** au trousseau | une route « qui suis-je » | aucune route ne rend l'adresse d'une session ; demander un code de preuve en a besoin ; effacée avec le jeton |
++| **Cartes bloquantes sans lien** tant que commandes et studio n'ont pas d'écran | un lien vers une route absente | un lien qui ne mène nulle part est pire que son absence |
++| **Suppression programmée l'emporte sur « suspendu »** dans la phase | l'inverse | un compte suspendu peut encore annuler (§10) ; lui cacher l'échéance lui cacherait son seul geste |
++| **« Hors ligne » posé par l'abonnement au réseau seul** ; une réponse reçue le lève | un `fetch` rejeté vaut « hors ligne » | une API injoignable sur un réseau vivant laisserait l'écran hors ligne pour toujours — NetInfo ne réémet rien, le réseau n'a pas changé *(défaut trouvé en revue)* |
++| **Une lecture partie avant un geste est jetée** (numéro de génération) | la dernière réponse gagne | sur un réseau instable, un `GET` lent remettrait « Actif » sur un compte qu'on vient de désactiver |
++| **Une preuve dont la modale a été refermée ne rejoue rien** ; « Annuler » éteint pendant l'envoi | rejouer dès que la preuve passe | la personne a dit non : supprimer quand même serait le pire défaut de l'écran *(bloquant trouvé en revue)* |
++| **D revient à A par `dismissTo('/compte')`** | `router.back()` | arrivé par le bandeau, D est seul dans la pile : `back` ramènerait à l'accueil |
++
++**Écarts au design, dits.**
++- Le bandeau est posé sur l'écran d'accueil provisoire : les onglets n'existent
++  pas encore (tranche 1). Il devra monter au-dessus de chaque onglet (D-12).
++- Pas d'écran « Réglages » : l'accueil provisoire porte un lien « Mon compte ».
++- Deux fournisseurs d'état (accueil, pile `compte/`) : l'accueil relit l'état
++  quand il reprend le focus. Un seul fournisseur au-dessus des onglets le
++  remplacera.
++- Une session ouverte avant cette version n'a pas d'adresse rangée : la modale
++  n'offre alors que le mot de passe. Sans conséquence avant le lancement (aucune
++  session réelle) ; sinon, se reconnecter suffit.
++- Pas de test du hook ni de rendu : le dépôt n'a ni `jsdom` ni moteur de rendu
++  React Native de test *(même limite qu'en F0.6 et F0.7)*. Les règles sont
++  testées dans `@jp/identite` (65 tests) ; `reglages.test.ts` garde les quatre
++  règles du design qui vivent dans le rendu (« Entrée » n'envoie pas, bouton
++  destructif jamais framboise, mot jamais réécrit, ambre jamais en texte).
+diff --git a/packages/identite/src/account-api.ts b/packages/identite/src/account-api.ts
+new file mode 100644
+index 0000000..e493922
+--- /dev/null
++++ b/packages/identite/src/account-api.ts
+@@ -0,0 +1,140 @@
++/**
++ * Le client « Mon compte » — F0.11
++ *
++ * Mêmes règles que `VerificationClient` : clé d'idempotence sur les écritures,
++ * langue annoncée, jeton **lu à chaque appel**, hors ligne distingué d'une
++ * panne. Une différence, et elle est la raison d'être de ce fichier plutôt que
++ * d'un appel de plus sur l'autre client :
++ *
++ *   **le statut HTTP remonte avec l'enveloppe.** L'écran de suppression doit
++ *   distinguer quatre refus qui n'ont pas le même geste — 403 « prouvez votre
++ *   identité » (on ouvre une modale et on rejoue), 409 « bloquée » (on
++ *   redessine l'écran avec les blocages reçus), 404 « rien à annuler » (on
++ *   rafraîchit sans alarmer), et le reste (on dit « réessayez »). Le `code` de
++ *   l'enveloppe suffirait pour trois d'entre eux ; le statut est gardé pour que
++ *   le quatrième cas — un 5xx sans corps lisible — ne soit pas pris pour un
++ *   refus métier.
++ */
++import { HEADERS, account, auth, type ApiError } from '@jp/contracts';
++import { DEFAULT_LANGUAGE, type Language } from '@jp/i18n';
++
++import { Offline } from './api.js';
++
++/** Une réponse d'erreur de l'API, avec son statut. Ce qui est levé par `AccountClient`. */
++export class AccountRequestFailed extends Error {
++  override readonly name = 'AccountRequestFailed';
++  constructor(
++    readonly status: number,
++    /** L'enveloppe telle que lue — `null` si le corps n'était pas du JSON. */
++    readonly body: (Partial<ApiError> & { readonly blocages?: unknown }) | null,
++  ) {
++    super(body?.message ?? `HTTP ${status}`);
++  }
++}
++
++export interface AccountClientOptions {
++  readonly base: string;
++  readonly language?: Language;
++  readonly token?: () => string | null;
++  readonly fetch?: typeof fetch;
++  readonly newKey?: () => string;
++  readonly dataSaver?: boolean;
++}
++
++export class AccountClient {
++  private readonly f: typeof fetch;
++  private readonly newKey: () => string;
++
++  constructor(private readonly options: AccountClientOptions) {
++    // `.bind(globalThis)` : voir `api.ts` (« Illegal invocation » dans un navigateur).
++    this.f = options.fetch ?? globalThis.fetch.bind(globalThis);
++    this.newKey = options.newKey ?? (() => crypto.randomUUID());
++  }
++
++  get language(): Language {
++    return this.options.language ?? DEFAULT_LANGUAGE;
++  }
++
++  /** `GET /moi/compte` — état, conséquences, blocages. */
++  async status(): Promise<account.AccountStatusResponse> {
++    return this.parse(await this.call('GET', account.PATHS.compte));
++  }
++
++  /** `POST /moi/desactivation` — idempotent côté serveur. */
++  async deactivate(): Promise<account.AccountStatusResponse> {
++    return this.parse(await this.call('POST', account.PATHS.desactivation, {}));
++  }
++
++  /** `POST /moi/reactivation` — lève une suppression programmée avec elle. */
++  async reactivate(): Promise<account.AccountStatusResponse> {
++    return this.parse(await this.call('POST', account.PATHS.reactivation, {}));
++  }
++
++  /**
++   * `POST /moi/suppression` — la saisie part **telle quelle**. Le serveur la
++   * normalise avec la même fonction que le client *(`normaliserConfirmation`)* :
++   * la nettoyer ici ferait qu'on ne saurait plus, en lisant un journal, ce que
++   * la personne a réellement tapé.
++   */
++  async requestDeletion(confirmation: string): Promise<account.AccountStatusResponse> {
++    return this.parse(await this.call('POST', account.PATHS.suppression, { confirmation }));
++  }
++
++  /** `DELETE /moi/suppression` — annuler dans les trente jours. */
++  async cancelDeletion(): Promise<account.AccountStatusResponse> {
++    return this.parse(await this.call('DELETE', account.PATHS.suppression));
++  }
++
++  /**
++   * `POST /identite/reverifier` — la preuve d'identité *(F0.2, RG-12)*.
++   * Rend la fin de la fenêtre de confiance ; l'appelant n'en fait rien d'autre
++   * que rejouer la requête qui l'a réclamée.
++   */
++  async reverify(body: auth.ReverifySchema): Promise<auth.ReverifyResponse> {
++    return auth.ReverifyResponseSchema.parse(await this.call('POST', '/identite/reverifier', body));
++  }
++
++  /**
++   * Demande un code par courriel, pour un compte sans mot de passe *(RG-12)*.
++   * Même route que la connexion, avec la finalité `reverify`.
++   */
++  async requestReverifyCode(email: string): Promise<auth.OtpResponse> {
++    return auth.OtpResponseSchema.parse(
++      await this.call('POST', '/identite/otp/emettre', { email, purpose: 'reverify' }),
++    );
++  }
++
++  private parse(raw: unknown): account.AccountStatusResponse {
++    return account.AccountStatusResponseSchema.parse(raw);
++  }
++
++  private async call(method: string, path: string, body?: unknown): Promise<unknown> {
++    const headers: Record<string, string> = { [HEADERS.language]: this.language };
++    if (body !== undefined) headers['Content-Type'] = 'application/json';
++    const token = this.options.token?.();
++    if (token) headers['Authorization'] = `Bearer ${token}`;
++    if (method !== 'GET') headers[HEADERS.idempotency] = this.newKey();
++    if (this.options.dataSaver) headers[HEADERS.dataSaver] = '1';
++
++    let response: Response;
++    try {
++      response = await this.f(`${this.options.base}${path}`, {
++        method,
++        headers,
++        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
++      });
++    } catch {
++      throw new Offline('pas de connexion');
++    }
++
++    const read: unknown = await response.json().catch(() => null);
++    if (!response.ok) {
++      const enveloppe =
++        read !== null && typeof read === 'object'
++          ? (read as Partial<ApiError> & { blocages?: unknown })
++          : null;
++      throw new AccountRequestFailed(response.status, enveloppe);
++    }
++    return read;
++  }
++}
+diff --git a/packages/identite/src/account-flow.ts b/packages/identite/src/account-flow.ts
+index 2cca573..13c27a6 100644
+--- a/packages/identite/src/account-flow.ts
++++ b/packages/identite/src/account-flow.ts
+@@ -1,4 +1,498 @@
+ /**
+- * Le parcours « Mon compte » — logique partagée (F0.11). Squelette (#24).
++ * Le parcours « Mon compte » — F0.11, sans écran
++ *
++ * **Tout ce qu'un écran décide sans dessiner est ici** : quelle pastille, quelles
++ * lignes, le bouton destructif est-il actif, combien de jours restent, que faire
++ * d'un 403, d'un 409, d'un 404. Pur — ni React, ni réseau, ni horloge lue en
++ * douce : `now` est un paramètre. Ce qui rend chaque règle du design
++ * *(docs/design/F0.11-suppression.md)* vérifiable sans téléphone.
++ *
++ * **Une seule machine pour quatre écrans (A à D).** Ce sont quatre vues du même
++ * compte : le 202 de C doit être vu par D sans un second `GET`, la réactivation
++ * du bandeau doit changer la pastille de A. Quatre états séparés auraient à se
++ * resynchroniser — c'est-à-dire à diverger un jour.
+  */
+-export {};
++import { account } from '@jp/contracts';
++import { date, integer } from '@jp/i18n';
++
++import { Offline } from './api.js';
++import { AccountRequestFailed } from './account-api.js';
++import { ACCOUNT_LABELS } from './account-labels.js';
++import type { ScreenLanguage } from './labels.js';
++import { fill } from './verification-labels.js';
++
++// ═══════════════════════════════════════════════════════════════════════════
++// Les refus, classés par geste à faire
++// ═══════════════════════════════════════════════════════════════════════════
++
++export type AccountGesture = 'deactivate' | 'reactivate' | 'delete' | 'cancel';
++
++/**
++ * Six issues, une par réaction de l'écran — pas une par code d'erreur.
++ * `CONFIRMATION_INVALIDE` n'a pas de case : le bouton ne s'active qu'avec un mot
++ * valide, et un serveur qui le refuserait quand même tombe dans `other`, avec
++ * son message traduit.
++ */
++export type AccountFailure =
++  | { readonly kind: 'offline' }
++  | { readonly kind: 'reverify' }
++  | { readonly kind: 'blocked'; readonly blocages: readonly account.Blocker[] }
++  | { readonly kind: 'nothing-to-cancel' }
++  | { readonly kind: 'suspended' }
++  | { readonly kind: 'other'; readonly message: string };
++
++export function failureOf(error: unknown): AccountFailure {
++  if (error instanceof Offline) return { kind: 'offline' };
++  if (!(error instanceof AccountRequestFailed)) return { kind: 'other', message: '' };
++  const code = error.body?.code;
++  if (error.status === 403 && code === 'REVERIFICATION_REQUISE') return { kind: 'reverify' };
++  if (error.status === 403 && code === 'COMPTE_SUSPENDU') return { kind: 'suspended' };
++  if (error.status === 404 && code === 'SUPPRESSION_ABSENTE') return { kind: 'nothing-to-cancel' };
++  if (error.status === 409) {
++    // Le 409 porte les blocages *(contrat `DeletionBlockedSchema`)* : l'écran
++    // se redessine sans refaire de `GET`. Un corps illisible retombe en `other`
++    // plutôt que d'afficher un écran bloqué sans dire par quoi.
++    const lu = account.DeletionBlockedSchema.safeParse(error.body);
++    if (lu.success) return { kind: 'blocked', blocages: lu.data.blocages };
++  }
++  return { kind: 'other', message: error.body?.message ?? '' };
++}
++
++// ═══════════════════════════════════════════════════════════════════════════
++// L'état et ses transitions
++// ═══════════════════════════════════════════════════════════════════════════
++
++/** Ce qu'une région vivante doit annoncer, une fois. */
++export type AccountNotice =
++  'reactivated' | 'cancelled' | 'blocked-now' | 'nothing-to-cancel' | 'reverify-abandoned';
++
++export interface AccountState {
++  /** Le dernier état reçu. Gardé hors ligne : c'est « le dernier état connu » du design. */
++  readonly account: account.AccountStatusResponse | null;
++  readonly loading: boolean;
++  /** Le chargement a échoué ET on n'a rien à montrer. */
++  readonly loadFailed: boolean;
++  readonly offline: boolean;
++  /** Le geste en vol. Un seul à la fois : les boutons se désactivent tous. */
++  readonly pending: AccountGesture | null;
++  /** Le dernier envoi refusé, pour le message sous le bon bouton. */
++  readonly failure: { readonly gesture: AccountGesture; readonly failure: AccountFailure } | null;
++  readonly notice: AccountNotice | null;
++  /** La saisie de C. Vit ici pour survivre à la modale de preuve (403). */
++  readonly confirmation: string;
++  /** Sortie du champ au moins une fois : l'aide devient « ce n'est pas le mot ». */
++  readonly confirmationTouched: boolean;
++  /** La modale de preuve d'identité est ouverte. */
++  readonly proofRequested: boolean;
++}
++
++export const initialAccountState: AccountState = {
++  account: null,
++  loading: true,
++  loadFailed: false,
++  offline: false,
++  pending: null,
++  failure: null,
++  notice: null,
++  confirmation: '',
++  confirmationTouched: false,
++  proofRequested: false,
++};
++
++export type AccountEvent =
++  | { readonly type: 'load-start' }
++  | { readonly type: 'load-ok'; readonly account: account.AccountStatusResponse }
++  | { readonly type: 'load-failed'; readonly failure: AccountFailure }
++  /** Une lecture revenue après un geste : périmée, jetée. */
++  | { readonly type: 'load-dropped' }
++  | { readonly type: 'offline' }
++  | { readonly type: 'online' }
++  | { readonly type: 'type'; readonly value: string }
++  | { readonly type: 'blur' }
++  | { readonly type: 'send'; readonly gesture: AccountGesture }
++  | {
++      readonly type: 'sent';
++      readonly gesture: AccountGesture;
++      readonly account: account.AccountStatusResponse;
++    }
++  | {
++      readonly type: 'send-failed';
++      readonly gesture: AccountGesture;
++      readonly failure: AccountFailure;
++    }
++  | { readonly type: 'proof-ok' }
++  | { readonly type: 'proof-abandoned' }
++  | { readonly type: 'notice-read' };
++
++const ANNONCE_DU_SUCCES: Readonly<Partial<Record<AccountGesture, AccountNotice>>> = {
++  reactivate: 'reactivated',
++  cancel: 'cancelled',
++};
++
++export function reduceAccount(state: AccountState, event: AccountEvent): AccountState {
++  switch (event.type) {
++    case 'load-start':
++      return { ...state, loading: true };
++    case 'load-ok':
++      // Une réponse reçue prouve le réseau : l'état hors ligne tombe avec elle.
++      return {
++        ...state,
++        account: event.account,
++        loading: false,
++        loadFailed: false,
++        offline: false,
++      };
++    case 'load-dropped':
++      return { ...state, loading: false };
++    case 'load-failed':
++      // **Un `fetch` rejeté ne prouve PAS la coupure** : API injoignable,
++      // portail Wi-Fi, délai dépassé. Seul l'abonnement au réseau pose
++      // `offline` — sinon rien ne le lèverait, puisque le réseau n'a pas
++      // changé, et tous les boutons resteraient éteints.
++      return {
++        ...state,
++        loading: false,
++        // Un rechargement raté ne vide pas l'écran : il garde ce qu'il sait.
++        loadFailed: state.account === null,
++      };
++    case 'offline':
++      return { ...state, offline: true };
++    case 'online':
++      return { ...state, offline: false };
++    case 'type':
++      // Une frappe efface le refus d'envoi : il parlait de la saisie d'avant.
++      return {
++        ...state,
++        confirmation: event.value,
++        failure: state.failure?.gesture === 'delete' ? null : state.failure,
++      };
++    case 'blur':
++      return { ...state, confirmationTouched: true };
++    case 'send':
++      // Un geste à la fois. Le second appui, pendant le premier, n'existe pas.
++      if (state.pending !== null) return state;
++      return { ...state, pending: event.gesture, failure: null, notice: null };
++    case 'sent':
++      return {
++        ...state,
++        account: event.account,
++        pending: null,
++        offline: false,
++        failure: null,
++        notice: ANNONCE_DU_SUCCES[event.gesture] ?? null,
++        ...(event.gesture === 'delete' ? { confirmation: '', confirmationTouched: false } : {}),
++      };
++    case 'send-failed':
++      return failed(state, event.gesture, event.failure);
++    case 'proof-ok':
++      return { ...state, proofRequested: false };
++    case 'proof-abandoned':
++      // Retour à C, champ INTACT *(design §1)* : retaper le mot serait une punition.
++      return { ...state, proofRequested: false, notice: 'reverify-abandoned' };
++    case 'notice-read':
++      return { ...state, notice: null };
++  }
++}
++
++function failed(state: AccountState, gesture: AccountGesture, f: AccountFailure): AccountState {
++  const base = { ...state, pending: null };
++  switch (f.kind) {
++    case 'offline':
++      // Même règle qu'au chargement : c'est l'abonnement au réseau qui dit
++      // « hors ligne », pas un envoi raté. Le refus est gardé, le bouton se
++      // rallume, la personne peut réessayer.
++      return { ...base, failure: { gesture, failure: f } };
++    case 'reverify':
++      // Pas un échec : une étape. Le hook rejouera la même requête après la preuve.
++      return { ...base, proofRequested: true };
++    case 'blocked':
++      // Une commande est née entre l'ouverture de C et l'appui. L'écran bascule
++      // dans le cas bloqué avec les blocages REÇUS, et le champ est vidé : il
++      // ne sera même plus monté (D-6), le garder rempli ferait un mot fantôme.
++      return {
++        ...base,
++        account: base.account ? { ...base.account, blocages: [...f.blocages] } : base.account,
++        confirmation: '',
++        confirmationTouched: false,
++        notice: 'blocked-now',
++      };
++    case 'nothing-to-cancel':
++      return { ...base, notice: 'nothing-to-cancel' };
++    case 'suspended':
++      return {
++        ...base,
++        account: base.account ? { ...base.account, statut: 'suspended' } : base.account,
++        failure: { gesture, failure: f },
++      };
++    case 'other':
++      return { ...base, failure: { gesture, failure: f } };
++  }
++}
++
++// ═══════════════════════════════════════════════════════════════════════════
++// Ce que les écrans lisent
++// ═══════════════════════════════════════════════════════════════════════════
++
++/**
++ * La situation du compte, telle que l'écran la raconte.
++ *
++ * **« Programmée » l'emporte sur « suspendu »** : un compte suspendu peut encore
++ * annuler sa suppression — il reste suspendu *(spec §4, « une sanction survit à
++ * la demande »)*. Montrer « Suspendu » seul lui cacherait l'échéance et le seul
++ * geste qu'il lui reste.
++ */
++export type AccountPhase = 'active' | 'deactivated' | 'scheduled' | 'suspended';
++
++export function phaseOf(a: account.AccountStatusResponse): AccountPhase {
++  if (a.suppressionPrevueLe !== null) return 'scheduled';
++  return a.statut;
++}
++
++/** Les éléments de l'écran A. Un booléen par élément, pour que le rendu n'ait aucun `if` métier. */
++export interface AccountHomeView {
++  readonly phase: AccountPhase;
++  readonly tone: 'success' | 'neutral' | 'danger';
++  readonly showDeactivate: boolean;
++  readonly showDelete: boolean;
++  readonly showScheduledRow: boolean;
++  readonly showReactivate: boolean;
++}
++
++export function homeViewOf(a: account.AccountStatusResponse): AccountHomeView {
++  const phase = phaseOf(a);
++  return {
++    phase,
++    tone: phase === 'active' ? 'success' : phase === 'scheduled' ? 'danger' : 'neutral',
++    showDeactivate: phase === 'active',
++    showDelete: phase === 'active' || phase === 'deactivated',
++    showScheduledRow: phase === 'scheduled',
++    showReactivate: phase === 'deactivated',
++  };
++}
++
++/** Le bandeau global : quelle variante, ou aucune. */
++export type AccountBanner = 'deactivated' | 'deletion' | 'suspended' | null;
++
++export function bannerOf(a: account.AccountStatusResponse | null): AccountBanner {
++  if (a === null) return null;
++  const phase = phaseOf(a);
++  if (phase === 'scheduled') return 'deletion';
++  if (phase === 'active') return null;
++  return phase;
++}
++
++/**
++ * Le nombre de jours affiché sur D *(design §3 D)*.
++ *
++ * `ceil` et non `floor` : à 29 jours et une heure, il reste « 30 jours » de
++ * compte — dire 29 avancerait l'échéance. Borné à `[0, 30]` parce que
++ * l'horloge d'un téléphone dérive : une date du serveur lue avec une horloge
++ * en retard de deux mois ne doit pas afficher « Dans 90 jours ». La date, elle,
++ * vient du serveur et reste vraie ; elle est toujours affichée à côté.
++ */
++export function daysLeft(suppressionPrevueLe: string, now: number): number {
++  const reste = Date.parse(suppressionPrevueLe) - now;
++  if (!Number.isFinite(reste)) return 0;
++  return Math.min(account.DELETION_DELAY_DAYS, Math.max(0, Math.ceil(reste / 86_400_000)));
++}
++
++export function countdownLabel(language: ScreenLanguage, jours: number): string {
++  const t = ACCOUNT_LABELS[language];
++  if (jours === 0) return t.accountScheduledCountdownZero;
++  if (jours === 1) return t.accountScheduledCountdownOne;
++  return fill(t.accountScheduledCountdownOther, { jours: integer(jours, language) });
++}
++
++/** La date d'échéance en mots, fuseau d'Antananarivo. */
++export function deletionDate(language: ScreenLanguage, suppressionPrevueLe: string): string {
++  return date(new Date(suppressionPrevueLe), language);
++}
++
++/** Une ligne de la carte de conséquences. `amount` : le montant à écrire en gras. */
++export interface ConsequenceLine {
++  readonly key: 'cagnotte' | 'orders' | 'reviews' | 'shop' | 'profile';
++  readonly text: string;
++  readonly amount?: string;
++}
++
++/**
++ * Les lignes applicables, dans l'ordre du design — **profil toujours**.
++ *
++ * La carte n'est jamais vide : un compte sans cagnotte, sans commande ni
++ * boutique perd quand même son profil, et une carte « Ce que vous perdrez »
++ * sans ligne dirait qu'on ne perd rien.
++ *
++ * `formatAmount` est injecté : ce paquet ne dépend pas de `@jp/money`, et c'est
++ * `@jp/money` seul qui sait écrire des Ariary (« 4 500 Ar », espace fine).
++ */
++export function consequenceLines(
++  language: ScreenLanguage,
++  c: account.AccountStatusResponse['consequences'],
++  formatAmount: (ariary: number) => string,
++): ConsequenceLine[] {
++  const t = ACCOUNT_LABELS[language];
++  const lignes: ConsequenceLine[] = [];
++  if (c.cagnotte > 0) {
++    const montant = formatAmount(c.cagnotte);
++    lignes.push({
++      key: 'cagnotte',
++      text: fill(t.accountConsequenceCagnotte, { montant }),
++      amount: montant,
++    });
++  }
++  if (c.commandesPassees > 0) {
++    lignes.push({
++      key: 'orders',
++      text:
++        c.commandesPassees === 1
++          ? t.accountConsequenceOrdersOne
++          : fill(t.accountConsequenceOrdersOther, {
++              nombre: integer(c.commandesPassees, language),
++            }),
++    });
++  }
++  if (c.avis > 0) lignes.push({ key: 'reviews', text: t.accountConsequenceReviews });
++  if (c.boutique) lignes.push({ key: 'shop', text: t.accountConsequenceShop });
++  lignes.push({ key: 'profile', text: t.accountConsequenceProfile });
++  return lignes;
++}
++
++/** Où mène le lien d'une carte bloquante. */
++export type BlockerTarget =
++  | { readonly to: 'order'; readonly orderId: string }
++  | { readonly to: 'orders' }
++  | { readonly to: 'studio' };
++
++export interface BlockerCard {
++  readonly code: account.BlockerCode;
++  readonly title: string;
++  readonly body: string;
++  readonly action: string;
++  readonly target: BlockerTarget;
++}
++
++export function blockerCards(
++  language: ScreenLanguage,
++  blocages: readonly account.Blocker[],
++): BlockerCard[] {
++  const t = ACCOUNT_LABELS[language];
++  return blocages.map((b) => {
++    const nombre = integer(b.nombre, language);
++    if (b.code === 'COMMANDE_EN_COURS_ACHAT') {
++      const une = b.nombre === 1;
++      return {
++        code: b.code,
++        title: une
++          ? t.accountBlockerBuyerTitleOne
++          : fill(t.accountBlockerBuyerTitleOther, { nombre }),
++        body: t.accountBlockerBuyerBody,
++        // La commande précise seulement si le serveur l'a nommée : il ne le
++        // fait que pour une seule commande d'achat *(contrat `BlockerSchema`)*.
++        action:
++          une && b.commandeId ? t.accountBlockerBuyerActionOne : t.accountBlockerBuyerActionOther,
++        target: une && b.commandeId ? { to: 'order', orderId: b.commandeId } : { to: 'orders' },
++      };
++    }
++    return {
++      code: b.code,
++      title:
++        b.nombre === 1
++          ? t.accountBlockerSellerTitleOne
++          : fill(t.accountBlockerSellerTitleOther, { nombre }),
++      body: t.accountBlockerSellerBody,
++      action: t.accountBlockerSellerAction,
++      target: { to: 'studio' },
++    };
++  });
++}
++
++/** Le mot affiché dans le libellé du champ — celui de la langue de l'écran. */
++export function confirmationPrompt(language: ScreenLanguage): string {
++  const t = ACCOUNT_LABELS[language];
++  return fill(t.accountConfirmLabel, { mot: t.accountConfirmWord });
++}
++
++/**
++ * Le bouton « Supprimer définitivement » est-il actif ?
++ *
++ * Quatre conditions, toutes nécessaires : un état connu, **aucun blocage**
++ * (sinon le bouton n'est même pas monté — D-6), le mot exact selon la règle
++ * PARTAGÉE avec le serveur (`account.confirmationValide`), du réseau, et rien
++ * en vol. Hors ligne, un mot exact ne suffit pas : les conséquences en cache
++ * peuvent dater, et l'envoi ne partirait pas.
++ */
++export function canSubmitDeletion(state: AccountState): boolean {
++  return (
++    state.account !== null &&
++    state.account.blocages.length === 0 &&
++    account.confirmationValide(state.confirmation) &&
++    !state.offline &&
++    state.pending === null
++  );
++}
++
++/** « Ce n'est pas le mot attendu » : après sortie du champ, avec une valeur fausse et non vide. */
++export function showMismatch(state: AccountState): boolean {
++  return (
++    state.confirmationTouched &&
++    state.confirmation.trim() !== '' &&
++    !account.confirmationValide(state.confirmation)
++  );
++}
++
++/**
++ * Le mot vient-il de DEVENIR exact ? Pour l'annonce au lecteur d'écran, faite
++ * **une fois** à la transition — pas à chaque frappe ensuite *(design §6)*.
++ */
++export function becameValid(before: string, after: string): boolean {
++  return !account.confirmationValide(before) && account.confirmationValide(after);
++}
++
++/** Le texte d'une annonce, dans la langue de l'écran. */
++export function noticeText(language: ScreenLanguage, notice: AccountNotice): string {
++  const t = ACCOUNT_LABELS[language];
++  switch (notice) {
++    case 'reactivated':
++      return t.accountReactivateDone;
++    case 'cancelled':
++      return t.accountCancelDone;
++    case 'blocked-now':
++      return t.accountErrorBlockedNow;
++    case 'nothing-to-cancel':
++      return t.accountErrorNothingToCancel;
++    case 'reverify-abandoned':
++      return t.accountErrorReverifyAbandoned;
++  }
++}
++
++/**
++ * Le message sous le bouton d'un geste — ou `null`.
++ *
++ * **Hors ligne d'abord** : le bouton est désactivé et la phrase dit pourquoi
++ * *(design, état « hors ligne » de chaque écran)*, quel que soit le dernier
++ * refus.
++ *
++ * Le message du serveur est préféré quand il existe : il est déjà traduit, dans
++ * la langue annoncée. Le texte générique « L'envoi n'a pas abouti » ne sert
++ * qu'à une panne sans corps lisible.
++ */
++export function failureText(
++  language: ScreenLanguage,
++  state: AccountState,
++  gesture: AccountGesture,
++): string | null {
++  const t = ACCOUNT_LABELS[language];
++  if (state.offline) return t.accountErrorOfflineAction;
++  if (state.failure?.gesture !== gesture) return null;
++  const f = state.failure.failure;
++  switch (f.kind) {
++    case 'suspended':
++      return t.accountErrorReactivateSuspended;
++    case 'offline':
++      return t.accountErrorSendFailed;
++    case 'other':
++      return f.message !== '' ? f.message : t.accountErrorSendFailed;
++    default:
++      return null;
++  }
++}
+diff --git a/packages/identite/src/account-hook.ts b/packages/identite/src/account-hook.ts
+new file mode 100644
+index 0000000..e133d56
+--- /dev/null
++++ b/packages/identite/src/account-hook.ts
+@@ -0,0 +1,208 @@
++/**
++ * Le hook « Mon compte » — F0.11
++ *
++ * Comme `useVerification`, il n'est ni web ni natif : `react` n'est pas un
++ * moteur de rendu. Les règles vivent dans `account-flow.ts`, pures ; ce fichier
++ * n'ajoute que ce qui a besoin du réseau : charger, envoyer, et **rejouer la
++ * suppression après la preuve d'identité**.
++ *
++ * **Le rejeu est ici, et pas dans l'écran, pour une raison précise** : il doit
++ * repartir avec la saisie EXACTE de la personne, sans lui faire retaper
++ * « SUPPRIMER » *(design §1)*. La saisie vit dans le réducteur ; le hook la lit
++ * au moment du rejeu par une référence tenue à jour à chaque rendu. Un écran
++ * qui rejouerait lui-même devrait garder une copie du mot — une seconde source
++ * de vérité, qui finirait par ne plus dire la même chose que le champ.
++ */
++import { useCallback, useEffect, useReducer, useRef } from 'react';
++import type { auth } from '@jp/contracts';
++
++import type { AccountClient } from './account-api.js';
++import {
++  failureOf,
++  initialAccountState,
++  reduceAccount,
++  type AccountFailure,
++  type AccountGesture,
++  type AccountState,
++} from './account-flow.js';
++import type { NetworkSubscription } from './hook.js';
++
++export interface AccountOptions {
++  readonly client: Pick<
++    AccountClient,
++    | 'status'
++    | 'deactivate'
++    | 'reactivate'
++    | 'requestDeletion'
++    | 'cancelDeletion'
++    | 'reverify'
++    | 'requestReverifyCode'
++  >;
++  readonly subscribeNetwork?: NetworkSubscription;
++}
++
++export interface UseAccount {
++  readonly state: AccountState;
++  readonly reload: () => Promise<void>;
++  readonly deactivate: () => Promise<boolean>;
++  readonly reactivate: () => Promise<boolean>;
++  /** Rend `true` sur un 202. Un 403 n'est PAS un échec : la modale s'ouvre. */
++  readonly requestDeletion: () => Promise<boolean>;
++  readonly cancelDeletion: () => Promise<boolean>;
++  readonly setConfirmation: (value: string) => void;
++  readonly blurConfirmation: () => void;
++  /**
++   * La preuve, puis le rejeu. Rend le refus de la PREUVE (mauvais mot de passe,
++   * code faux), à afficher dans la modale — ou `null` si elle est passée.
++   */
++  readonly prove: (body: auth.ReverifySchema) => Promise<AccountFailure | null>;
++  readonly requestProofCode: (email: string) => Promise<AccountFailure | null>;
++  readonly abandonProof: () => void;
++  readonly readNotice: () => void;
++}
++
++export function useAccount(options: AccountOptions): UseAccount {
++  const [state, dispatch] = useReducer(reduceAccount, initialAccountState);
++
++  // Les options dans une référence, comme `useVerification` : l'appelant
++  // construit souvent le client en ligne, un objet neuf par rendu. Dépendre de
++  // lui relancerait le chargement à chaque rendu — donc un rendu de plus : une
++  // boucle. Les rappels lisent toujours le client d'aujourd'hui sans en dépendre.
++  const opts = useRef(options);
++  opts.current = options;
++
++  // La saisie courante, lue par le rejeu. Mise à jour à chaque rendu : c'est
++  // la seule façon qu'un rappel créé une fois voie la valeur d'aujourd'hui.
++  const courant = useRef(state);
++  courant.current = state;
++
++  // Aucune écriture d'état après démontage — la personne a pu quitter l'écran
++  // pendant qu'une requête volait.
++  const vivant = useRef(true);
++  useEffect(() => {
++    vivant.current = true;
++    return () => {
++      vivant.current = false;
++    };
++  }, []);
++
++  // Le numéro du dernier geste envoyé. Une lecture partie AVANT un geste et
++  // revenue APRÈS porte un état périmé : sur un réseau instable, elle
++  // remettrait « Actif » sur un compte qu'on vient de désactiver.
++  const generation = useRef(0);
++
++  const reload = useCallback(async () => {
++    const partie = generation.current;
++    dispatch({ type: 'load-start' });
++    try {
++      const account = await opts.current.client.status();
++      if (!vivant.current) return;
++      if (partie === generation.current) dispatch({ type: 'load-ok', account });
++      else dispatch({ type: 'load-dropped' });
++    } catch (e) {
++      if (vivant.current) dispatch({ type: 'load-failed', failure: failureOf(e) });
++    }
++  }, []);
++
++  useEffect(() => {
++    void reload();
++  }, [reload]);
++
++  useEffect(() => {
++    const abonner = opts.current.subscribeNetwork;
++    if (!abonner) return undefined;
++    // L'abonnement émet l'état courant dès l'inscription : sans ce drapeau,
++    // chaque ouverture ferait deux `GET` (le montage, puis ce « retour »).
++    let etaitHorsLigne = false;
++    return abonner({
++      onOffline: () => {
++        etaitHorsLigne = true;
++        dispatch({ type: 'offline' });
++      },
++      onOnline: () => {
++        dispatch({ type: 'online' });
++        // Le vrai retour du réseau recharge : l'état en cache peut dater.
++        if (etaitHorsLigne) void reload();
++        etaitHorsLigne = false;
++      },
++    });
++  }, [reload]);
++
++  const send = useCallback(
++    async (gesture: AccountGesture, call: () => ReturnType<AccountClient['status']>) => {
++      if (courant.current.pending !== null) return false;
++      generation.current += 1;
++      dispatch({ type: 'send', gesture });
++      try {
++        const account = await call();
++        if (vivant.current) dispatch({ type: 'sent', gesture, account });
++        return true;
++      } catch (e) {
++        const failure = failureOf(e);
++        if (!vivant.current) return false;
++        dispatch({ type: 'send-failed', gesture, failure });
++        // Deux refus disent que l'écran a un état périmé : on le relit.
++        if (failure.kind === 'nothing-to-cancel' || failure.kind === 'suspended') void reload();
++        return false;
++      }
++    },
++    [reload],
++  );
++
++  const requestDeletion = useCallback(
++    () => send('delete', () => opts.current.client.requestDeletion(courant.current.confirmation)),
++    [send],
++  );
++
++  const prove = useCallback(
++    async (body: auth.ReverifySchema): Promise<AccountFailure | null> => {
++      try {
++        await opts.current.client.reverify(body);
++      } catch (e) {
++        return failureOf(e);
++      }
++      // La personne a pu refermer la modale pendant que la preuve volait.
++      // Elle a dit « non » : on ne supprime pas, même si la preuve est passée.
++      if (!vivant.current || !courant.current.proofRequested) return null;
++      dispatch({ type: 'proof-ok' });
++      // Le rejeu : même requête, même saisie. La fenêtre de confiance vient
++      // de s'ouvrir, le serveur ne redemandera pas de preuve pendant dix minutes.
++      await requestDeletion();
++      return null;
++    },
++    [requestDeletion],
++  );
++
++  const requestProofCode = useCallback(async (email: string): Promise<AccountFailure | null> => {
++    try {
++      await opts.current.client.requestReverifyCode(email);
++      return null;
++    } catch (e) {
++      return failureOf(e);
++    }
++  }, []);
++
++  return {
++    state,
++    reload,
++    deactivate: useCallback(
++      () => send('deactivate', () => opts.current.client.deactivate()),
++      [send],
++    ),
++    reactivate: useCallback(
++      () => send('reactivate', () => opts.current.client.reactivate()),
++      [send],
++    ),
++    requestDeletion,
++    cancelDeletion: useCallback(
++      () => send('cancel', () => opts.current.client.cancelDeletion()),
++      [send],
++    ),
++    setConfirmation: useCallback((value: string) => dispatch({ type: 'type', value }), []),
++    blurConfirmation: useCallback(() => dispatch({ type: 'blur' }), []),
++    prove,
++    requestProofCode,
++    abandonProof: useCallback(() => dispatch({ type: 'proof-abandoned' }), []),
++    readNotice: useCallback(() => dispatch({ type: 'notice-read' }), []),
++  };
++}
+diff --git a/packages/identite/src/account-labels.ts b/packages/identite/src/account-labels.ts
+new file mode 100644
+index 0000000..e4a7861
+--- /dev/null
++++ b/packages/identite/src/account-labels.ts
+@@ -0,0 +1,281 @@
++/**
++ * Les libellés « Mon compte » — F0.11, repris mot pour mot du design
++ * *(docs/design/F0.11-suppression.md §7)*
++ *
++ * **MG et FR seulement**, comme `labels.ts`, `VERIFICATION_LABELS` et
++ * `BADGE_LABELS` : ce sont les mots d'un écran, pas des messages du serveur.
++ *
++ * ⚠ **Le malgache est proposé, non certifié** : « tahiry » pour la cagnotte,
++ * « Hamelona » pour réactiver et les neuf chaînes `reverify*` attendent une
++ * relecture par un locuteur.
++ *
++ * **Les `reverify*` ne viennent pas du design F0.11.** L'écran de preuve
++ * d'identité appartient à F0.2 *(RG-12)*, dont le frontend n'est pas encore
++ * livré ; #28 le monte parce que la suppression en a besoin *(design §1)*. Ses
++ * mots vivent ici en attendant, sous un préfixe à part pour être déplacés d'un
++ * bloc le jour où F0.2 aura son propre fichier.
++ *
++ * Variables : `{montant}` (déjà formaté par `@jp/money`), `{nombre}`
++ * (`integer()` de `@jp/i18n`), `{date}` (`date()`), `{jours}`, `{mot}`,
++ * `{email}` — remplies par `fill` de `verification-labels.ts`.
++ */
++import type { ScreenLanguage } from './labels.js';
++
++export interface AccountLabels {
++  readonly accountTitle: string;
++  readonly accountStatusLabel: string;
++  readonly accountStatusActive: string;
++  readonly accountStatusDeactivated: string;
++  readonly accountStatusDeletionScheduled: string;
++  readonly accountStatusSuspended: string;
++  readonly accountStatusActiveHelp: string;
++  readonly accountStatusDeactivatedHelp: string;
++  readonly accountDeactivateRow: string;
++  readonly accountDeactivateRowHelp: string;
++  readonly accountDeleteRow: string;
++  readonly accountDeleteRowHelp: string;
++  readonly accountReactivateButton: string;
++  readonly accountDeactivateTitle: string;
++  readonly accountDeactivateIntro: string;
++  readonly accountDeactivatePointHidden: string;
++  readonly accountDeactivatePointKept: string;
++  readonly accountDeactivatePointReturn: string;
++  readonly accountDeactivateButton: string;
++  readonly accountDeleteTitle: string;
++  readonly accountDeleteIntro: string;
++  readonly accountDeleteConsequencesTitle: string;
++  readonly accountConsequenceCagnotte: string;
++  readonly accountConsequenceOrdersOne: string;
++  readonly accountConsequenceOrdersOther: string;
++  readonly accountConsequenceReviews: string;
++  readonly accountConsequenceShop: string;
++  readonly accountConsequenceProfile: string;
++  readonly accountDeleteBlockersTitle: string;
++  readonly accountBlockerBuyerTitleOne: string;
++  readonly accountBlockerBuyerTitleOther: string;
++  readonly accountBlockerBuyerBody: string;
++  readonly accountBlockerBuyerActionOne: string;
++  readonly accountBlockerBuyerActionOther: string;
++  readonly accountBlockerSellerTitleOne: string;
++  readonly accountBlockerSellerTitleOther: string;
++  readonly accountBlockerSellerBody: string;
++  readonly accountBlockerSellerAction: string;
++  readonly accountDeleteBlockedFooter: string;
++  readonly accountConfirmWord: string;
++  readonly accountConfirmLabel: string;
++  readonly accountConfirmHelp: string;
++  readonly accountConfirmMismatch: string;
++  readonly accountConfirmReadyA11y: string;
++  readonly accountDeleteButton: string;
++  readonly accountDeleteButtonHintDisabled: string;
++  readonly accountDeleteAlternative: string;
++  readonly accountScheduledTitle: string;
++  readonly accountScheduledCountdownZero: string;
++  readonly accountScheduledCountdownOne: string;
++  readonly accountScheduledCountdownOther: string;
++  readonly accountScheduledDate: string;
++  readonly accountScheduledBody: string;
++  readonly accountScheduledPostponed: string;
++  readonly accountCancelButton: string;
++  readonly accountCancelHelp: string;
++  readonly accountCancelDone: string;
++  readonly accountBannerDeactivated: string;
++  readonly accountBannerReactivate: string;
++  readonly accountBannerDeletion: string;
++  readonly accountBannerCancel: string;
++  readonly accountBannerSuspended: string;
++  readonly accountReactivateDone: string;
++  readonly accountErrorLoadTitle: string;
++  readonly accountErrorOfflineAction: string;
++  readonly accountErrorBlockedNow: string;
++  readonly accountErrorReactivateSuspended: string;
++  readonly accountErrorNothingToCancel: string;
++  readonly accountErrorSendFailed: string;
++  readonly accountErrorReverifyAbandoned: string;
++  readonly reverifyTitle: string;
++  readonly reverifyIntro: string;
++  readonly reverifyPasswordLabel: string;
++  readonly reverifyPasswordButton: string;
++  readonly reverifyCodeLink: string;
++  readonly reverifyCodeSent: string;
++  readonly reverifyCodeLabel: string;
++  readonly reverifyPasswordLink: string;
++  readonly reverifyCancel: string;
++}
++
++const MG: AccountLabels = {
++  accountTitle: 'Ny kaontiko',
++  accountStatusLabel: 'TOETRAN’NY KAONTY',
++  accountStatusActive: 'Miasa',
++  accountStatusDeactivated: 'Miato',
++  accountStatusDeletionScheduled: 'Famafana voalahatra',
++  accountStatusSuspended: 'Nampiatoin’ny JP',
++  accountStatusActiveHelp: 'Hita ny mombamomba anao sy ny fivarotanao.',
++  accountStatusDeactivatedHelp: 'Tsy misy mahita ny mombamomba anao na ny fivarotanao.',
++  accountDeactivateRow: 'Hampiato ny kaontiko',
++  accountDeactivateRowHelp: 'Fiatoana — miverena rehefa tianao',
++  accountDeleteRow: 'Hamafa ny kaontiko',
++  accountDeleteRowHelp: 'Tsy azo averina afaka 30 andro',
++  accountReactivateButton: 'Hamelona ny kaontiko',
++  accountDeactivateTitle: 'Hampiato ny kaontiko',
++  accountDeactivateIntro: 'Miato vetivety ny kaontinao. Tsy misy voafafa.',
++  accountDeactivatePointHidden: 'Tsy hita intsony ny mombamomba anao sy ny fivarotanao.',
++  accountDeactivatePointKept: 'Voatahiry avokoa ny baikonao, ny hevitrao ary ny tahirinao.',
++  accountDeactivatePointReturn: 'Raha hiverina, midira indray ary tsindrio ny « Hamelona ».',
++  accountDeactivateButton: 'Hampiato ny kaontiko',
++  accountDeleteTitle: 'Hamafa ny kaontiko',
++  accountDeleteIntro:
++    'Hatsahatra avy hatrany ny kaontinao, ary hofafana afaka 30 andro. Mandritra izany dia azonao foanana.',
++  accountDeleteConsequencesTitle: 'Izay ho very aminao',
++  accountConsequenceCagnotte: 'Ho very ny tahirinao {montant}',
++  accountConsequenceOrdersOne: 'Tsy ho azo jerena intsony ny baiko nataonao',
++  accountConsequenceOrdersOther: 'Tsy ho azo jerena intsony ireo baiko {nombre} nataonao',
++  accountConsequenceReviews: 'Hijanona ho hita ny hevitrao, fa tsy misy anaranao',
++  accountConsequenceShop: 'Hanjavona ny fivarotanao',
++  accountConsequenceProfile: 'Ho voafafa ny mombamomba anao, ny fanarahanao ary ny safidinao',
++  accountDeleteBlockersTitle: 'Alohan’ny hamafana',
++  accountBlockerBuyerTitleOne: 'Baiko 1 mbola mandeha',
++  accountBlockerBuyerTitleOther: 'Baiko {nombre} mbola mandeha',
++  accountBlockerBuyerBody: 'Azonao fafana ny kaontinao rehefa voaray sy voamarinao ny baiko.',
++  accountBlockerBuyerActionOne: 'Hijery ny baikoko',
++  accountBlockerBuyerActionOther: 'Hijery ny baikoko',
++  accountBlockerSellerTitleOne: 'Baiko 1 tsy mbola vita ao amin’ny fivarotanao',
++  accountBlockerSellerTitleOther: 'Baiko {nombre} tsy mbola vita ao amin’ny fivarotanao',
++  accountBlockerSellerBody: 'Alefaso na foano ny baiko mbola mandeha.',
++  accountBlockerSellerAction: 'Hanokatra ny studio',
++  accountDeleteBlockedFooter: 'Ho azo atao ny famafana rehefa voavaha ireo.',
++  accountConfirmWord: 'FAFAO',
++  accountConfirmLabel: 'SORATY « {mot} » HANAMAFISANA',
++  accountConfirmHelp: 'Na sora-baventy na sora-madinika, mitovy ihany.',
++  accountConfirmMismatch: 'Tsy io ilay teny. Soraty « {mot} ».',
++  accountConfirmReadyA11y: 'Marina ilay teny. Azo tsindriana ny bokotra Hamafa tanteraka.',
++  accountDeleteButton: 'Hamafa tanteraka',
++  accountDeleteButtonHintDisabled: 'Soraty aloha ilay teny angatahina ao amin’ny saha.',
++  accountDeleteAlternative: 'Hampiato vetivety fotsiny',
++  accountScheduledTitle: 'Famafana voalahatra',
++  accountScheduledCountdownZero: 'Anio',
++  accountScheduledCountdownOne: 'Afaka 1 andro',
++  accountScheduledCountdownOther: 'Afaka {jours} andro',
++  accountScheduledDate: 'Hofafana ny kaontinao amin’ny {date}.',
++  accountScheduledBody:
++    'Mandra-pahatongan’izay dia miato izy : tsy misy mahita ny mombamomba anao na ny fivarotanao.',
++  accountScheduledPostponed:
++    'Nahemotra ny famafana : mbola misy baiko mandeha. Hatao izy rehefa vita ny baiko.',
++  accountCancelButton: 'Foanana ny famafana',
++  accountCancelHelp: 'Hiasa indray avy hatrany ny kaontinao.',
++  accountCancelDone: 'Nofoanana ny famafana. Miasa indray ny kaontinao.',
++  accountBannerDeactivated: 'Miato ny kaontinao',
++  accountBannerReactivate: 'Hamelona',
++  accountBannerDeletion: 'Hofafana amin’ny {date}',
++  accountBannerCancel: 'Foanana',
++  accountBannerSuspended: 'Nampiatoin’ny JP ny kaontinao',
++  accountReactivateDone: 'Miasa indray ny kaontinao.',
++  accountErrorLoadTitle: 'Tsy afaka naseho ny kaontinao',
++  accountErrorOfflineAction: 'Tsy misy fifandraisana. Mila tambajotra ity asa ity.',
++  accountErrorBlockedNow: 'Nisy baiko vao nanomboka : tsy azo atao aloha ny famafana.',
++  accountErrorReactivateSuspended: 'Nampiatoin’ny JP ny kaontinao : tsy azonao velomina irery izy.',
++  accountErrorNothingToCancel: 'Efa nofoanana io famafana io.',
++  accountErrorSendFailed: 'Tsy tafita ny fandefasana. Andramo indray.',
++  accountErrorReverifyAbandoned: 'Tsy nisy voafafa : tsy voamarina ny maha-ianao anao.',
++  // ── Preuve d’identité (F0.2, RG-12) — montée par #28 ──────────────────
++  reverifyTitle: 'Hamafiso fa ianao io',
++  reverifyIntro: 'Alohan’ny handaminana ny famafana, porofoy fa anao ity kaonty ity.',
++  reverifyPasswordLabel: 'TENIMIAFINA',
++  reverifyPasswordButton: 'Hamafisina',
++  reverifyCodeLink: 'Handray kaody amin’ny mailaka',
++  reverifyCodeSent: 'Nalefa any amin’ny {email} ny kaody misy isa enina.',
++  reverifyCodeLabel: 'KAODY VOARAY TAMIN’NY MAILAKA',
++  reverifyPasswordLink: 'Hampiasa ny tenimiafiko',
++  reverifyCancel: 'Foanana',
++};
++
++const FR: AccountLabels = {
++  accountTitle: 'Mon compte',
++  accountStatusLabel: 'ÉTAT DU COMPTE',
++  accountStatusActive: 'Actif',
++  accountStatusDeactivated: 'Désactivé',
++  accountStatusDeletionScheduled: 'Suppression prévue',
++  accountStatusSuspended: 'Suspendu par JP',
++  accountStatusActiveHelp: 'Votre profil et votre boutique sont visibles.',
++  accountStatusDeactivatedHelp: 'Personne ne voit votre profil ni votre boutique.',
++  accountDeactivateRow: 'Désactiver mon compte',
++  accountDeactivateRowHelp: 'Une pause — revenez quand vous voulez',
++  accountDeleteRow: 'Supprimer mon compte',
++  accountDeleteRowHelp: 'Définitif après 30 jours',
++  accountReactivateButton: 'Réactiver mon compte',
++  accountDeactivateTitle: 'Désactiver mon compte',
++  accountDeactivateIntro: 'Votre compte se met en pause. Rien n’est effacé.',
++  accountDeactivatePointHidden: 'Votre profil et votre boutique n’apparaissent plus à personne.',
++  accountDeactivatePointKept: 'Vos commandes, vos avis et votre cagnotte sont conservés.',
++  accountDeactivatePointReturn: 'Pour revenir, reconnectez-vous et touchez « Réactiver ».',
++  accountDeactivateButton: 'Désactiver mon compte',
++  accountDeleteTitle: 'Supprimer mon compte',
++  accountDeleteIntro:
++    'Votre compte sera désactivé tout de suite, puis supprimé dans 30 jours. D’ici là, vous pouvez annuler.',
++  accountDeleteConsequencesTitle: 'Ce que vous perdrez',
++  accountConsequenceCagnotte: 'Votre cagnotte de {montant} sera perdue',
++  accountConsequenceOrdersOne: 'Votre commande passée ne sera plus consultable',
++  accountConsequenceOrdersOther: 'Vos {nombre} commandes passées ne seront plus consultables',
++  accountConsequenceReviews: 'Vos avis resteront en ligne, sans votre nom',
++  accountConsequenceShop: 'Votre boutique disparaîtra',
++  accountConsequenceProfile: 'Votre profil, vos abonnements et vos préférences seront effacés',
++  accountDeleteBlockersTitle: 'Avant de pouvoir supprimer',
++  accountBlockerBuyerTitleOne: '1 commande en cours',
++  accountBlockerBuyerTitleOther: '{nombre} commandes en cours',
++  accountBlockerBuyerBody:
++    'Vous pourrez supprimer votre compte une fois la commande reçue et confirmée.',
++  accountBlockerBuyerActionOne: 'Voir ma commande',
++  accountBlockerBuyerActionOther: 'Voir mes commandes',
++  accountBlockerSellerTitleOne: '1 commande à traiter dans votre boutique',
++  accountBlockerSellerTitleOther: '{nombre} commandes à traiter dans votre boutique',
++  accountBlockerSellerBody: 'Expédiez ou annulez vos commandes en cours.',
++  accountBlockerSellerAction: 'Ouvrir le studio',
++  accountDeleteBlockedFooter: 'La suppression sera possible une fois ces points réglés.',
++  accountConfirmWord: 'SUPPRIMER',
++  accountConfirmLabel: 'TAPEZ « {mot} » POUR CONFIRMER',
++  accountConfirmHelp: 'Majuscules ou minuscules, peu importe.',
++  accountConfirmMismatch: 'Ce n’est pas le mot attendu. Tapez « {mot} ».',
++  accountConfirmReadyA11y: 'Mot correct. Le bouton Supprimer définitivement est actif.',
++  accountDeleteButton: 'Supprimer définitivement',
++  accountDeleteButtonHintDisabled: 'Tapez d’abord le mot demandé dans le champ.',
++  accountDeleteAlternative: 'Désactiver temporairement à la place',
++  accountScheduledTitle: 'Suppression programmée',
++  accountScheduledCountdownZero: 'Aujourd’hui',
++  accountScheduledCountdownOne: 'Dans 1 jour',
++  accountScheduledCountdownOther: 'Dans {jours} jours',
++  accountScheduledDate: 'Votre compte sera supprimé le {date}.',
++  accountScheduledBody:
++    'D’ici là, il reste désactivé : personne ne voit votre profil ni votre boutique.',
++  accountScheduledPostponed:
++    'Suppression reportée : une commande est encore en cours. Elle aura lieu dès que la commande sera terminée.',
++  accountCancelButton: 'Annuler la suppression',
++  accountCancelHelp: 'Votre compte redeviendra actif tout de suite.',
++  accountCancelDone: 'Suppression annulée. Votre compte est de nouveau actif.',
++  accountBannerDeactivated: 'Votre compte est désactivé',
++  accountBannerReactivate: 'Réactiver',
++  accountBannerDeletion: 'Suppression prévue le {date}',
++  accountBannerCancel: 'Annuler',
++  accountBannerSuspended: 'Votre compte est suspendu par JP',
++  accountReactivateDone: 'Votre compte est de nouveau actif.',
++  accountErrorLoadTitle: 'Impossible d’afficher votre compte',
++  accountErrorOfflineAction: 'Pas de connexion. Cette action demande du réseau.',
++  accountErrorBlockedNow:
++    'Une commande vient de commencer : la suppression n’est plus possible pour l’instant.',
++  accountErrorReactivateSuspended:
++    'Votre compte a été suspendu par JP : vous ne pouvez pas le réactiver vous-même.',
++  accountErrorNothingToCancel: 'Cette suppression avait déjà été annulée.',
++  accountErrorSendFailed: 'L’envoi n’a pas abouti. Réessayez.',
++  accountErrorReverifyAbandoned: 'Rien n’a été supprimé : votre identité n’a pas été confirmée.',
++  // ── Preuve d’identité (F0.2, RG-12) — montée par #28 ──────────────────
++  reverifyTitle: 'Confirmez que c’est vous',
++  reverifyIntro: 'Avant de programmer la suppression, prouvez que ce compte est le vôtre.',
++  reverifyPasswordLabel: 'MOT DE PASSE',
++  reverifyPasswordButton: 'Confirmer',
++  reverifyCodeLink: 'Recevoir un code par email',
++  reverifyCodeSent: 'Un code à six chiffres a été envoyé à {email}.',
++  reverifyCodeLabel: 'CODE REÇU PAR EMAIL',
++  reverifyPasswordLink: 'Utiliser mon mot de passe',
++  reverifyCancel: 'Annuler',
++};
++
++export const ACCOUNT_LABELS: Readonly<Record<ScreenLanguage, AccountLabels>> = { mg: MG, fr: FR };
+diff --git a/packages/identite/src/account.test.ts b/packages/identite/src/account.test.ts
+new file mode 100644
+index 0000000..0ded9c9
+--- /dev/null
++++ b/packages/identite/src/account.test.ts
+@@ -0,0 +1,558 @@
++/**
++ * F0.11 — « Mon compte », sans écran
++ *
++ * Ce qui est vérifié ici, c'est tout ce que les quatre écrans décident sans
++ * dessiner : la classification des refus (403, 409, 404), les transitions,
++ * les lignes de conséquences, le compte à rebours, et les libellés. Le rendu
++ * React Native n'a pas de moteur de test dans ce dépôt ; la règle, elle, en a un.
++ */
++import { describe, expect, it } from 'vitest';
++import type { account } from '@jp/contracts';
++
++import { Offline } from './api.js';
++import { AccountClient, AccountRequestFailed } from './account-api.js';
++import {
++  bannerOf,
++  becameValid,
++  blockerCards,
++  canSubmitDeletion,
++  confirmationPrompt,
++  consequenceLines,
++  countdownLabel,
++  daysLeft,
++  failureOf,
++  failureText,
++  homeViewOf,
++  initialAccountState,
++  noticeText,
++  phaseOf,
++  reduceAccount,
++  showMismatch,
++  type AccountEvent,
++  type AccountState,
++} from './account-flow.js';
++import { ACCOUNT_LABELS } from './account-labels.js';
++
++// ── Des comptes, du plus simple au plus chargé ───────────────────────────────
++const ACTIF: account.AccountStatusResponse = {
++  statut: 'active',
++  suppressionPrevueLe: null,
++  suppressionReportee: false,
++  consequences: { cagnotte: 0, commandesPassees: 0, avis: 0, boutique: false },
++  blocages: [],
++};
++const PROGRAMME: account.AccountStatusResponse = {
++  ...ACTIF,
++  statut: 'deactivated',
++  suppressionPrevueLe: '2026-10-27T09:00:00.000Z',
++};
++const BLOCAGE_ACHAT: account.Blocker = {
++  code: 'COMMANDE_EN_COURS_ACHAT',
++  nombre: 1,
++  commandeId: 'cmd-1',
++};
++
++const jouer = (events: readonly AccountEvent[], depart: AccountState = initialAccountState) =>
++  events.reduce(reduceAccount, depart);
++
++const charge = (a: account.AccountStatusResponse) => jouer([{ type: 'load-ok', account: a }]);
++
++// ── Un faux `fetch`, comme dans `api.test.ts` ────────────────────────────────
++function fauxFetch(statut: number, body: unknown) {
++  const appels: { url: string; method: string; headers: Record<string, string>; body: unknown }[] =
++    [];
++  const f = (async (url: string | URL, init?: RequestInit) => {
++    appels.push({
++      url: String(url),
++      method: String(init?.method),
++      headers: (init?.headers ?? {}) as Record<string, string>,
++      body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
++    });
++    return {
++      ok: statut >= 200 && statut < 300,
++      status: statut,
++      json: async () => body,
++    } as Response;
++  }) as unknown as typeof fetch;
++  return { f, appels };
++}
++
++describe('F0.11 — le client', () => {
++  it('lit le jeton à chaque appel et pose une clé sur les écritures seulement', async () => {
++    const { f, appels } = fauxFetch(200, ACTIF);
++    let jeton = 'a';
++    const client = new AccountClient({
++      base: 'https://api.jp.mg',
++      language: 'mg',
++      token: () => jeton,
++      fetch: f,
++      newKey: () => 'cle-1',
++    });
++    await client.status();
++    jeton = 'b';
++    await client.deactivate();
++
++    expect(appels[0]).toMatchObject({ url: 'https://api.jp.mg/moi/compte', method: 'GET' });
++    expect(appels[0]?.headers['Authorization']).toBe('Bearer a');
++    expect(appels[0]?.headers['Idempotency-Key']).toBeUndefined();
++    expect(appels[1]?.headers['Authorization']).toBe('Bearer b');
++    expect(appels[1]?.headers['Idempotency-Key']).toBe('cle-1');
++    expect(appels[1]?.headers['Accept-Language']).toBe('mg');
++  });
++
++  it('envoie la saisie telle quelle : le serveur normalise avec la même règle', async () => {
++    const { f, appels } = fauxFetch(202, PROGRAMME);
++    const client = new AccountClient({ base: '', fetch: f });
++    await client.requestDeletion(' supprimer ');
++    expect(appels[0]).toMatchObject({
++      url: '/moi/suppression',
++      method: 'POST',
++      body: { confirmation: ' supprimer ' },
++    });
++  });
++
++  it('annule par DELETE, sans corps', async () => {
++    const { f, appels } = fauxFetch(200, ACTIF);
++    await new AccountClient({ base: '', fetch: f }).cancelDeletion();
++    expect(appels[0]).toMatchObject({ method: 'DELETE', body: undefined });
++  });
++
++  it('garde le statut ET les blocages d’un 409', async () => {
++    const { f } = fauxFetch(409, {
++      code: 'SUPPRESSION_BLOQUEE',
++      message: 'bloquée',
++      blocages: [BLOCAGE_ACHAT],
++    });
++    const erreur = await new AccountClient({ base: '', fetch: f })
++      .requestDeletion('SUPPRIMER')
++      .catch((e: unknown) => e);
++    expect(erreur).toBeInstanceOf(AccountRequestFailed);
++    expect((erreur as AccountRequestFailed).status).toBe(409);
++    expect(failureOf(erreur)).toEqual({ kind: 'blocked', blocages: [BLOCAGE_ACHAT] });
++  });
++
++  it('distingue une coupure d’un refus', async () => {
++    const f = (async () => {
++      throw new TypeError('réseau');
++    }) as unknown as typeof fetch;
++    await expect(new AccountClient({ base: '', fetch: f }).status()).rejects.toBeInstanceOf(
++      Offline,
++    );
++  });
++
++  it('demande un code de preuve avec la finalité « reverify »', async () => {
++    const { f, appels } = fauxFetch(202, { ok: true, expiresInS: 600 });
++    await new AccountClient({ base: '', fetch: f }).requestReverifyCode('hanta@jp.mg');
++    expect(appels[0]).toMatchObject({
++      url: '/identite/otp/emettre',
++      body: { email: 'hanta@jp.mg', purpose: 'reverify' },
++    });
++  });
++});
++
++describe('F0.11 — les refus, classés par geste à faire', () => {
++  const refus = (status: number, body: unknown) =>
++    new AccountRequestFailed(status, body as AccountRequestFailed['body']);
++
++  it.each([
++    [refus(403, { code: 'REVERIFICATION_REQUISE', message: 'm' }), 'reverify'],
++    [refus(403, { code: 'COMPTE_SUSPENDU', message: 'm' }), 'suspended'],
++    [refus(404, { code: 'SUPPRESSION_ABSENTE', message: 'm' }), 'nothing-to-cancel'],
++    [refus(500, null), 'other'],
++    [new Offline('x'), 'offline'],
++    [new Error('inattendue'), 'other'],
++  ])('%#', (erreur, kind) => {
++    expect(failureOf(erreur).kind).toBe(kind);
++  });
++
++  it('un 409 sans blocages lisibles n’affiche pas un écran bloqué muet', () => {
++    expect(failureOf(refus(409, { code: 'SUPPRESSION_BLOQUEE', message: 'm' }))).toEqual({
++      kind: 'other',
++      message: 'm',
++    });
++  });
++});
++
++describe('F0.11 — les transitions', () => {
++  it('un rechargement raté garde le dernier état connu', () => {
++    const s = jouer(
++      [{ type: 'load-start' }, { type: 'load-failed', failure: { kind: 'other', message: '' } }],
++      charge(ACTIF),
++    );
++    expect(s.account).toEqual(ACTIF);
++    expect(s.loadFailed).toBe(false);
++  });
++
++  it('un fetch rejeté ne prouve pas la coupure : erreur avec « Réessayer », boutons vivants', () => {
++    const s = jouer([{ type: 'load-failed', failure: { kind: 'offline' } }]);
++    expect(s).toMatchObject({ offline: false, loadFailed: true, loading: false });
++  });
++
++  it('seul l’abonnement pose « hors ligne », et une réponse reçue le lève', () => {
++    const hors = reduceAccount(charge(ACTIF), { type: 'offline' });
++    expect(hors.offline).toBe(true);
++    expect(reduceAccount(hors, { type: 'load-ok', account: ACTIF }).offline).toBe(false);
++  });
++
++  it('un envoi raté faute de réseau garde le bouton allumé et dit « réessayez »', () => {
++    const s = jouer(
++      [
++        { type: 'send', gesture: 'cancel' },
++        { type: 'send-failed', gesture: 'cancel', failure: { kind: 'offline' } },
++      ],
++      charge(PROGRAMME),
++    );
++    expect(s).toMatchObject({ offline: false, pending: null });
++    expect(failureText('fr', s, 'cancel')).toBe(ACCOUNT_LABELS.fr.accountErrorSendFailed);
++  });
++
++  it('une lecture périmée est jetée sans toucher au compte', () => {
++    const s = jouer([{ type: 'load-start' }, { type: 'load-dropped' }], charge(PROGRAMME));
++    expect(s).toMatchObject({ account: PROGRAMME, loading: false });
++  });
++
++  it('un seul geste à la fois', () => {
++    const s = jouer(
++      [
++        { type: 'send', gesture: 'deactivate' },
++        { type: 'send', gesture: 'reactivate' },
++      ],
++      charge(ACTIF),
++    );
++    expect(s.pending).toBe('deactivate');
++  });
++
++  it('403 : la modale s’ouvre et la saisie reste', () => {
++    const s = jouer(
++      [
++        { type: 'type', value: 'supprimer' },
++        { type: 'send', gesture: 'delete' },
++        { type: 'send-failed', gesture: 'delete', failure: { kind: 'reverify' } },
++      ],
++      charge(ACTIF),
++    );
++    expect(s).toMatchObject({ proofRequested: true, confirmation: 'supprimer', pending: null });
++    expect(s.failure).toBeNull();
++  });
++
++  it('abandon de la preuve : champ intact, message dit', () => {
++    const s = jouer(
++      [
++        { type: 'type', value: 'SUPPRIMER' },
++        { type: 'send', gesture: 'delete' },
++        { type: 'send-failed', gesture: 'delete', failure: { kind: 'reverify' } },
++        { type: 'proof-abandoned' },
++      ],
++      charge(ACTIF),
++    );
++    expect(s).toMatchObject({
++      proofRequested: false,
++      confirmation: 'SUPPRIMER',
++      notice: 'reverify-abandoned',
++    });
++  });
++
++  it('409 : les blocages reçus remplacent ceux du chargement, le champ est vidé', () => {
++    const s = jouer(
++      [
++        { type: 'type', value: 'SUPPRIMER' },
++        { type: 'blur' },
++        { type: 'send', gesture: 'delete' },
++        {
++          type: 'send-failed',
++          gesture: 'delete',
++          failure: { kind: 'blocked', blocages: [BLOCAGE_ACHAT] },
++        },
++      ],
++      charge(ACTIF),
++    );
++    expect(s.account?.blocages).toEqual([BLOCAGE_ACHAT]);
++    expect(s).toMatchObject({
++      confirmation: '',
++      confirmationTouched: false,
++      notice: 'blocked-now',
++    });
++    expect(canSubmitDeletion(s)).toBe(false);
++  });
++
++  it('202 : l’état reçu est celui de D, la saisie est oubliée', () => {
++    const s = jouer(
++      [
++        { type: 'type', value: 'SUPPRIMER' },
++        { type: 'send', gesture: 'delete' },
++        { type: 'sent', gesture: 'delete', account: PROGRAMME },
++      ],
++      charge(ACTIF),
++    );
++    expect(phaseOf(s.account!)).toBe('scheduled');
++    expect(s.confirmation).toBe('');
++  });
++
++  it('annulation et réactivation s’annoncent', () => {
++    expect(
++      jouer([{ type: 'sent', gesture: 'cancel', account: ACTIF }], charge(PROGRAMME)).notice,
++    ).toBe('cancelled');
++    expect(
++      jouer(
++        [{ type: 'sent', gesture: 'reactivate', account: ACTIF }],
++        charge({ ...ACTIF, statut: 'deactivated' }),
++      ).notice,
++    ).toBe('reactivated');
++  });
++
++  it('403 suspendu à la réactivation : la pastille passe à « Suspendu » tout de suite', () => {
++    const s = jouer(
++      [
++        { type: 'send', gesture: 'reactivate' },
++        { type: 'send-failed', gesture: 'reactivate', failure: { kind: 'suspended' } },
++      ],
++      charge({ ...ACTIF, statut: 'deactivated' }),
++    );
++    expect(phaseOf(s.account!)).toBe('suspended');
++    expect(failureText('fr', s, 'reactivate')).toBe(
++      ACCOUNT_LABELS.fr.accountErrorReactivateSuspended,
++    );
++  });
++
++  it('une frappe efface le refus d’envoi de la suppression', () => {
++    const s = jouer(
++      [
++        { type: 'type', value: 'SUPPRIMER' },
++        { type: 'send', gesture: 'delete' },
++        { type: 'send-failed', gesture: 'delete', failure: { kind: 'other', message: '' } },
++        { type: 'type', value: 'SUPPRIME' },
++      ],
++      charge(ACTIF),
++    );
++    expect(s.failure).toBeNull();
++  });
++});
++
++describe('F0.11 — ce que les écrans lisent', () => {
++  it('A : les lignes selon l’état', () => {
++    expect(homeViewOf(ACTIF)).toMatchObject({
++      tone: 'success',
++      showDeactivate: true,
++      showDelete: true,
++      showScheduledRow: false,
++      showReactivate: false,
++    });
++    expect(homeViewOf({ ...ACTIF, statut: 'deactivated' })).toMatchObject({
++      tone: 'neutral',
++      showDeactivate: false,
++      showDelete: true,
++      showReactivate: true,
++    });
++    expect(homeViewOf(PROGRAMME)).toMatchObject({
++      tone: 'danger',
++      showDelete: false,
++      showScheduledRow: true,
++      showReactivate: false,
++    });
++    expect(homeViewOf({ ...ACTIF, statut: 'suspended' })).toMatchObject({
++      showDeactivate: false,
++      showDelete: false,
++      showReactivate: false,
++    });
++  });
++
++  it('une suppression programmée l’emporte sur la suspension : l’annulation reste possible', () => {
++    expect(phaseOf({ ...PROGRAMME, statut: 'suspended' })).toBe('scheduled');
++  });
++
++  it('le bandeau', () => {
++    expect(bannerOf(null)).toBeNull();
++    expect(bannerOf(ACTIF)).toBeNull();
++    expect(bannerOf({ ...ACTIF, statut: 'deactivated' })).toBe('deactivated');
++    expect(bannerOf(PROGRAMME)).toBe('deletion');
++    expect(bannerOf({ ...ACTIF, statut: 'suspended' })).toBe('suspended');
++  });
++
++  it.each([
++    // 30 jours pile, 29 j et 1 h → 30 (ceil), une minute → 1, passé → 0, horloge en retard → 30
++    ['2026-10-27T09:00:00.000Z', '2026-09-27T09:00:00.000Z', 30],
++    ['2026-10-27T09:00:00.000Z', '2026-09-28T08:00:00.000Z', 30],
++    ['2026-10-27T09:00:00.000Z', '2026-10-27T08:59:00.000Z', 1],
++    ['2026-10-27T09:00:00.000Z', '2026-10-28T00:00:00.000Z', 0],
++    ['2026-10-27T09:00:00.000Z', '2026-07-01T00:00:00.000Z', 30],
++    ['pas une date', '2026-10-01T00:00:00.000Z', 0],
++  ])('jours restants avant %s à %s : %i', (echeance, maintenant, attendu) => {
++    expect(daysLeft(echeance, Date.parse(maintenant))).toBe(attendu);
++  });
++
++  it('le compte à rebours dit « Aujourd’hui », « 1 jour », « N jours »', () => {
++    expect(countdownLabel('fr', 0)).toBe('Aujourd’hui');
++    expect(countdownLabel('fr', 1)).toBe('Dans 1 jour');
++    expect(countdownLabel('fr', 27)).toBe('Dans 27 jours');
++    expect(countdownLabel('mg', 27)).toBe('Afaka 27 andro');
++  });
++
++  it('les conséquences : seulement les applicables, profil toujours, dans l’ordre', () => {
++    const format = (n: number) => `${n} Ar`;
++    expect(consequenceLines('fr', ACTIF.consequences, format).map((l) => l.key)).toEqual([
++      'profile',
++    ]);
++    const tout = consequenceLines(
++      'fr',
++      { cagnotte: 4500, commandesPassees: 12, avis: 3, boutique: true },
++      format,
++    );
++    expect(tout.map((l) => l.key)).toEqual(['cagnotte', 'orders', 'reviews', 'shop', 'profile']);
++    expect(tout[0]).toMatchObject({
++      text: 'Votre cagnotte de 4500 Ar sera perdue',
++      amount: '4500 Ar',
++    });
++    expect(tout[1]?.text).toBe('Vos 12 commandes passées ne seront plus consultables');
++    expect(
++      consequenceLines('fr', { ...ACTIF.consequences, commandesPassees: 1 }, format)[0]?.text,
++    ).toBe(ACCOUNT_LABELS.fr.accountConsequenceOrdersOne);
++  });
++
++  it('les cartes bloquantes : la commande nommée ouvre la commande, sinon la liste', () => {
++    const [une, plusieurs, vente] = blockerCards('fr', [
++      BLOCAGE_ACHAT,
++      { code: 'COMMANDE_EN_COURS_ACHAT', nombre: 3, commandeId: null },
++      { code: 'COMMANDE_EN_COURS_VENTE', nombre: 1, commandeId: null },
++    ]);
++    expect(une).toMatchObject({
++      title: '1 commande en cours',
++      action: 'Voir ma commande',
++      target: { to: 'order', orderId: 'cmd-1' },
++    });
++    expect(plusieurs).toMatchObject({
++      title: '3 commandes en cours',
++      action: 'Voir mes commandes',
++      target: { to: 'orders' },
++    });
++    expect(vente).toMatchObject({
++      title: '1 commande à traiter dans votre boutique',
++      target: { to: 'studio' },
++    });
++  });
++
++  it('le libellé du champ affiche le mot de la langue de l’écran', () => {
++    expect(confirmationPrompt('fr')).toBe('TAPEZ « SUPPRIMER » POUR CONFIRMER');
++    expect(confirmationPrompt('mg')).toBe('SORATY « FAFAO » HANAMAFISANA');
++  });
++
++  it('le bouton destructif : mot exact, aucun blocage, réseau, rien en vol', () => {
++    const pret = jouer([{ type: 'type', value: 'supprimer' }], charge(ACTIF));
++    expect(canSubmitDeletion(pret)).toBe(true);
++    // FAFAO passe aussi sur l'écran français (D-11)
++    expect(canSubmitDeletion(reduceAccount(pret, { type: 'type', value: 'fafao' }))).toBe(true);
++    expect(canSubmitDeletion(reduceAccount(pret, { type: 'type', value: 'SUPRIMER' }))).toBe(false);
++    expect(canSubmitDeletion(reduceAccount(pret, { type: 'offline' }))).toBe(false);
++    expect(canSubmitDeletion(reduceAccount(pret, { type: 'send', gesture: 'delete' }))).toBe(false);
++    expect(
++      canSubmitDeletion(
++        jouer(
++          [{ type: 'type', value: 'supprimer' }],
++          charge({ ...ACTIF, blocages: [BLOCAGE_ACHAT] }),
++        ),
++      ),
++    ).toBe(false);
++    expect(
++      canSubmitDeletion(reduceAccount(initialAccountState, { type: 'type', value: 'x' })),
++    ).toBe(false);
++  });
++
++  it('« ce n’est pas le mot » seulement après sortie du champ, avec une valeur fausse', () => {
++    const faux = jouer([{ type: 'type', value: 'supp' }], charge(ACTIF));
++    expect(showMismatch(faux)).toBe(false);
++    expect(showMismatch(reduceAccount(faux, { type: 'blur' }))).toBe(true);
++    expect(showMismatch(jouer([{ type: 'blur' }], charge(ACTIF)))).toBe(false);
++  });
++
++  it('l’annonce « mot correct » ne se fait qu’à la transition', () => {
++    expect(becameValid('SUPPRIME', 'SUPPRIMER')).toBe(true);
++    expect(becameValid('SUPPRIMER', 'SUPPRIMER ')).toBe(false);
++    expect(becameValid('SUPPRIMER', 'SUPPRIME')).toBe(false);
++  });
++
++  it('hors ligne, le message sous le bouton dit pourquoi il est éteint', () => {
++    const s = reduceAccount(charge(ACTIF), { type: 'offline' });
++    expect(failureText('fr', s, 'delete')).toBe(ACCOUNT_LABELS.fr.accountErrorOfflineAction);
++  });
++
++  it('une panne sans message rend le texte générique ; un message serveur est préféré', () => {
++    const avec = (message: string) =>
++      jouer(
++        [
++          { type: 'send', gesture: 'cancel' },
++          { type: 'send-failed', gesture: 'cancel', failure: { kind: 'other', message } },
++        ],
++        charge(PROGRAMME),
++      );
++    expect(failureText('fr', avec(''), 'cancel')).toBe(ACCOUNT_LABELS.fr.accountErrorSendFailed);
++    expect(failureText('fr', avec('Trop de tentatives'), 'cancel')).toBe('Trop de tentatives');
++    expect(failureText('fr', avec(''), 'delete')).toBeNull();
++  });
++
++  it('chaque annonce a son texte', () => {
++    for (const n of [
++      'reactivated',
++      'cancelled',
++      'blocked-now',
++      'nothing-to-cancel',
++      'reverify-abandoned',
++    ] as const) {
++      expect(noticeText('mg', n).length).toBeGreaterThan(0);
++    }
++  });
++});
++
++describe('F0.11 — les libellés', () => {
++  const MG = ACCOUNT_LABELS.mg as unknown as Record<string, string>;
++  const FR = ACCOUNT_LABELS.fr as unknown as Record<string, string>;
++
++  it('les deux catalogues portent les mêmes clés et les mêmes jetons', () => {
++    expect(Object.keys(MG).sort()).toEqual(Object.keys(FR).sort());
++    const jetons = (s: string) => (s.match(/\{[a-zA-Z]+\}/g) ?? []).sort();
++    for (const cle of Object.keys(FR)) {
++      expect(jetons(MG[cle]!), cle).toEqual(jetons(FR[cle]!));
++      expect(FR[cle]!.trim(), cle).not.toBe('');
++    }
++  });
++
++  it('aucun blocage obsolète : ni solde à retirer, ni litige (DP-05, DP-07)', () => {
++    const tout = JSON.stringify(ACCOUNT_LABELS).toLowerCase();
++    for (const mot of ['solde', 'retrait', 'litige', 'signalement']) {
++      expect(tout, mot).not.toContain(mot);
++    }
++  });
++
++  it('le mot affiché est un mot accepté par le serveur, dans chaque langue', () => {
++    expect(ACCOUNT_LABELS.fr.accountConfirmWord).toBe('SUPPRIMER');
++    expect(ACCOUNT_LABELS.mg.accountConfirmWord).toBe('FAFAO');
++  });
++
++  /**
++   * Les libellés courts — titres, boutons, pastilles, liens, bandeau — ne
++   * doivent pas dépasser 1,3 fois le français en malgache *(design §7)* : au-delà,
++   * un bouton qui tient en français passe sur deux lignes en malgache.
++   */
++  it.each([
++    'accountTitle',
++    'accountStatusLabel',
++    'accountStatusActive',
++    'accountStatusDeactivated',
++    'accountStatusDeletionScheduled',
++    'accountStatusSuspended',
++    'accountDeactivateRow',
++    'accountDeleteRow',
++    'accountDeleteRowHelp',
++    'accountReactivateButton',
++    'accountDeactivateButton',
++    'accountDeleteButton',
++    'accountDeleteAlternative',
++    'accountScheduledTitle',
++    'accountCancelButton',
++    'accountBannerDeactivated',
++    'accountBannerReactivate',
++    'accountBannerDeletion',
++    'accountBannerCancel',
++    'accountBannerSuspended',
++  ])('%s tient dans 1,3 × le français', (cle) => {
++    expect(MG[cle]!.length / FR[cle]!.length).toBeLessThanOrEqual(1.3);
++  });
++});
+diff --git a/packages/identite/src/index.ts b/packages/identite/src/index.ts
+index faaa794..92fbc3c 100644
+--- a/packages/identite/src/index.ts
++++ b/packages/identite/src/index.ts
+@@ -38,5 +38,13 @@ export * from './verification-flow.js';
+ export * from './verification-api.js';
+ export * from './verification-labels.js';
+ export * from './badge-labels.js';
+-export * from './account-flow.js';
+ export * from './verification-hook.js';
++
++/**
++ * F0.11 — « Mon compte » : désactivation, suppression programmée. Même
++ * frontière : l'état et ses règles ici, les quatre écrans dans l'application.
++ */
++export * from './account-labels.js';
++export * from './account-api.js';
++export * from './account-flow.js';
++export * from './account-hook.js';
+diff --git a/packages/ui/src/index.test.ts b/packages/ui/src/index.test.ts
+index 0135f95..b37d337 100644
+--- a/packages/ui/src/index.test.ts
++++ b/packages/ui/src/index.test.ts
+@@ -53,6 +53,7 @@ describe('S7.1 — les jetons, vérifiés par test et non par relecture', () =>
+       ['identité sur fond', COLORS.identity, COLORS.background],
+       ['text inverse sur succès', COLORS.textInverse, COLORS.success],
+       ['text inverse sur danger', COLORS.textInverse, COLORS.danger],
++      ['text inverse sur danger pressé', COLORS.textInverse, COLORS.dangerPressed],
+       ['text inverse sur attention', COLORS.textInverse, COLORS.warning],
+       ['amount sur fond', COLORS.amount, COLORS.background],
+     ];
+diff --git a/packages/ui/src/tokens.ts b/packages/ui/src/tokens.ts
+index bd5f82e..26478fc 100644
+--- a/packages/ui/src/tokens.ts
++++ b/packages/ui/src/tokens.ts
+@@ -55,6 +55,13 @@ export const COLORS = {
+   success: '#15803D',
+   warning: '#A16207',
+   danger: '#B91C1C',
++  /**
++   * Le bouton destructif pressé *(F0.11, « Supprimer définitivement »)*. Plus
++   * sombre, comme `action` → `actionPressed` : le contraste monte sous le doigt
++   * au lieu de baisser. Ni opacité (le bouton pâlirait), ni `actionPressed`
++   * (un rouge qui vire au framboise, contraire à `D-22`).
++   */
++  dangerPressed: '#991B1B',
+ 
+   // L'argent a sa color, distincte de l'action : un amount n'est pas un
+   // bouton, et le confondre fait toucher là où il ne faut pas.
+-- 
+2.43.0
+

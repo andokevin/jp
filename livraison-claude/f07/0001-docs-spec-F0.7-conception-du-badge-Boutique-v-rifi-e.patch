@@ -1,0 +1,234 @@
+From e257e842ebada5ed386075aa20c4b1cd8c572568 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Sun, 27 Sep 2026 00:52:44 +0300
+Subject: [PATCH 1/6] =?UTF-8?q?docs(spec):=20F0.7=20=E2=80=94=20conception?=
+ =?UTF-8?q?=20du=20badge=20=C2=AB=20Boutique=20v=C3=A9rifi=C3=A9e=20=C2=BB?=
+ =?UTF-8?q?=20(#18)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Ce qui est décidé (docs/specs/F0.7-badge.md)
+- Le badge dit ce que F0.6 contrôle réellement : l'identité de la personne,
+  sur pièce et visage. La phrase du mini-plan « Identité et compte mobile
+  money vérifiés par JP » est abandonnée : le titulaire Mobile Money est
+  déclaré puis confronté à la pièce, pas vérifié chez l'opérateur (F0.6 §0).
+- Une seule variante (DP-01) ; le champ typeVendeur disparaît.
+- Pas de pastille « Non vérifié » : l'absence suffit, une boutique pending ne
+  vend rien (R-V1) et une pastille grise la montrerait du doigt.
+- Contrat ShopSummary { id, nom, slug, logoUrl, verifiee } : un booléen
+  calculé serveur, obligatoire ; le statut brut ne sort pas.
+
+Pourquoi pas le composant React dans packages/ui (mini-plan) : le paquet
+partage les décisions, pas le rendu — RN et DOM n'ont ni les mêmes éléments
+ni les mêmes styles. packages/ui décrit (tailles, couleurs, cible), chaque
+application rend un composant unique.
+
+Closes #18
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/conception-badge-verifie.md |  21 ++++
+ docs/specs/F0.7-badge.md               | 137 +++++++++++++++++++++++++
+ plan/EP00-identite.md                  |   6 +-
+ 3 files changed, 161 insertions(+), 3 deletions(-)
+ create mode 100644 .changeset/conception-badge-verifie.md
+ create mode 100644 docs/specs/F0.7-badge.md
+
+diff --git a/.changeset/conception-badge-verifie.md b/.changeset/conception-badge-verifie.md
+new file mode 100644
+index 0000000..1641fd4
+--- /dev/null
++++ b/.changeset/conception-badge-verifie.md
+@@ -0,0 +1,21 @@
++---
++---
++
++# F0.7 — conception : badge « Boutique vérifiée »
++
++Issue #18. Spécification : `docs/specs/F0.7-badge.md`.
++
++## Ce qui est décidé
++
++- **Le badge ne dit que ce que F0.6 contrôle** : l'identité de la personne, sur
++  pièce et visage. La phrase du mini-plan, « Identité et compte mobile money
++  vérifiés », est **abandonnée parce que fausse** — le titulaire Mobile Money est
++  déclaré, pas vérifié (F0.6 §0).
++- **Une seule variante** (DP-01) : plus de « Particulier vérifié », plus de champ
++  `typeVendeur`.
++- **Pas de pastille « Non vérifié »** : l'absence suffit, et une boutique en
++  attente n'est de toute façon visible nulle part.
++- **`verifiee` est un booléen calculé par le serveur**, obligatoire dans le
++  contrat `ShopSummary` ; le statut brut du dossier ne sort pas.
++- **`packages/ui` décrit, chaque application rend** : le composant React du
++  mini-plan dans `packages/ui` contredirait la règle du paquet.
+diff --git a/docs/specs/F0.7-badge.md b/docs/specs/F0.7-badge.md
+new file mode 100644
+index 0000000..c0693bb
+--- /dev/null
++++ b/docs/specs/F0.7-badge.md
+@@ -0,0 +1,137 @@
++# F0.7 — Badge « Boutique vérifiée » · spécification
++
++> Fonctionnalité `F0.7` · épique 00 · dépend de `F0.6`. Mini-plan :
++> [plan/EP00-identite.md §F0.7](../../plan/EP00-identite.md#f07--badge-boutique-vérifiée).
++> Ce document tient lieu de conception *(issue #18)*. Les sections « livré »
++> de chaque étape suivent en fin de fichier.
++
++## 1. Ce que le badge promet — et ce qu'il ne promet pas
++
++**Le badge dit une seule chose : la personne qui tient cette boutique a prouvé
++son identité à JP**, sur pièce et sur visage, et elle est majeure. C'est ce que
++F0.6 contrôle réellement *(spec F0.6 §0)*.
++
++**Il ne dit pas que le compte Mobile Money appartient à la boutique.** Le
++mini-plan proposait la phrase « Identité et compte mobile money vérifiés par
++JP ». Elle est **fausse** : Didit ne consulte aucun registre d'opérateur, le nom
++du titulaire est *déclaré* puis confronté au nom de la pièce, pas vérifié
++auprès de Mvola, Orange Money ou Airtel Money *(F0.6 §0, `R-V2` affaiblie)*.
++Un badge qui affirme plus que ce qui a été contrôlé est une promesse que la
++première acheteuse lésée retournera contre JP. La phrase retenue :
++
++> **FR** — « L'identité de la personne qui tient cette boutique a été vérifiée
++> par JP, sur pièce d'identité et photo du visage. »
++> **MG** — « Nohamarinin'ny JP ny maha-izy azy ny tompon'ity fivarotana ity,
++> tamin'ny karapanondro sy ny sarin'ny tavany. » *(à faire relire)*
++
++Le jour où la vérification du titulaire existera *(épique paiement : API
++opérateur ou crédit d'épreuve de 1 Ar)*, la phrase pourra s'allonger — pas
++avant.
++
++## 2. Règles
++
++| | |
++|---|---|
++| **RB-1** | Le badge s'affiche **si et seulement si** `shop.verification_status = 'verified'`. Aucun autre signal (ancienneté, volume, score) ne l'accorde. |
++| **RB-2** | **Une seule variante** *(`DP-01`)*. Le vendeur particulier n'existe plus : « Particulier vérifié » disparaît, et avec lui le champ `typeVendeur` du mini-plan. |
++| **RB-3** | **Pas de badge « Non vérifié ».** L'absence de badge suffit. Une boutique `pending` ne peut de toute façon rien vendre *(`R-V1`)* : elle n'apparaît dans aucun catalogue, et une pastille grise sur son propre studio la montrerait du doigt pendant son inscription. |
++| **RB-4** | **Violet d'identité, jamais framboise** *(`D-22`)*. Le badge prouve, il ne s'appuie pas comme un bouton d'action. |
++| **RB-5** | **Un appui ouvre une feuille explicative** : la phrase du §1 et un bouton « J'ai compris ». Aucun lien vers le dossier, aucune date, aucun nom. |
++| **RB-6** | La cible tactile fait **48 dp** même quand la pastille en fait 18 *(design system, `MIN_TAP_TARGET`)*. |
++| **RB-7** | **Le badge se lit, il ne se devine pas** : libellé accessible « Boutique vérifiée », rôle bouton, et la feuille lue par le lecteur d'écran. |
++
++## 3. Où il apparaît
++
++Le CDC §5.1.3 en liste huit. **Un seul écran existe aujourd'hui** ; les sept
++autres le brancheront à leur livraison, sans rien réécrire.
++
++| Emplacement | Taille | État aujourd'hui |
++|---|---|---|
++| Verdict de vérification (studio) | grande | ✅ **branché** *(F0.6, écran E)* |
++| Vignette de direct | petite | ⬜ EP02 |
++| Fil | petite | ⬜ EP14 |
++| Fiche produit | moyenne | ⬜ EP01 |
++| Vitrine *(en-tête)* | grande | ⬜ EP01 |
++| Profil créatrice *(boutiques partenaires)* | petite | ⬜ EP15 |
++| Panier | petite | ⬜ EP03 |
++| Écran de paiement, facture | moyenne | ⬜ EP04 |
++
++**Ce qui garantit que les sept suivants ne l'oublieront pas** : le contrat
++`ShopSummary` *(§4)* rend `verifiee` **obligatoire**, et un test transverse
++*(§5)* refuse toute réponse de l'API qui porte une boutique sans passer par lui.
++
++## 4. Contrat
++
++```ts
++// packages/contracts/src/shop.ts
++ShopSummarySchema = z.object({
++  id: z.string(),
++  nom: z.string(),
++  slug: z.string(),
++  logoUrl: z.string().url().nullable(),
++  verifiee: z.boolean(),   // RB-1 — calculé serveur, jamais par le client
++});
++```
++
++- **`verifiee` est un booléen, pas le statut brut.** `pending` et `rejected`
++  sont des états du dossier de la boutique : les exposer à une acheteuse dirait
++  « cette boutique a été refusée », ce qu'elle n'a pas à savoir.
++- **Calculé côté serveur.** Un client qui recevrait le statut et déciderait
++  lui-même pourrait décider autrement qu'un autre client.
++- **Clés en français**, identifiants de schéma en anglais : la convention de
++  `packages/contracts`.
++
++## 5. Côté serveur
++
++**Aucune table, aucune colonne** : `shop.verification_status` suffit *(mini-plan
++§3)*. Le type de boutique du mini-plan n'existe plus *(RB-2)*.
++
++- `modules/identite/boutique.ts` : `SELECT_RESUME_BOUTIQUE` (la sélection Prisma
++  **à inclure dans toute requête de liste**, pour éviter une requête par
++  vignette) et `resumeBoutique(ligne) → ShopSummary`. Exposés par la façade du
++  module : catalogue, direct, contenu, commande les importeront de là.
++- **Test transverse** : parcourir les schémas de réponse de `@jp/contracts` ;
++  tout champ nommé `boutique` doit être `ShopSummarySchema` (ou un tableau de
++  lui). Aujourd'hui, aucune réponse ne porte encore de boutique — le test garde
++  la porte pour les suivantes.
++
++## 6. Côté client
++
++**`packages/ui` décrit, les applications rendent.** Le mini-plan plaçait un
++`BadgeVerifie.tsx` dans `packages/ui` : c'est contraire à la règle du paquet
++*(« on partage les décisions, pas le rendu », `primitives.ts`)* — React Native et
++le DOM n'ont ni les mêmes éléments ni les mêmes styles. Donc :
++
++- `packages/ui` : `verifiedBadge(taille)` → dimensions, couleurs, typographie,
++  cible tactile. Pur, testé (contraste AA, cible ≥ 48).
++- `packages/identite` : les libellés FR/MG du badge et de la feuille.
++- `apps/mobile/src/design/BadgeVerifie.tsx` et `apps/web/src/design/BadgeVerifie.tsx`
++  : **un composant par plateforme, utilisé partout, jamais réimplémenté**. Le
++  badge local de l'écran de verdict F0.6 est remplacé par celui-ci.
++
++## 7. Découpage en issues
++
++| Issue | Étape | Livre |
++|---|---|---|
++| #18 | conception | ce document |
++| #19 | squelette | fichiers et signatures, sans logique |
++| #20 | design | `docs/design/F0.7-badge.md` — tailles, feuille, microcopie, prompt Stitch corrigé |
++| #21 | backend | contrat `ShopSummary`, `resumeBoutique`, test transverse |
++| #22 | frontend | description `@jp/ui`, composants mobile et web, feuille, branchement sur le verdict |
++
++### Écarts au mini-plan, récapitulés
++
++| Mini-plan | Livré | Pourquoi |
++|---|---|---|
++| « Identité et compte mobile money vérifiés » | « L'identité … vérifiée … sur pièce d'identité et photo du visage » | le titulaire est déclaré, pas vérifié (§1) |
++| `{ verifie, typeVendeur }` | `verifiee`, sans `typeVendeur` | `DP-01` ; accord au féminin sur « boutique », comme `DossierStatus` `verifiee` |
++| `packages/ui/src/BadgeVerifie.tsx` | description dans `@jp/ui`, composant par plateforme | §6 |
++| « Test de rendu par emplacement » | web : rendu statique ; mobile : **test structurel** (un seul badge, aucun libellé en dur) | le dépôt n'a pas de moteur de rendu React Native de test ; à ouvrir en issue de suivi (outillage) |
++
++## 8. Hors périmètre
++
++- **Retrait du badge** : il n'existe aucune dévérification *(F0.6 §6.1, `Kyc
++  Expired` sans effet)*. Si elle vient, le badge suivra seul — il est calculé à
++  la lecture, jamais copié.
++- **Badge créatrice** : `creator_profile.verified_badge` existe en base pour
++  F15 ; ce n'est pas ce badge-ci et il ne doit pas en reprendre le libellé.
+diff --git a/plan/EP00-identite.md b/plan/EP00-identite.md
+index 754e8b2..0e8b37c 100644
+--- a/plan/EP00-identite.md
++++ b/plan/EP00-identite.md
+@@ -869,15 +869,15 @@ depend: [F0.1]
+ `P1 · M · complet` — **Dépend de** F0.6 · **Règles** R-V… , badge
+ 
+ ### 1. Conception
+-Le badge apparaît sur : vignette de direct, fil, fiche produit, vitrine, profil créatrice, panier, écran de paiement, facture *(CDC §5.1.3)*. Un appui affiche une phrase : *« Identité et compte mobile money vérifiés par JP. »*
++Le badge apparaît sur : vignette de direct, fil, fiche produit, vitrine, profil créatrice, panier, écran de paiement, facture *(CDC §5.1.3)*. Un appui affiche une phrase : ~~*« Identité et compte mobile money vérifiés par JP. »*~~ ❌ *(fausse : le titulaire Mobile Money est déclaré, pas vérifié — F0.6 §0)* → *« L'identité de la personne qui tient cette boutique a été vérifiée par JP, sur pièce d'identité et photo du visage. »* *(spec [F0.7 §1](../docs/specs/F0.7-badge.md))*
+ 
+ ~~**Le badge du particulier est distinct**~~ ❌ *(`DP-01`)* — il n'y a plus qu'un badge, « Boutique vérifiée ». Ancienne rédaction : *(R-H6)* : « Particulier vérifié » ne dit pas la même chose que « Boutique vérifiée », et l'acheteuse doit pouvoir faire la différence.
+ 
+ ### 2. Structure de code
+-`packages/ui/src/BadgeVerifie.tsx` — un composant, utilisé partout, jamais réimplémenté. `packages/contracts` : le résumé boutique porte `{ verifie, typeVendeur }` dans **toutes** les réponses qui affichent une boutique.
++~~`packages/ui/src/BadgeVerifie.tsx`~~ ❌ *(`packages/ui` décrit, il ne rend pas)* → `verifiedBadge()` dans `@jp/ui`, et **un composant par plateforme** : `apps/mobile/src/design/BadgeVerifie.tsx`, `apps/web/src/design/BadgeVerifie.tsx` — utilisé partout, jamais réimplémenté. `packages/contracts` : le résumé boutique porte ~~`{ verifie, typeVendeur }`~~ ❌ *(`DP-01`)* → `ShopSummary { …, verifiee }` dans **toutes** les réponses qui affichent une boutique.
+ 
+ ### 3. Base de données
+-Aucune table. `boutique.statut_verification` et `type_boutique` suffisent. Le champ est inclus dans les projections de liste pour éviter une requête par vignette.
++Aucune table. `boutique.statut_verification` ~~et `type_boutique`~~ *(`DP-01`)* suffit. Le champ est inclus dans les projections de liste pour éviter une requête par vignette.
+ 
+ ### 4. Design
+ Pastille compacte, **une seule variante** *(`DP-01`)*, trois tailles. Feuille explicative au toucher.
+-- 
+2.43.0
+

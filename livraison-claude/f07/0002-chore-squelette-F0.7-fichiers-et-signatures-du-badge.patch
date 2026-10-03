@@ -1,0 +1,239 @@
+From 7b3e84be1f76cde9c3ebb4debd60eda3de4956e3 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Sun, 27 Sep 2026 00:58:25 +0300
+Subject: [PATCH 2/6] =?UTF-8?q?chore(squelette):=20F0.7=20=E2=80=94=20fich?=
+ =?UTF-8?q?iers=20et=20signatures=20du=20badge=20v=C3=A9rifi=C3=A9=20(#19)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- packages/contracts/src/shop.ts : ShopSummarySchema, verifiee obligatoire.
+- apps/api/src/modules/identite/boutique.ts : SELECT_RESUME_BOUTIQUE et
+  resumeBoutique (signature seule).
+- packages/ui/src/verified-badge.ts : les trois tailles.
+- apps/mobile/src/design/ et apps/web/src/design/ : BadgeVerifie, un
+  composant par plateforme.
+- Tests en it.todo : ce que #21 et #22 doivent prouver.
+
+Pourquoi apps/*/src/design/ plutôt que features/verification/ : le badge
+s'affiche sur huit écrans de cinq épiques ; rangé dans la fonctionnalité qui
+l'a vu naître, il serait importé de travers par toutes les autres.
+
+Pourquoi le contrat est déjà complet au squelette : c'est lui que le backend
+et le frontend se partagent ; le fixer d'abord évite qu'ils le devinent.
+
+Closes #19
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/squelette-badge-verifie.md     | 21 ++++++++++++++++++++
+ apps/api/src/modules/identite/boutique.ts | 17 ++++++++++++++++
+ apps/api/test/badge-boutique.test.ts      |  9 +++++++++
+ apps/mobile/src/design/BadgeVerifie.tsx   |  8 ++++++++
+ apps/web/src/design/BadgeVerifie.tsx      |  8 ++++++++
+ apps/web/src/design/badge.test.tsx        |  8 ++++++++
+ packages/contracts/src/index.ts           |  1 +
+ packages/contracts/src/shop.ts            | 24 +++++++++++++++++++++++
+ packages/ui/src/index.ts                  |  1 +
+ packages/ui/src/verified-badge.test.ts    |  9 +++++++++
+ packages/ui/src/verified-badge.ts         |  9 +++++++++
+ 11 files changed, 115 insertions(+)
+ create mode 100644 .changeset/squelette-badge-verifie.md
+ create mode 100644 apps/api/src/modules/identite/boutique.ts
+ create mode 100644 apps/api/test/badge-boutique.test.ts
+ create mode 100644 apps/mobile/src/design/BadgeVerifie.tsx
+ create mode 100644 apps/web/src/design/BadgeVerifie.tsx
+ create mode 100644 apps/web/src/design/badge.test.tsx
+ create mode 100644 packages/contracts/src/shop.ts
+ create mode 100644 packages/ui/src/verified-badge.test.ts
+ create mode 100644 packages/ui/src/verified-badge.ts
+
+diff --git a/.changeset/squelette-badge-verifie.md b/.changeset/squelette-badge-verifie.md
+new file mode 100644
+index 0000000..547157b
+--- /dev/null
++++ b/.changeset/squelette-badge-verifie.md
+@@ -0,0 +1,21 @@
++---
++---
++
++# F0.7 — squelette : badge « Boutique vérifiée »
++
++Issue #19. Les fichiers et leurs signatures, sans logique — pour que le design,
++le backend et le frontend travaillent chacun dans son fichier.
++
++| Fichier | Rôle |
++|---|---|
++| `packages/contracts/src/shop.ts` | `ShopSummarySchema` — `verifiee` obligatoire |
++| `apps/api/src/modules/identite/boutique.ts` | `SELECT_RESUME_BOUTIQUE`, `resumeBoutique` |
++| `packages/ui/src/verified-badge.ts` | la description partagée : trois tailles |
++| `apps/mobile/src/design/BadgeVerifie.tsx`, `apps/web/src/design/BadgeVerifie.tsx` | un composant par plateforme |
++
++Les tests sont posés en `it.todo` : ils disent ce que les étapes suivantes
++doivent prouver.
++
++**Pourquoi `apps/*/src/design/` et pas `features/verification/`** : le badge
++s'affiche sur huit écrans de cinq épiques. Rangé dans la fonctionnalité qui l'a
++vu naître, il serait importé de travers par toutes les autres.
+diff --git a/apps/api/src/modules/identite/boutique.ts b/apps/api/src/modules/identite/boutique.ts
+new file mode 100644
+index 0000000..f96b3ca
+--- /dev/null
++++ b/apps/api/src/modules/identite/boutique.ts
+@@ -0,0 +1,17 @@
++/**
++ * Le résumé de boutique — F0.7 (spec §5)
++ *
++ * **Une sélection et une projection, écrites une fois.** Catalogue, direct,
++ * contenu et commande les importeront par la façade du module : une boutique
++ * affichée sans son badge serait une boutique projetée à la main.
++ *
++ * Squelette (#19) : signatures seulement, la logique arrive avec #21.
++ */
++import type { shop } from '@jp/contracts';
++
++/** La sélection Prisma à inclure dans toute requête qui affiche une boutique. */
++export const SELECT_RESUME_BOUTIQUE = {} as const;
++
++export function resumeBoutique(_ligne: unknown): shop.ShopSummary {
++  throw new Error('F0.7 #21 — non implémenté');
++}
+diff --git a/apps/api/test/badge-boutique.test.ts b/apps/api/test/badge-boutique.test.ts
+new file mode 100644
+index 0000000..44ed1fe
+--- /dev/null
++++ b/apps/api/test/badge-boutique.test.ts
+@@ -0,0 +1,9 @@
++/**
++ * F0.7 — le résumé de boutique porte toujours son badge. Squelette (#19).
++ */
++import { describe, it } from 'vitest';
++
++describe('résumé de boutique (F0.7)', () => {
++  it.todo('verifiee vaut vrai si et seulement si la boutique est verified (RB-1)');
++  it.todo('aucune réponse de l’API ne porte une boutique hors de ShopSummarySchema');
++});
+diff --git a/apps/mobile/src/design/BadgeVerifie.tsx b/apps/mobile/src/design/BadgeVerifie.tsx
+new file mode 100644
+index 0000000..9ab892c
+--- /dev/null
++++ b/apps/mobile/src/design/BadgeVerifie.tsx
+@@ -0,0 +1,8 @@
++/**
++ * Le badge « Boutique vérifiée » — mobile (F0.7). Squelette (#19), rendu en #22.
++ */
++import type { VerifiedBadgeSize } from '@jp/ui';
++
++export function BadgeVerifie(_props: { readonly taille: VerifiedBadgeSize }) {
++  return null;
++}
+diff --git a/apps/web/src/design/BadgeVerifie.tsx b/apps/web/src/design/BadgeVerifie.tsx
+new file mode 100644
+index 0000000..bb54d98
+--- /dev/null
++++ b/apps/web/src/design/BadgeVerifie.tsx
+@@ -0,0 +1,8 @@
++/**
++ * Le badge « Boutique vérifiée » — web (F0.7). Squelette (#19), rendu en #22.
++ */
++import type { VerifiedBadgeSize } from '@jp/ui';
++
++export function BadgeVerifie(_props: { readonly taille: VerifiedBadgeSize }) {
++  return null;
++}
+diff --git a/apps/web/src/design/badge.test.tsx b/apps/web/src/design/badge.test.tsx
+new file mode 100644
+index 0000000..da08207
+--- /dev/null
++++ b/apps/web/src/design/badge.test.tsx
+@@ -0,0 +1,8 @@
++/**
++ * F0.7 — le badge web, rendu. Squelette (#19).
++ */
++import { describe, it } from 'vitest';
++
++describe('BadgeVerifie web (F0.7)', () => {
++  it.todo('rend un bouton libellé « Boutique vérifiée » qui ouvre la feuille');
++});
+diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
+index 6dfa7c8..c14b647 100644
+--- a/packages/contracts/src/index.ts
++++ b/packages/contracts/src/index.ts
+@@ -36,3 +36,4 @@ export * as moderation from './moderation.js';
+ export * as notification from './notification.js';
+ export * as exploitation from './exploitation.js';
+ export * as verification from './verification.js';
++export * as shop from './shop.js';
+diff --git a/packages/contracts/src/shop.ts b/packages/contracts/src/shop.ts
+new file mode 100644
+index 0000000..9e924b7
+--- /dev/null
++++ b/packages/contracts/src/shop.ts
+@@ -0,0 +1,24 @@
++/**
++ * Contrat — le résumé de boutique (F0.7)
++ *
++ * **Toute réponse qui affiche une boutique passe par ce schéma**, et
++ * `verifiee` y est obligatoire : c'est ce qui garantit que les sept écrans à
++ * venir (vignette, fil, fiche, vitrine, panier, paiement, facture) auront de
++ * quoi afficher le badge sans y penser *(spec F0.7 §3)*. Un test transverse de
++ * l'API refuse tout champ `boutique` qui ne serait pas ce schéma.
++ */
++import { z } from 'zod';
++
++export const ShopSummarySchema = z.object({
++  id: z.string().min(1),
++  nom: z.string().min(1),
++  slug: z.string().min(1),
++  logoUrl: z.string().url().nullable(),
++  /**
++   * `shop.verification_status = 'verified'`, calculé **serveur** *(RB-1)*.
++   * Un booléen et pas le statut : `pending` ou `rejected` n'ont pas à être
++   * montrés à une acheteuse.
++   */
++  verifiee: z.boolean(),
++});
++export type ShopSummary = z.infer<typeof ShopSummarySchema>;
+diff --git a/packages/ui/src/index.ts b/packages/ui/src/index.ts
+index 0762fe3..70c5404 100644
+--- a/packages/ui/src/index.ts
++++ b/packages/ui/src/index.ts
+@@ -13,3 +13,4 @@ export * from './tokens.js';
+ export * from './states.js';
+ export * from './primitives.js';
+ export * from './universes.js';
++export * from './verified-badge.js';
+diff --git a/packages/ui/src/verified-badge.test.ts b/packages/ui/src/verified-badge.test.ts
+new file mode 100644
+index 0000000..067f4f7
+--- /dev/null
++++ b/packages/ui/src/verified-badge.test.ts
+@@ -0,0 +1,9 @@
++/**
++ * F0.7 — la description du badge. Squelette (#19).
++ */
++import { describe, it } from 'vitest';
++
++describe('badge vérifié (F0.7)', () => {
++  it.todo('la cible tactile fait 48 dp à toutes les tailles (RB-6)');
++  it.todo('le texte tient 4,5:1 sur son fond, en clair comme en sombre');
++});
+diff --git a/packages/ui/src/verified-badge.ts b/packages/ui/src/verified-badge.ts
+new file mode 100644
+index 0000000..8ef435d
+--- /dev/null
++++ b/packages/ui/src/verified-badge.ts
+@@ -0,0 +1,9 @@
++/**
++ * Le badge « Boutique vérifiée » — la description partagée (F0.7)
++ *
++ * Comme les sept primitives : une DESCRIPTION que `apps/mobile` et `apps/web`
++ * rendent chacune à leur façon. Squelette (#19) — les valeurs arrivent avec
++ * #22, d'après `docs/design/F0.7-badge.md`.
++ */
++export const VERIFIED_BADGE_SIZES = ['petite', 'moyenne', 'grande'] as const;
++export type VerifiedBadgeSize = (typeof VERIFIED_BADGE_SIZES)[number];
+-- 
+2.43.0
+

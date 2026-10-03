@@ -1,0 +1,153 @@
+From 118c864b960549ebb3ede500c32760bda42d72e8 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Sun, 27 Sep 2026 01:19:30 +0300
+Subject: [PATCH 6/6] fix(plateforme): imposer TimeZone=UTC aux connexions
+ Prisma
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+L'adaptateur @prisma/adapter-pg écrit un DateTime sans décalage horaire. Sur
+un serveur PostgreSQL réglé sur Indian/Antananarivo, chaque date écrite par
+Prisma dans une timestamptz partait décalée de trois heures. Prisma la
+relisait avec la même erreur (donc rien ne se voyait), mais tout autre
+lecteur la voyait fausse : now() en SQL, un rapport, et la réconciliation
+F0.6 qui compare last_checked_at à l'horloge de la base.
+
+creerClient passe désormais options: '-c TimeZone=UTC' à chaque connexion.
+
+Retenu plutôt que « régler le serveur en UTC » : un réglage de serveur se
+perd à la réinstallation ou au changement d'hébergeur ; celui-ci voyage avec
+le code, et « UTC en base » (ARCHITECTURE) devient imposé, pas supposé.
+
+Trouvé en rejouant les tests F0.6 sur un PostgreSQL à l'heure malgache.
+test/db-fuseau.test.ts règle la base sur Antananarivo et échoue sans le
+correctif.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/fuseau-utc-prisma.md | 19 ++++++++++
+ apps/api/src/plateforme/db.ts   |  9 ++++-
+ apps/api/test/db-fuseau.test.ts | 63 +++++++++++++++++++++++++++++++++
+ 3 files changed, 90 insertions(+), 1 deletion(-)
+ create mode 100644 .changeset/fuseau-utc-prisma.md
+ create mode 100644 apps/api/test/db-fuseau.test.ts
+
+diff --git a/.changeset/fuseau-utc-prisma.md b/.changeset/fuseau-utc-prisma.md
+new file mode 100644
+index 0000000..8e92fbd
+--- /dev/null
++++ b/.changeset/fuseau-utc-prisma.md
+@@ -0,0 +1,19 @@
++---
++'@jp/api': patch
++---
++
++# Dates Prisma justes quel que soit le fuseau du serveur
++
++L'adaptateur PostgreSQL de Prisma écrit un `DateTime` sans décalage horaire.
++Sur un serveur réglé sur `Indian/Antananarivo`, chaque date écrite par Prisma
++dans une `timestamptz` partait avec **trois heures d'écart** — invisible pour
++Prisma, qui la relisait avec la même erreur, mais fausse pour tout autre
++lecteur : `now()` en SQL, un rapport, la réconciliation F0.6 qui compare
++`last_checked_at` à l'horloge de la base.
++
++`creerClient` impose désormais `TimeZone=UTC` à chaque connexion
++(`options: '-c TimeZone=UTC'`). Retenu plutôt que « régler le serveur en UTC » :
++un réglage de serveur se perd à la réinstallation, celui-ci voyage avec le code.
++
++Trouvé en rejouant les tests F0.6 sur un PostgreSQL réglé à l'heure malgache ;
++`test/db-fuseau.test.ts` le prouve, et échoue sans le correctif.
+diff --git a/apps/api/src/plateforme/db.ts b/apps/api/src/plateforme/db.ts
+index 69813d6..59b63b2 100644
+--- a/apps/api/src/plateforme/db.ts
++++ b/apps/api/src/plateforme/db.ts
+@@ -40,7 +40,14 @@ function urlApplicative(): string {
+  * jetable ; le reste de l'application utilise `prisma` ci-dessous.
+  */
+ export function creerClient(connectionString: string = urlApplicative()): PrismaClient {
+-  const adapter = new PrismaPg({ connectionString });
++  // `TimeZone=UTC` sur CHAQUE connexion, quel que soit le réglage du serveur.
++  // L'adaptateur écrit les `DateTime` sans décalage horaire : sur un serveur
++  // réglé sur `Indian/Antananarivo` (le défaut d'une machine installée à
++  // Madagascar), chaque date écrite par Prisma dans une `timestamptz` était
++  // décalée de trois heures — et relue juste par Prisma, donc invisible,
++  // sauf pour tout autre lecteur (SQL, `now()`, un rapport). « UTC en base »
++  // (ARCHITECTURE) est ici imposé, pas supposé.
++  const adapter = new PrismaPg({ connectionString, options: '-c TimeZone=UTC' });
+   return new PrismaClient({ adapter });
+ }
+ 
+diff --git a/apps/api/test/db-fuseau.test.ts b/apps/api/test/db-fuseau.test.ts
+new file mode 100644
+index 0000000..5dd33cd
+--- /dev/null
++++ b/apps/api/test/db-fuseau.test.ts
+@@ -0,0 +1,63 @@
++/**
++ * Les dates écrites par Prisma sont justes, quel que soit le fuseau du serveur
++ *
++ * Le défaut trouvé en F0.7 : l'adaptateur PostgreSQL de Prisma écrit un
++ * `DateTime` sans décalage horaire. Sur un serveur réglé sur
++ * `Indian/Antananarivo` — le réglage naturel d'une machine installée à
++ * Madagascar —, chaque date partait avec trois heures d'écart. Prisma la
++ * relisait « juste » (même erreur à l'aller et au retour) : seul un autre
++ * lecteur la voyait fausse. `creerClient` impose donc `TimeZone=UTC` à chaque
++ * connexion ; ce test le prouve en réglant la base sur Antananarivo.
++ */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import { creerClient } from '../src/plateforme/db.js';
++import type { PrismaClient } from '../src/genere/prisma/client.js';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++import { creerUtilisateur, unEmailNeuf } from './fixtures.js';
++
++let base: BaseDeTest;
++let prisma: PrismaClient;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++  const p = base.proprietaire as unknown as {
++    user: string;
++    password: string;
++    host: string;
++    port: number;
++    database: string;
++  };
++  // Le réglage de BASE, comme sur un serveur installé à Madagascar. Il ne
++  // s'applique qu'aux connexions ouvertes après lui : d'où un client neuf.
++  await base.proprietaire.query(
++    `ALTER DATABASE "${p.database}" SET timezone TO 'Indian/Antananarivo'`,
++  );
++  prisma = creerClient(
++    `postgresql://${encodeURIComponent(p.user)}:${encodeURIComponent(p.password)}@${p.host}:${p.port}/${p.database}`,
++  );
++});
++
++afterAll(async () => {
++  await prisma?.$disconnect();
++  await base?.arreter();
++});
++
++describe('fuseau horaire des connexions Prisma', () => {
++  it('la session Prisma est en UTC même si la base est réglée sur Antananarivo', async () => {
++    const [ligne] = await prisma.$queryRaw<
++      { tz: string }[]
++    >`SELECT current_setting('TimeZone') AS tz`;
++    expect(ligne!.tz).toBe('UTC');
++  });
++
++  it('une date écrite par Prisma se relit à l’identique par un autre client', async () => {
++    const instant = new Date('2026-09-27T09:30:00.000Z');
++    const u = await creerUtilisateur(prisma, unEmailNeuf('fuseau'));
++    await prisma.user.update({ where: { id: u.id }, data: { emailVerifiedAt: instant } });
++    const { rows } = await base.proprietaire.query<{ ms: string }>(
++      `SELECT (extract(epoch FROM email_verified_at) * 1000)::bigint AS ms FROM app_user WHERE id = $1`,
++      [u.id],
++    );
++    expect(Number(rows[0]!.ms)).toBe(instant.getTime());
++  });
++});
+-- 
+2.43.0
+

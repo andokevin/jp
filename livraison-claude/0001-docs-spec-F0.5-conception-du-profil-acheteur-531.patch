@@ -1,0 +1,230 @@
+From 130feffd9af61c31ad277c43dc1a9307ab7e4f2b Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Sun, 27 Sep 2026 21:09:41 +0300
+Subject: [PATCH 1/5] =?UTF-8?q?docs(spec):=20F0.5=20=E2=80=94=20conception?=
+ =?UTF-8?q?=20du=20profil=20acheteur=20(#531)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Chaque champ du profil existe pour un écran qui le lira : fil « Pour toi »
+(R-K8), présélection du « Je prends » (R-J1), comparaison de mesures
+(R-H4), avis par morphologie (F6.10). Tout est facultatif, rien n'est public.
+
+Décisions :
+- tailles stockées en BANDES lettres (XS…4XL) avec une table des tailles
+  FR/EU vers ces bandes dans @jp/contracts, plutôt que la saisie brute : la
+  normalisation est écrite une fois, pas refaite par chaque écran ;
+- cinq morphologies (X, A, V, H, O) et non les quatre du prompt : sans la
+  silhouette ronde, une part des acheteuses choisirait une valeur fausse ;
+- budget choisi en tranches (pas de curseur à deux poignées au pouce),
+  stocké en min/max entiers pour que les tranches changent sans migration ;
+- on étend buyer_profile (F0.4) au lieu de créer une table ;
+- PUT en remplacement complet : idempotent par nature, « vider » vaut null.
+
+Closes #531
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/conception-profil-acheteur.md |   9 ++
+ docs/specs/F0.5-profil-acheteur.md       | 171 +++++++++++++++++++++++
+ 2 files changed, 180 insertions(+)
+ create mode 100644 .changeset/conception-profil-acheteur.md
+ create mode 100644 docs/specs/F0.5-profil-acheteur.md
+
+diff --git a/.changeset/conception-profil-acheteur.md b/.changeset/conception-profil-acheteur.md
+new file mode 100644
+index 0000000..a092ea4
+--- /dev/null
++++ b/.changeset/conception-profil-acheteur.md
+@@ -0,0 +1,9 @@
++---
++---
++
++# F0.5 — conception du profil acheteur
++
++Issue #531. `docs/specs/F0.5-profil-acheteur.md` : à quoi sert chaque champ,
++l'échelle de tailles en bandes lettres et sa table de correspondance, cinq
++morphologies plutôt que quatre, budget en tranches stocké en min/max, listes
++fermées en base et dans le contrat, `PUT` en remplacement complet. Aucun code.
+diff --git a/docs/specs/F0.5-profil-acheteur.md b/docs/specs/F0.5-profil-acheteur.md
+new file mode 100644
+index 0000000..c1d717b
+--- /dev/null
++++ b/docs/specs/F0.5-profil-acheteur.md
+@@ -0,0 +1,171 @@
++# F0.5 — Profil acheteur · spécification
++
++> Fonctionnalité `F0.5` · épique 00 · dépend de `F0.1`. Mini-plan :
++> [plan/EP00-identite.md §F0.5](../../plan/EP00-identite.md#f05--profil-acheteur).
++> Ce document tient lieu de conception *(issue #531)* ; chaque étape suivante y
++> ajoute sa section « livré ».
++
++## 1. À quoi sert le profil — et à quoi il ne sert pas
++
++Le profil acheteur n'est pas une page « à propos de moi ». **Chaque champ
++existe parce qu'un écran en aura besoin** :
++
++| Champ | Ce qu'il alimente | Règle |
++|---|---|---|
++| Tailles haut, bas | le fil « Pour toi » ordonné par taille, le filtre par taille pré-rempli | `R-K8`, `F8.3` |
++| Taille de chaussures | idem pour les chaussures | `R-K8` |
++| Taille haut/bas | la **présélection** de taille dans la feuille « Je prends » | `R-J1` |
++| Mesures (facultatives) | la comparaison « votre tour de taille : 74 cm » sur un article mesuré | `R-H4`, US F1.x CA4 |
++| Morphologie | les avis filtrés par morphologie proche *(F6.10)* | — |
++| Budget habituel | l'ordre du fil, le filtre de prix pré-rempli | `R-K8` |
++| Styles, couleurs | l'ordre du fil | `R-K8` |
++| Types de vêtements *(déjà là, F0.1)* | idem | — |
++
++**Tout est facultatif.** Un profil vide est un profil valide : le fil se trie
++alors sans lui. Un champ obligatoire ici serait une porte fermée entre
++l'inscription et le premier article.
++
++**Rien n'est public.** Ni la taille, ni la morphologie, ni le budget ne
++sortent vers une autre personne — seulement vers les calculs qui servent la
++propriétaire. La morphologie d'un avis *(F6.10)* sera **copiée et figée** dans
++l'avis au moment où il est écrit, avec l'accord de l'autrice, pas lue en
++direct dans ce profil.
++
++Le prénom et la photo sont sur le compte (`app_user`), déjà modifiables par
++`PATCH /identite/profil` *(F0.1)*. Ce profil les **affiche**, il ne les réécrit
++pas : deux routes pour le même prénom finiraient par diverger.
++
++## 2. Les tailles : une échelle, une correspondance
++
++**Le problème que le mini-plan pose** : un article affiché « 38 » et une
++acheteuse qui a écrit « M » doivent se trouver. Il faut donc une seule échelle
++de comparaison.
++
++**Retenu : une échelle de bandes lettres, et une table des tailles
++numériques vers ces bandes**, dans `packages/contracts` :
++
++| Bande | XS | S | M | L | XL | XXL | 3XL | 4XL |
++|---|---|---|---|---|---|---|---|---|
++| Tailles FR/EU | 32–34 | 36 | 38 | 40 | 42 | 44 | 46 | 48–50 |
++
++- Le profil stocke **la bande** (`M`), choisie dans une liste fermée — pas une
++  saisie libre qu'il faudrait deviner.
++- `sizeBand(saisie)` ramène à une bande tout ce qui circule : `38`, `T38`,
++  `EU 38`, ` m `, `M`. Rend `null` pour une valeur inconnue — jamais une
++  bande inventée.
++- Le futur catalogue *(F1.1)* compare par `sizeBand`, dans les deux sens.
++- **Chaussures** : pointures EU entières, 34 à 48. Une demi-pointure n'existe
++  pas sur le marché visé ; la refuser évite une valeur que rien ne filtrerait.
++
++**Écarté : stocker la taille telle que tapée** (« 38 », « M »…) et comparer
++plus tard. Chaque écran devrait alors refaire la normalisation, et deux écrans
++la referaient différemment. **Écarté : l'échelle numérique comme référence** :
++les boutiques de Tana affichent majoritairement des lettres, et une bande
++lettre recouvre deux tailles numériques (XS = 32–34) sans mentir.
++
++**Contrepartie assumée** : la table est celle des tailles **femme FR**. Les
++tailles homme (M = 48–50) et enfant ne s'y lisent pas ; elles arriveront avec
++l'univers qui les vend *(`D-2x` univers)*. `sizeBand` ne s'applique qu'à
++l'univers mode.
++
++## 3. Les autres champs
++
++| Champ | Forme | Bornes |
++|---|---|---|
++| `morphologie` | une valeur parmi `sablier` (X), `poire` (A), `triangle_inverse` (V), `rectangle` (H), `ronde` (O) — ou vide | — |
++| `budgetMin`, `budgetMax` | Ariary entiers | `0 ≤ min ≤ max ≤ 10 000 000` |
++| `styles` | sous-ensemble de `classique`, `moderne`, `wax`, `sport`, `soiree`, `traditionnel` | 6 au plus |
++| `couleurs` | sous-ensemble d'une palette fermée de 12 (§3.1) | 5 au plus |
++| `mesures` | `poitrine`, `taille`, `hanches` en cm entiers, chacune facultative | 40 à 200 |
++| `categories` | la colonne F0.1 `clothing_preferences`, reprise telle quelle | 3 au plus |
++
++- **Cinq morphologies, pas quatre.** Le prompt du mini-plan dessine quatre
++  cartes ; les quatre silhouettes usuelles (X, A, V, H) laissent dehors les
++  corps ronds, c'est-à-dire une part réelle des acheteuses. Une morphologie
++  absente de la liste pousse à en choisir une fausse — et un avis filtré sur une
++  morphologie fausse égare plus qu'il n'aide.
++- **Le budget est une fourchette choisie dans des tranches** (§6 design), pas un
++  curseur libre : le backlog le demande *(« fourchettes en Ariary adaptées au
++  marché, pas des tranches génériques »)*, et un curseur à deux poignées sur un
++  écran de 360 dp se règle mal au pouce. Le **stockage** reste `min`/`max`
++  entiers, pour que les tranches puissent changer sans migration.
++- **`wax` et `traditionnel`** : le mini-plan liste cinq styles ; `traditionnel`
++  (lamba, akanjo) est ajouté parce que c'est une catégorie de vente réelle à
++  Madagascar, distincte du wax.
++- Listes fermées **en base** (`CHECK … <@ ARRAY[…]`) et **dans le contrat** : une
++  valeur que la base accepte mais qu'aucun écran ne sait afficher est une valeur
++  morte.
++
++### 3.1 La palette
++
++`noir`, `blanc`, `gris`, `beige`, `marron`, `rouge`, `rose`, `orange`,
++`jaune`, `vert`, `bleu`, `violet`. Douze couleurs nommées que tout le monde
++distingue ; « multicolore » et « imprimé » ne sont pas des couleurs, ce sont des
++motifs — ils relèvent du style (`wax`).
++
++## 4. Base de données
++
++`buyer_profile` existe (F0.4) avec `clothing_preferences`. **On l'étend**, on
++ne crée pas de table :
++
++| Colonne | Type | Contrainte |
++|---|---|---|
++| `top_size`, `bottom_size` | `text` NULL | `IN ('XS','S','M','L','XL','XXL','3XL','4XL')` |
++| `shoe_size` | `smallint` NULL | `BETWEEN 34 AND 48` |
++| `morphology` | énuméré `morphology` NULL | cinq valeurs |
++| `budget_min`, `budget_max` | `integer` NULL | `0 ≤ min ≤ max ≤ 10 000 000` ; les deux ou aucun |
++| `styles` | `text[]` | sous-ensemble, 6 au plus |
++| `colors` | `text[]` | sous-ensemble, 5 au plus |
++| `chest_cm`, `waist_cm`, `hip_cm` | `smallint` NULL | `BETWEEN 40 AND 200` |
++
++- **Une ligne par personne, créée au premier enregistrement** (`upsert`), pas à
++  l'inscription : un compte sans préférences n'a pas besoin d'une ligne vide.
++- **Anonymisation** *(F0.11)* : la ligne est déjà supprimée par le balayage.
++  Aucune colonne ajoutée n'y échappe.
++- Les tailles en `text` avec `CHECK`, pas en énuméré : l'échelle est dans
++  `packages/contracts`, et un énuméré dupliquerait la liste dans un second
++  endroit qui exigerait une migration pour chaque ajout.
++
++## 5. Contrat
++
++| Route | Rôle | Réponse |
++|---|---|---|
++| `GET /moi/profil` | le profil, prénom et photo compris (lecture seule pour eux) | `BuyerProfileResponse` |
++| `PUT /moi/profil` | **remplace** les préférences, champ absent = vidé | 200 + profil |
++
++- **`PUT`, remplacement complet.** L'écran envoie toujours le formulaire entier ;
++  « vider » un champ est alors `null`, sans convention spéciale. Un `PATCH`
++  aurait demandé de distinguer « absent » et « effacé ». Le remplacement est
++  **idempotent par nature** : pas d'`executerUneSeuleFois`, pas de clé stockée.
++- **Validation en deux couches** : Zod refuse la forme (bande inconnue, budget
++  inversé) avec un `400` dont `champs` nomme le champ ; la base refuse ce qui
++  aurait échappé à Zod.
++- Aides partagées : `sizeBand(saisie)`, `pickPreferredSize(bande, taillesArticle)`
++  — la présélection du « Je prends » *(R-J1)* sera écrite une fois, ici.
++
++## 6. Découpage
++
++| Issue | Étape | Livre |
++|---|---|---|
++| #531 | conception | ce document |
++| #532 | bdd | colonnes, énuméré, contraintes, tests de schéma |
++| #533 | design | `docs/design/F0.5-profil.md` — écran en sections, tranches de budget, silhouettes |
++| #534 | backend | contrat `profile`, `GET/PUT /moi/profil`, tests |
++| #535 | frontend | `features/profil/` mobile, état partagé dans `@jp/identite` |
++
++## 7. Hors périmètre
++
++- **Téléversement de la photo** : aucun stockage d'objets n'est encore branché.
++  L'écran affiche la photo (ou l'initiale) ; le changement arrive avec le
++  stockage.
++- **Le quiz de style** *(F17.9)* : il écrira dans ce même profil par
++  `PUT /moi/profil`.
++- **Les consommateurs** — fil, filtre, « Je prends », comparaison de mesures :
++  ils n'existent pas encore. La façade du module (`profilAcheteur.lire`) et les
++  aides du contrat sont livrées pour qu'ils branchent sans rien réécrire.
++- **Tailles homme et enfant** (§2).
++
++## 8. Documents rendus faux
++
++- `docs/JP_DICTIONNAIRE_DONNEES.md` §`profil_acheteur` : `styles` et `couleurs`
++  y sont `json` ; ils deviennent `text[]` à valeurs fermées. Mis à jour par #532.
+-- 
+2.43.0
+

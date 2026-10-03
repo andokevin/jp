@@ -1,0 +1,786 @@
+From cb12b4e6961ec1ecddd74c7f07a4db024f2a9603 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Sun, 27 Sep 2026 05:25:14 +0300
+Subject: [PATCH 4/6] =?UTF-8?q?docs(design):=20F0.11=20=E2=80=94=20parcour?=
+ =?UTF-8?q?s=20=C2=AB=20Mon=20compte=20=C2=BB,=20d=C3=A9sactivation,=20sup?=
+ =?UTF-8?q?pression=20(#26)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+docs/design/F0.11-suppression.md : quatre écrans (compte, désactiver,
+supprimer, suppression programmée) et le bandeau « compte désactivé » ; les
+quatre états de chaque écran ; contrastes calculés avec contrast() ;
+saisie de confirmation ; accessibilité ; microcopie FR/MG ; prompts Stitch.
+
+Retenu / écarté / pourquoi
+- Saisie « SUPPRIMER »/« FAFAO » plutôt qu'une case : une case se coche par
+  réflexe, un mot se tape en le lisant.
+- Écran bloqué sans champ ni bouton destructif, blocages en premier : offrir
+  un geste qui échouera est pire que ne pas l'offrir.
+- Pas de modale « Êtes-vous sûr ? » en plus : la saisie en tient lieu.
+- Compte à rebours en jours ET date : les jours se lisent, la date se note.
+- Bouton destructif en danger, actions « Réactiver » / « Annuler la
+  suppression » en framboise (D-22).
+- L'ambre ne porte pas de texte (4,48:1 sur fond gris) ; texte sombre.
+- Jeton nouveau dangerPressed #991B1B : un rouge qui pâlit à l'appui
+  inverse le retour attendu.
+
+Closes #26
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/design-suppression-compte.md |  18 +
+ docs/design/F0.11-suppression.md        | 714 ++++++++++++++++++++++++
+ 2 files changed, 732 insertions(+)
+ create mode 100644 .changeset/design-suppression-compte.md
+ create mode 100644 docs/design/F0.11-suppression.md
+
+diff --git a/.changeset/design-suppression-compte.md b/.changeset/design-suppression-compte.md
+new file mode 100644
+index 0000000..f048dab
+--- /dev/null
++++ b/.changeset/design-suppression-compte.md
+@@ -0,0 +1,18 @@
++---
++---
++
++# F0.11 — design : désactivation et suppression de compte
++
++Issue #26. `docs/design/F0.11-suppression.md` : parcours en quatre écrans,
++contrastes calculés, saisie de confirmation, accessibilité, microcopie FR/MG,
++prompts Stitch corrigés.
++
++- **Écran de suppression bloqué : ni champ ni bouton destructif** — les blocages
++  passent en premier, avec leur action.
++- **Saisie de « SUPPRIMER »** plutôt qu'une case à cocher : une case se coche
++  par réflexe, un mot se tape en le lisant.
++- **Bouton destructif en `danger`, jamais en framboise** (D-22) ; « Annuler la
++  suppression » et « Réactiver » sont des actions principales, framboise.
++- **L'ambre ne porte jamais de texte** : `warning` sur fond gris n'a que 4,48:1.
++- **Jeton nouveau `dangerPressed`** (`#991B1B`, 8,31:1) : un bouton rouge qui
++  pâlit à l'appui inverse le retour attendu.
+diff --git a/docs/design/F0.11-suppression.md b/docs/design/F0.11-suppression.md
+new file mode 100644
+index 0000000..a11d145
+--- /dev/null
++++ b/docs/design/F0.11-suppression.md
+@@ -0,0 +1,714 @@
++# F0.11 — Désactivation et suppression de compte · design
++
++> Issue #26 · étape `design` de F0.11. **La spec fait foi** :
++> [docs/specs/F0.11-suppression-compte.md](../specs/F0.11-suppression-compte.md)
++> (§1 deux gestes, §2 états, §3 blocages, §5 ce que l'écran annonce, §6 contrat).
++> Ce document fixe ce que le frontend (issue #28) écrit dans
++> `packages/identite` (libellés `ACCOUNT_LABELS`, parcours partagé) et
++> `apps/mobile/src/features/reglages/ecrans/` (écrans A à D, bandeau).
++>
++> **Ce qui change par rapport au mini-plan**
++> ([plan/EP00-identite.md §F0.11](../../plan/EP00-identite.md#f011--suppression-et-désactivation-de-compte)) :
++> les blocages « solde non retiré » et « litige ouvert » **n'existent pas**
++> (spec §3, `DP-05`, `DP-07`) — aucun écran ne les affiche ; la cagnotte
++> n'est pas un blocage mais une **conséquence** (« sera perdue ») ; la carte
++> bloquante « 1 commande en cours » est gardée, avec le texte exact de la spec.
++>
++> Toutes les valeurs sont en **dp**. Le web n'a pas d'écran F0.11 dans ce
++> découpage (spec §7) : rien ici ne le concerne.
++
++---
++
++## 1. Parcours
++
++```
++ Réglages
++   └─ « Mon compte » ───────────────► A · Mon compte
++                                        │  état du compte (Actif / Désactivé / Suppression prévue)
++             ┌──────────────────────────┼────────────────────────────┐
++             ▼                          ▼                            │
++   B · Désactiver                C · Supprimer                        │
++   (confirmation simple)         (conséquences, blocages, saisie)     │
++             │                          │  « Supprimer définitivement »
++             │ POST /moi/desactivation  │  POST /moi/suppression { confirmation }
++             │                          ├── 403 REVERIFICATION_REQUISE
++             │                          │      └─► Preuve d'identité (écran F0.2, RG-12)
++             │                          │            └─ succès → même requête rejouée
++             │                          ├── 409 + blocages → C se recharge, blocages en tête
++             │                          ▼ 202
++             │                   D · Suppression programmée
++             │                   (date, « Dans N jours », « Annuler la suppression »)
++             │                          │ DELETE /moi/suppression → 200
++             ▼                          ▼
++   A (état Désactivé)            A (état Actif) + message « Suppression annulée »
++
++ À la connexion (et à chaque ouverture de l'application) :
++   status = deactivated, sans suppression → bandeau « Votre compte est désactivé — Réactiver »
++   status = deactivated + suppression     → bandeau « Suppression prévue le … — Annuler » → D
++   status = suspended                     → bandeau « Votre compte est suspendu par JP » (sans action)
++```
++
++**Navigation**
++
++| Depuis | Geste | Vers | Pile |
++|---|---|---|---|
++| Réglages | ligne « Mon compte » | A | empilé |
++| A | ligne « Désactiver mon compte » | B | empilé |
++| A | ligne « Supprimer mon compte » | C | empilé |
++| C | lien « Désactiver temporairement à la place » | B | **remplace** C (retour → A, pas C) |
++| B | succès | A | B retiré, A rafraîchi |
++| C | succès 202 | D | **remplace** C : le retour depuis D ramène à A, jamais à la saisie |
++| D | « Annuler la suppression » → 200 | A | D retiré |
++| A (état « Suppression prévue ») | ligne d'état | D | empilé |
++| Bandeau | « Réactiver » | reste sur place, bandeau disparaît | — |
++| Bandeau | « Annuler » | D | empilé |
++
++**Preuve d'identité.** On ne la demande **qu'au moment d'envoyer**, jamais à
++l'entrée de C : lire les conséquences ne doit rien coûter. Le client envoie
++`POST /moi/suppression` ; si le serveur répond `403 REVERIFICATION_REQUISE`, il
++ouvre **l'écran de preuve d'identité de F0.2** (spec F0.2 fonctionnelle §A6,
++RG-12 : mot de passe, ou lien « Recevoir un code par email ») **en modale**,
++sans le redessiner ici. Au succès (`confianceJusquA` reçu), il **rejoue la même
++requête avec la même confirmation**, sans demander de retaper « SUPPRIMER ».
++Si la personne referme l'écran de preuve, retour à C, champ intact, message
++`accountErrorReverifyAbandoned`. La fenêtre dure dix minutes (RG-12,
++`REVERIFICATION_WINDOW_MS`) : une personne qui vient de couper un appareil n'est
++pas redemandée.
++
++> ⚠️ **À vérifier par #28** : la spec F0.2 prévoit cet écran et ses libellés,
++> mais `apps/mobile/src/features/identite/ecrans/` ne contient à ce jour que
++> `EcranConnexion.tsx`. S'il n'est pas encore monté, #28 le monte depuis la spec
++> F0.2 (titre, champ mot de passe, lien code, phrase « pourquoi »), une fois,
++> pour F0.2 et F0.11 — pas une variante propre à la suppression.
++
++**Ossature commune aux écrans A à D** : celle de `PageVerification`
++(`apps/mobile/src/features/verification/composants/cadre.tsx`) — bandeau hors
++ligne au-dessus de tout, retour 48 × 48 en haut à gauche, titre en en-tête
++(`accessibilityRole="header"`, serif 27 / 34 comme les écrans F0.6), contenu
++défilant, `Ressort` puis bouton principal collé en bas. #28 l'extrait vers un
++composant partagé ou le recopie dans `features/reglages/` ; il ne réinvente pas
++une autre ossature. Gouttière latérale `SPACING.m` 16.
++
++---
++
++## 2. Ce que les écrans attendent de `GET /moi/compte`
++
++Le contrat (spec §6) nomme `AccountStatusResponse` sans le détailler. Les
++écrans ci-dessous ont besoin **exactement** de ceci — c'est la liste que #27
++compare à son schéma :
++
++| Champ | Type | Sert à |
++|---|---|---|
++| `status` | `'active' \| 'deactivated' \| 'suspended'` | état de A, bandeau |
++| `suppressionPrevueLe` | ISO 8601 \| `null` | D, bandeau ; non nul ⇒ `status = deactivated` (contrainte §2) |
++| `suppressionReportee` | booléen | D : la carte « reportée » (spec §3, second contrôle) |
++| `consequences.cagnotte` | `Ariary` (entier) | ligne cagnotte si > 0 |
++| `consequences.commandesPassees` | entier | ligne commandes si > 0 |
++| `consequences.avis` | entier | ligne avis si > 0 |
++| `consequences.boutique` | booléen | ligne boutique si vrai |
++| `blocages[]` | `{ code: 'COMMANDE_EN_COURS_ACHAT' \| 'COMMANDE_EN_COURS_VENTE', nombre, commandeId? }` | cartes bloquantes ; `commandeId` seulement pour l'achat et si `nombre = 1` (le lien ouvre la commande, sinon la liste) |
++
++Le **409** de `POST /moi/suppression` rend le même `blocages[]` : C n'a pas à
++refaire un `GET` pour l'afficher.
++
++---
++
++## 3. Les écrans
++
++### A · « Mon compte »
++
++**But** : voir l'état de son compte, choisir entre les deux gestes.
++
++| # | Élément | Détail |
++|---|---|---|
++| 1 | Retour, titre | `accountTitle` |
++| 2 | Surtitre | `accountStatusLabel` · `TYPOGRAPHY.small` 13 / 18, `textSecondary`, majuscules (comme `msisdnLabel`) |
++| 3 | Pastille d'état | primitive `badge()` : **Actif** `success` · **Désactivé** `neutral` · **Suppression prévue** `danger` · **Suspendu par JP** `neutral`. Le **libellé change toujours** avec la couleur (R-Z1) |
++| 4 | Phrase d'état | `accountStatusActiveHelp` / `accountStatusDeactivatedHelp` / `accountScheduledDate` (avec la date) / `accountBannerSuspended`. `TYPOGRAPHY.body`, `textSecondary` |
++| 5 | Séparateur | 1 dp `border`, marge `SPACING.l` 24 au-dessus |
++| 6 | Ligne « Désactiver » | primitive `listRow({ touchable: true })` : `accountDeactivateRow` (body, `text`) + `accountDeactivateRowHelp` (small, `textSecondary`) + chevron › à droite. **Absente** si `status ≠ active` |
++| 7 | Ligne « Supprimer » | même ligne, `accountDeleteRow` en **`danger`** (texte, pas de fond) + `accountDeleteRowHelp`. **Absente** si une suppression est déjà programmée ou si `suspended` |
++| 8 | Ligne « Suppression prévue » | remplace 6 et 7 quand `suppressionPrevueLe ≠ null` : `accountScheduledTitle` + la date, chevron → D |
++| 9 | Bouton principal | **seulement** si `status = deactivated` sans suppression : `accountReactivateButton`, `PRIMARY_BUTTON` **framboise**, collé en bas |
++
++**États**
++
++| État | Rendu |
++|---|---|
++| Chargement | titre affiché ; à la place de 3–4, deux barres `backgroundSecondary` (96 × 24, puis 100 % × 16), `RADIUS.small` ; lignes 6–7 **non montées** (on ne propose pas « Supprimer » à un compte peut-être déjà en suppression) |
++| Vide / sans objet | n'existe pas : un compte connecté a toujours un état |
++| Erreur | `accountErrorLoadTitle` + « Réessayez dans un instant. » + bouton secondaire « Réessayer » (textes F0.6 `errorBody` / `errorButton`) ; aucune ligne d'action |
++| Hors ligne | bandeau hors ligne ; **dernier état connu** (cache du client API) ; lignes 6–7 visibles, leur appui ouvre B / C (lecture possible) ; « Réactiver » **désactivé** avec `accountErrorOfflineAction` sous le bouton |
++
++**Comportements** : « Réactiver » → `POST /moi/reactivation` ; 200 → pastille
++Actif, message `accountReactivateDone` (région vivante polie), bandeau global
++retiré. **403** (`suspended`) → `accountErrorReactivateSuspended`, pastille
++rafraîchie à « Suspendu par JP », bouton retiré.
++
++### B · « Désactiver mon compte »
++
++**But** : une pause, confirmée en un geste. **Pas de preuve d'identité, pas de
++saisie** (spec §1) — c'est le geste qu'on veut rendre facile.
++
++| # | Élément | Détail |
++|---|---|---|
++| 1 | Retour, titre | `accountDeactivateTitle` |
++| 2 | Chapeau | `accountDeactivateIntro` · body, `text` |
++| 3 | Trois points | `accountDeactivatePointHidden`, `…PointKept`, `…PointReturn` · body, `text`, chacun précédé d'une pastille ronde 8 dp `textSecondary` ; écart `SPACING.m` |
++| 4 | Ressort | — |
++| 5 | Bouton principal | `accountDeactivateButton` · `PRIMARY_BUTTON` **framboise** : c'est une action réversible, pas une destruction |
++
++**États** : chargement — sans objet (statique, rien à charger) ; vide — sans
++objet ; erreur d'envoi — `accountErrorSendFailed` sous le bouton, bouton
++réactivé ; hors ligne — bandeau, bouton **désactivé**, `accountErrorOfflineAction`.
++
++**Comportements** : appui → bouton désactivé + `waiting` (« Veuillez
++patienter... », `LABELS`) ; 200 → retour à A (état Désactivé), bandeau global
++affiché. **Cas limite** : le compte est déjà `deactivated` (autre appareil) →
++le serveur rend l'état, on retourne à A sans erreur (geste idempotent) ; le
++compte est `suspended` → A affiche l'état suspendu.
++
++### C · « Supprimer mon compte »
++
++**But** : décider en connaissance de cause. **Volontairement peu fluide**
++(spec §5) : un écran, une saisie, un bouton, et l'alternative toujours visible.
++
++**Contenu, dans l'ordre vertical — cas sans blocage**
++
++| # | Élément | Détail |
++|---|---|---|
++| 1 | Retour, titre | `accountDeleteTitle` |
++| 2 | Chapeau | `accountDeleteIntro` · body, `text` — dit les 30 jours **avant** les pertes : la peur de l'irréversible fait décider trop vite |
++| 3 | Carte de conséquences | titre `accountDeleteConsequencesTitle` (body **700**), puis une ligne par conséquence **applicable**, dans cet ordre : cagnotte (si > 0), commandes (si > 0, singulier/pluriel), avis (si > 0), boutique (si vraie), **profil (toujours)**. Chaque ligne : icône ✕ 20 dp `danger` + texte body `text`. Le montant de la cagnotte en **700** (`COLORS.amount`), formaté par `@jp/money` (« 4 500 Ar ») |
++| 4 | Libellé du champ | `accountConfirmLabel` avec `{mot}` = `accountConfirmWord` · small 13 / 18, `textSecondary`, majuscules |
++| 5 | Champ | hauteur `HAUTEUR_CONTROLE` 56, rayon `RAYONS.champ` 16, bordure 1 dp `border` (focus : 2 dp `text`) ; voir §5 |
++| 6 | Aide | `accountConfirmHelp` · small, `textSecondary` ; devient `accountConfirmMismatch` en `danger` après sortie du champ avec une valeur fausse |
++| 7 | Ressort | — |
++| 8 | Bouton destructif | `accountDeleteButton` · pleine largeur, 48 (56 natif), `RADIUS.medium`, fond **`danger`**, texte blanc ; désactivé tant que la saisie n'est pas exacte (§4) |
++| 9 | Lien | `accountDeleteAlternative` · texte `action`, souligné, centré, cible 48 de haut ; **`SPACING.m` 16 sous le bouton** (jamais 8 : un doigt qui vise le lien ne doit pas toucher la destruction) |
++
++**Cas avec blocage(s)**
++
++| # | Élément | Détail |
++|---|---|---|
++| 1–2 | Retour, titre, chapeau | idem |
++| 3 | Titre de section | `accountDeleteBlockersTitle` · body 700 |
++| 4 | Carte(s) bloquante(s) | une par code, **au-dessus** des conséquences : cadenas 20 dp `warning` + titre (`accountBlockerBuyerTitleOne/Other` ou `…SellerTitleOne/Other`, body 700, `text`) + corps (spec §3, body, `text`) + lien d'action (`accountBlockerBuyerActionOne/Other` → la commande ou « Mes commandes » ; `accountBlockerSellerAction` → studio) en `action` souligné, cible 48 |
++| 5 | Carte de conséquences | idem, pour qu'on sache **à l'avance** ce qu'on perdra |
++| 6 | Pied | `accountDeleteBlockedFooter` · body, `textSecondary` |
++| 7 | Ressort | — |
++| 8 | Lien | `accountDeleteAlternative` — **seule action** de l'écran |
++
++Champ et bouton destructif **ne sont pas montés** : taper un mot qui ne peut
++rien déclencher serait mentir (décision D-6).
++
++**États**
++
++| État | Rendu |
++|---|---|
++| Chargement | chapeau affiché (statique) ; carte de conséquences en squelette (titre + 3 barres `backgroundSecondary`) ; **ni champ, ni bouton** tant qu'on ne sait pas s'il y a un blocage |
++| Vide / sans objet | aucune conséquence chiffrée (0 Ar, 0 commande, 0 avis, pas de boutique) : la carte garde la seule ligne `accountConsequenceProfile`. Jamais de carte vide |
++| Erreur de chargement | comme A ; ni champ ni bouton |
++| Hors ligne | bandeau ; **dernier état connu** affiché, champ utilisable, bouton destructif **désactivé** même si le mot est exact, et `accountErrorOfflineAction` sous le bouton. Les conséquences en cache peuvent dater : l'envoi, lui, est contrôlé par le serveur |
++
++**Comportements et cas limites**
++
++| Événement | Réaction |
++|---|---|
++| Appui sur « Supprimer définitivement » | bouton désactivé + « Veuillez patienter... » ; champ en lecture seule |
++| **202** | remplace C par D (date reçue) |
++| **403 `REVERIFICATION_REQUISE`** | modale de preuve F0.2 ; succès → rejouer la requête ; abandon → C intact, `accountErrorReverifyAbandoned` |
++| **409 + blocages** (une commande est née entre l'ouverture de C et l'appui) | C bascule dans le cas « avec blocage » à partir des `blocages[]` reçus ; champ **vidé** ; défilement en haut ; message `accountErrorBlockedNow` annoncé (région vivante assertive) et focus du lecteur d'écran sur le titre de section |
++| Suppression déjà programmée (autre appareil) | le serveur rend l'état : afficher D |
++| Erreur réseau / 5xx | `accountErrorSendFailed` sous le bouton, bouton réactivé, saisie conservée |
++| Retour Android pendant l'envoi | ignoré jusqu'à la réponse (sinon la personne ne sait pas si c'est parti) |
++| Lien « Désactiver temporairement à la place » | ouvre B **en remplaçant** C |
++
++### D · « Suppression programmée »
++
++**But** : dire quand, et laisser revenir en arrière d'un geste.
++
++| # | Élément | Détail |
++|---|---|---|
++| 1 | Retour, titre | `accountScheduledTitle` |
++| 2 | Compte à rebours | `accountScheduledCountdownOther` (« Dans 27 jours ») / `…One` / `…Zero` · `TYPOGRAPHY.heading` 22 / 28 / 700, `danger` (texte ≥ 18,66 px gras : grand texte, mais on vise 4,5 quand même — 6,47:1) |
++| 3 | Date | `accountScheduledDate` avec `date()` de `@jp/i18n` (« 27 octobre 2026 », fuseau Antananarivo, locale `fr-FR` pour MG aussi) · body, `text` |
++| 4 | Explication | `accountScheduledBody` · body, `textSecondary` |
++| 5 | Carte « reportée » | **si `suppressionReportee`** : cadenas `warning` + `accountScheduledPostponed`, carte bloquante (§4). Le compte à rebours est alors **masqué** (il mentirait) ; la date reste |
++| 6 | Ressort | — |
++| 7 | Aide | `accountCancelHelp` · small, `textSecondary`, centrée, au-dessus du bouton |
++| 8 | Bouton principal | `accountCancelButton` · `PRIMARY_BUTTON` **framboise** |
++
++**Le nombre de jours** : `jours = max(0, ceil((suppressionPrevueLe − maintenant) / 86 400 000))`,
++borné à `[0, 30]`. L'horloge d'un téléphone d'entrée de gamme dérive (contrat
++`ReverifyResponse`, spéc F0.2 §5.5) : la **date**, venue du serveur, reste
++vraie même quand le nombre ne l'est pas ; c'est pour ça qu'elle est toujours
++affichée à côté (D-4). `0` → « Aujourd'hui ».
++
++**États** : chargement (arrivée par le bandeau ou par A) — barres squelettes à
++la place de 2 et 3, bouton non monté ; vide — sans objet (D n'existe que si une
++suppression est programmée ; sinon rediriger vers A) ; erreur — comme A ; hors
++ligne — dernier état connu, bouton **désactivé** + `accountErrorOfflineAction`.
++
++**Comportements** : appui → `DELETE /moi/suppression` ; 200 → retour à A,
++`accountCancelDone` annoncé ; **404** (déjà annulée ailleurs) → A rafraîchi,
++`accountErrorNothingToCancel` (information, pas alarme : `textSecondary`) ;
++réseau → `accountErrorSendFailed`. Un compte passé **`suspended`** pendant les 30 jours (sanction F6.8) : la spec §6 ne dit pas si l'annulation reste permise. Le bouton reste affiché et une éventuelle erreur serveur s'affiche telle que traduite par `@jp/i18n` ; le design ne promet aucune réactivation dans ce cas. *À trancher par #27.*
++
++### Bandeau « compte désactivé » (à la connexion, sur toute l'application)
++
++**Où** : sous la barre d'état, au-dessus du contenu de **chaque onglet**, tant
++que l'état dure. **Non refermable** : une personne désactivée qui l'aurait fermé
++ne comprendrait plus pourquoi sa boutique n'a plus de visites. Il cède la place
++au bandeau hors ligne (qui prime, `@jp/ui`) et réapparaît au retour du réseau.
++
++```
++┌────────────────────────────────────────────────────┐
++│▌ Votre compte est désactivé            [ Réactiver ]│   min 48, fond backgroundSecondary
++└────────────────────────────────────────────────────┘   bord gauche 4 dp textSecondary
++```
++
++| Variante | Texte | Action | Bord gauche |
++|---|---|---|---|
++| Désactivé | `accountBannerDeactivated` | `accountBannerReactivate` → `POST /moi/reactivation` sur place | `textSecondary` |
++| Suppression prévue | `accountBannerDeletion` (date) | `accountBannerCancel` → **D** (on ne l'annule pas sans voir l'écran) | `danger` |
++| Suspendu | `accountBannerSuspended` | **aucune** — pas de réactivation possible (spec §2) | `textSecondary` |
++
++Texte body 16, `text`, une ou deux lignes (jamais tronqué ; en MG il passe à la
++ligne avant que l'action ne rétrécisse). Action : bouton texte `action`, 700,
++souligné, cible 48 × ≥ 48, marge droite `SPACING.m`. Pendant l'appel :
++libellé remplacé par « Veuillez patienter... » en `textSecondary`. Succès →
++bandeau retiré, `accountReactivateDone` annoncé. 403 → le bandeau passe en
++variante « Suspendu ». Hors ligne → le bandeau hors ligne s'affiche au-dessus ;
++l'action est désactivée.
++
++---
++
++## 4. Couleurs et jetons
++
++Contrastes calculés avec `luminance()` / `contrast()` de
++`packages/ui/src/tokens.ts`, reproduites à l'identique en `node -e`
++(luminances : blanc 1,0000 · `backgroundSecondary` 0,9053 · `border` 0,6604 ·
++`text` 0,0093 · `textSecondary` 0,0858 · `action` 0,0928 · `actionPressed`
++0,0576 · `success` 0,1593 · `warning` 0,1633 · `danger` 0,1123).
++
++### Couples texte / fond utilisés (seuil 4,5:1)
++
++| Couple | Où | Contraste | |
++|---|---|---|---|
++| `textInverse` sur `danger` | bouton « Supprimer définitivement », pastille « Suppression prévue » | **6,47:1** | ✅ |
++| `textInverse` sur `dangerPressed` *(nouveau, voir ci-dessous)* | bouton destructif pressé | **8,31:1** | ✅ |
++| `textInverse` sur `action` | « Annuler la suppression », « Réactiver mon compte », « Désactiver mon compte » | **7,35:1** | ✅ |
++| `textInverse` sur `actionPressed` | les mêmes, pressés | **9,76:1** | ✅ |
++| `textInverse` sur `success` | pastille « Actif » | **5,02:1** | ✅ |
++| `text` sur `backgroundSecondary` | texte des cartes, du bandeau, pastille « Désactivé » / « Suspendu » (`badge('neutral')`) | **16,12:1** | ✅ |
++| `text` sur `background` | corps des écrans | **17,72:1** | ✅ |
++| `textSecondary` sur `background` | surtitres, aides, explication de D | **7,73:1** | ✅ |
++| `textSecondary` sur `backgroundSecondary` | pied de C, bouton destructif **désactivé**, « Veuillez patienter » dans le bandeau | **7,03:1** | ✅ |
++| `danger` sur `background` | ligne « Supprimer mon compte » de A, compte à rebours de D, `accountConfirmMismatch` | **6,47:1** | ✅ |
++| `action` sur `backgroundSecondary` | liens des cartes bloquantes, « Réactiver » / « Annuler » du bandeau | **6,69:1** | ✅ |
++| `action` sur `background` | lien « Désactiver temporairement à la place » | **7,35:1** | ✅ |
++| ~~`warning` sur `backgroundSecondary`~~ | **refusé comme couleur de texte** | **4,48:1** | ❌ |
++| ~~`warning` sur `background`~~ | non utilisé en texte (il passerait : 4,92) — on garde une seule règle | 4,92:1 | — |
++
++**Le piège trouvé** : `warning` sur le gris des cartes donne **4,48:1**, sous
++le seuil. Le prompt du mini-plan parle d'une « amber card » : si le titre de la
++carte bloquante était écrit en ambre, il échouerait. D'où la règle : **l'ambre
++ne porte jamais de texte**, seulement le bord gauche et le cadenas.
++
++### Éléments non textuels (seuil 3:1)
++
++| Élément | Couple | Contraste | |
++|---|---|---|---|
++| Bord gauche 4 dp de la carte de conséquences | `danger` sur `backgroundSecondary` | **5,89:1** | ✅ |
++| Icônes ✕ des conséquences | `danger` sur `backgroundSecondary` | **5,89:1** | ✅ |
++| Bord gauche 4 dp de la carte bloquante | `warning` sur `backgroundSecondary` | **4,48:1** | ✅ |
++| Cadenas de la carte bloquante | `warning` sur `backgroundSecondary` | **4,48:1** | ✅ |
++| Bord gauche du bandeau « désactivé » | `textSecondary` sur `backgroundSecondary` | **7,03:1** | ✅ |
++| Bordure du champ au repos | `border` sur `background` | 1,48:1 | ⚠️ voir note |
++| Bordure du champ au focus (2 dp) | `text` sur `background` | **17,72:1** | ✅ |
++| Contour du bouton destructif désactivé (1 dp) | `border` sur `background` | 1,48:1 | décoratif, voir note |
++
++> **Note sur `border`** : 1,48:1 est la bordure de champ **déjà en place** dans
++> F0.1 et F0.6 (`PALETTE.bordure`) ; le champ se repère aussi par son libellé
++> et son fond. On ne la change pas ici — le changer pour un seul écran créerait
++> deux champs différents dans l'application. Signalé, hors périmètre.
++
++### Les cartes
++
++| | Carte de conséquences | Carte bloquante | Bandeau désactivé |
++|---|---|---|---|
++| Fond | `backgroundSecondary` | `backgroundSecondary` | `backgroundSecondary` |
++| Bord | **gauche 4 dp `danger`** | **gauche 4 dp `warning`** | gauche 4 dp `textSecondary` (`danger` si suppression prévue) |
++| Rayon | 10 (celui de `CarteAvis`) | 10 | 0 (pleine largeur) |
++| Marge interne | 14 (`CarteAvis`) | 14 | `SPACING.s` 8 × `SPACING.m` 16 |
++| Icône | ✕ 20 dp `danger` par ligne | cadenas 20 dp `warning` | aucune |
++| Texte | `text` | `text` (jamais `warning`) | `text` |
++
++Même famille que `CarteAvis` et `BanniereStudio` de
++`verification/composants/blocs.tsx` (fond gris, bord gauche coloré). #28 ajoute
++les tons `blocage` (`COLORS.warning`) et garde `alerte` (`COLORS.danger`) —
++`COULEUR` n'a pas encore de ton ambre. **Les deux cartes se distinguent aussi
++par l'icône et le titre** (R-Z1 n'exige rien entre `danger` et `warning`, qui
++ne sont pas le couple `D-22`, mais leur contraste mutuel est de 1,31:1 : sans
++l'icône, un daltonien ne les séparerait pas).
++
++### Le bouton destructif
++
++| État | Fond | Texte | Bordure |
++|---|---|---|---|
++| Actif | `danger` `#B91C1C` | `textInverse` (6,47) | aucune |
++| Pressé | `dangerPressed` `#991B1B` | `textInverse` (8,31) | aucune |
++| **Désactivé** | `backgroundSecondary` | `textSecondary` (7,03) | 1 dp `border` |
++| Envoi en cours | `backgroundSecondary` | `textSecondary`, « Veuillez patienter... » | 1 dp `border` |
++
++- **Désactivé gris, pas rouge pâli** : un rouge à 40 % d'opacité, en plein
++  soleil, se lit comme un rouge actif. Le gris dit « pas encore » sans ambiguïté,
++  et le libellé ne change pas (on sait ce qui s'activera).
++- **Jamais framboise** (`D-22`) : le framboise est « ce sur quoi on appuie
++  volontiers ». La destruction a sa couleur à part, et elle n'est jamais le
++  bouton principal d'un autre écran.
++
++**Jeton nouveau — `COLORS.dangerPressed: '#991B1B'`.** Justification : le
++bouton destructif est le seul bouton plein de l'application qui n'est pas
++framboise, et `tokens.ts` n'a pas d'état pressé pour `danger`. Les
++alternatives — opacité réduite (le bouton **pâlit** quand on appuie, l'inverse
++du retour attendu, et le contraste baisse) ou `actionPressed` (un rouge qui vire
++au framboise sous le doigt, contraire à `D-22`) — sont pires. Même logique que
++`action` → `actionPressed` : plus sombre, contraste en hausse. `danger` contre
++`dangerPressed` : 1,28:1 — la différence se voit à la teinte, c'est un retour
++de toucher, pas un sens. Le test de `packages/ui` ajoute
++`contrast(textInverse, dangerPressed) ≥ MIN_CONTRAST`.
++
++### D-22, appliqué
++
++| Bouton | Couleur | Pourquoi |
++|---|---|---|
++| « Annuler la suppression » (D) | **framboise** `action` | action principale, celle qu'on veut faciliter |
++| « Réactiver mon compte » (A) / « Réactiver » (bandeau) | **framboise** `action` | idem |
++| « Désactiver mon compte » (B) | **framboise** `action` | action principale réversible |
++| « Supprimer définitivement » (C) | **`danger`**, jamais framboise | destruction |
++| Aucun | violet `identity` | aucun écran de F0.11 n'est une preuve ni un écran d'argent |
++
++---
++
++## 5. La saisie de confirmation
++
++**Le mot attendu** : `accountConfirmWord` de la langue de l'écran — « SUPPRIMER »
++(FR), « FAFAO » (MG). **Les deux sont acceptés quelle que soit la langue** : une
++personne sur l'écran malgache qui tape « SUPPRIMER » a manifesté la même
++intention, et la refuser serait un piège de langue. Seul le mot de la langue
++courante est **affiché**.
++
++**Normalisation** (une fonction, partagée client ↔ serveur, proposée dans
++`packages/contracts` à côté du schéma `{ confirmation }` pour que #27 et #28
++comparent la même chose) :
++
++```ts
++normaliserConfirmation(saisie) = saisie.normalize('NFC').replace(/\s+/g, '').toUpperCase()
++confirmationValide(saisie)     = ['SUPPRIMER', 'FAFAO'].includes(normaliserConfirmation(saisie))
++```
++
++- **Casse ignorée** : `supprimer`, `Supprimer`, `SUPPRIMER` passent.
++- **Tous les espaces retirés**, y compris au milieu (`SUPPR IMER`) et les
++  insécables : le correcteur de certains claviers ajoute un espace après un mot
++  reconnu ; le refuser ferait croire que le mot est faux.
++- **`toUpperCase()` sans locale** : le mot est en ASCII, et `toLocaleUpperCase`
++  dépend de la langue du téléphone (piège du « i » turc).
++- **Aucune tolérance aux fautes** : « SUPRIMER » ne passe pas. Une saisie qui
++  tolère les fautes redevient un clic.
++
++**Bouton** : désactivé tant que `confirmationValide` est faux, recalculé à
++chaque frappe. Il redevient désactivé si on efface une lettre.
++
++**Clavier et champ** (React Native) :
++
++| Prop | Valeur | Pourquoi |
++|---|---|---|
++| `autoCapitalize` | `'characters'` | le clavier s'ouvre en majuscules : le mot s'écrit comme il s'affiche |
++| `autoCorrect` | `false` | le correcteur transformerait « FAFAO » en autre chose |
++| `spellCheck` | `false` | pas de soulignement rouge sur un mot qu'on demande |
++| `autoComplete` | `'off'` | rien à proposer |
++| `importantForAutofill` | `'no'` | le gestionnaire de mots de passe ne doit pas s'y inviter |
++| `textContentType` | `'none'` | idem, iOS |
++| `keyboardType` | `'visible-password'` sur Android, `'default'` sinon | seul moyen fiable de couper la barre de suggestions sur Gboard ; le texte **reste visible** |
++| `returnKeyType` | `'done'` | « Entrée » **ferme le clavier**, n'envoie **jamais** : la destruction passe par le bouton |
++| `maxLength` | 24 | au-delà, ce n'est plus une tentative |
++| Coller | autorisé | l'interdire gêne surtout les personnes qui dictent ou utilisent un clavier adapté ; le mot est affiché de toute façon |
++
++**Pourquoi une saisie plutôt qu'une case à cocher** : une case se coche par
++réflexe, du pouce, en faisant défiler — c'est exactement le geste « dans la
++colère » ou « sur un téléphone prêté » que la spec §1 veut freiner. Taper un mot
++oblige à **lire** le libellé et à **changer de mode** (clavier ouvert), et
++laisse une trace que le serveur vérifie (`{ confirmation }`). Le coût — quelques
++secondes, un clavier — est voulu (spec §5 : « volontairement peu fluide »).
++
++---
++
++## 6. Accessibilité
++
++**Rôles et libellés**
++
++| Élément | Rôle | Libellé / état |
++|---|---|---|
++| Titre de chaque écran | `header` | le titre |
++| Pastille d'état (A) | texte | « État du compte : Désactivé » (surtitre + valeur lus ensemble : `accessible` sur le groupe) |
++| Lignes de A | `button` | libellé + aide lus d'un trait ; `accessibilityHint` inutile |
++| Carte de conséquences | groupe (`accessible` sur le titre seulement) | chaque ligne lue séparément ; icônes ✕ **masquées** (`importantForAccessibility="no"`) — le texte dit déjà « sera perdue » |
++| Carte bloquante | `summary` (comme `BanniereStudio`) | titre, corps, puis le lien comme élément distinct `link` |
++| Champ | `TextInput` | `accessibilityLabel` = `accountConfirmLabel` rendu ; `accessibilityHint` = `accountConfirmHelp` |
++| Bouton destructif | `button` | `accessibilityState={{ disabled }}` ; **reste focalisable désactivé** et porte alors `accessibilityHint` = `accountDeleteButtonHintDisabled` |
++| Lien alternative | `link` | le libellé |
++| Bandeau global | `alert`, `accessibilityLiveRegion="polite"` | texte ; l'action est un `button` distinct |
++
++**Annonces**
++
++| Moment | Annonce | Moyen |
++|---|---|---|
++| Le mot devient exact (**transition** faux → vrai, une seule fois ; pas à chaque frappe ensuite) | `accountConfirmReadyA11y` | `AccessibilityInfo.announceForAccessibility` |
++| 409 reçu | `accountErrorBlockedNow`, puis focus sur le titre de section des blocages | région vivante `assertive` + `setAccessibilityFocus` |
++| Suppression annulée / compte réactivé | `accountCancelDone` / `accountReactivateDone` | région vivante `polite` |
++| Arrivée sur D | le titre, puis le compte à rebours (focus sur le titre) | focus initial |
++| Erreur d'envoi | le message sous le bouton | région vivante `polite` |
++
++**Ordre de lecture** = ordre visuel du §3, bouton collé en bas compris : dans C,
++titre → chapeau → (blocages) → conséquences → libellé du champ → champ → aide →
++bouton → lien. Le bouton est **après** le champ dans l'arbre, même s'il est
++visuellement ancré en bas : le lecteur d'écran ne doit pas trouver la
++destruction avant les conséquences.
++
++**Cibles** : toutes ≥ 48 × 48 (`MIN_TAP_TARGET`) — retour 48 × 48, lignes de A
++`listRow` (≥ 48), champ 56, boutons 56 (natif) / 48, liens des cartes et du
++bandeau `minHeight: 48` (`hitSlop` vertical si le texte fait 24 : 12 + 12).
++Écart entre le bouton destructif et le lien d'alternative : **16** (au-dessus
++des 8 du socle, voir §3 C).
++
++**Mouvement** : aucune animation propre ; transitions de pile par défaut, `none`
++si « animations réduites ».
++
++**Taille de police système** : les écrans défilent ; aucun texte ne se
++tronque ; le compte à rebours de D passe à la ligne plutôt que de rétrécir.
++
++---
++
++## 7. Microcopie
++
++À placer dans `packages/identite/src/account-labels.ts` (objet
++`ACCOUNT_LABELS`, `Record<ScreenLanguage, AccountLabels>`, même forme que
++`VERIFICATION_LABELS` et `BADGE_LABELS`). **Le malgache est proposé, à faire
++relire par un locuteur** — même statut que F0.1, F0.6 et F0.7. Apostrophes
++typographiques `’`, guillemets « » avec espaces, comme dans les fichiers
++existants. Variables : `{montant}` (chaîne déjà formatée par `@jp/money`),
++`{nombre}` (entier formaté par `integer()` de `@jp/i18n`), `{date}` (`date()` de
++`@jp/i18n`), `{jours}`, `{mot}`. Remplacement par la même convention que
++`withTime` (`template.replace('{x}', valeur)`).
++
++Rapport MG / FR : règle ≤ ~1,3 pour les libellés courts (titres, boutons,
++pastilles, liens, bandeau) — ✅ partout ; « (long) » = phrase, règle non
++applicable.
++
++| Clé | FR | MG *(à faire relire)* | Long. FR / MG | Rapport |
++|---|---|---|---|---|
++| `accountTitle` | Mon compte | Ny kaontiko | 10 / 11 | 1,10 ✅ |
++| `accountStatusLabel` | ÉTAT DU COMPTE | TOETRAN’NY KAONTY | 14 / 17 | 1,21 ✅ |
++| `accountStatusActive` | Actif | Miasa | 5 / 5 | 1,00 ✅ |
++| `accountStatusDeactivated` | Désactivé | Miato | 9 / 5 | 0,56 ✅ |
++| `accountStatusDeletionScheduled` | Suppression prévue | Famafana voalahatra | 18 / 19 | 1,06 ✅ |
++| `accountStatusSuspended` | Suspendu par JP | Nampiatoin’ny JP | 15 / 16 | 1,07 ✅ |
++| `accountStatusActiveHelp` | Votre profil et votre boutique sont visibles. | Hita ny mombamomba anao sy ny fivarotanao. | 45 / 42 | 0,93 (long) |
++| `accountStatusDeactivatedHelp` | Personne ne voit votre profil ni votre boutique. | Tsy misy mahita ny mombamomba anao na ny fivarotanao. | 48 / 53 | 1,10 (long) |
++| `accountDeactivateRow` | Désactiver mon compte | Hampiato ny kaontiko | 21 / 20 | 0,95 ✅ |
++| `accountDeactivateRowHelp` | Une pause — revenez quand vous voulez | Fiatoana — miverena rehefa tianao | 37 / 33 | 0,89 (long) |
++| `accountDeleteRow` | Supprimer mon compte | Hamafa ny kaontiko | 20 / 18 | 0,90 ✅ |
++| `accountDeleteRowHelp` | Définitif après 30 jours | Tsy azo averina afaka 30 andro | 24 / 30 | 1,25 ✅ |
++| `accountReactivateButton` | Réactiver mon compte | Hamelona ny kaontiko | 20 / 20 | 1,00 ✅ |
++| `accountDeactivateTitle` | Désactiver mon compte | Hampiato ny kaontiko | 21 / 20 | 0,95 ✅ |
++| `accountDeactivateIntro` | Votre compte se met en pause. Rien n’est effacé. | Miato vetivety ny kaontinao. Tsy misy voafafa. | 48 / 46 | 0,96 (long) |
++| `accountDeactivatePointHidden` | Votre profil et votre boutique n’apparaissent plus à personne. | Tsy hita intsony ny mombamomba anao sy ny fivarotanao. | 62 / 54 | 0,87 (long) |
++| `accountDeactivatePointKept` | Vos commandes, vos avis et votre cagnotte sont conservés. | Voatahiry avokoa ny baikonao, ny hevitrao ary ny tahirinao. | 57 / 59 | 1,04 (long) |
++| `accountDeactivatePointReturn` | Pour revenir, reconnectez-vous et touchez « Réactiver ». | Raha hiverina, midira indray ary tsindrio ny « Hamelona ». | 56 / 58 | 1,04 (long) |
++| `accountDeactivateButton` | Désactiver mon compte | Hampiato ny kaontiko | 21 / 20 | 0,95 ✅ |
++| `accountDeleteTitle` | Supprimer mon compte | Hamafa ny kaontiko | 20 / 18 | 0,90 ✅ |
++| `accountDeleteIntro` | Votre compte sera désactivé tout de suite, puis supprimé dans 30 jours. D’ici là, vous pouvez annuler. | Hatsahatra avy hatrany ny kaontinao, ary hofafana afaka 30 andro. Mandritra izany dia azonao foanana. | 102 / 101 | 0,99 (long) |
++| `accountDeleteConsequencesTitle` | Ce que vous perdrez | Izay ho very aminao | 19 / 19 | 1,00 ✅ |
++| `accountConsequenceCagnotte` | Votre cagnotte de {montant} sera perdue | Ho very ny tahirinao {montant} | 39 / 30 | 0,77 (long) |
++| `accountConsequenceOrdersOne` | Votre commande passée ne sera plus consultable | Tsy ho azo jerena intsony ny baiko nataonao | 46 / 43 | 0,93 (long) |
++| `accountConsequenceOrdersOther` | Vos {nombre} commandes passées ne seront plus consultables | Tsy ho azo jerena intsony ireo baiko {nombre} nataonao | 58 / 54 | 0,93 (long) |
++| `accountConsequenceReviews` | Vos avis resteront en ligne, sans votre nom | Hijanona ho hita ny hevitrao, fa tsy misy anaranao | 43 / 50 | 1,16 (long) |
++| `accountConsequenceShop` | Votre boutique disparaîtra | Hanjavona ny fivarotanao | 26 / 24 | 0,92 (long) |
++| `accountConsequenceProfile` | Votre profil, vos abonnements et vos préférences seront effacés | Ho voafafa ny mombamomba anao, ny fanarahanao ary ny safidinao | 63 / 62 | 0,98 (long) |
++| `accountDeleteBlockersTitle` | Avant de pouvoir supprimer | Alohan’ny hamafana | 26 / 18 | 0,69 ✅ |
++| `accountBlockerBuyerTitleOne` | 1 commande en cours | Baiko 1 mbola mandeha | 19 / 21 | 1,11 ✅ |
++| `accountBlockerBuyerTitleOther` | {nombre} commandes en cours | Baiko {nombre} mbola mandeha | 27 / 28 | 1,04 ✅ |
++| `accountBlockerBuyerBody` | Vous pourrez supprimer votre compte une fois la commande reçue et confirmée. | Azonao fafana ny kaontinao rehefa voaray sy voamarinao ny baiko. | 76 / 64 | 0,84 (long) |
++| `accountBlockerBuyerActionOne` | Voir ma commande | Hijery ny baikoko | 16 / 17 | 1,06 ✅ |
++| `accountBlockerBuyerActionOther` | Voir mes commandes | Hijery ny baikoko | 18 / 17 | 0,94 ✅ |
++| `accountBlockerSellerTitleOne` | 1 commande à traiter dans votre boutique | Baiko 1 tsy mbola vita ao amin’ny fivarotanao | 40 / 45 | 1,13 (long) |
++| `accountBlockerSellerTitleOther` | {nombre} commandes à traiter dans votre boutique | Baiko {nombre} tsy mbola vita ao amin’ny fivarotanao | 48 / 52 | 1,08 (long) |
++| `accountBlockerSellerBody` | Expédiez ou annulez vos commandes en cours. | Alefaso na foano ny baiko mbola mandeha. | 43 / 40 | 0,93 (long) |
++| `accountBlockerSellerAction` | Ouvrir le studio | Hanokatra ny studio | 16 / 19 | 1,19 ✅ |
++| `accountDeleteBlockedFooter` | La suppression sera possible une fois ces points réglés. | Ho azo atao ny famafana rehefa voavaha ireo. | 56 / 44 | 0,79 (long) |
++| `accountConfirmWord` | SUPPRIMER | FAFAO | 9 / 5 | 0,56 ✅ |
++| `accountConfirmLabel` | TAPEZ « {mot} » POUR CONFIRMER | SORATY « {mot} » HANAMAFISANA | 30 / 29 | 0,97 ✅ |
++| `accountConfirmHelp` | Majuscules ou minuscules, peu importe. | Na sora-baventy na sora-madinika, mitovy ihany. | 38 / 47 | 1,24 (long) |
++| `accountConfirmMismatch` | Ce n’est pas le mot attendu. Tapez « {mot} ». | Tsy io ilay teny. Soraty « {mot} ». | 45 / 35 | 0,78 (long) |
++| `accountConfirmReadyA11y` | Mot correct. Le bouton Supprimer définitivement est actif. | Marina ilay teny. Azo tsindriana ny bokotra Hamafa tanteraka. | 58 / 61 | 1,05 (long) |
++| `accountDeleteButton` | Supprimer définitivement | Hamafa tanteraka | 24 / 16 | 0,67 ✅ |
++| `accountDeleteButtonHintDisabled` | Tapez d’abord le mot demandé dans le champ. | Soraty aloha ilay teny angatahina ao amin’ny saha. | 43 / 50 | 1,16 (long) |
++| `accountDeleteAlternative` | Désactiver temporairement à la place | Hampiato vetivety fotsiny | 36 / 25 | 0,69 ✅ |
++| `accountScheduledTitle` | Suppression programmée | Famafana voalahatra | 22 / 19 | 0,86 ✅ |
++| `accountScheduledCountdownZero` | Aujourd’hui | Anio | 11 / 4 | 0,36 ✅ |
++| `accountScheduledCountdownOne` | Dans 1 jour | Afaka 1 andro | 11 / 13 | 1,18 ✅ |
++| `accountScheduledCountdownOther` | Dans {jours} jours | Afaka {jours} andro | 18 / 19 | 1,06 ✅ |
++| `accountScheduledDate` | Votre compte sera supprimé le {date}. | Hofafana ny kaontinao amin’ny {date}. | 37 / 37 | 1,00 (long) |
++| `accountScheduledBody` | D’ici là, il reste désactivé : personne ne voit votre profil ni votre boutique. | Mandra-pahatongan’izay dia miato izy : tsy misy mahita ny mombamomba anao na ny fivarotanao. | 79 / 92 | 1,16 (long) |
++| `accountScheduledPostponed` | Suppression reportée : une commande est encore en cours. Elle aura lieu dès que la commande sera terminée. | Nahemotra ny famafana : mbola misy baiko mandeha. Hatao izy rehefa vita ny baiko. | 106 / 81 | 0,76 (long) |
++| `accountCancelButton` | Annuler la suppression | Foanana ny famafana | 22 / 19 | 0,86 ✅ |
++| `accountCancelHelp` | Votre compte redeviendra actif tout de suite. | Hiasa indray avy hatrany ny kaontinao. | 45 / 38 | 0,84 (long) |
++| `accountCancelDone` | Suppression annulée. Votre compte est de nouveau actif. | Nofoanana ny famafana. Miasa indray ny kaontinao. | 55 / 49 | 0,89 (long) |
++| `accountBannerDeactivated` | Votre compte est désactivé | Miato ny kaontinao | 26 / 18 | 0,69 ✅ |
++| `accountBannerReactivate` | Réactiver | Hamelona | 9 / 8 | 0,89 ✅ |
++| `accountBannerDeletion` | Suppression prévue le {date} | Hofafana amin’ny {date} | 28 / 23 | 0,82 ✅ |
++| `accountBannerCancel` | Annuler | Foanana | 7 / 7 | 1,00 ✅ |
++| `accountBannerSuspended` | Votre compte est suspendu par JP | Nampiatoin’ny JP ny kaontinao | 32 / 29 | 0,91 ✅ |
++| `accountReactivateDone` | Votre compte est de nouveau actif. | Miasa indray ny kaontinao. | 34 / 26 | 0,76 (long) |
++| `accountErrorLoadTitle` | Impossible d’afficher votre compte | Tsy afaka naseho ny kaontinao | 34 / 29 | 0,85 (long) |
++| `accountErrorOfflineAction` | Pas de connexion. Cette action demande du réseau. | Tsy misy fifandraisana. Mila tambajotra ity asa ity. | 49 / 52 | 1,06 (long) |
++| `accountErrorBlockedNow` | Une commande vient de commencer : la suppression n’est plus possible pour l’instant. | Nisy baiko vao nanomboka : tsy azo atao aloha ny famafana. | 84 / 58 | 0,69 (long) |
++| `accountErrorReactivateSuspended` | Votre compte a été suspendu par JP : vous ne pouvez pas le réactiver vous-même. | Nampiatoin’ny JP ny kaontinao : tsy azonao velomina irery izy. | 79 / 62 | 0,78 (long) |
++| `accountErrorNothingToCancel` | Cette suppression avait déjà été annulée. | Efa nofoanana io famafana io. | 41 / 29 | 0,71 (long) |
++| `accountErrorSendFailed` | L’envoi n’a pas abouti. Réessayez. | Tsy tafita ny fandefasana. Andramo indray. | 34 / 42 | 1,24 (long) |
++| `accountErrorReverifyAbandoned` | Rien n’a été supprimé : votre identité n’a pas été confirmée. | Tsy nisy voafafa : tsy voamarina ny maha-ianao anao. | 61 / 52 | 0,85 (long) |
++
++**Notes**
++
++- **Singulier / pluriel** : clés `…One` / `…Other` choisies par le nombre
++  (`nombre === 1`). Le malgache ne fléchit pas : ses deux valeurs diffèrent
++  seulement par le chiffre — gardées en deux clés pour que la forme reste
++  identique d'une langue à l'autre.
++- **« cagnotte » → « tahiry »** (« réserve, épargne ») : aucun terme malgache
++  n'existe encore dans le dépôt pour F17.13. **À trancher avec le relecteur**,
++  puis à reprendre tel quel dans F17.13.
++- **« Hamelona »** (« raviver ») pour « Réactiver », plutôt que « Hamerina »
++  (« ramener ») : à confirmer.
++- **« FAFAO »** est l'impératif de *mamafa* (effacer) donné par la spec §5 ; le
++  bouton « Hamafa tanteraka » et la ligne « Hamafa ny kaontiko » en dérivent :
++  la personne retrouve dans le champ le verbe qu'elle a lu sur le bouton.
++- `accountBlockerBuyerBody` et `accountBlockerSellerBody` sont **recopiés mot
++  pour mot de la spec §3**.
++- « Veuillez patienter... » / « Andrasana... » (`waiting`), « Réessayez dans un
++  instant. » et « Réessayer » ne sont **pas dupliqués** : #28 les prend dans
++  `LABELS` et `VERIFICATION_LABELS`.
++- **Aucune clé** « solde à retirer », « litige » ou « signalement » (spec §3).
++
++---
++
++## 8. Prompt Stitch corrigé
++
++**Préambule** : le bloc commun de
++[plan/PLAN_SOCLE.md §8](../../plan/PLAN_SOCLE.md#8-préambule-stitch-commun),
++copié tel quel, puis les corps ci-dessous. Ils remplacent celui du mini-plan
++(qui ne montrait qu'un cas, dans un ordre où le blocage suivait les pertes, et
++un bouton rouge désactivé sous une carte bloquante).
++
++### Écran C — « Supprimer mon compte »
++
++```
++Screen — "Supprimer mon compte". Show TWO variants as separate frames:
++C1 "no blocking", C2 "blocked". No violet anywhere on this screen.
++
++C1, vertical order:
++- back arrow (48dp target), title "Supprimer mon compte" (serif, 27sp).
++- intro paragraph, dark text: "Votre compte sera désactivé tout de suite,
++  puis supprimé dans 30 jours. D’ici là, vous pouvez annuler."
++- a light grey #F4F4F5 card with a 4dp RED #B91C1C LEFT border (not a full
++  border), 10dp radius. Bold heading "Ce que vous perdrez". Then rows, each
++  with a small red X icon and dark #18181B text:
++  "Votre cagnotte de 4 500 Ar sera perdue" ("4 500 Ar" in bold),
++  "Vos 12 commandes passées ne seront plus consultables",
++  "Vos avis resteront en ligne, sans votre nom",
++  "Votre boutique disparaîtra",
++  "Votre profil, vos abonnements et vos préférences seront effacés".
++- small grey uppercase label: TAPEZ « SUPPRIMER » POUR CONFIRMER
++- a 56dp text field, 16dp radius, light grey border, empty.
++- helper line, small grey: "Majuscules ou minuscules, peu importe."
++- spacer.
++- a full-width DISABLED button pinned to the bottom: light grey #F4F4F5 fill,
++  1dp grey border, grey #52525B text "Supprimer définitivement".
++- 16dp below it, a centered underlined raspberry #A31A5B text link
++  "Désactiver temporairement à la place".
++Add a third frame C1-ready: same screen, field contains "supprimer", the
++button is now solid red #B91C1C with white text "Supprimer définitivement".
++
++C2 "blocked", vertical order:
++- back arrow, title, same intro paragraph.
++- bold heading "Avant de pouvoir supprimer".
++- a light grey card with a 4dp AMBER #A16207 LEFT border and an amber lock
++  icon. Bold dark title "1 commande en cours"; dark body "Vous pourrez
++  supprimer votre compte une fois la commande reçue et confirmée.";
++  underlined raspberry link "Voir ma commande". The TEXT is dark, never amber.
++- the same red-left-bordered consequences card as C1.
++- grey line: "La suppression sera possible une fois ces points réglés."
++- NO text field, NO red button.
++- at the bottom, centered raspberry underlined link
++  "Désactiver temporairement à la place".
++Do NOT show any "solde", "retrait", "litige" or "signalement" item.
++```
++
++### Écran D — « Suppression programmée »
++
++```
++Screen — "Suppression programmée". No violet anywhere.
++Vertical order:
++- back arrow (48dp), title "Suppression programmée" (serif, 27sp).
++- large bold red #B91C1C text "Dans 27 jours" (22sp, 700).
++- dark body text "Votre compte sera supprimé le 24 octobre 2026."
++- grey body text "D’ici là, il reste désactivé : personne ne voit votre
++  profil ni votre boutique."
++- spacer.
++- small grey centered line "Votre compte redeviendra actif tout de suite."
++- a full-width RASPBERRY #A31A5B button pinned to the bottom, white text
++  "Annuler la suppression".
++Second frame "postponed": the red countdown is gone; a light grey card with
++a 4dp amber left border and an amber lock icon reads, in dark text,
++"Suppression reportée : une commande est encore en cours. Elle aura lieu dès
++que la commande sera terminée."; the date line and the raspberry button stay.
++Third frame: a home feed with a slim full-width top banner, light grey with a
++4dp grey left border: dark text "Votre compte est désactivé" and, on the
++right, an underlined raspberry text button "Réactiver" (48dp tall).
++```
++
++---
++
++## 9. Décisions — retenu / écarté / pourquoi
++
++| # | Sujet | Retenu | Écarté | Pourquoi |
++|---|---|---|---|---|
++| D-1 | Confirmation | **Saisie d'un mot** (`SUPPRIMER` / `FAFAO`) | Case à cocher « Je comprends » | Une case se coche par réflexe, du pouce, en défilant. Le mot oblige à lire et à ouvrir un clavier, et le serveur le revérifie. Coût assumé : quelques secondes (spec §5) — voir §5 |
++| D-2 | Double confirmation | **Saisie + bouton, rien d'autre** | Modale « Êtes-vous sûr ? » après le bouton | La saisie **est** la deuxième confirmation. Une modale de plus s'apprend à valider sans lire — elle userait la vraie. Et la preuve d'identité (403) peut déjà s'intercaler : trois barrières deviendraient une épreuve qui pousse à tout accepter |
++| D-3 | Désactivation proposée | **Partout** : ligne de A, lien de C (même bloqué), écran B direct | Seulement sur A | Spec §5. La personne qui ouvre C veut souvent « disparaître un temps » ; lui montrer la pause au moment où elle hésite évite une suppression regrettée. Le lien est sous le bouton, à 16 dp |
++| D-4 | Délai affiché | **« Dans N jours » en titre + la date en dessous** | Date seule ; nombre seul ; compte à rebours h:min:s | Le nombre dit l'urgence d'un coup d'œil ; la date, venue du serveur, reste vraie quand l'horloge du téléphone dérive, et c'est elle qu'on note. Les heures n'ont pas de sens : le balayage passe une fois, pas à l'heure pile. Si reporté : le nombre disparaît, la date reste |
++| D-5 | Moment de la preuve d'identité | **À l'envoi, sur 403** | À l'entrée de C | Lire les conséquences ne doit rien coûter ; et la fenêtre de 10 minutes serait peut-être close quand la personne aura fini de lire. Réutilise l'écran F0.2, rejoue la requête |
++| D-6 | C bloqué | **Ni champ ni bouton destructif** ; l'alternative reste | Champ + bouton rouge désactivé (prompt du mini-plan) | Un bouton désactivé dont la condition est **hors de l'écran** (livrer une commande) fait chercher en vain ce qu'il faut taper. L'écran dit ce qui manque et comment le lever |
++| D-7 | Ordre des cartes | **Blocages au-dessus des conséquences** | Conséquences puis blocages (mini-plan) | Quand il y a un blocage, c'est la seule information qui change ce qu'on peut faire maintenant. Les conséquences restent visibles pour préparer la suite |
++| D-8 | Couleur des cartes | **Fond gris, bord gauche coloré, texte sombre** | Carte ambre pleine / texte ambre ; bordure rouge complète | `warning` sur gris = 4,48:1 : un texte ambre échoue. La famille « bord gauche » existe déjà (`CarteAvis`, `BanniereStudio`) ; une bordure complète rouge se lit comme un champ en erreur |
++| D-9 | Bouton désactivé | **Gris, libellé inchangé** | Rouge pâli (opacité) | Un rouge pâli en plein soleil se lit comme actif ; le gris dit « pas encore » |
++| D-10 | Pressé destructif | **Jeton `dangerPressed` #991B1B** | Opacité ; `actionPressed` | Voir §4 : pâlir inverse le retour attendu ; virer au framboise viole `D-22` |
++| D-11 | Mot accepté | **SUPPRIMER et FAFAO dans les deux langues** | Seul le mot de la langue de l'écran | L'intention est la même ; refuser serait un piège de langue. Un seul mot affiché pour ne pas embrouiller |
++| D-12 | Bandeau désactivé | **Non refermable, sur tous les onglets** | Refermable ; seulement à la connexion | Sans lui, une vendeuse désactivée ne comprend pas pourquoi plus personne ne passe. Il se tait devant le bandeau hors ligne, qui prime |
++| D-13 | Couleur de « Désactiver mon compte » (B) | **Framboise** | `danger` | C'est une pause réversible, pas une destruction : la peindre en rouge la rendrait aussi effrayante que la suppression, et on veut au contraire qu'elle soit choisie à sa place |
++| D-14 | Annuler depuis le bandeau | **Ouvre D** | Annule sur place (comme « Réactiver ») | Annuler une suppression réactive le compte (spec §2) ; la personne doit voir la date et ce qui se passe, et un appui accidentel sur un bandeau ne doit pas défaire une décision prise après une preuve d'identité |
++
++**Points ouverts pour #27** : (a) le détail de `AccountStatusResponse` (§2) ;
++(b) `normaliserConfirmation` partagé dans `packages/contracts` ; (c) ce que rend
++`DELETE /moi/suppression` pour un compte passé `suspended` pendant les 30 jours.
++
++---
++
++_Sources lues_ : spec F0.11, mini-plan EP00 §F0.11, spec F0.2 fonctionnelle
++(A6, RG-12, libellés), PLAN_SOCLE §8, `packages/ui/src/tokens.ts`,
++`primitives.ts`, `universes.ts`, `docs/design/F0.7-badge.md`,
++`apps/mobile/src/features/verification/composants/{cadre,blocs}.tsx`,
++`apps/mobile/src/features/identite/theme.ts`, `packages/identite/src/labels.ts`,
++`verification-labels.ts`, `packages/i18n/src/format.ts`,
++`packages/contracts/src/auth.ts` (`reverifySchema`, `REVERIFICATION_WINDOW_MS`).
+-- 
+2.43.0
+
