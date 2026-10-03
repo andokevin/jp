@@ -61,6 +61,13 @@ interface VerificationLabels {
   readonly verifiedBadge: string;
   readonly verifiedButton: string;
 
+  // ── F0.7 — la feuille du badge, ouverte au toucher ───────────────────────
+  // Elle dit EXACTEMENT ce qui a été vérifié, et rien du compte Mobile Money :
+  // son titulaire est déclaré, pas vérifié (`DP-17`, spec F0.7 §1).
+  readonly badgeSheetTitle: string;
+  readonly badgeSheetBody: string;
+  readonly badgeSheetButton: string;
+
   // ── Les états techniques ─────────────────────────────────────────────────
   readonly errorTitle: string;
   readonly errorBody: string;
@@ -130,6 +137,11 @@ const FR: VerificationLabels = {
   verifiedBadge: 'Boutique vérifiée',
   verifiedButton: 'Mettre un article en vente',
 
+  badgeSheetTitle: 'Boutique vérifiée',
+  badgeSheetBody:
+    'L’identité de la personne derrière cette boutique a été vérifiée par JP : pièce d’identité et photo du visage.',
+  badgeSheetButton: 'J’ai compris',
+
   errorTitle: 'Impossible d’afficher votre vérification',
   errorBody: 'Réessayez dans un instant.',
   errorButton: 'Réessayer',
@@ -196,8 +208,17 @@ const MG: VerificationLabels = {
   retryButton: 'Hamerina',
   verifiedTitle: 'Voamarina ny fivarotana',
   verifiedBody: 'Afaka mampiditra entana hamidy amin’izay ianao.',
-  verifiedBadge: 'Fivarotana voamarina',
+  // F0.7 — tranché le 03/10/2026 : le libellé de `R-Z2`. Il dit « vendeur
+  // digne de confiance » là où le français dit « boutique vérifiée » ; c'est
+  // assumé, et la feuille ci-dessous dit précisément ce qui a été vérifié.
+  verifiedBadge: 'Mpivarotra azo antoka',
   verifiedButton: 'Hivarotra entana',
+
+  badgeSheetTitle: 'Mpivarotra azo antoka',
+  // ⚠ Brouillon — à relire par un locuteur avant l'étape frontend.
+  badgeSheetBody:
+    'Nohamarinin’i JP ny maha-izy azy ny olona ao ambadiky ity fivarotana ity: karapanondro sy sarin’ny tarehy.',
+  badgeSheetButton: 'Azoko',
 
   errorTitle: 'Tsy afaka naseho ny fanamarinanao',
   errorBody: 'Andramo indray afaka fotoana fohy.',

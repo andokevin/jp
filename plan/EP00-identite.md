@@ -879,7 +879,7 @@ Le badge apparaît sur : vignette de direct, fil, fiche produit, vitrine, profil
 **L'ancienne phrase — « Identité et compte mobile money vérifiés par JP » — est fausse depuis F0.6** : le titulaire Mobile Money est déclaré, pas vérifié *(`DP-17`)*. Un seul badge *(`DP-01`)* ; aucune mention « non vérifiée ». Sur la facture, le badge est **figé à l'émission**.
 
 ### 2. Structure de code
-`packages/ui` — `BadgeVerifie`, un composant, utilisé partout, jamais réimplémenté ; la primitive `badge()` gagne un ton `identity` *(violet, `R-Z2`)*. `packages/contracts` — `ShopSummarySchema` porte **`verifiee: boolean`**, embarqué par toutes les réponses qui affichent une boutique ; jamais `verification_status`.
+`packages/ui` — `verifiedBadge(taille, texte)`, une **primitive** et non un composant *(le paquet n'en contient aucun)*, au ton `identity` fixé *(violet, `R-Z2`)* ; le rendu vit dans `apps/mobile` et `apps/web`. `packages/identite` — les libellés de la feuille, FR et MG. `packages/contracts` — `shop.ShopSummarySchema` *(strict)* porte **`verifiee: boolean`**, embarqué par toutes les réponses qui affichent une boutique ; jamais `verification_status`. `shop.toShopSummary` est le seul endroit où la règle du badge s'écrit.
 
 ### 3. Base de données
 Aucune table. `shop.verification_status` suffit, lu dans les projections de liste. `invoice.shop_verified` *(figé à l'émission)* est ajouté par l'épique 04, qui écrit la facture.

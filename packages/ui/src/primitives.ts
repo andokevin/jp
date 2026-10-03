@@ -113,7 +113,7 @@ export function reservationTimer(expiresAt: Date, now = new Date()) {
 
 // ── 6. Le badge ──────────────────────────────────────────────────────────────
 
-export type BadgeTone = 'neutral' | 'success' | 'warning' | 'danger';
+export type BadgeTone = 'neutral' | 'success' | 'warning' | 'danger' | 'identity';
 
 /** Statut de commande, badge « vendeur vérifié », étiquette d'événement. */
 export function badge(tone: BadgeTone, text: string) {
@@ -122,6 +122,10 @@ export function badge(tone: BadgeTone, text: string) {
     success: COLORS.success,
     warning: COLORS.warning,
     danger: COLORS.danger,
+    // `R-Z2` — le violet porte ce qui PROUVE. Sans ce ton, le badge vérifié
+    // aurait été rendu en `success`, donc vert, et se serait confondu avec un
+    // statut « payée ».
+    identity: COLORS.identity,
   };
   return {
     text,
@@ -130,6 +134,45 @@ export function badge(tone: BadgeTone, text: string) {
     radius: RADIUS.round,
     typography: TYPOGRAPHY.small,
   };
+}
+
+/** Les trois tailles du badge vérifié — spec F0.7, fonctionnel §2. */
+export type VerifiedBadgeSize = 'small' | 'medium' | 'large';
+
+const VERIFIED_BADGE_SIZES = {
+  // Ligne de liste, vignette de direct, panier.
+  small: { typography: TYPOGRAPHY.small, iconSize: 14, paddingH: SPACING.xs },
+  // Fiche produit, écran de paiement, facture.
+  medium: { typography: TYPOGRAPHY.small, iconSize: 16, paddingH: SPACING.s },
+  // En-tête de vitrine.
+  large: { typography: TYPOGRAPHY.body, iconSize: 20, paddingH: SPACING.m },
+} as const;
+
+/**
+ * Le badge « Boutique vérifiée » — F0.7.
+ *
+ * **Le ton n'est pas un paramètre.** `badge()` laisse choisir la couleur ; ici
+ * elle est fixée à `identity`, pour qu'aucun des huit emplacements ne puisse
+ * rendre le badge en framboise ou en vert *(`R-Z2`)*. Le texte non plus : il
+ * vient des libellés, dans la langue de l'écran.
+ *
+ * **La zone touchable fait la cible minimale** même quand la pastille est
+ * plus petite : un appui ouvre la feuille explicative, et un badge de 18 px
+ * de haut sur une ligne de liste ne se vise pas au doigt. Le rendu étend la
+ * zone sensible sans agrandir la pastille.
+ */
+export function verifiedBadge(size: VerifiedBadgeSize, text: string) {
+  const dimensions = VERIFIED_BADGE_SIZES[size];
+  return {
+    ...badge('identity', text),
+    typography: dimensions.typography,
+    icon: 'shield-check',
+    iconSize: dimensions.iconSize,
+    paddingH: dimensions.paddingH,
+    minTouchTarget: MIN_TAP_TARGET,
+    /** Un appui ouvre la feuille sur place — fonctionnel RG-6. */
+    onPress: 'open-explanation-sheet',
+  } as const;
 }
 
 // ── 7. La ligne de liste ─────────────────────────────────────────────────────
