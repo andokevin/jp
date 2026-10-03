@@ -1,0 +1,179 @@
+From 2d9f64bf7317287bb8eba3763db0a50c42f03883 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 15:57:21 +0300
+Subject: [PATCH 1/6] =?UTF-8?q?docs(spec):=20F1.18=20=E2=80=94=20conceptio?=
+ =?UTF-8?q?n=20de=20la=20fiche=20enrichie=20(#81)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Retenu :
+- état en quatre valeurs, facultatif ;
+- mesures réelles en centimètres entiers, facultatives, points et bornes
+  par gabarit de catégorie (haut, bas, enfant, chaussures ; aucune pour
+  accessoires et beauté), écrits dans le contrat — écarté des CHECK par
+  catégorie, la liste de référence évoluera avec F1.4 ;
+- has_measurements tenu par un déclencheur, jamais saisi ;
+- moins de 3 photos : avertissement, jamais refus ;
+- comparaison au profil calculée sur l'appareil par la fonction du
+  contrat — écarté le calcul serveur du mini-plan : la fiche publique est
+  en cache partagé, une réponse personnalisée y serait servie à d'autres ;
+- seuils de la comparaison (−2 / +10 cm) posés en hypothèse.
+
+Closes #81
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/conception-fiche-enrichie.md |   9 ++
+ docs/specs/F1.18-fiche-enrichie.md      | 122 ++++++++++++++++++++++++
+ 2 files changed, 131 insertions(+)
+ create mode 100644 .changeset/conception-fiche-enrichie.md
+ create mode 100644 docs/specs/F1.18-fiche-enrichie.md
+
+diff --git a/.changeset/conception-fiche-enrichie.md b/.changeset/conception-fiche-enrichie.md
+new file mode 100644
+index 0000000..ae2ce00
+--- /dev/null
++++ b/.changeset/conception-fiche-enrichie.md
+@@ -0,0 +1,9 @@
++---
++---
++
++# F1.18 — conception de la fiche enrichie
++
++Issue #81. `docs/specs/F1.18-fiche-enrichie.md` : état en quatre valeurs,
++mesures réelles bornées par gabarit de catégorie, marqueur « mesuré » tenu
++par la base, avertissement sous 3 photos, comparaison au profil calculée
++sur l'appareil. Aucun code.
+diff --git a/docs/specs/F1.18-fiche-enrichie.md b/docs/specs/F1.18-fiche-enrichie.md
+new file mode 100644
+index 0000000..5b212ee
+--- /dev/null
++++ b/docs/specs/F1.18-fiche-enrichie.md
+@@ -0,0 +1,122 @@
++# F1.18 — Fiche enrichie : état, mesures réelles, photos · spécification
++
++> Fonctionnalité `F1.18` · épique 01. Mini-plan :
++> [plan/EP01-catalogue.md §F1.18](../../plan/EP01-catalogue.md#f118--fiche-enrichie--état-mesures-réelles-photos-).
++> Règle : R-H4. Story : US-VENTE-03. Ce document tient lieu de conception
++> *(issue #81)* ; chaque étape suivante y ajoute sa section « livré ».
++
++## 1. Ce qui existe — et ce qui manque
++
++| Existe | Où |
++|---|---|
++| `article.clothing_condition` (énumération `new_with_tags`, `excellent`, `good`, `fair`, nullable), `article.measurements jsonb`, `article.has_measurements` | schéma, étapes 2a / 2b4 |
++| Jusqu'à 8 photos par article, tailles `thumb` / `list` / `detail` | F1.1 |
++| Les mesures de l'acheteuse : poitrine, taille, hanches (cm, 40 à 200) | F0.5 |
++| La fiche publique et la fiche de la propriétaire | F1.11, F1.1 |
++
++**Ce qui manque** : rien n'écrit ni ne lit l'état et les mesures ;
++`has_measurements` n'est tenu par personne ; aucune borne ; rien ne les
++montre à l'acheteuse.
++
++## 2. Règles
++
++**RF-1 — L'état : quatre valeurs**, pas douze : neuf avec étiquette, très
++bon, bon, correct. Facultatif (R-H4 : on incite, on n'interdit pas).
++
++**RF-2 — Les mesures réelles, en centimètres entiers, facultatives.** Les
++points dépendent de la catégorie — son **gabarit** :
++
++| Gabarit | Catégories | Points (bornes, cm) |
++|---|---|---|
++| haut | Robes, Hauts, Ensembles, Lingerie (Femme) ; Chemises et t-shirts, Ensembles (Homme) | épaules 25–70, poitrine 50–180, taille 40–180, longueur 30–200 |
++| bas | Pantalons et jupes (Femme) ; Pantalons (Homme) | taille 40–180, hanches 50–200, longueur 20–130 |
++| enfant | Fille, Garçon, Bébé | épaules 10–50, poitrine 25–120, taille 20–120, longueur 10–120 |
++| chaussures | Chaussures Femme, Homme, Enfant | longueur (semelle intérieure) 8–35 |
++| — | accessoires, beauté | aucune mesure |
++
++Une valeur hors bornes (longueur de 5 cm, poitrine de 300 cm), un point
++qui n'existe pas pour le gabarit, ou des mesures sans catégorie : 400 avec
++le champ fautif (US-VENTE-03 CA5). Changer de catégorie revalide les
++mesures en place.
++
++**RF-3 — `has_measurements` est calculé**, jamais saisi : vrai dès qu'au
++moins une mesure est posée. Tenu par la base (déclencheur), il sert le
++marqueur « Mesuré » des listes et, plus tard, le bonus au tri par
++pertinence (F8).
++
++**RF-4 — Photos : un avertissement, pas un refus** (US-VENTE-03 CA2).
++Moins de 3 photos : la fiche de la propriétaire porte
++`publishWarnings: ['few_photos']` ; l'écran l'explique (« Les articles avec
++3 photos ou plus se vendent mieux »). La publication reste possible.
++
++**RF-5 — La comparaison au profil** (CA4) : pour chaque mesure de l'article
++qui a son pendant dans le profil de l'acheteuse (poitrine, taille,
++hanches), l'écart vêtement − corps :
++
++| Écart | Verdict |
++|---|---|
++| < −2 cm | plus petit que vous |
++| −2 à +10 cm | proche de vos mesures |
++| > +10 cm | plus grand que vous |
++
++Verdict d'ensemble : « plus petit » si un point l'est, sinon « proche » si
++tous le sont, sinon « plus grand ». Chaque ligne dit aussi la mesure de
++l'acheteuse (« votre tour de taille : 74 cm »). Sans profil ou sans point
++commun : pas de comparaison, pas d'erreur. Les seuils sont une hypothèse
++(l'aisance d'un vêtement), à revoir avec les litiges de taille (F5.8).
++
++## 3. Décisions techniques
++
++**D1 — Les gabarits et bornes vivent dans `@jp/contracts`** (`measure.ts`) :
++le serveur valide avec, l'écran de saisie montre les bons champs et refuse
++à la frappe. *Écarté* : des bornes en base (`CHECK` par catégorie) — la
++catégorie est une liste de référence qui évoluera avec F1.4.
++
++**D2 — La comparaison est calculée sur l'appareil**, par la même fonction
++pure (`comparerMesures`), avec le profil que l'acheteuse a déjà.
++*Écarté* : la calculer dans `GET /articles/:id` comme le mini-plan le
++propose — la fiche publique est en cache partagé (F1.11 D7) ; une réponse
++personnalisée y serait servie à d'autres, ou tuerait le cache. Les mesures
++de l'acheteuse ne quittent pas son téléphone pour cela.
++
++**D3 — `jsonb` et non des colonnes** (mini-plan) : les points varient par
++gabarit. `CHECK` : un objet, rien d'autre. Le déclencheur
++`article_a_mesures` tient `has_measurements`.
++
++**D4 — L'état et les mesures passent par `POST` et `PATCH /boutique/
++articles`** (création et complément), comme les autres champs de la fiche.
++`null` efface.
++
++**D5 — Côté vendeuse, l'interrupteur « achat depuis la fiche »** (F1.15 D6,
++laissé ouvert) rejoint la fiche : une case dans la section « État ».
++
++## 4. Contrat
++
++```ts
++// measure.ts
++MEASURE_KEYS = ['shoulders', 'chest', 'waist', 'hips', 'length']
++GABARITS = { top, bottom, child, shoes } → { [clé]: { min, max } }
++gabaritDe(categoryId) → gabarit | null
++MeasurementsSchema = { [clé]?: int }       // bornes vérifiées par validerMesures
++validerMesures(categoryId, mesures) → { [clé]: 'hors_bornes' | 'non_applicable' } | 'sans_categorie' | null
++comparerMesures(mesures, profil { chest, waist, hips }) → { verdict, lignes[] } | null
++// article.ts
++CLOTHING_CONDITIONS ; ArticleCreate / Patch += { condition?, measurements? }
++ArticleOwn += { condition, measurements, measured, publishWarnings }
++// storefront.ts
++ArticlePublic += { condition, measurements, measured } ; StorefrontTile += { measured }
++```
++
++## 5. Tests prévus
++
++| Cas | Attendu |
++|---|---|
++| mesures hors bornes, point absent du gabarit, sans catégorie | 400, le champ fautif |
++| publication sans mesures | possible |
++| `has_measurements` | vrai avec une mesure, faux sans ; tenu même par une écriture brute |
++| `measurements` qui n'est pas un objet | refusé par la base |
++| changement de catégorie incompatible avec les mesures en place | 400 |
++| moins de 3 photos | `publishWarnings: ['few_photos']`, publication permise |
++| fiche publique et vignette | `condition`, `measurements`, `measured` |
++| comparaison : proche, plus petit, plus grand ; sans profil ; sans point commun | verdicts ; `null` sans erreur |
++| la fiche publique ne dépend pas de l'appelant | même corps avec ou sans jeton |
+-- 
+2.43.0
+

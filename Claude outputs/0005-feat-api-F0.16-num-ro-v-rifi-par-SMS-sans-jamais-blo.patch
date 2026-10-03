@@ -1,0 +1,947 @@
+From b222b42e27f58d3a5fd8bb106f2477d0ced3eeba Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 16:23:54 +0300
+Subject: [PATCH 5/6] =?UTF-8?q?feat(api):=20F0.16=20=E2=80=94=20num=C3=A9r?=
+ =?UTF-8?q?o=20v=C3=A9rifi=C3=A9=20par=20SMS,=20sans=20jamais=20bloquer=20?=
+ =?UTF-8?q?(#567)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- notification/sms.ts : fournisseur injecté ; chaque envoi, réel, simulé
+  ou échoué, laisse sa ligne notification_sms (coût, référence) — c'est
+  la facture du mois, et un échec répété vers un numéro est un signal ;
+- le code sous une clé qui porte le numéro (RT-2), livré au SMS APRÈS
+  l'écriture de son empreinte (emettreCode gagne un « livrer ») ;
+- le même numéro déjà vérifié : aucun SMS, aucun débit (RT-6) ; un autre
+  numéro efface la vérification, profil compris (RT-5) ;
+- débit par numéro, 3 par jour tous comptes confondus (RT-7) ;
+- SMS en échec : 503 SMS_INDISPONIBLE, le numéro reste enregistré non
+  vérifié — le client propose de continuer (R-C16) ;
+- la vérification relit le numéro dans l'écriture même : changé
+  entre-temps, rien n'est vérifié ;
+- telephoneVerifie, exporté pour la future expédition (verified_phone).
+
+Revue : le débit par numéro enregistre sans SMS au lieu de refuser (un
+tiers ne bloque plus l'acheteuse) ; seul l'envoi est sous try, avec un
+délai de 10 s ; le numéro du profil lu FOR UPDATE ; OTP_EXPIRE quand le
+numéro a changé pendant la vérification ; avertissement en production
+sans fournisseur SMS.
+
+Closes #567
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/backend-telephone.md             |  10 +
+ apps/api/src/main.ts                        |   6 +
+ apps/api/src/modules/identite/codes.ts      |   7 +
+ apps/api/src/modules/identite/erreurs.ts    |   3 +
+ apps/api/src/modules/identite/events.ts     |   4 +
+ apps/api/src/modules/identite/index.ts      |   4 +
+ apps/api/src/modules/identite/repository.ts |  41 ++--
+ apps/api/src/modules/identite/routes.ts     |  93 ++++++++
+ apps/api/src/modules/identite/telephone.ts  | 133 ++++++++++--
+ apps/api/src/modules/notification/index.ts  |   2 +
+ apps/api/src/modules/notification/sms.ts    |  76 ++++++-
+ apps/api/src/observabilite/index.ts         |   7 +
+ apps/api/test/identite-erreurs.test.ts      |   1 +
+ apps/api/test/telephone.test.ts             | 228 ++++++++++++++++++++
+ docs/specs/F0.16-telephone.md               |  17 ++
+ packages/i18n/src/messages.ts               |   3 +
+ 16 files changed, 599 insertions(+), 36 deletions(-)
+ create mode 100644 .changeset/backend-telephone.md
+ create mode 100644 apps/api/test/telephone.test.ts
+
+diff --git a/.changeset/backend-telephone.md b/.changeset/backend-telephone.md
+new file mode 100644
+index 0000000..20cb34d
+--- /dev/null
++++ b/.changeset/backend-telephone.md
+@@ -0,0 +1,10 @@
++---
++'@jp/api': minor
++'@jp/i18n': patch
++---
++
++# F0.16 — backend : téléphone en contact de livraison
++
++Issue #567. `/moi/telephone` : le numéro normalisé, vérifié par un code SMS ;
++un numéro déjà vérifié ne coûte aucun SMS ; un SMS qui ne part pas n'empêche
++rien. Envoi de SMS journalisé (coût, référence) par un fournisseur injecté.
+diff --git a/apps/api/src/main.ts b/apps/api/src/main.ts
+index 00f337f..df4af34 100644
+--- a/apps/api/src/main.ts
++++ b/apps/api/src/main.ts
+@@ -116,6 +116,12 @@ const verificateurGoogle = creerVerificateurGoogle({ audiences: AUDIENCES_GOOGLE
+ // refuse de démarrer plutôt que d'envoyer des liens de contestation morts.
+ urlWeb(process.env);
+ 
++// F0.16 — aucun fournisseur SMS n'est encore branché : en production, le dire
++// fort. L'écran annoncerait « code envoyé » et rien ne partirait.
++if (process.env['NODE_ENV'] === 'production') {
++  console.error('⚠️  Aucun fournisseur SMS configuré : les codes de téléphone ne partent pas.');
++}
++
+ // F0.14 (D2) — le débit sur Redis quand il est là : toutes les instances de
+ // l'API partagent alors les mêmes compteurs, et un redémarrage ne les remet
+ // pas à zéro. Sans REDIS_URL (développement), en mémoire — et on le dit.
+diff --git a/apps/api/src/modules/identite/codes.ts b/apps/api/src/modules/identite/codes.ts
+index 9399405..d4b66a7 100644
+--- a/apps/api/src/modules/identite/codes.ts
++++ b/apps/api/src/modules/identite/codes.ts
+@@ -33,6 +33,12 @@ export async function emettreCode(
+   cle: string,
+   destinataire: string,
+   maintenant: number = Date.now(),
++  /**
++   * F0.16 — remet le code en clair à un canal (le SMS). Appelé APRÈS
++   * l'écriture de l'empreinte : un code livré est toujours vérifiable. S'il
++   * lève, l'erreur remonte ; le code rangé ne sert à personne et expire seul.
++   */
++  livrer?: (code: string, ttlS: number) => Promise<void>,
+ ): Promise<CodeEmis> {
+   const { ttlS } = await parametresOtp(db);
+   // `randomInt` exclut la borne haute : 1 000 000 pour que 999 999 existe.
+@@ -44,6 +50,7 @@ export async function emettreCode(
+       expiresAt: new Date(maintenant + ttlS * 1000),
+     },
+   });
++  if (livrer) await livrer(code, ttlS);
+   // ⚠️ DÉVELOPPEMENT UNIQUEMENT — même garde que `demanderCode` (F0.1) :
+   // aucun courriel ne part encore.
+   if (process.env['OTP_EN_CLAIR'] === '1') {
+diff --git a/apps/api/src/modules/identite/erreurs.ts b/apps/api/src/modules/identite/erreurs.ts
+index 7d66a7c..b42daca 100644
+--- a/apps/api/src/modules/identite/erreurs.ts
++++ b/apps/api/src/modules/identite/erreurs.ts
+@@ -50,6 +50,9 @@ export const ERREURS = {
+   /** Un code à vérifier alors qu'aucun numéro n'est enregistré. */
+   TELEPHONE_ABSENT: () => new ErreurMetier('TELEPHONE_ABSENT', 409, 'error.phone_absent'),
+ 
++  /** Le fournisseur SMS a refusé ou ne répond pas. Le client propose de continuer (R-C16). */
++  SMS_INDISPONIBLE: () => new ErreurMetier('SMS_INDISPONIBLE', 503, 'error.sms_unavailable'),
++
+   // ── Connexion Google (F0.13) — spec D4 : trois issues, pas plus ──────────
+ 
+   /** Signature, émetteur, audience, échéance, clé inconnue : le client relance le sélecteur. */
+diff --git a/apps/api/src/modules/identite/events.ts b/apps/api/src/modules/identite/events.ts
+index b3d7235..8665cfa 100644
+--- a/apps/api/src/modules/identite/events.ts
++++ b/apps/api/src/modules/identite/events.ts
+@@ -31,6 +31,10 @@ export const EMIS = [
+   // ── F0.15 ──
+   EVENEMENTS.emailChange,
+   EVENEMENTS.emailConteste,
++  // ── F0.16 ──
++  EVENEMENTS.telephoneVerifie,
++  EVENEMENTS.smsEnvoye,
++  EVENEMENTS.smsEchec,
+ ] as const;
+ 
+ export const CONSOMMES = [] as const;
+diff --git a/apps/api/src/modules/identite/index.ts b/apps/api/src/modules/identite/index.ts
+index 404ddf3..bb0c7d5 100644
+--- a/apps/api/src/modules/identite/index.ts
++++ b/apps/api/src/modules/identite/index.ts
+@@ -64,3 +64,7 @@ export { blocages } from './blocages.js';
+ // `main.ts` construit le vérificateur par ici, avec les clés de Google.
+ export { creerVerificateurGoogle } from './google.js';
+ export type { VerificateurGoogle } from './google.js';
++
++// ── F0.16 — téléphone ───────────────────────────────────────────────────────
++// La future expédition (F3.3) fige `verified_phone` par ici.
++export { telephoneVerifie } from './telephone.js';
+diff --git a/apps/api/src/modules/identite/repository.ts b/apps/api/src/modules/identite/repository.ts
+index 9d67137..9d68dfa 100644
+--- a/apps/api/src/modules/identite/repository.ts
++++ b/apps/api/src/modules/identite/repository.ts
+@@ -70,17 +70,32 @@ export const depot = {
+    * le seul prénom sans effacer le téléphone.
+    */
+   async mettreAJourProfil(db: PrismaClient, userId: string, champs: auth.UpdateProfileSchema) {
+-    return db.user.update({
+-      where: { id: userId },
+-      data: {
+-        ...(champs.firstName !== undefined ? { firstName: champs.firstName } : {}),
+-        ...(champs.lastName !== undefined ? { lastName: champs.lastName } : {}),
+-        ...(champs.phone !== undefined ? { phone: champs.phone } : {}),
+-        ...(champs.photoUrl !== undefined ? { photoUrl: champs.photoUrl } : {}),
+-        ...(champs.language !== undefined ? { language: champs.language } : {}),
+-        ...(champs.gender !== undefined ? { gender: champs.gender as never } : {}),
+-        ...(champs.birthDate !== undefined ? { birthDate: champs.birthDate } : {}),
+-      },
++    // F0.16 (RT-5) — un AUTRE numéro n'est plus vérifié. Le même, redonné,
++    // garde sa vérification : relu avant l'écriture.
++    //
++    // Revue : lu SOUS VERROU, dans la transaction de l'écriture. Sans lui, une
++    // vérification d'un autre numéro glissée entre la lecture et l'écriture
++    // laissait passer pour vérifié un numéro qui ne l'a jamais été.
++    return db.$transaction(async (tx) => {
++      let effacerVerification = false;
++      if (champs.phone !== undefined) {
++        const lignes = await tx.$queryRaw<{ phone: string | null }[]>`
++          SELECT phone FROM app_user WHERE id = ${userId}::uuid FOR UPDATE`;
++        effacerVerification = lignes[0]?.phone !== champs.phone;
++      }
++      return tx.user.update({
++        where: { id: userId },
++        data: {
++          ...(effacerVerification ? { phoneVerifiedAt: null } : {}),
++          ...(champs.firstName !== undefined ? { firstName: champs.firstName } : {}),
++          ...(champs.lastName !== undefined ? { lastName: champs.lastName } : {}),
++          ...(champs.phone !== undefined ? { phone: champs.phone } : {}),
++          ...(champs.photoUrl !== undefined ? { photoUrl: champs.photoUrl } : {}),
++          ...(champs.language !== undefined ? { language: champs.language } : {}),
++          ...(champs.gender !== undefined ? { gender: champs.gender as never } : {}),
++          ...(champs.birthDate !== undefined ? { birthDate: champs.birthDate } : {}),
++        },
++      });
+     });
+   },
+ 
+@@ -622,8 +637,8 @@ export const depotCompte = {
+     await db.$executeRaw`
+       UPDATE app_user SET
+         status = 'deleted', email = 'supprime+' || id || '@jp.invalid',
+-        first_name = NULL, last_name = NULL, phone = NULL, photo_url = NULL,
+-        birth_date = NULL, gender = NULL, password_fingerprint = NULL,
++        first_name = NULL, last_name = NULL, phone = NULL, phone_verified_at = NULL,
++        photo_url = NULL, birth_date = NULL, gender = NULL, password_fingerprint = NULL,
+         deactivated_at = NULL, deletion_requested_at = NULL, deleted_at = ${maintenant}
+        WHERE id = ${u}::uuid`;
+   },
+diff --git a/apps/api/src/modules/identite/routes.ts b/apps/api/src/modules/identite/routes.ts
+index 2ed467c..b388a87 100644
+--- a/apps/api/src/modules/identite/routes.ts
++++ b/apps/api/src/modules/identite/routes.ts
+@@ -20,6 +20,7 @@ import {
+   guest,
+   google as contratGoogle,
+   emailChange,
++  phone as contratTelephone,
+   paginationSchema,
+   profile,
+   recovery,
+@@ -43,6 +44,8 @@ import { blocages } from './blocages.js';
+ import { recuperation } from './recuperation.js';
+ import { creerVerificateurGoogle, google, type VerificateurGoogle } from './google.js';
+ import { changementEmail } from './changementEmail.js';
++import { telephone } from './telephone.js';
++import { FOURNISSEUR_SMS_DEV, type FournisseurSms } from '../notification/index.js';
+ import {
+   delaiLisible,
+   empreinteAdresse,
+@@ -108,6 +111,13 @@ export const routes = [
+     chemin: '/identite/email/contester',
+     quoi: 'Contester un changement d’adresse depuis l’ancienne (F0.15)',
+   },
++  { methode: 'GET', chemin: '/moi/telephone', quoi: 'Mon téléphone de livraison (F0.16)' },
++  {
++    methode: 'POST',
++    chemin: '/moi/telephone',
++    quoi: 'Donner mon numéro : code par SMS (F0.16)',
++  },
++  { methode: 'POST', chemin: '/moi/telephone/verifier', quoi: 'Vérifier mon numéro (F0.16)' },
+   { methode: 'PUT', chemin: '/moi/blocages/:userId', quoi: 'Bloquer une personne (F0.12)' },
+   {
+     methode: 'DELETE',
+@@ -275,6 +285,8 @@ export function enregistrerRoutes(
+    * configuration Google ne doit accepter aucun jeton.
+    */
+   verificateurGoogle: VerificateurGoogle = creerVerificateurGoogle({ audiences: [] }),
++  /** F0.16 (D3) — le fournisseur SMS. Défaut : celui de développement, qui n'envoie rien. */
++  sms: FournisseurSms = FOURNISSEUR_SMS_DEV,
+ ) {
+   enregistrerRoutesVerification(app, db, limiteur, optionsVerification);
+   enregistrerRoutesCompte(app, db, limiteur);
+@@ -285,6 +297,7 @@ export function enregistrerRoutes(
+   enregistrerRoutesRecuperation(app, db, limiteur);
+   enregistrerRoutesGoogle(app, db, limiteur, verificateurGoogle);
+   enregistrerRoutesChangementEmail(app, db, limiteur);
++  enregistrerRoutesTelephone(app, db, limiteur, sms);
+ 
+   // 1. Send an OTP
+   app.post('/identite/otp/emettre', PUBLIQUE, async (req, reply) => {
+@@ -1026,6 +1039,86 @@ function enregistrerRoutesChangementEmail(
+   });
+ }
+ 
++/**
++ * F0.16 (RT-7) — le SMS coûte et peut harceler. Par compte : le débit d'un
++ * code courriel (F0.14). Par NUMÉRO, quel que soit le compte : 3 par jour —
++ * sinon n'importe qui ferait sonner le téléphone d'un tiers à nos frais.
++ */
++export const PLAFONDS_TELEPHONE = {
++  minute: { max: 1, fenetreMs: 60_000 },
++  heure: { max: 5, fenetreMs: 3_600_000 },
++  numeroJour: { max: 3, fenetreMs: 86_400_000 },
++  saisie: { max: 5, fenetreMs: 600_000 },
++} as const;
++
++/** F0.16 — `/moi/telephone`. Rien ici n'est lu par le paiement (R-C16). */
++function enregistrerRoutesTelephone(
++  app: FastifyInstance,
++  db: PrismaClient,
++  limiteur: Limiteur,
++  sms: FournisseurSms,
++) {
++  const refuser = (reply: { header: (k: string, v: string) => unknown }, attendreS: number) => {
++    reply.header('retry-after', String(attendreS));
++    return erreurs.debitDepasse(delaiLisible(attendreS));
++  };
++
++  app.get(contratTelephone.PATHS.telephone, async (req, reply) => {
++    const identite = exigerIdentite(req.identite);
++    return reply.code(200).send(await telephone.lire(db, identite.userId));
++  });
++
++  app.post(contratTelephone.PATHS.telephone, async (req, reply) => {
++    const identite = exigerIdentite(req.identite);
++    const parse = contratTelephone.PhoneInputSchema.safeParse(req.body);
++    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
++    const numero = parse.data.phone;
++    // RT-6 — un numéro déjà vérifié ne coûte rien : pas de débit consommé.
++    const etat = await telephone.lire(db, identite.userId);
++    if (!(etat.verified && etat.phone === numero)) {
++      const verdict = await limiteur.consommer([
++        {
++          nom: 'minute',
++          cle: `telephone:m:${identite.userId}`,
++          regle: PLAFONDS_TELEPHONE.minute,
++        },
++        { nom: 'heure', cle: `telephone:h:${identite.userId}`, regle: PLAFONDS_TELEPHONE.heure },
++        { nom: 'numero', cle: `telephone:numero:${numero}`, regle: PLAFONDS_TELEPHONE.numeroJour },
++      ]);
++      // Le compte abuse : refus. Le NUMÉRO a reçu ses trois SMS du jour :
++      // enregistré quand même, sans SMS (revue, R-C16).
++      if (!verdict.autorise && verdict.refusePar !== 'numero') {
++        throw refuser(reply, verdict.attendreS);
++      }
++      if (!verdict.autorise) {
++        const corps = await telephone.enregistrer(
++          db,
++          sms,
++          identite.userId,
++          numero,
++          Date.now(),
++          true,
++        );
++        return reply.code(200).send(corps);
++      }
++    }
++    const corps = await telephone.enregistrer(db, sms, identite.userId, numero);
++    return reply.code(corps.expiresInS === null ? 200 : 202).send(corps);
++  });
++
++  app.post(contratTelephone.PATHS.verifier, async (req, reply) => {
++    const identite = exigerIdentite(req.identite);
++    const parse = contratTelephone.PhoneCodeSchema.safeParse(req.body);
++    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
++    const verdict = await limiteur.verifier(
++      `telephone:saisie:${identite.userId}`,
++      PLAFONDS_TELEPHONE.saisie,
++    );
++    if (!verdict.autorise) throw refuser(reply, verdict.attendreS);
++    return reply.code(200).send(await telephone.verifier(db, identite.userId, parse.data.code));
++  });
++}
++
+ /** F0.10 (D7) — les plafonds de `POST /invites`, par heure. */
+ export const PLAFOND_INVITE_IP = { max: 300, fenetreMs: 3_600_000 } as const;
+ export const PLAFOND_INVITE_GLOBAL = { max: 5_000, fenetreMs: 3_600_000 } as const;
+diff --git a/apps/api/src/modules/identite/telephone.ts b/apps/api/src/modules/identite/telephone.ts
+index 2b6a8e7..ad4f47e 100644
+--- a/apps/api/src/modules/identite/telephone.ts
++++ b/apps/api/src/modules/identite/telephone.ts
+@@ -5,39 +5,140 @@
+  * première livraison (RT-1), vérifié par SMS (RT-2) — et ne bloque JAMAIS un
+  * paiement (RT-3, R-C16) : le paiement ne lit rien d'ici.
+  */
++import { phone as contrat } from '@jp/contracts';
++import { translate } from '@jp/i18n';
++
+ import type { PrismaClient } from '../../genere/prisma/client.js';
+-import type { phone as contrat } from '@jp/contracts';
+-import type { FournisseurSms } from '../notification/sms.js';
++import { journaliser } from '../../plateforme/audit.js';
++import { erreurs } from '../../plateforme/erreurs.js';
++import { EVENEMENTS, mesurer } from '../../observabilite/index.js';
++import { EchecSms, envoyerSms, type FournisseurSms } from '../notification/index.js';
++import { consommerCode, emettreCode, verifierCode } from './codes.js';
++import { ERREURS } from './erreurs.js';
+ 
+ /** RT-2 — la clé du code porte le numéro : un code reçu sur un numéro n'en vérifie pas un autre. */
+ export const cleCodeTelephone = (userId: string, numero: string) => `telephone:${userId}:${numero}`;
+ 
++async function compte(db: PrismaClient, userId: string) {
++  const u = await db.user.findUnique({
++    where: { id: userId },
++    select: { phone: true, phoneVerifiedAt: true, language: true, status: true },
++  });
++  // Comme `langue.ts` : un compte supprimé n'a plus de réglages.
++  if (!u || u.status === 'deleted') throw erreurs.nonAuthentifie();
++  return u;
++}
++
+ export const telephone = {
+-  async lire(_db: PrismaClient, _userId: string): Promise<contrat.PhoneState> {
+-    throw new Error('F0.16 — à écrire à l’étape backend (#567)');
++  async lire(db: PrismaClient, userId: string): Promise<contrat.PhoneState> {
++    const u = await compte(db, userId);
++    return { phone: u.phone, verified: u.phone !== null && u.phoneVerifiedAt !== null };
+   },
+-  /** RT-5, RT-6 — enregistre, et envoie un code sauf si ce numéro est déjà vérifié. */
++
++  /**
++   * RT-5, RT-6 — enregistre le numéro (normalisé par le contrat), et envoie
++   * un code SAUF si c'est déjà le numéro vérifié du compte.
++   */
+   async enregistrer(
+-    _db: PrismaClient,
+-    _sms: FournisseurSms,
+-    _userId: string,
+-    _numero: string,
++    db: PrismaClient,
++    sms: FournisseurSms,
++    userId: string,
++    numero: string,
++    maintenant: number = Date.now(),
++    /**
++     * Revue (R-C16) — le débit PAR NUMÉRO a refusé : le numéro est quand même
++     * enregistré, non vérifié, sans SMS. Sinon un tiers qui fait partir trois
++     * SMS vers le numéro d'une acheteuse l'empêcherait de le donner.
++     */
++    sansSms = false,
+   ): Promise<contrat.PhoneSent> {
+-    throw new Error('F0.16 — à écrire à l’étape backend (#567)');
++    const u = await compte(db, userId);
++    const meme = u.phone === numero;
++    const skipAfterS = contrat.PHONE_SKIP_AFTER_S;
++    if (meme && u.phoneVerifiedAt !== null) {
++      return { phone: numero, verified: true, expiresInS: null, skipAfterS };
++    }
++    // RT-5 — un AUTRE numéro n'est plus vérifié ; le même garde son état.
++    if (!meme) {
++      await db.user.update({
++        where: { id: userId },
++        data: { phone: numero, phoneVerifiedAt: null },
++      });
++    }
++
++    if (sansSms) return { phone: numero, verified: false, expiresInS: null, skipAfterS };
++
++    try {
++      let cout = 0;
++      const { expiresInS } = await emettreCode(
++        db,
++        cleCodeTelephone(userId, numero),
++        numero,
++        maintenant,
++        async (code, ttlS) => {
++          ({ coutAriary: cout } = await envoyerSms(db, sms, {
++            msisdn: contrat.versE164(numero),
++            texte: translate('sms.phone_code', u.language, {
++              code,
++              minutes: Math.ceil(ttlS / 60),
++            }),
++          }));
++        },
++      );
++      mesurer(EVENEMENTS.smsEnvoye, { raison: 'telephone', cout });
++      return { phone: numero, verified: false, expiresInS, skipAfterS };
++    } catch (e) {
++      // R-C16 — le numéro reste enregistré : le client propose de continuer.
++      if (e instanceof EchecSms) throw ERREURS.SMS_INDISPONIBLE();
++      throw e;
++    }
+   },
+-  async verifier(_db: PrismaClient, _userId: string, _code: string): Promise<contrat.PhoneState> {
+-    throw new Error('F0.16 — à écrire à l’étape backend (#567)');
++
++  async verifier(
++    db: PrismaClient,
++    userId: string,
++    code: string,
++    maintenant: number = Date.now(),
++  ): Promise<contrat.PhoneState> {
++    const u = await compte(db, userId);
++    if (u.phone === null) throw ERREURS.TELEPHONE_ABSENT();
++    const numero = u.phone;
++    const otpId = await verifierCode(db, cleCodeTelephone(userId, numero), code, maintenant);
++    await db.$transaction(async (tx) => {
++      await consommerCode(tx, otpId, maintenant);
++      // Le numéro relu dans la même écriture : changé entre-temps, rien n'est vérifié.
++      const { count } = await tx.user.updateMany({
++        where: { id: userId, phone: numero },
++        data: { phoneVerifiedAt: new Date(maintenant) },
++      });
++      // Le code valait pour un numéro qui n'est plus celui du compte.
++      if (count === 0) throw ERREURS.OTP_EXPIRE();
++    });
++    await journaliser(db, {
++      action: 'identite.telephone.verifie',
++      cibleType: 'utilisateur',
++      targetId: userId,
++    });
++    mesurer(EVENEMENTS.telephoneVerifie);
++    return { phone: numero, verified: true };
+   },
+ };
+ 
+ /**
+  * RT-3 — pour la création d'une expédition (F3.3) : ce numéro est-il le
+  * numéro VÉRIFIÉ de ce compte ? Figé sur `shipment.verified_phone`.
++ * N'importe quelle écriture du numéro est acceptée ; illisible → faux.
+  */
+ export async function telephoneVerifie(
+-  _db: PrismaClient,
+-  _userId: string,
+-  _numero: string,
++  db: PrismaClient,
++  userId: string,
++  numero: string,
+ ): Promise<boolean> {
+-  throw new Error('F0.16 — à écrire à l’étape backend (#567)');
++  const n = contrat.normaliserTelephone(numero);
++  if (n === null) return false;
++  const u = await db.user.findUnique({
++    where: { id: userId },
++    select: { phone: true, phoneVerifiedAt: true },
++  });
++  return u?.phone === n && u.phoneVerifiedAt !== null;
+ }
+diff --git a/apps/api/src/modules/notification/index.ts b/apps/api/src/modules/notification/index.ts
+index 959874c..b15755f 100644
+--- a/apps/api/src/modules/notification/index.ts
++++ b/apps/api/src/modules/notification/index.ts
+@@ -13,6 +13,8 @@
+  */
+ 
+ export { service } from './service.js';
++export { envoyerSms, EchecSms, FOURNISSEUR_SMS_DEV, masquerMsisdn } from './sms.js';
++export type { FournisseurSms, EnvoiSms } from './sms.js';
+ export { routes } from './routes.js';
+ export { ERREURS } from './erreurs.js';
+ export type { CodeErreur } from './erreurs.js';
+diff --git a/apps/api/src/modules/notification/sms.ts b/apps/api/src/modules/notification/sms.ts
+index a1ba63d..f2bf36e 100644
+--- a/apps/api/src/modules/notification/sms.ts
++++ b/apps/api/src/modules/notification/sms.ts
+@@ -5,7 +5,10 @@
+  * coût et la référence du fournisseur. Le fournisseur est INJECTÉ — un vrai
+  * en production, `FOURNISSEUR_SMS_DEV` sinon, qui n'envoie rien.
+  */
++import { randomUUID } from 'node:crypto';
++
+ import type { PrismaClient } from '../../genere/prisma/client.js';
++import { EVENEMENTS, mesurer } from '../../observabilite/index.js';
+ 
+ export interface EnvoiSms {
+   /** Au format international (`+261…`, `versE164`). */
+@@ -18,19 +21,78 @@ export interface FournisseurSms {
+   envoyer(envoi: EnvoiSms): Promise<{ readonly reference: string; readonly coutAriary: number }>;
+   /** Le nom écrit dans `notification_sms.operator`. */
+   readonly nom: string;
++  /** Faux pour le fournisseur de développement : la ligne reste `pending`. */
++  readonly reel: boolean;
+ }
+ 
++/**
++ * Le fournisseur de développement : n'envoie rien. Le texte n'est affiché
++ * qu'avec `OTP_EN_CLAIR=1`, comme les codes par courriel (F0.1) — un texte de
++ * SMS contient un code.
++ */
+ export const FOURNISSEUR_SMS_DEV: FournisseurSms = {
+   nom: 'developpement',
+-  envoyer: async () => {
+-    throw new Error('F0.16 — à écrire à l’étape backend (#567)');
++  reel: false,
++  envoyer: async ({ msisdn, texte }) => {
++    if (process.env['OTP_EN_CLAIR'] === '1') {
++      console.warn(`⚠️  [DEV] SMS pour ${masquerMsisdn(msisdn)} : ${texte}`);
++    }
++    return { reference: `dev-${randomUUID()}`, coutAriary: 0 };
+   },
+ };
+ 
++/** L'échec d'un fournisseur réel : 503 à l'appelant, ligne `failed` gardée. */
++export class EchecSms extends Error {
++  override readonly name = 'EchecSms';
++}
++
++/** Revue — un fournisseur qui ne répond pas ne doit pas figer l'écran de l'acheteuse. */
++export const DELAI_SMS_MS = 10_000;
++
++/** `+261341234567` → `+26134•••••67` : un journal n'a pas à garder un numéro entier. */
++export const masquerMsisdn = (msisdn: string) =>
++  msisdn.length > 8 ? `${msisdn.slice(0, 6)}•••••${msisdn.slice(-2)}` : '•••';
++
++/**
++ * Envoie et JOURNALISE. La ligne est écrite dans tous les cas — envoyé,
++ * échoué ou simulé — : c'est elle qui fait la facture du mois, et un échec
++ * répété vers un même numéro est un signal (numéro mort, fournisseur en panne).
++ *
++ * Seul l'ENVOI est sous `try` (revue) : un SMS parti et facturé dont la
++ * ligne ne s'écrirait pas ne doit pas être compté comme un échec.
++ */
+ export async function envoyerSms(
+-  _db: PrismaClient,
+-  _fournisseur: FournisseurSms,
+-  _envoi: EnvoiSms,
+-): Promise<void> {
+-  throw new Error('F0.16 — à écrire à l’étape backend (#567)');
++  db: PrismaClient,
++  fournisseur: FournisseurSms,
++  envoi: EnvoiSms,
++  delaiMs: number = DELAI_SMS_MS,
++): Promise<{ readonly coutAriary: number }> {
++  let resultat: { readonly reference: string; readonly coutAriary: number };
++  let minuterie: ReturnType<typeof setTimeout> | undefined;
++  try {
++    resultat = await Promise.race([
++      fournisseur.envoyer(envoi),
++      new Promise<never>((_, rejeter) => {
++        minuterie = setTimeout(() => rejeter(new Error('délai dépassé')), delaiMs);
++      }),
++    ]);
++  } catch (e) {
++    await db.notificationSms.create({
++      data: { msisdn: envoi.msisdn, operator: fournisseur.nom, status: 'failed' },
++    });
++    mesurer(EVENEMENTS.smsEchec, { operateur: fournisseur.nom });
++    throw new EchecSms(e instanceof Error ? e.message : String(e));
++  } finally {
++    if (minuterie !== undefined) clearTimeout(minuterie);
++  }
++  await db.notificationSms.create({
++    data: {
++      msisdn: envoi.msisdn,
++      operator: fournisseur.nom,
++      status: fournisseur.reel ? 'sent' : 'pending',
++      costAriary: resultat.coutAriary,
++      reference: resultat.reference,
++    },
++  });
++  return { coutAriary: resultat.coutAriary };
+ }
+diff --git a/apps/api/src/observabilite/index.ts b/apps/api/src/observabilite/index.ts
+index b3f3f8f..ef96ca0 100644
+--- a/apps/api/src/observabilite/index.ts
++++ b/apps/api/src/observabilite/index.ts
+@@ -257,6 +257,13 @@ export const EVENEMENTS = {
+   // ── Changement d'adresse email (F0.15) — jamais les adresses ─────────────
+   emailChange: 'email.change',
+   emailConteste: 'email.conteste',
++
++  // ── Téléphone (F0.16) — jamais le numéro ─────────────────────────────────
++  telephoneVerifie: 'telephone.verifie',
++  /** `{ cout }` en ariary : le SMS est la seule dépense par acheteuse. */
++  smsEnvoye: 'sms.envoye',
++  /** `{ operateur }` — fournisseur en panne, ou délai dépassé. */
++  smsEchec: 'sms.echec',
+ } as const;
+ 
+ export type NomEvenement = (typeof EVENEMENTS)[keyof typeof EVENEMENTS];
+diff --git a/apps/api/test/identite-erreurs.test.ts b/apps/api/test/identite-erreurs.test.ts
+index 1057913..d67a966 100644
+--- a/apps/api/test/identite-erreurs.test.ts
++++ b/apps/api/test/identite-erreurs.test.ts
+@@ -33,6 +33,7 @@ const TOUTES: readonly (readonly [string, ErreurMetier])[] = [
+   ['EMAIL_DEJA_UTILISE', ERREURS.EMAIL_DEJA_UTILISE()],
+   ['IDENTIFIANTS_INCORRECTS', ERREURS.IDENTIFIANTS_INCORRECTS()],
+   ['TELEPHONE_ABSENT', ERREURS.TELEPHONE_ABSENT()],
++  ['SMS_INDISPONIBLE', ERREURS.SMS_INDISPONIBLE()],
+   ['CHANGEMENT_ABSENT', ERREURS.CHANGEMENT_ABSENT()],
+   ['EMAIL_INDISPONIBLE', ERREURS.EMAIL_INDISPONIBLE()],
+   ['CONTESTATION_INVALIDE', ERREURS.CONTESTATION_INVALIDE()],
+diff --git a/apps/api/test/telephone.test.ts b/apps/api/test/telephone.test.ts
+new file mode 100644
+index 0000000..e1c951a
+--- /dev/null
++++ b/apps/api/test/telephone.test.ts
+@@ -0,0 +1,228 @@
++/** F0.16 — téléphone en contact de livraison. Spec : docs/specs/F0.16-telephone.md */
++import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
++import type { FastifyInstance } from 'fastify';
++import { phone as contrat } from '@jp/contracts';
++import { creerServeur } from '../src/plateforme/serveur.js';
++import { Limiteur } from '../src/plateforme/debit.js';
++import { enregistrerRoutes } from '../src/modules/identite/routes.js';
++import { telephone, telephoneVerifie } from '../src/modules/identite/telephone.js';
++import { depotCompte } from '../src/modules/identite/repository.js';
++import type { EnvoiSms, FournisseurSms } from '../src/modules/notification/sms.js';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++import { enTeteBearer, ouvrirUneSession, unEmailNeuf } from './fixtures.js';
++
++let base: BaseDeTest;
++let app: FastifyInstance;
++const envoyes: EnvoiSms[] = [];
++let enPanne = false;
++
++/** Un fournisseur qui garde les SMS : le code se lit dans le texte, comme sur le téléphone. */
++const faux: FournisseurSms = {
++  nom: 'faux',
++  reel: true,
++  envoyer: async (e) => {
++    if (enPanne) throw new Error('opérateur injoignable');
++    envoyes.push(e);
++    return { reference: `ref-${envoyes.length}`, coutAriary: 40 };
++  },
++};
++
++beforeAll(async () => {
++  base = await demarrerBase();
++  app = await creerServeur({
++    db: base.prisma,
++    journaux: false,
++    modules: (f, db) => enregistrerRoutes(f, db, undefined, new Limiteur(), undefined, faux),
++  });
++  await app.ready();
++});
++
++beforeEach(() => {
++  enPanne = false;
++});
++
++afterAll(async () => {
++  await app?.close();
++  await base?.arreter();
++});
++
++async function connectee() {
++  const u = await base.prisma.user.create({ data: { email: unEmailNeuf('tel') } });
++  const s = await ouvrirUneSession(base.prisma, u.id);
++  return { u, entetes: enTeteBearer(s.jetonAcces) };
++}
++
++const donner = (entetes: Record<string, string>, phone: string) =>
++  app.inject({
++    method: 'POST',
++    url: contrat.PATHS.telephone,
++    headers: entetes,
++    payload: { phone },
++  });
++const verifier = (entetes: Record<string, string>, code: string) =>
++  app.inject({ method: 'POST', url: contrat.PATHS.verifier, headers: entetes, payload: { code } });
++const dernierCode = () => /(\d{6})/.exec(envoyes.at(-1)!.texte)![1]!;
++
++describe('F0.16 — donner et vérifier son numéro (RT-2)', () => {
++  it('le numéro saisi est normalisé, un SMS part vers +261…, le bon code vérifie', async () => {
++    const c = await connectee();
++    const r = await donner(c.entetes, '034 12 345 67');
++    expect(r.statusCode).toBe(202);
++    expect(contrat.PhoneSentSchema.parse(r.json())).toMatchObject({
++      phone: '0341234567',
++      verified: false,
++      skipAfterS: 60,
++    });
++    expect(envoyes.at(-1)!.msisdn).toBe('+261341234567');
++    const ligne = await base.prisma.notificationSms.findFirstOrThrow({
++      where: { msisdn: '+261341234567', reference: `ref-${envoyes.length}` },
++    });
++    expect(ligne).toMatchObject({ status: 'sent', costAriary: 40, operator: 'faux' });
++
++    const v = await verifier(c.entetes, dernierCode());
++    expect(v.statusCode).toBe(200);
++    expect(v.json()).toEqual({ phone: '0341234567', verified: true });
++    const u = await base.prisma.user.findUniqueOrThrow({ where: { id: c.u.id } });
++    expect(u.phoneVerifiedAt).toBeInstanceOf(Date);
++  });
++
++  it('un mauvais code : refusé, rien n’est vérifié', async () => {
++    const c = await connectee();
++    await donner(c.entetes, '0331234567');
++    const faux6 = dernierCode() === '000000' ? '111111' : '000000';
++    expect((await verifier(c.entetes, faux6)).json().code).toBe('OTP_INVALIDE');
++    expect((await telephone.lire(base.prisma, c.u.id)).verified).toBe(false);
++  });
++
++  it('RT-2 — le code d’un autre numéro ne vérifie pas celui-ci', async () => {
++    const c = await connectee();
++    await donner(c.entetes, '0321111111');
++    const codePremier = dernierCode();
++    await telephone.enregistrer(base.prisma, faux, c.u.id, '0322222222');
++    const r = await verifier(c.entetes, codePremier);
++    expect(r.statusCode).toBeGreaterThanOrEqual(400);
++    expect(await telephone.lire(base.prisma, c.u.id)).toEqual({
++      phone: '0322222222',
++      verified: false,
++    });
++  });
++
++  it('sans numéro : TELEPHONE_ABSENT', async () => {
++    const c = await connectee();
++    expect((await verifier(c.entetes, '123456')).json().code).toBe('TELEPHONE_ABSENT');
++  });
++});
++
++describe('F0.16 — les règles', () => {
++  it('RT-1 — un compte naît sans numéro', async () => {
++    const c = await connectee();
++    const r = await app.inject({ method: 'GET', url: contrat.PATHS.telephone, headers: c.entetes });
++    expect(r.json()).toEqual({ phone: null, verified: false });
++  });
++
++  it('RT-6 — le même numéro déjà vérifié : aucun SMS, 200', async () => {
++    const c = await connectee();
++    await donner(c.entetes, '0341230000');
++    await verifier(c.entetes, dernierCode());
++    const avant = envoyes.length;
++    const r = await donner(c.entetes, '+261 34 12 300 00');
++    expect(r.statusCode).toBe(200);
++    expect(r.json()).toMatchObject({ verified: true, expiresInS: null });
++    expect(envoyes.length).toBe(avant);
++  });
++
++  it('RT-5 — un autre numéro, par cette route ou par le profil, efface la vérification', async () => {
++    const c = await connectee();
++    await donner(c.entetes, '0341230001');
++    await verifier(c.entetes, dernierCode());
++
++    // Le même numéro redonné par le profil garde la vérification.
++    await app.inject({
++      method: 'PATCH',
++      url: '/identite/profil',
++      headers: { ...c.entetes, 'idempotency-key': crypto.randomUUID() },
++      payload: { phone: '0341230001' },
++    });
++    expect((await telephone.lire(base.prisma, c.u.id)).verified).toBe(true);
++
++    await app.inject({
++      method: 'PATCH',
++      url: '/identite/profil',
++      headers: { ...c.entetes, 'idempotency-key': crypto.randomUUID() },
++      payload: { phone: '0341230002' },
++    });
++    expect(await telephone.lire(base.prisma, c.u.id)).toEqual({
++      phone: '0341230002',
++      verified: false,
++    });
++  });
++
++  it('RT-4 — deux comptes, un même numéro : permis', async () => {
++    const a = await connectee();
++    const b = await connectee();
++    expect((await donner(a.entetes, '0371234567')).statusCode).toBe(202);
++    expect((await donner(b.entetes, '0371234567')).statusCode).toBe(202);
++  });
++
++  it('RT-7 — au 4ᵉ SMS du jour vers un même numéro : aucun SMS, mais le numéro est enregistré', async () => {
++    const numero = '0389876543';
++    const statuts: number[] = [];
++    let dernier: Awaited<ReturnType<typeof connectee>> | null = null;
++    const avant = envoyes.length;
++    for (let i = 0; i < 4; i += 1) {
++      dernier = await connectee();
++      statuts.push((await donner(dernier.entetes, numero)).statusCode);
++    }
++    // Revue (R-C16) : un tiers qui a fait partir trois SMS ne bloque pas
++    // l'acheteuse ; son numéro est gardé, non vérifié, sans SMS.
++    expect(statuts).toEqual([202, 202, 202, 200]);
++    expect(envoyes.length - avant).toBe(3);
++    expect(await telephone.lire(base.prisma, dernier!.u.id)).toEqual({
++      phone: numero,
++      verified: false,
++    });
++  });
++
++  it('F0.11 (revue) — supprimer un compte au numéro vérifié passe', async () => {
++    const c = await connectee();
++    await donner(c.entetes, '0341236666');
++    await verifier(c.entetes, dernierCode());
++    await base.prisma.$transaction((tx) =>
++      depotCompte.anonymiser(tx, c.u.id, c.u.email, new Date()),
++    );
++    const u = await base.prisma.user.findUniqueOrThrow({ where: { id: c.u.id } });
++    expect(u).toMatchObject({ phone: null, phoneVerifiedAt: null });
++  });
++
++  it('R-C16 — le SMS ne part pas : 503, mais le numéro reste enregistré, non vérifié', async () => {
++    const c = await connectee();
++    enPanne = true;
++    const r = await donner(c.entetes, '0341239999');
++    expect(r.statusCode).toBe(503);
++    expect(r.json().code).toBe('SMS_INDISPONIBLE');
++    expect(await telephone.lire(base.prisma, c.u.id)).toEqual({
++      phone: '0341239999',
++      verified: false,
++    });
++    expect(
++      await base.prisma.notificationSms.count({
++        where: { msisdn: '+261341239999', status: 'failed' },
++      }),
++    ).toBe(1);
++  });
++
++  it('RT-3 — telephoneVerifie : vrai pour le numéro vérifié du compte, quelle que soit l’écriture', async () => {
++    const c = await connectee();
++    await donner(c.entetes, '0341237777');
++    expect(await telephoneVerifie(base.prisma, c.u.id, '0341237777')).toBe(false);
++    await verifier(c.entetes, dernierCode());
++    expect(await telephoneVerifie(base.prisma, c.u.id, '+261 34 12 377 77')).toBe(true);
++    expect(await telephoneVerifie(base.prisma, c.u.id, '0341237778')).toBe(false);
++    expect(await telephoneVerifie(base.prisma, c.u.id, 'n’importe quoi')).toBe(false);
++  });
++
++  it('un numéro illisible : 400', async () => {
++    const c = await connectee();
++    expect((await donner(c.entetes, '020 12 345 67')).statusCode).toBe(400);
++  });
++});
+diff --git a/docs/specs/F0.16-telephone.md b/docs/specs/F0.16-telephone.md
+index bab50a6..560ded4 100644
+--- a/docs/specs/F0.16-telephone.md
++++ b/docs/specs/F0.16-telephone.md
+@@ -130,3 +130,20 @@ numéro ». Le contrat `auth.phone` (profil) suit le même motif — il acceptai
+ **Design (#566).** `docs/design/F0.16-telephone.md` : `ChampTelephone` avec
+ masque 3-2-3-2, code en ligne, « Continuer sans vérifier » à 60 s ; écran
+ provisoire « Mon téléphone » ; le composant n'expose aucun état bloquant.
++
++**Backend (#567).**
++- `notification/sms.ts` : `FournisseurSms` (injecté), `FOURNISSEUR_SMS_DEV`
++  (n'envoie rien, affiche le texte avec `OTP_EN_CLAIR=1`), `envoyerSms`
++  (ligne `notification_sms` écrite dans tous les cas : envoyé, simulé, échoué),
++  `EchecSms`.
++- `codes.ts` : `emettreCode` prend un `livrer(code, ttlS)` facultatif — le SMS
++  reçoit le code en clair après l'écriture de son empreinte.
++- `telephone.ts` : `lire`, `enregistrer` (RT-5, RT-6 ; un SMS en échec rend
++  503 `SMS_INDISPONIBLE` mais garde le numéro), `verifier` (le numéro relu
++  dans l'écriture) ; `telephoneVerifie`, exporté par la façade pour
++  l'expédition.
++- `repository.mettreAJourProfil` : un autre numéro efface la vérification.
++- Routes `/moi/telephone` ; débit `PLAFONDS_TELEPHONE` (par compte, par
++  numéro 3/jour, saisies) — non consommé quand le numéro est déjà vérifié.
++  `enregistrerRoutes(…, sms)`.
++- Tests : `test/telephone.test.ts` (13).
+diff --git a/packages/i18n/src/messages.ts b/packages/i18n/src/messages.ts
+index 48e15a7..907f869 100644
+--- a/packages/i18n/src/messages.ts
++++ b/packages/i18n/src/messages.ts
+@@ -55,6 +55,7 @@ const EN = {
+   'error.invalid_credentials': 'Email or password is incorrect.',
+   // F0.16 — téléphone.
+   'error.phone_absent': 'Enter your phone number first.',
++  'error.sms_unavailable': 'The SMS could not be sent. You can continue without it.',
+   'sms.phone_code': 'JP: your code is {code}. It expires in {minutes} min.',
+   // F0.15 — changement d'adresse email.
+   'notification.email_change.title': 'Your JP email address was changed',
+@@ -132,6 +133,7 @@ const FR: Messages = {
+     'Les informations fournies ne correspondent pas assez à l’historique de ce compte.',
+   'error.invalid_credentials': 'E-mail ou mot de passe incorrect.',
+   'error.phone_absent': 'Saisissez d’abord votre numéro.',
++  'error.sms_unavailable': 'Le SMS n’a pas pu partir. Vous pouvez continuer sans.',
+   'sms.phone_code': 'JP : votre code est {code}. Il expire dans {minutes} min.',
+   'error.email_change_absent': 'Cette demande n’est plus valable. Recommencez.',
+   'notification.email_change.title': 'L’adresse de votre compte JP a changé',
+@@ -212,6 +214,7 @@ const MG: Messages = {
+   'recovery.rejected': 'Tsy mifanaraka tsara amin’ny tantaran’ity kaonty ity ny zavatra nomenao.',
+   'error.invalid_credentials': 'Diso ny mailaka na ny tenimiafina.',
+   'error.phone_absent': 'Ampidiro aloha ny laharanao.',
++  'error.sms_unavailable': 'Tsy lasa ny SMS. Afaka manohy ianao.',
+   'sms.phone_code': 'JP : {code} no kaodinao. Lany afaka {minutes} min.',
+   'error.email_change_absent': 'Tsy manan-kery intsony ity fangatahana ity. Avereno.',
+   'notification.email_change.title': 'Niova ny adiresin’ny kaonty JP-nao',
+-- 
+2.43.0
+

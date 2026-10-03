@@ -1,0 +1,1029 @@
+From b770245b0ee4da4fa40a97dac10c5bf25e3430e6 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 09:03:04 +0300
+Subject: [PATCH 6/6] =?UTF-8?q?feat(clients):=20F0.14=20=E2=80=94=20d?=
+ =?UTF-8?q?=C3=A9compte=20de=20renvoi=20persistant,=20refus=20neutre,=20ai?=
+ =?UTF-8?q?de=20apr=C3=A8s=20deux=20renvois=20(#34)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Construit :
+- @jp/identite : retryAfterS lu dans Retry-After ; flow : sentCount,
+  rateLimitedUntil, actions failed { now } et rateLimited { until },
+  isRateLimited, showNoCodeHelp ; hook : ResendDeadlineStore ; LABELS
+  du débit et waitLabel ;
+- mobile : noyau/renvoi.ts (échéance rangée, magasin ordinaire),
+  CarteAttente et AideSansCode, états de EcranConnexion.
+
+Pourquoi :
+- un horodatage ABSOLU rangé, comparé à l'horloge au retour : une durée
+  ne voudrait plus rien dire après une heure d'application fermée ;
+- l'échéance d'un refus est lue AVANT d'appeler le serveur, après le
+  cache de réponse : pas de requête pour se faire refuser encore ;
+- un 429 alimente le même décompte : un seul chiffre à l'écran, celui du
+  serveur ;
+- la carte neutre remplace le message d'erreur (RD-8) ; les cases du
+  code restent actives, le code reçu vaut toujours ;
+- une autre adresse lève le décompte local ; le plafond par IP reste au
+  serveur ;
+- aucun renvoi automatique (un test le vérifie sur la source).
+
+Revue : double appui → submitStarted avant la lecture du magasin ; le
+délai de renvoi rangé après un envoi réussi s'affichait comme un refus
+→ seuls les 429 sont rangés ; Retry-After lu seulement sur un 429 ;
+l'horloge s'arrête à l'échéance (remainingWait).
+
+Closes #34
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/frontend-debit-otp.md              |  9 +++
+ .../features/identite/composants/champs.tsx   | 63 ++++++++++++++-
+ .../src/features/identite/debit.test.ts       | 36 +++++++++
+ .../identite/ecrans/EcranConnexion.tsx        | 45 ++++++++++-
+ .../src/features/identite/hooks/useAuthOtp.ts |  6 ++
+ apps/mobile/src/features/identite/theme.ts    |  8 +-
+ apps/mobile/src/noyau/magasin.ts              |  6 ++
+ apps/mobile/src/noyau/renvoi.test.ts          | 42 ++++++++++
+ apps/mobile/src/noyau/renvoi.ts               | 33 ++++++++
+ docs/design/F0.14-debit-otp.md                |  2 +-
+ docs/specs/F0.14-debit-otp.md                 | 48 +++++++++++
+ packages/identite/src/api.test.ts             | 27 +++++++
+ packages/identite/src/api.ts                  | 10 ++-
+ packages/identite/src/flow.test.ts            | 73 +++++++++++++++++
+ packages/identite/src/flow.ts                 | 80 +++++++++++++++++--
+ packages/identite/src/hook.ts                 | 62 ++++++++++++--
+ packages/identite/src/labels.ts               | 36 +++++++++
+ 17 files changed, 564 insertions(+), 22 deletions(-)
+ create mode 100644 .changeset/frontend-debit-otp.md
+ create mode 100644 apps/mobile/src/features/identite/debit.test.ts
+ create mode 100644 apps/mobile/src/noyau/renvoi.test.ts
+ create mode 100644 apps/mobile/src/noyau/renvoi.ts
+
+diff --git a/.changeset/frontend-debit-otp.md b/.changeset/frontend-debit-otp.md
+new file mode 100644
+index 0000000..71075e1
+--- /dev/null
++++ b/.changeset/frontend-debit-otp.md
+@@ -0,0 +1,9 @@
++---
++'@jp/identite': minor
++'@jp/mobile': minor
++---
++
++# F0.14 — frontend : décompte de renvoi et refus de débit
++
++Issue #34. `Retry-After` alimente un décompte rangé sur l'appareil ; refus en
++carte neutre ; aide « Vous ne recevez rien ? » au troisième envoi.
+diff --git a/apps/mobile/src/features/identite/composants/champs.tsx b/apps/mobile/src/features/identite/composants/champs.tsx
+index 9f7b52e..29fbf98 100644
+--- a/apps/mobile/src/features/identite/composants/champs.tsx
++++ b/apps/mobile/src/features/identite/composants/champs.tsx
+@@ -13,7 +13,7 @@
+ import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+ import type { TextInputProps } from 'react-native';
+ 
+-import { IconeAlerteCercle, IconeAlerteTriangle, IconeCadenas } from './icones.js';
++import { IconeAlerteCercle, IconeAlerteTriangle, IconeCadenas, IconeHorloge } from './icones.js';
+ import { CASE, ESPACE, HAUTEUR_CONTROLE, PALETTE, RAYONS, SERIF } from '../theme.js';
+ 
+ export function Titre({ texte }: { readonly texte: string }) {
+@@ -176,7 +176,68 @@ export function LienRenvoi({
+   );
+ }
+ 
++/**
++ * F0.14 (RD-3, RD-8, design §2) — la carte d'un refus de débit. NEUTRE :
++ * fond gris, texte ordinaire, horloge — jamais la couleur d'une erreur, parce
++ * que la personne n'a rien fait de mal. Région vivante polie : le lecteur
++ * d'écran l'annonce quand elle paraît, sans couper la parole.
++ */
++export function CarteAttente({ texte }: { readonly texte: string }) {
++  return (
++    <View style={styles.attente} accessibilityLiveRegion="polite">
++      <IconeHorloge taille={16} couleur={PALETTE.texteSecondaire} />
++      <Text style={styles.attenteTexte}>{texte}</Text>
++    </View>
++  );
++}
++
++/** F0.14 (RD-7, design §3) — « Vous ne recevez rien ? », au troisième envoi. */
++export function AideSansCode({
++  titre,
++  points,
++  lien,
++  surLien,
++}: {
++  readonly titre: string;
++  readonly points: readonly string[];
++  readonly lien: string;
++  readonly surLien: () => void;
++}) {
++  return (
++    <View style={styles.sansCode}>
++      <Text style={styles.sansCodeTitre} accessibilityRole="header">
++        {titre}
++      </Text>
++      {points.map((p) => (
++        <Text key={p} style={styles.sansCodePoint}>
++          {`·  ${p}`}
++        </Text>
++      ))}
++      <Pressable onPress={surLien} accessibilityRole="button" style={styles.sansCodeLien}>
++        <Text style={styles.sansCodeLienTexte}>{lien}</Text>
++      </Pressable>
++    </View>
++  );
++}
++
+ const styles = StyleSheet.create({
++  attente: {
++    flexDirection: 'row',
++    alignItems: 'center',
++    gap: 8,
++    marginTop: 12,
++    padding: 12,
++    borderRadius: RAYONS.carte,
++    borderWidth: 1,
++    borderColor: PALETTE.bordure,
++    backgroundColor: PALETTE.fondBandeau,
++  },
++  attenteTexte: { flex: 1, fontSize: 14, lineHeight: 20, color: PALETTE.texte },
++  sansCode: { marginTop: 16, gap: 4 },
++  sansCodeTitre: { fontSize: 14, lineHeight: 20, fontWeight: '700', color: PALETTE.texte },
++  sansCodePoint: { fontSize: 14, lineHeight: 20, color: PALETTE.texteSecondaire },
++  sansCodeLien: { minHeight: 48, justifyContent: 'center' },
++  sansCodeLienTexte: { fontSize: 16, color: PALETTE.action, textDecorationLine: 'underline' },
+   // Deux lignes réservées : le malgache est ~30 % plus long que le français,
+   // et sans cette hauteur fixe les deux versions n'auraient pas le même
+   // rythme vertical — le titre pousserait tout le reste d'une ligne.
+diff --git a/apps/mobile/src/features/identite/debit.test.ts b/apps/mobile/src/features/identite/debit.test.ts
+new file mode 100644
+index 0000000..57bd70d
+--- /dev/null
++++ b/apps/mobile/src/features/identite/debit.test.ts
+@@ -0,0 +1,36 @@
++/** F0.14 — ce que le rendu doit tenir : refus neutre, aucun renvoi automatique */
++import { readFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { describe, expect, it } from 'vitest';
++
++const ICI = fileURLToPath(new URL('.', import.meta.url));
++const code = (chemin: string) =>
++  readFileSync(join(ICI, chemin), 'utf8')
++    .replace(/\/\*[\s\S]*?\*\//g, '')
++    .replace(/^\s*\/\/.*$/gm, '');
++
++describe('F0.14 — écran du code', () => {
++  it('RD-8 — la carte de refus n’emprunte jamais la couleur d’une erreur', () => {
++    const c = code('composants/champs.tsx');
++    const carte = c.slice(
++      c.indexOf('export function CarteAttente'),
++      c.indexOf('export function AideSansCode'),
++    );
++    expect(carte).not.toMatch(/danger|IconeAlerte/);
++    const styles = c.slice(c.indexOf('attente: {'), c.indexOf('sansCode: {'));
++    expect(styles).not.toMatch(/danger/);
++  });
++
++  it('RD-6 — aucun renvoi automatique : resend n’est appelé que par un appui', () => {
++    const c = code('ecrans/EcranConnexion.tsx');
++    expect(c.match(/flow\.resend/g)).toHaveLength(1);
++    expect(c).toContain('surAppui={flow.resend}');
++  });
++
++  it('un refus de débit ne s’affiche pas en MessageErreur', () => {
++    expect(code('ecrans/EcranConnexion.tsx')).toContain(
++      "error?.code === 'OTP_DEBIT_DEPASSE' ? null : error",
++    );
++  });
++});
+diff --git a/apps/mobile/src/features/identite/ecrans/EcranConnexion.tsx b/apps/mobile/src/features/identite/ecrans/EcranConnexion.tsx
+index 3bd0295..08afedd 100644
+--- a/apps/mobile/src/features/identite/ecrans/EcranConnexion.tsx
++++ b/apps/mobile/src/features/identite/ecrans/EcranConnexion.tsx
+@@ -35,6 +35,9 @@ import {
+   withTime,
+   type ScreenLanguage,
+   initialScreenLanguage,
++  remainingWait,
++  showNoCodeHelp,
++  waitLabel,
+ } from '@jp/identite';
+ import { reservationTimer } from '@jp/ui';
+ import type { Language } from '@jp/i18n';
+@@ -43,8 +46,10 @@ import type { auth } from '@jp/contracts';
+ import { CasesCode } from '../composants/CasesCode.js';
+ import { PageAuth, Ressort } from '../composants/chrome.js';
+ import {
++  AideSansCode,
+   Aide,
+   BoutonPrincipal,
++  CarteAttente,
+   ChampTexte,
+   LienRenvoi,
+   MessageErreur,
+@@ -117,6 +122,10 @@ export function EcranConnexion(props: {
+   // Hors ligne masque l'error : la préséance est portée par le réducteur,
+   // l'écran ne fait que la refléter.
+   const error = state.offline ? null : state.failure;
++  // F0.14 (RD-8) — un refus de débit ne s'affiche PAS comme une erreur : la
++  // carte neutre prend sa place tant que le décompte court, puis plus rien.
++  const attente = remainingWait(state, flow.now);
++  const erreurAffichee = error?.code === 'OTP_DEBIT_DEPASSE' ? null : error;
+ 
+   return (
+     <PageAuth
+@@ -164,7 +173,11 @@ export function EcranConnexion(props: {
+                 textContentType="emailAddress"
+                 onSubmitEditing={flow.submit}
+               />
+-              {error ? <MessageErreur texte={error.message} /> : null}
++              {attente !== null ? (
++                <CarteAttente texte={withTime(t.rateLimited, waitLabel(attente))} />
++              ) : erreurAffichee ? (
++                <MessageErreur texte={erreurAffichee.message} />
++              ) : null}
+               <Aide texte={t.screen1Help} />
+               <Ressort />
+               <BoutonPrincipal
+@@ -240,6 +253,13 @@ function EtapeCode({
+   const { state, dispatch } = flow;
+   const t = LABELS[language];
+   const error = state.offline ? null : state.failure;
++  const attente = remainingWait(state, flow.now);
++  const erreurAffichee = error?.code === 'OTP_DEBIT_DEPASSE' ? null : error;
++  // « Renvoyer le code dans 0:24 » tant que le débit minute court (design §1).
++  const renvoiDans =
++    !flow.canResend && state.resendAllowedAt !== null && state.resendAllowedAt > flow.now
++      ? waitLabel(state.resendAllowedAt - flow.now)
++      : null;
+ 
+   const timer = state.expiresAt
+     ? reservationTimer(new Date(state.expiresAt), new Date(flow.now))
+@@ -268,7 +288,7 @@ function EtapeCode({
+         surEffacement={(index) => dispatch({ type: 'clearCodeBox', index })}
+       />
+ 
+-      {error ? <MessageErreur texte={error.message} /> : null}
++      {erreurAffichee ? <MessageErreur texte={erreurAffichee.message} /> : null}
+ 
+       {/*
+        * Une RANGÉE, pas une icône imbriquée dans le texte. React Native
+@@ -285,7 +305,26 @@ function EtapeCode({
+         </View>
+       ) : null}
+ 
+-      <LienRenvoi texte={t.screen2Resend} ouvert={flow.canResend} surAppui={flow.resend} />
++      {attente !== null ? (
++        // Un 429 : la carte neutre prend la place du lien (design §1). Les
++        // cases du code restent actives — le code déjà reçu vaut toujours.
++        <CarteAttente texte={withTime(t.rateLimited, waitLabel(attente))} />
++      ) : (
++        <LienRenvoi
++          texte={renvoiDans ? withTime(t.screen2ResendIn, renvoiDans) : t.screen2Resend}
++          ouvert={flow.canResend}
++          surAppui={flow.resend}
++        />
++      )}
++
++      {showNoCodeHelp(state) ? (
++        <AideSansCode
++          titre={t.noCodeTitle}
++          points={[t.noCodeSpam, t.noCodeTypo]}
++          lien={t.useAnotherAddress}
++          surLien={() => dispatch({ type: 'changeEmail' })}
++        />
++      ) : null}
+ 
+       <Ressort />
+ 
+diff --git a/apps/mobile/src/features/identite/hooks/useAuthOtp.ts b/apps/mobile/src/features/identite/hooks/useAuthOtp.ts
+index daef479..2bb6615 100644
+--- a/apps/mobile/src/features/identite/hooks/useAuthOtp.ts
++++ b/apps/mobile/src/features/identite/hooks/useAuthOtp.ts
+@@ -18,6 +18,11 @@ import type { auth } from '@jp/contracts';
+ 
+ import { useEconomie } from '../../../noyau/EconomieContexte.js';
+ import { ecouterReseau } from '../../../noyau/abonnements.js';
++import { echeanceRenvoi } from '../../../noyau/renvoi.js';
++import { ordinaire } from '../../../noyau/stockage.js';
++
++/** F0.14 (RD-6) — un seul magasin pour tout l'appareil : créé une fois. */
++const ECHEANCE_RENVOI = echeanceRenvoi(ordinaire);
+ 
+ export interface NativeFlowOptions {
+   readonly base: string;
+@@ -59,6 +64,7 @@ export function useAuthOtp(options: NativeFlowOptions) {
+     ...(options.onSession ? { onSession: options.onSession } : {}),
+     ...(options.guestToken ? { guestToken: options.guestToken } : {}),
+     ...(options.onCodeVerified ? { onCodeVerified: options.onCodeVerified } : {}),
++    resendDeadline: ECHEANCE_RENVOI,
+   });
+ }
+ 
+diff --git a/apps/mobile/src/features/identite/theme.ts b/apps/mobile/src/features/identite/theme.ts
+index d90e36d..f72c21a 100644
+--- a/apps/mobile/src/features/identite/theme.ts
++++ b/apps/mobile/src/features/identite/theme.ts
+@@ -60,7 +60,13 @@ export const PALETTE = {
+ } as const;
+ 
+ export const ESPACE = SPACING;
+-export const RAYONS = { champ: RADIUS.large, case: 14, pilule: RADIUS.round } as const;
++export const RAYONS = {
++  champ: RADIUS.large,
++  case: 14,
++  pilule: RADIUS.round,
++  /** F0.14 — la carte neutre d'attente. */
++  carte: RADIUS.medium,
++} as const;
+ 
+ /**
+  * La serif éditoriale du wordmark et des titres.
+diff --git a/apps/mobile/src/noyau/magasin.ts b/apps/mobile/src/noyau/magasin.ts
+index c6665ab..cefd38f 100644
+--- a/apps/mobile/src/noyau/magasin.ts
++++ b/apps/mobile/src/noyau/magasin.ts
+@@ -53,6 +53,12 @@ export const CLES = {
+    * TROUSSEAU : il porte des réservations, c'est un secret (D1).
+    */
+   inviteJeton: 'jp.invite.jeton',
++  /**
++   * F0.14 (RD-6) — l'échéance d'un REFUS de débit (429), `{ email, at }` en
++   * JSON : le décompte survit à la fermeture de l'application. La dernière
++   * adresse seulement ; un envoi réussi n'y écrit rien.
++   */
++  otpRenvoi: 'jp.otp.renvoi',
+   /** F0.10 (RI-7) — l'intention de reprise après inscription, en JSON. */
+   inviteIntention: 'jp.invite.intention',
+ } as const;
+diff --git a/apps/mobile/src/noyau/renvoi.test.ts b/apps/mobile/src/noyau/renvoi.test.ts
+new file mode 100644
+index 0000000..70f1895
+--- /dev/null
++++ b/apps/mobile/src/noyau/renvoi.test.ts
+@@ -0,0 +1,42 @@
++/** F0.14 — le décompte de renvoi survit à la fermeture (RD-6) */
++import { describe, expect, it } from 'vitest';
++
++import { CLES, type Magasin } from './magasin.js';
++import { echeanceRenvoi } from './renvoi.js';
++
++function magasin(): Magasin & { readonly contenu: Map<string, string> } {
++  const contenu = new Map<string, string>();
++  return {
++    contenu,
++    async lire(c) {
++      return contenu.get(c) ?? null;
++    },
++    async ecrire(c, v) {
++      contenu.set(c, v);
++    },
++    async effacer(c) {
++      contenu.delete(c);
++    },
++  };
++}
++
++describe('F0.14 — echeanceRenvoi', () => {
++  it('relit l’échéance de la même adresse, casse et espaces ignorés', async () => {
++    const m = magasin();
++    const e = echeanceRenvoi(m);
++    await e.write(' Hanta@JP.mg', 1_000);
++    expect(await e.read('hanta@jp.mg')).toBe(1_000);
++  });
++
++  it('une autre adresse n’hérite pas du décompte', async () => {
++    const e = echeanceRenvoi(magasin());
++    await e.write('a@jp.mg', 1_000);
++    expect(await e.read('b@jp.mg')).toBeNull();
++  });
++
++  it('une valeur illisible rend null sans lever', async () => {
++    const m = magasin();
++    await m.ecrire(CLES.otpRenvoi, '{');
++    expect(await echeanceRenvoi(m).read('a@jp.mg')).toBeNull();
++  });
++});
+diff --git a/apps/mobile/src/noyau/renvoi.ts b/apps/mobile/src/noyau/renvoi.ts
+new file mode 100644
+index 0000000..9e377b5
+--- /dev/null
++++ b/apps/mobile/src/noyau/renvoi.ts
+@@ -0,0 +1,33 @@
++/**
++ * F0.14 (RD-6) — le décompte d'un refus de débit, rangé sur l'appareil
++ *
++ * Un horodatage ABSOLU, comparé à l'horloge au retour : une durée rangée
++ * (« 40 s ») ne voudrait plus rien dire après une heure d'application fermée.
++ * Magasin ordinaire : ce n'est pas un secret.
++ */
++import type { ResendDeadlineStore } from '@jp/identite';
++
++import { CLES, type Magasin } from './magasin.js';
++
++export function echeanceRenvoi(magasin: Magasin): ResendDeadlineStore {
++  return {
++    async read(email) {
++      try {
++        const brut: unknown = JSON.parse((await magasin.lire(CLES.otpRenvoi)) ?? 'null');
++        if (brut === null || typeof brut !== 'object') return null;
++        const { email: e, at } = brut as { email?: unknown; at?: unknown };
++        // Une autre adresse n'hérite pas du décompte de la précédente.
++        if (typeof e !== 'string' || e !== email.trim().toLowerCase()) return null;
++        return typeof at === 'number' && Number.isFinite(at) ? at : null;
++      } catch {
++        return null;
++      }
++    },
++    async write(email, at) {
++      await magasin.ecrire(
++        CLES.otpRenvoi,
++        JSON.stringify({ email: email.trim().toLowerCase(), at }),
++      );
++    },
++  };
++}
+diff --git a/docs/design/F0.14-debit-otp.md b/docs/design/F0.14-debit-otp.md
+index 7787033..66144f3 100644
+--- a/docs/design/F0.14-debit-otp.md
++++ b/docs/design/F0.14-debit-otp.md
+@@ -64,7 +64,7 @@ Utiliser une autre adresse                 ← lien, action, cible 48
+ | Clé (`LABELS`) | Français | Malagasy |
+ |---|---|---|
+ | `screen2ResendIn` | Renvoyer le code dans {time} | Alefaso indray afaka {time} |
+-| `rateLimited` | Trop de demandes. Réessayez dans {time}. | Be loatra ny fangatahana. Andramo indray afaka {time}. |
++| `rateLimited` | Trop de demandes. Réessayez dans {time}. | Be loatra ny fangatahana. Andramo afaka {time}. |
+ | `noCodeTitle` | Vous ne recevez rien ? | Tsy mahazo na inona na inona ve ianao? |
+ | `noCodeSpam` | Vérifiez vos courriers indésirables. | Jereo ao amin'ny mailaka tsy ilaina (spam). |
+ | `noCodeTypo` | L'adresse est peut-être mal écrite. | Mety diso soratra ny adiresy. |
+diff --git a/docs/specs/F0.14-debit-otp.md b/docs/specs/F0.14-debit-otp.md
+index 7a78417..210f54c 100644
+--- a/docs/specs/F0.14-debit-otp.md
++++ b/docs/specs/F0.14-debit-otp.md
+@@ -214,3 +214,51 @@ consommée, vrai code non éclipsé, écart de temps sur 100 appels) ;
+ `identite-service.test.ts` mis à jour (les branches sans objet écrivent
+ désormais une ligne née consommée). `test/redis.ts` : un Redis jetable, ou
+ `JP_TEST_REDIS_URL`.
++
++## 11. Livré — frontend *(issue #34)*
++
++- `@jp/identite` :
++  - `IdentityClient` : sur une réponse en erreur, `retryAfterS` lu dans
++    `Retry-After` et joint à l'erreur levée ;
++  - `flow.ts` : `sentCount`, `rateLimitedUntil` ; actions `failed { now }`
++    (un 429 pose l'échéance) et `rateLimited { until }` (échéance rangée) ;
++    `isRateLimited`, `showNoCodeHelp` (dès `NO_CODE_HELP_FROM = 3`) ;
++    `canSubmit(state, now)` bloque l'envoi pendant un refus ; `canResend`
++    aussi ; une autre adresse lève le décompte ;
++  - `hook.ts` : `ResendDeadlineStore` ; avant d'appeler le serveur, une
++    échéance rangée qui court → décompte local sans requête ; après un envoi
++    réussi, échéance + 60 s rangée ; après un 429, échéance du serveur rangée ;
++    l'horloge tourne aussi sur l'écran adresse pendant un refus ;
++  - `LABELS` : `screen2ResendIn`, `rateLimited`, `noCodeTitle`, `noCodeSpam`,
++    `noCodeTypo`, `useAnotherAddress` ; `waitLabel(ms)` (« 0:24 », « 4 min »).
++- Mobile : `noyau/renvoi.ts` `echeanceRenvoi(magasin)` (`CLES.otpRenvoi`,
++  horodatage absolu, une adresse) branché dans l'adaptateur `useAuthOtp` ;
++  `CarteAttente` (neutre) et `AideSansCode` (`champs.tsx`) ; `EcranConnexion` :
++  carte à la place du message d'erreur et du lien de renvoi pendant un refus,
++  « Renvoyer le code dans 0:24 », aide au troisième envoi.
++
++**Revue** (agent reviewer) — traités :
++- **Redis en panne fermait la connexion à tous** (500 sur toute demande de
++  code) → le magasin Redis laisse passer et compte `debit.redis_indisponible`
++  (D2 : la perte de Redis rouvre le débit) ;
++- le plafond par IP se contournait derrière `trustProxy: true` → option
++  `confianceProxy` (variable `TRUST_PROXY` = nombre de relais) et IPv6
++  compté par préfixe /64 ;
++- `Retry-After` invisible au navigateur → `exposedHeaders` de CORS ;
++- double appui : deux requêtes → `submitStarted` avant la lecture du magasin ;
++- le délai de renvoi rangé après un envoi réussi s'affichait comme un refus →
++  seuls les refus sont rangés ;
++- `Retry-After` lu seulement sur un 429 ; l'horloge s'arrête à l'échéance ;
++  plafond nul traité comme 1 ; le limiteur de la plateforme reçoit aussi celui
++  de Redis.
++
++**Compromis assumé** : dix demandes sur l'adresse d'une personne suffisent à
++épuiser son quota du jour — c'est le prix d'un plafond par adresse qui ne dit
++rien de l'existence du compte. Le déblocage manuel viendra avec le tableau des
++anomalies (F11.7).
++
++**Signalé, non traité** : `otp_code` n'a pas de purge (une ligne par demande,
++née consommée comprise) — à ajouter avec les tâches d'exploitation ; en
++Redis Cluster le script multi-clés demanderait une étiquette de hachage ; le
++jour où le courriel partira vraiment, son ajout à la file devra coûter le même
++temps dans les deux chemins (RD-4).
+diff --git a/packages/identite/src/api.test.ts b/packages/identite/src/api.test.ts
+index 20d4756..758c6cb 100644
+--- a/packages/identite/src/api.test.ts
++++ b/packages/identite/src/api.test.ts
+@@ -167,6 +167,33 @@ describe('F0.1 — le client d’identité', () => {
+ // F0.1 · data-saver header — the opt-in signal
+ // ─────────────────────────────────────────────────────────────────────────────
+ 
++describe('F0.14 — Retry-After', () => {
++  it('un 429 remonte avec `retryAfterS` lu dans l’en-tête', async () => {
++    const f = (async () => ({
++      ok: false,
++      status: 429,
++      headers: new Headers({ 'Retry-After': '42' }),
++      json: async () => ({ code: 'OTP_DEBIT_DEPASSE', message: 'Trop de demandes.' }),
++    })) as unknown as typeof fetch;
++    await expect(
++      new IdentityClient({ base: '', fetch: f, newKey: () => 'k' }).requestCode('a@jp.mg'),
++    ).rejects.toMatchObject({ code: 'OTP_DEBIT_DEPASSE', retryAfterS: 42 });
++  });
++
++  it('un 503 avec Retry-After n’est pas un refus de débit', async () => {
++    const f = (async () => ({
++      ok: false,
++      status: 503,
++      headers: new Headers({ 'Retry-After': '42' }),
++      json: async () => ({ code: 'INDISPONIBLE', message: 'Indisponible.' }),
++    })) as unknown as typeof fetch;
++    const erreur = await new IdentityClient({ base: '', fetch: f, newKey: () => 'k' })
++      .requestCode('a@jp.mg')
++      .catch((e: unknown) => e);
++    expect(erreur).not.toHaveProperty('retryAfterS');
++  });
++});
++
+ describe('IdentityClient — data-saver header', () => {
+   it('when dataSaver:true, sends X-Data-Saver:1 on requestCode', async () => {
+     const { f, appels } = fauxFetch([{ statut: 202, body: { ok: true, expiresInS: 600 } }]);
+diff --git a/packages/identite/src/api.ts b/packages/identite/src/api.ts
+index 76661e4..37f6ab7 100644
+--- a/packages/identite/src/api.ts
++++ b/packages/identite/src/api.ts
+@@ -150,7 +150,15 @@ export class IdentityClient {
+     const lu: unknown = await response.json().catch(() => null);
+     // L'enveloppe est remontée telle quelle : son `message` est déjà traduit
+     // par le serveur, dans la langue que nous venons de lui annoncer.
+-    if (!response.ok) throw lu as ApiError;
++    if (!response.ok) {
++      // F0.14 (RD-3, RD-6) — `Retry-After` alimente le décompte du client.
++      // Lu ici, où l'on a la réponse ; l'écran ne voit que l'erreur.
++      // Seulement sur un 429 : un 503 de mandataire porte parfois l'en-tête,
++      // et il ne faut pas l'afficher comme « trop de demandes ».
++      const brut = response.status === 429 ? Number(response.headers?.get?.('retry-after')) : NaN;
++      const retryAfterS = Number.isFinite(brut) && brut > 0 ? Math.ceil(brut) : undefined;
++      throw { ...(lu as ApiError), ...(retryAfterS !== undefined ? { retryAfterS } : {}) };
++    }
+     return lu;
+   }
+ }
+diff --git a/packages/identite/src/flow.test.ts b/packages/identite/src/flow.test.ts
+index 356c6a1..2ea8a14 100644
+--- a/packages/identite/src/flow.test.ts
++++ b/packages/identite/src/flow.test.ts
+@@ -17,10 +17,15 @@ import {
+   initialState,
+   canSubmit,
+   canResend,
++  isRateLimited,
++  NO_CODE_HELP_FROM,
++  remainingWait,
+   reduce,
+   shouldAutoVerify,
++  showNoCodeHelp,
+   type FlowState,
+ } from './flow.js';
++import { waitLabel } from './labels.js';
+ 
+ const SESSION_NOUVELLE = {
+   token: 'sess_9f2c',
+@@ -195,3 +200,71 @@ describe('F0.1 — l’écran prénom ne s’ouvre que pour un compte sans prén
+     expect(e.step).toBe('done');
+   });
+ });
++
++// ─────────────────────────────────────────────────────────────────────────────
++// F0.14 — débit, décompte, aide après deux renvois
++// ─────────────────────────────────────────────────────────────────────────────
++
++describe('F0.14 — le décompte et le refus de débit', () => {
++  const T = 1_800_000_000_000;
++  const avecAdresse = reduce(initialState(), { type: 'setEmail', value: 'hanta@jp.mg' });
++  const refus = {
++    code: 'OTP_DEBIT_DEPASSE',
++    message: 'Trop de demandes. Réessayez dans 4 min.',
++    retryAfterS: 240,
++  };
++
++  it('un 429 pose l’échéance, bloque l’envoi et le renvoi, puis les rend', () => {
++    const s = reduce({ ...avecAdresse, pending: true }, { type: 'failed', failure: refus, now: T });
++    expect(s.rateLimitedUntil).toBe(T + 240_000);
++    expect(isRateLimited(s, T + 239_999)).toBe(true);
++    expect(canSubmit(s, T + 1000)).toBe(false);
++    expect(canSubmit(s, T + 240_000)).toBe(true);
++    expect(canResend(s, T + 240_000)).toBe(true);
++  });
++
++  it('une échéance rangée sur l’appareil bloque sans appel au serveur', () => {
++    const s = reduce({ ...avecAdresse, pending: true }, { type: 'rateLimited', until: T + 30_000 });
++    expect(remainingWait(s, T)).toBe(30_000);
++    expect(remainingWait(s, T + 30_000)).toBeNull();
++    expect(canSubmit(s, T)).toBe(false);
++    expect(s.pending).toBe(false);
++  });
++
++  it('une AUTRE adresse lève le décompte ; la même, non', () => {
++    const s = reduce(avecAdresse, { type: 'rateLimited', until: T + 30_000 });
++    expect(reduce(s, { type: 'setEmail', value: 'Hanta@jp.mg ' }).rateLimitedUntil).toBe(
++      T + 30_000,
++    );
++    expect(reduce(s, { type: 'setEmail', value: 'rivo@jp.mg' }).rateLimitedUntil).toBeNull();
++  });
++
++  it('RD-7 — l’aide paraît au troisième envoi, pas avant', () => {
++    let s = avecAdresse;
++    for (let i = 1; i <= 3; i += 1) {
++      s = reduce(s, { type: 'codeRequested', expiresInS: 600, now: T + i * 61_000 });
++      expect(showNoCodeHelp(s)).toBe(i >= NO_CODE_HELP_FROM);
++    }
++  });
++
++  it('un refus sans Retry-After reste une erreur ordinaire', () => {
++    const s = reduce(avecAdresse, {
++      type: 'failed',
++      failure: { code: 'OTP_INVALIDE', message: 'Code incorrect' },
++      now: T,
++    });
++    expect(s.rateLimitedUntil).toBeNull();
++  });
++});
++
++describe('F0.14 — waitLabel', () => {
++  it.each([
++    [0, '0:00'],
++    [24_000, '0:24'],
++    [59_001, '1 min'],
++    [240_000, '4 min'],
++    [5_400_000, '1 h 30'],
++  ])('%i ms → %s', (ms, lu) => {
++    expect(waitLabel(ms)).toBe(lu);
++  });
++});
+diff --git a/packages/identite/src/flow.ts b/packages/identite/src/flow.ts
+index f977780..0515ac3 100644
+--- a/packages/identite/src/flow.ts
++++ b/packages/identite/src/flow.ts
+@@ -40,6 +40,13 @@ export interface FlowState {
+   readonly expiresAt: number | null;
+   /** Instant à partir duquel un renvoi est accepté — le débit serveur est d'un code par minute. */
+   readonly resendAllowedAt: number | null;
++  /** F0.14 (RD-7) — codes demandés pour l'adresse en cours : l'aide paraît au 3ᵉ. */
++  readonly sentCount: number;
++  /**
++   * F0.14 (RD-3, RD-6) — échéance d'un refus de débit (serveur, ou décompte
++   * rangé sur l'appareil). Tant qu'elle court, ni envoi ni renvoi.
++   */
++  readonly rateLimitedUntil: number | null;
+   readonly session: auth.SessionResponse | null;
+ }
+ 
+@@ -57,6 +64,8 @@ export function initialState(): FlowState {
+     failure: null,
+     expiresAt: null,
+     resendAllowedAt: null,
++    sentCount: 0,
++    rateLimitedUntil: null,
+     session: null,
+   };
+ }
+@@ -69,7 +78,9 @@ export type Action =
+   | { readonly type: 'submitStarted' }
+   | { readonly type: 'codeRequested'; readonly expiresInS: number; readonly now: number }
+   | { readonly type: 'sessionOpened'; readonly session: auth.SessionResponse }
+-  | { readonly type: 'failed'; readonly failure: Failure }
++  | { readonly type: 'failed'; readonly failure: Failure; readonly now?: number }
++  /** F0.14 (RD-6) — une échéance rangée sur l'appareil court encore : on n'appelle pas le serveur. */
++  | { readonly type: 'rateLimited'; readonly until: number }
+   | { readonly type: 'wentOffline' }
+   | { readonly type: 'cameOnline' }
+   | { readonly type: 'changeEmail' };
+@@ -79,7 +90,18 @@ export function reduce(state: FlowState, action: Action): FlowState {
+     case 'setEmail':
+       // Toute frappe efface le message d'erreur : il portait sur la valeur
+       // précédente, et le laisser affiché accuse la nouvelle à tort.
+-      return { ...state, email: action.value, failure: null };
++      if (action.value.trim().toLowerCase() === state.email.trim().toLowerCase()) {
++        return { ...state, email: action.value, failure: null };
++      }
++      // F0.14 — une AUTRE adresse : le décompte et le nombre d'envois
++      // portaient sur l'ancienne. (Le plafond par IP, lui, reste au serveur.)
++      return {
++        ...state,
++        email: action.value,
++        failure: null,
++        sentCount: 0,
++        rateLimitedUntil: null,
++      };
+ 
+     case 'setFirstName':
+       return { ...state, firstName: action.value, failure: null };
+@@ -102,6 +124,8 @@ export function reduce(state: FlowState, action: Action): FlowState {
+         offline: false,
+         expiresAt: action.now + action.expiresInS * 1000,
+         resendAllowedAt: action.now + RESEND_DELAY_S * 1000,
++        sentCount: state.sentCount + 1,
++        rateLimitedUntil: null,
+         // Un renvoi repart de six cases vides : garder les chiffres de
+         // l'ancien code ferait échouer la vérification sans que ça se voie.
+         boxes: emptyBoxes(),
+@@ -118,9 +142,30 @@ export function reduce(state: FlowState, action: Action): FlowState {
+         step: action.session.user.firstName === null ? 'firstName' : 'done',
+       };
+ 
+-    case 'failed':
++    case 'failed': {
+       // Les chiffres restent à l'écran : c'est la règle US-AUTH-02 CA4.
+-      return { ...state, pending: false, failure: action.failure };
++      const attente = action.failure.retryAfterS;
++      if (attente === undefined || action.now === undefined) {
++        return { ...state, pending: false, failure: action.failure };
++      }
++      // F0.14 — un 429 : l'échéance du serveur devient celle du décompte.
++      const until = action.now + attente * 1000;
++      return {
++        ...state,
++        pending: false,
++        failure: action.failure,
++        rateLimitedUntil: until,
++        resendAllowedAt: Math.max(state.resendAllowedAt ?? 0, until),
++      };
++    }
++
++    case 'rateLimited':
++      return {
++        ...state,
++        pending: false,
++        rateLimitedUntil: action.until,
++        resendAllowedAt: Math.max(state.resendAllowedAt ?? 0, action.until),
++      };
+ 
+     case 'wentOffline':
+       // Hors ligne EFFACE l'erreur : une requête qui n'est jamais partie n'est
+@@ -141,6 +186,8 @@ export function reduce(state: FlowState, action: Action): FlowState {
+         pending: false,
+         expiresAt: null,
+         resendAllowedAt: null,
++        // Le décompte de débit, lui, reste : il vaut pour l'adresse, et
++        // l'adresse n'a pas encore changé. `setEmail` le lèvera si elle change.
+       };
+   }
+ }
+@@ -157,11 +204,30 @@ export function plausibleEmail(value: string): boolean {
+  * **Hors ligne désactive toujours**, quelle que soit l'étape : envoyer pour
+  * échouer après trente secondes d'attente est pire que de ne pas envoyer.
+  */
+-export function canSubmit(state: FlowState): boolean {
++/** F0.14 (RD-3) — un refus de débit court-il encore ? */
++export function isRateLimited(state: FlowState, now: number): boolean {
++  return state.rateLimitedUntil !== null && now < state.rateLimitedUntil;
++}
++
++/** F0.14 — ce qu'il reste à attendre, en ms, ou `null` si rien ne court. */
++export function remainingWait(state: FlowState, now: number): number | null {
++  return state.rateLimitedUntil !== null && now < state.rateLimitedUntil
++    ? state.rateLimitedUntil - now
++    : null;
++}
++
++/** F0.14 (RD-7) — l'aide « Vous ne recevez rien ? » paraît au troisième envoi. */
++export const NO_CODE_HELP_FROM = 3;
++
++export function showNoCodeHelp(state: FlowState): boolean {
++  return state.step === 'code' && state.sentCount >= NO_CODE_HELP_FROM;
++}
++
++export function canSubmit(state: FlowState, now: number = Date.now()): boolean {
+   if (state.pending || state.offline) return false;
+   switch (state.step) {
+     case 'email':
+-      return plausibleEmail(state.email);
++      return plausibleEmail(state.email) && !isRateLimited(state, now);
+     case 'code':
+       return isComplete(state.boxes);
+     case 'firstName':
+@@ -174,7 +240,7 @@ export function canSubmit(state: FlowState): boolean {
+ /** Le renvoi de code n'est offert qu'une fois le délai de débit écoulé. */
+ export function canResend(state: FlowState, now: number): boolean {
+   if (state.pending || state.offline || state.resendAllowedAt === null) return false;
+-  return now >= state.resendAllowedAt;
++  return now >= state.resendAllowedAt && !isRateLimited(state, now);
+ }
+ 
+ /**
+diff --git a/packages/identite/src/hook.ts b/packages/identite/src/hook.ts
+index 7db6e1d..80227ab 100644
+--- a/packages/identite/src/hook.ts
++++ b/packages/identite/src/hook.ts
+@@ -27,6 +27,7 @@ import {
+   initialState,
+   canSubmit,
+   canResend,
++  isRateLimited,
+   reduce,
+   shouldAutoVerify,
+   type FlowState,
+@@ -35,13 +36,24 @@ import {
+ 
+ /** L'enveloppe d'error du serveur, telle qu'elle arrive. */
+ function failureFrom(error: unknown): Failure {
+-  const e = error as { code?: unknown; message?: unknown };
++  const e = error as { code?: unknown; message?: unknown; retryAfterS?: unknown };
+   return {
+     code: typeof e?.code === 'string' ? e.code : 'INDISPONIBLE',
+     message: typeof e?.message === 'string' ? e.message : '',
++    ...(typeof e?.retryAfterS === 'number' ? { retryAfterS: e.retryAfterS } : {}),
+   };
+ }
+ 
++/**
++ * F0.14 (RD-6) — l'échéance du prochain envoi, rangée sur l'appareil pour
++ * survivre à la fermeture de l'application. Une adresse à la fois : la
++ * dernière. L'application fournit le magasin ; le hook décide quoi y mettre.
++ */
++export interface ResendDeadlineStore {
++  read(email: string): Promise<number | null>;
++  write(email: string, at: number): Promise<void>;
++}
++
+ /**
+  * La seule chose que le hook ne sait pas faire seul : savoir que le réseau
+  * vient de tomber **sans avoir rien demandé**.
+@@ -93,6 +105,8 @@ export interface FlowOptions {
+    * `onSession` n'est jamais appelé (défaut trouvé en revue).
+    */
+   readonly onCodeVerified?: (session: auth.SessionResponse) => void;
++  /** F0.14 (RD-6) — absent : le décompte vit en mémoire seulement. */
++  readonly resendDeadline?: ResendDeadlineStore;
+ }
+ 
+ export function useAuthOtp(options: FlowOptions) {
+@@ -122,8 +136,13 @@ export function useAuthOtp(options: FlowOptions) {
+   }, []);
+ 
+   // ── L'horloge du décompte — une seconde, et seulement quand elle sert ──────
++  // F0.14 — elle tourne aussi sur l'écran adresse tant qu'un refus de débit
++  // court : la carte « Réessayez dans 0:24 » doit défiler.
++  // `isRateLimited` et non « une échéance existe » : sinon l'horloge ne
++  // s'arrêterait plus, l'échéance n'étant jamais remise à zéro.
++  const horloge = state.step === 'code' || isRateLimited(state, now);
+   useEffect(() => {
+-    if (state.step !== 'code') return undefined;
++    if (!horloge) return undefined;
+     // Recalage IMMÉDIAT : sans lui, l'affichage garde jusqu'à la première
+     // seconde la valeur figée au montage du hook, et un code de dix minutes
+     // s'annonce « 10:01 » — un minuteur qui se trompe d'un cran fait douter
+@@ -131,7 +150,7 @@ export function useAuthOtp(options: FlowOptions) {
+     setMaintenant(Date.now());
+     const t = setInterval(() => setMaintenant(Date.now()), 1000);
+     return () => clearInterval(t);
+-  }, [state.step]);
++  }, [horloge]);
+ 
+   const requestCode = useCallback(async () => {
+     const email = state.email.trim();
+@@ -147,14 +166,41 @@ export function useAuthOtp(options: FlowOptions) {
+       return;
+     }
+ 
++    // `submitStarted` AVANT la lecture du magasin : `pending` ferme le bouton
++    // pendant l'`await`, sinon un second appui (Entrée puis bouton) partait
++    // aussi et revenait en 429 (défaut trouvé en revue).
+     dispatch({ type: 'submitStarted' });
++
++    // F0.14 (RD-6) — un REFUS du serveur court encore (l'application a été
++    // fermée entre-temps) : on ne le sollicite pas pour se faire refuser
++    // encore, on montre le décompte. `rateLimited` rend `pending` à faux.
++    const rangee = await ref.current.resendDeadline?.read(email).catch(() => null);
++    if (rangee && rangee > Date.now()) {
++      dispatch({ type: 'rateLimited', until: rangee });
++      return;
++    }
++
+     try {
+       const r = await ref.current.client.requestCode(email);
+       sharedRequestCache.set(email, r);
+-      dispatch({ type: 'codeRequested', expiresInS: r.expiresInS, now: Date.now() });
++      const maintenant = Date.now();
++      // Rien n'est rangé après un envoi RÉUSSI : relu plus tard, ce délai de
++      // renvoi s'afficherait comme un refus que le serveur n'a jamais donné
++      // (défaut trouvé en revue). Seuls les refus sont rangés.
++      dispatch({ type: 'codeRequested', expiresInS: r.expiresInS, now: maintenant });
+     } catch (error) {
+-      if (error instanceof Offline) dispatch({ type: 'wentOffline' });
+-      else dispatch({ type: 'failed', failure: failureFrom(error) });
++      if (error instanceof Offline) {
++        dispatch({ type: 'wentOffline' });
++        return;
++      }
++      const failure = failureFrom(error);
++      const maintenant = Date.now();
++      dispatch({ type: 'failed', failure, now: maintenant });
++      if (failure.retryAfterS !== undefined) {
++        void ref.current.resendDeadline
++          ?.write(email, maintenant + failure.retryAfterS * 1000)
++          .catch(() => undefined);
++      }
+     }
+   }, [state.email]);
+ 
+@@ -223,7 +269,7 @@ export function useAuthOtp(options: FlowOptions) {
+   }, [state, verifyCode]);
+ 
+   const submit = useCallback(() => {
+-    if (!canSubmit(state)) return;
++    if (!canSubmit(state, Date.now())) return;
+     if (state.step === 'email') void requestCode();
+     else if (state.step === 'code') void verifyCode();
+     else if (state.step === 'firstName') void saveFirstName(state.firstName);
+@@ -243,7 +289,7 @@ export function useAuthOtp(options: FlowOptions) {
+         dispatch,
+         submit,
+         resend,
+-        canSubmit: canSubmit(state),
++        canSubmit: canSubmit(state, now),
+         canResend: canResend(state, now),
+       }) as const,
+     [state, now, submit, resend],
+diff --git a/packages/identite/src/labels.ts b/packages/identite/src/labels.ts
+index 79041e9..0f83c5b 100644
+--- a/packages/identite/src/labels.ts
++++ b/packages/identite/src/labels.ts
+@@ -39,7 +39,16 @@ interface Labels {
+   readonly screen2Label: string;
+   readonly screen2Validity: string;
+   readonly screen2Resend: string;
++  /** F0.14 — « Renvoyer le code dans 0:24 » tant que le débit minute court. */
++  readonly screen2ResendIn: string;
+   readonly screen2Button: string;
++  /** F0.14 (RD-3, RD-8) — la carte neutre d'un refus de débit. */
++  readonly rateLimited: string;
++  /** F0.14 (RD-7) — l'aide au troisième envoi. */
++  readonly noCodeTitle: string;
++  readonly noCodeSpam: string;
++  readonly noCodeTypo: string;
++  readonly useAnotherAddress: string;
+   readonly screen3Title: string;
+   readonly screen3Label: string;
+   readonly screen3Example: string;
+@@ -73,7 +82,13 @@ const MG: Labels = {
+   screen2Label: 'KAODY MIISA 6',
+   screen2Validity: 'Manan-kery mandra-pahatongan’ny {time}',
+   screen2Resend: 'Alefaso indray ny kaody',
++  screen2ResendIn: 'Alefaso indray afaka {time}',
+   screen2Button: 'Hamarino',
++  rateLimited: 'Be loatra ny fangatahana. Andramo afaka {time}.',
++  noCodeTitle: 'Tsy mahazo na inona na inona ve ianao?',
++  noCodeSpam: 'Jereo ao amin’ny mailaka tsy ilaina (spam).',
++  noCodeTypo: 'Mety diso soratra ny adiresy.',
++  useAnotherAddress: 'Hampiasa adiresy hafa',
+   screen3Title: 'Iza no anaranao ?',
+   screen3Label: 'ANARANA',
+   screen3Example: 'Hanta',
+@@ -101,7 +116,13 @@ const FR: Labels = {
+   screen2Label: 'CODE À 6 CHIFFRES',
+   screen2Validity: 'Valide encore {time}',
+   screen2Resend: 'Renvoyer le code',
++  screen2ResendIn: 'Renvoyer le code dans {time}',
+   screen2Button: 'Vérifier',
++  rateLimited: 'Trop de demandes. Réessayez dans {time}.',
++  noCodeTitle: 'Vous ne recevez rien ?',
++  noCodeSpam: 'Vérifiez vos courriers indésirables.',
++  noCodeTypo: 'L’adresse est peut-être mal écrite.',
++  useAnotherAddress: 'Utiliser une autre adresse',
+   screen3Title: 'Comment vous appelez-vous ?',
+   screen3Label: 'PRÉNOM',
+   screen3Example: 'Hanta',
+@@ -116,6 +137,21 @@ const FR: Labels = {
+ 
+ export const LABELS: Readonly<Record<ScreenLanguage, Labels>> = { mg: MG, fr: FR };
+ 
++/**
++ * F0.14 — une attente à l'écran : « 0:24 » sous la minute (un décompte qui
++ * défile), sinon « 4 min », arrondi AU-DESSUS comme le serveur — annoncer
++ * moins que l'attente réelle ferait revenir trop tôt.
++ */
++export function waitLabel(ms: number): string {
++  const s = Math.max(0, Math.ceil(ms / 1000));
++  if (s < 60) return `0:${String(s).padStart(2, '0')}`;
++  const min = Math.ceil(s / 60);
++  if (min < 60) return `${min} min`;
++  const h = Math.floor(min / 60);
++  const m = min % 60;
++  return m === 0 ? `${h} h` : `${h} h ${String(m).padStart(2, '0')}`;
++}
++
+ /** Remplace `{time}` — même convention que `translate` de `@jp/i18n`. */
+ export function withTime(template: string, time: string): string {
+   return template.replace('{time}', time);
+-- 
+2.43.0
+

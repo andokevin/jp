@@ -1,0 +1,514 @@
+From 3fc9834f368e208f2f2200a86afc36ab77a24fce Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 21:44:13 +0300
+Subject: [PATCH 2/4] =?UTF-8?q?feat(bdd):=20F3.5=20=E2=80=94=20zones=20de?=
+ =?UTF-8?q?=20r=C3=A9f=C3=A9rence=20sem=C3=A9es,=20un=20seul=20repli,=20ta?=
+ =?UTF-8?q?rif=20born=C3=A9=20(#154)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Retenu :
+- les zones dans le contrat (`ZONES_LIVRAISON`), écrites par le seed comme
+  les catégories : une correction de liste arrive en base au prochain seed ;
+- quartiers stockés normalisés (`normaliserQuartier`) : la recherche
+  compare une seule forme ; CHECK « c'est un tableau » ;
+- `is_fallback` + index unique partiel : le quartier inconnu a une zone, et
+  une seule ; `position` pour l'ordre d'affichage ;
+- CHECK du tarif 0 à 500 000 ariary ; zones en lecture seule pour jp_app.
+
+Écarté :
+- semer dans la migration : la liste changerait par une nouvelle migration
+  à chaque quartier ajouté ;
+- une table `delivery_zone_neighborhood` : trois zones, quarante quartiers,
+  un `@>` sur jsonb suffit.
+
+Revue : la migration sème aussi les trois zones (une base passée par
+migrate deploy seul n'en avait aucune) ; CHECK « tableau de chaînes »
+complet ; normalisation sans espace (« 67 ha » = « 67ha »), diacritiques
+en échappement ; le seed lève l'ancien repli avant d'en poser un.
+
+Closes #154
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/bdd-frais-zone.md                  |   9 ++
+ apps/api/test/frais-zone-schema.test.ts       |  83 +++++++++++++
+ docs/specs/F3.5-frais-par-zone.md             |  20 +++-
+ packages/contracts/src/shipping.test.ts       |  40 +++++++
+ packages/contracts/src/shipping.ts            | 111 ++++++++++++++++++
+ .../20261017100000_f3_5_frais_zone/down.sql   |  16 +++
+ .../migration.sql                             |  47 ++++++++
+ prisma/schema.prisma                          |  10 +-
+ prisma/seed.mts                               |  31 +++++
+ 9 files changed, 362 insertions(+), 5 deletions(-)
+ create mode 100644 .changeset/bdd-frais-zone.md
+ create mode 100644 apps/api/test/frais-zone-schema.test.ts
+ create mode 100644 packages/contracts/src/shipping.test.ts
+ create mode 100644 prisma/migrations/20261017100000_f3_5_frais_zone/down.sql
+ create mode 100644 prisma/migrations/20261017100000_f3_5_frais_zone/migration.sql
+
+diff --git a/.changeset/bdd-frais-zone.md b/.changeset/bdd-frais-zone.md
+new file mode 100644
+index 0000000..1155f52
+--- /dev/null
++++ b/.changeset/bdd-frais-zone.md
+@@ -0,0 +1,9 @@
++---
++'@jp/contracts': minor
++'@jp/api': minor
++---
++
++# F3.5 — base des frais par zone
++
++Issue #154. Zones de référence semées depuis le contrat (repli unique),
++tarif borné en `CHECK`, zones en lecture seule pour l'application.
+diff --git a/apps/api/test/frais-zone-schema.test.ts b/apps/api/test/frais-zone-schema.test.ts
+new file mode 100644
+index 0000000..02f0abe
+--- /dev/null
++++ b/apps/api/test/frais-zone-schema.test.ts
+@@ -0,0 +1,83 @@
++/** F3.5 — ce que la base garantit des zones et des tarifs (RZ-1, RZ-3, D1, D2) */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import { shipping } from '@jp/contracts';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++
++let base: BaseDeTest;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++});
++
++afterAll(async () => {
++  await base?.arreter();
++});
++
++async function uneBoutique() {
++  const u = await base.prisma.user.create({ data: { email: `fz-${crypto.randomUUID()}@jp.mg` } });
++  return base.prisma.shop.create({
++    data: { userId: u.id, name: 'B', slug: `fz-${crypto.randomUUID()}` },
++  });
++}
++
++describe('F3.5 — les zones semées', () => {
++  it('le seed a écrit les zones du contrat, quartiers normalisés', async () => {
++    const { rows } = await base.appli.query<{
++      id: string;
++      neighborhoods: string[];
++      is_fallback: boolean;
++    }>(`SELECT id, neighborhoods, is_fallback FROM delivery_zone ORDER BY position`);
++    expect(rows.map((r) => r.id)).toEqual(shipping.ZONES_LIVRAISON.map((z) => z.id));
++    expect(rows[0]!.neighborhoods).toEqual(
++      shipping.ZONES_LIVRAISON[0].quartiers.map(shipping.normaliserQuartier),
++    );
++    expect(rows.filter((r) => r.is_fallback)).toHaveLength(1);
++  });
++
++  it('jp_app ne peut ni écrire ni effacer une zone (D1)', async () => {
++    for (const sql of [
++      `INSERT INTO delivery_zone (id, name, neighborhoods) VALUES (gen_random_uuid(), 'X', '[]')`,
++      `UPDATE delivery_zone SET name = 'X' WHERE false`,
++      `DELETE FROM delivery_zone WHERE false`,
++    ]) {
++      await expect(base.appli.query(sql)).rejects.toMatchObject({ code: '42501' });
++    }
++  });
++
++  it('un second repli, une liste qui n’est pas un tableau de chaînes : refusés', async () => {
++    await expect(
++      base.proprietaire.query(
++        `INSERT INTO delivery_zone (id, name, neighborhoods, is_fallback)
++         VALUES (gen_random_uuid(), 'Repli 2', '[]', true)`,
++      ),
++    ).rejects.toMatchObject({ code: '23505' });
++    await expect(
++      base.proprietaire.query(
++        `INSERT INTO delivery_zone (id, name, neighborhoods) VALUES (gen_random_uuid(), 'X', '{}')`,
++      ),
++    ).rejects.toMatchObject({ code: '23514' });
++    // Revue — un tableau, et de chaînes.
++    await expect(
++      base.proprietaire.query(
++        `INSERT INTO delivery_zone (id, name, neighborhoods) VALUES (gen_random_uuid(), 'X', '["a", 1]')`,
++      ),
++    ).rejects.toMatchObject({ code: '23514' });
++  });
++});
++
++describe('F3.5 — le tarif', () => {
++  it.each([
++    [0, true],
++    [500_000, true],
++    [-1, false],
++    [500_001, false],
++  ])('%i Ar : %s', async (montant, accepte) => {
++    const s = await uneBoutique();
++    const inserer = base.appli.query(
++      `INSERT INTO delivery_rate (shop_id, zone_id, amount) VALUES ($1, $2, $3)`,
++      [s.id, shipping.ZONES_LIVRAISON[0].id, montant],
++    );
++    if (accepte) await expect(inserer).resolves.toBeDefined();
++    else await expect(inserer).rejects.toMatchObject({ code: '23514' });
++  });
++});
+diff --git a/docs/specs/F3.5-frais-par-zone.md b/docs/specs/F3.5-frais-par-zone.md
+index f153628..1bfad46 100644
+--- a/docs/specs/F3.5-frais-par-zone.md
++++ b/docs/specs/F3.5-frais-par-zone.md
+@@ -55,10 +55,12 @@ la zone. L'adresse d'un autre : 404, comme en F3.3.
+ 
+ ## 3. Décisions techniques
+ 
+-**D1 — Les zones sont semées par la migration**, identifiants fixes
+-(`01920000-0000-7000-8000-00000000d00N`), comme les catégories (F1.7).
+-`jp_app` les lit sans pouvoir les écrire. Une colonne `is_fallback` marque
+-le repli, unique par index partiel.
++**D1 — Les zones sont des données de référence du contrat**
++(`ZONES_LIVRAISON`, identifiants fixes `01920000-0000-7000-8000-00000000d00N`),
++écrites par le seed comme les catégories (F1.7) : une correction du contrat
++arrive en base au prochain `db:seed`. `jp_app` les lit sans pouvoir les
++écrire. Une colonne `is_fallback` marque le repli, unique par index
++partiel ; `position` fixe l'ordre.
+ 
+ **D2 — Quartiers stockés normalisés** : `normaliserQuartier` (contrat) est
+ la seule forme de comparaison ; la migration sème les quartiers déjà
+@@ -128,3 +130,13 @@ PATHS = { tarifs: '/boutique/tarifs-livraison', frais: '/livraison/frais' }
+ 
+ Microcopie FR / MG dans `features/livraison/libelles.ts`
+ (`LIBELLES_FRAIS`) ; malagasy à relire par l'équipe.
++
++## 7. Livré
++
++**Base (#154).** Migration `20261017100000_f3_5_frais_zone` (et `down.sql`) :
++`delivery_zone.position`, `is_fallback` (index partiel : un seul repli),
++`CHECK` tableau des quartiers et délai 0 à 30 jours ; `CHECK` du tarif 0 à
++500 000 ; `REVOKE INSERT, UPDATE, DELETE` sur les zones pour `jp_app`.
++Contrat `shipping` : `normaliserQuartier`, `ZONES_LIVRAISON`,
++`DELIVERY_FEE_MAX` — `shipping.test.ts` (9). Seed : les zones, quartiers
++normalisés. `test/frais-zone-schema.test.ts` (7).
+diff --git a/packages/contracts/src/shipping.test.ts b/packages/contracts/src/shipping.test.ts
+new file mode 100644
+index 0000000..cb10ad1
+--- /dev/null
++++ b/packages/contracts/src/shipping.test.ts
+@@ -0,0 +1,40 @@
++/** F3.5 — les zones de référence et le quartier normalisé (spec RZ-1, RZ-2) */
++import { describe, expect, it } from 'vitest';
++
++import { normaliserQuartier, ZONES_LIVRAISON } from './shipping.js';
++
++describe('F3.5 — normaliserQuartier', () => {
++  it('revue — aucun caractère invisible ne reste (accents combinants)', () => {
++    expect(normaliserQuartier('Tanà'.normalize('NFD'))).toBe('tana');
++  });
++
++  it.each([
++    ['Analamahitsy', 'analamahitsy'],
++    ['  ANALAMAHITSY ', 'analamahitsy'],
++    ['Ambohimanarina', 'ambohimanarina'],
++    ['Tanà-Isoraka', 'tanaisoraka'],
++    ['67 Ha', '67ha'],
++    ['67ha', '67ha'],
++    ['Faravohitra,  haut', 'faravohitrahaut'],
++  ])('%s → %s', (saisie, attendu) => {
++    expect(normaliserQuartier(saisie)).toBe(attendu);
++  });
++});
++
++describe('F3.5 — les zones de référence', () => {
++  it('un seul repli, sans quartier', () => {
++    const replis = ZONES_LIVRAISON.filter((z) => z.fallback);
++    expect(replis).toHaveLength(1);
++    expect(replis[0]!.quartiers).toEqual([]);
++  });
++
++  it('aucun quartier dans deux zones, une fois normalisé', () => {
++    const tous = ZONES_LIVRAISON.flatMap((z) => z.quartiers.map(normaliserQuartier));
++    expect(new Set(tous).size).toBe(tous.length);
++  });
++
++  it('identifiants et positions uniques', () => {
++    expect(new Set(ZONES_LIVRAISON.map((z) => z.id)).size).toBe(ZONES_LIVRAISON.length);
++    expect(new Set(ZONES_LIVRAISON.map((z) => z.position)).size).toBe(ZONES_LIVRAISON.length);
++  });
++});
+diff --git a/packages/contracts/src/shipping.ts b/packages/contracts/src/shipping.ts
+index 28193b8..fbe0f02 100644
+--- a/packages/contracts/src/shipping.ts
++++ b/packages/contracts/src/shipping.ts
+@@ -4,6 +4,117 @@
+  * Schémas Zod du domaine. **Le serveur valide avec, les clients infèrent
+  * leurs types depuis.** Un changement ici doit casser le typage des
+  * clients : c’est la preuve que le contrat est réellement partagé.
++ *
++ * F3.5 — les zones de livraison de référence et leurs tarifs. Spec :
++ * docs/specs/F3.5-frais-par-zone.md. **Source unique** des zones : le seed
++ * les écrit en base (rejouable), l'API les sert, l'écran les lit.
+  */
+ 
+ export const DOMAINE = 'livraison' as const;
++
++// ── Le quartier, écrit d'une seule façon (RZ-2, D2) ─────────────────────────
++
++/**
++ * La forme de comparaison d'un quartier : minuscules, sans accents, sans
++ * espace ni ponctuation. « Analamahitsy », « ANALAMAHITSY » et « Analamahitsy »
++ * se valent ; « 67 ha », « 67ha » et « 67-Ha » aussi (revue : un espace de
++ * plus ou de moins ne doit pas envoyer l'adresse au repli). Le quartier de
++ * l'adresse reste tel que saisi ; seule la comparaison passe par ici.
++ */
++export function normaliserQuartier(saisie: string): string {
++  return (
++    saisie
++      .normalize('NFD')
++      // Les diacritiques combinants (U+0300 à U+036F), en échappement :
++      // littéraux, ils sont invisibles à la relecture.
++      .replace(/[\u0300-\u036f]/g, '')
++      .toLowerCase()
++      .replace(/[\s\-_.,'’]+/g, '')
++  );
++}
++
++// ── Les zones de référence (RZ-1, D1) ───────────────────────────────────────
++
++export interface ZoneDefinition {
++  readonly id: string;
++  readonly position: number;
++  readonly fr: string;
++  readonly mg: string;
++  /** Les quartiers, tels qu'on les écrit ; stockés normalisés. */
++  readonly quartiers: readonly string[];
++  readonly transitDays: number;
++  /** Le repli : reçoit tout quartier qu'aucune autre zone ne connaît. */
++  readonly fallback: boolean;
++}
++
++/** Premier jet — la liste des quartiers est à valider par l'équipe. */
++export const ZONES_LIVRAISON = [
++  {
++    id: '01920000-0000-7000-8000-00000000d001',
++    position: 1,
++    fr: 'Tana centre',
++    mg: 'Afovoan-tanàna',
++    quartiers: [
++      'Analakely',
++      'Isoraka',
++      'Antaninarenina',
++      'Tsaralalana',
++      'Behoririka',
++      'Ambohijatovo',
++      'Mahamasina',
++      'Ampefiloha',
++      'Faravohitra',
++      'Ankadifotsy',
++      'Andravoahangy',
++      'Besarety',
++      'Anosy',
++      'Ambondrona',
++      'Antsahavola',
++      'Ambatonakanga',
++      'Andohalo',
++    ],
++    transitDays: 1,
++    fallback: false,
++  },
++  {
++    id: '01920000-0000-7000-8000-00000000d002',
++    position: 2,
++    fr: 'Tana périphérie',
++    mg: 'Manodidina an-drenivohitra',
++    quartiers: [
++      'Ivandry',
++      'Analamahitsy',
++      'Ankorondrano',
++      'Ambatobe',
++      'Ambohipo',
++      'Ankatso',
++      'Ampitatafika',
++      'Andoharanofotsy',
++      'Itaosy',
++      'Ambohimanarina',
++      'Ambohibao',
++      'Talatamaty',
++      'Ivato',
++      'Andraharo',
++      'Anosizato',
++      '67 ha',
++      'Ankazomanga',
++    ],
++    transitDays: 1,
++    fallback: false,
++  },
++  {
++    id: '01920000-0000-7000-8000-00000000d003',
++    position: 3,
++    fr: 'Autres quartiers et villes',
++    mg: 'Toerana sy tanàna hafa',
++    quartiers: [],
++    transitDays: 3,
++    fallback: true,
++  },
++] as const satisfies readonly ZoneDefinition[];
++
++export type ZoneId = (typeof ZONES_LIVRAISON)[number]['id'];
++
++/** RZ-3 — un entier d'ariary, de 0 (offerte) à ce plafond. */
++export const DELIVERY_FEE_MAX = 500_000;
+diff --git a/prisma/migrations/20261017100000_f3_5_frais_zone/down.sql b/prisma/migrations/20261017100000_f3_5_frais_zone/down.sql
+new file mode 100644
+index 0000000..c4f1eb2
+--- /dev/null
++++ b/prisma/migrations/20261017100000_f3_5_frais_zone/down.sql
+@@ -0,0 +1,16 @@
++-- Inverse de 20261017100000_f3_5_frais_zone/migration.sql.
++-- À jouer à la main (psql, propriétaire), puis :
++--   DELETE FROM _prisma_migrations WHERE migration_name = '20261017100000_f3_5_frais_zone';
++BEGIN;
++GRANT INSERT, UPDATE, DELETE ON "delivery_zone" TO jp_app;
++-- Les zones semées partent si aucun tarif ne les cite (sinon RESTRICT refuse).
++DELETE FROM "delivery_zone" WHERE "id" IN (
++  '01920000-0000-7000-8000-00000000d001',
++  '01920000-0000-7000-8000-00000000d002',
++  '01920000-0000-7000-8000-00000000d003');
++ALTER TABLE "delivery_rate" DROP CONSTRAINT "delivery_rate_montant";
++DROP INDEX "delivery_zone_un_repli";
++ALTER TABLE "delivery_zone" DROP CONSTRAINT "delivery_zone_delai";
++ALTER TABLE "delivery_zone" DROP CONSTRAINT "delivery_zone_quartiers_tableau";
++ALTER TABLE "delivery_zone" DROP COLUMN "is_fallback", DROP COLUMN "position";
++COMMIT;
+diff --git a/prisma/migrations/20261017100000_f3_5_frais_zone/migration.sql b/prisma/migrations/20261017100000_f3_5_frais_zone/migration.sql
+new file mode 100644
+index 0000000..91c776e
+--- /dev/null
++++ b/prisma/migrations/20261017100000_f3_5_frais_zone/migration.sql
+@@ -0,0 +1,47 @@
++-- F3.5 — frais de livraison par zone (issue #154).
++-- Spec : docs/specs/F3.5-frais-par-zone.md §2 RZ-1, RZ-3, §3 D1, D2.
++--
++-- Les tables existent (schéma complet) et sont vides. Les zones sont des
++-- données de référence de `@jp/contracts/shipping` : cette migration les
++-- sème une première fois (revue — une base passée par `migrate deploy` seul
++-- n'aurait eu aucune zone, et le calcul des frais aurait échoué) ; le seed
++-- les tient ensuite à jour. L'application ne fait que les lire.
++
++ALTER TABLE "delivery_zone"
++  ADD COLUMN "position"    integer NOT NULL DEFAULT 0,
++  ADD COLUMN "is_fallback" boolean NOT NULL DEFAULT false;
++
++-- D2 — une liste de quartiers est un tableau (de chaînes normalisées : le
++-- seed les écrit par `normaliserQuartier`). La recherche `@>` n'aurait aucun
++-- sens sur un objet ou un nombre.
++ALTER TABLE "delivery_zone" ADD CONSTRAINT "delivery_zone_quartiers_tableau"
++  CHECK (jsonb_typeof("neighborhoods") = 'array'
++         AND NOT jsonb_path_exists("neighborhoods", 'strict $[*] ? (@.type() != "string")'));
++ALTER TABLE "delivery_zone" ADD CONSTRAINT "delivery_zone_delai"
++  CHECK ("transit_days" BETWEEN 0 AND 30);
++
++-- RZ-1 — un seul repli : sinon « le » quartier inconnu aurait deux zones.
++CREATE UNIQUE INDEX "delivery_zone_un_repli" ON "delivery_zone" ("is_fallback")
++  WHERE "is_fallback";
++
++-- RZ-3 — un entier d'ariary, de 0 (offerte) à 500 000 (`DELIVERY_FEE_MAX`).
++ALTER TABLE "delivery_rate" ADD CONSTRAINT "delivery_rate_montant"
++  CHECK ("amount" BETWEEN 0 AND 500000);
++
++-- D1 — la première semence, quartiers déjà normalisés (`normaliserQuartier`).
++-- `DO NOTHING` : une base déjà semée garde ce que le seed y a mis.
++INSERT INTO "delivery_zone" ("id", "name", "neighborhoods", "transit_days", "position", "is_fallback")
++VALUES
++  ('01920000-0000-7000-8000-00000000d001', 'Tana centre',
++   '["analakely","isoraka","antaninarenina","tsaralalana","behoririka","ambohijatovo","mahamasina","ampefiloha","faravohitra","ankadifotsy","andravoahangy","besarety","anosy","ambondrona","antsahavola","ambatonakanga","andohalo"]',
++   1, 1, false),
++  ('01920000-0000-7000-8000-00000000d002', 'Tana périphérie',
++   '["ivandry","analamahitsy","ankorondrano","ambatobe","ambohipo","ankatso","ampitatafika","andoharanofotsy","itaosy","ambohimanarina","ambohibao","talatamaty","ivato","andraharo","anosizato","67ha","ankazomanga"]',
++   1, 2, false),
++  ('01920000-0000-7000-8000-00000000d003', 'Autres quartiers et villes',
++   '[]',
++   3, 3, true)
++ON CONFLICT ("id") DO NOTHING;
++
++-- D1 — référence : l'application lit, le seed (propriétaire) écrit.
++REVOKE INSERT, UPDATE, DELETE ON "delivery_zone" FROM jp_app;
+diff --git a/prisma/schema.prisma b/prisma/schema.prisma
+index ef0611a..32f0fa8 100644
+--- a/prisma/schema.prisma
++++ b/prisma/schema.prisma
+@@ -2239,8 +2239,15 @@ model DeliveryZone {
+   id String @id @default(uuid(7)) @db.Uuid
+ 
+   name          String
++  /// F3.5 (D2) — tableau des quartiers normalisés (`normaliserQuartier`),
++  /// `CHECK` de forme. Semé depuis `@jp/contracts/shipping` ; `jp_app` lit
++  /// seulement.
+   neighborhoods Json
+-  transitDays   Int    @default(1) @map("transit_days")
++  transitDays   Int     @default(1) @map("transit_days")
++  /// F3.5 — l'ordre d'affichage.
++  position      Int     @default(0)
++  /// F3.5 (RZ-1) — la zone de repli, unique (index partiel).
++  estRepli      Boolean @default(false) @map("is_fallback")
+ 
+   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+ 
+@@ -2258,6 +2265,7 @@ model DeliveryRate {
+   zone   DeliveryZone @relation(fields: [zoneId], references: [id], onDelete: Restrict)
+   zoneId String       @map("zone_id") @db.Uuid
+ 
++  /// F3.5 (RZ-3) — ariary entiers, 0 à 500 000 (`CHECK`) ; 0 = offerte.
+   amount Int
+ 
+   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+diff --git a/prisma/seed.mts b/prisma/seed.mts
+index ebba565..da8a9c3 100644
+--- a/prisma/seed.mts
++++ b/prisma/seed.mts
+@@ -24,6 +24,7 @@ import pg from 'pg';
+ import { PARAMETERS, validate } from '../packages/contracts/src/exploitation.js';
+ import { UNIVERSES } from '../packages/contracts/src/universes.js';
+ import { CATEGORIES } from '../packages/contracts/src/category.js';
++import { normaliserQuartier, ZONES_LIVRAISON } from '../packages/contracts/src/shipping.js';
+ 
+ try {
+   process.loadEnvFile();
+@@ -112,6 +113,36 @@ try {
+     );
+   }
+   console.log(`✓ catégories : ${CATEGORIES.length} à jour`);
++
++  // ── F3.5 (D1) — les zones de livraison de référence ─────────────────────
++  // Comme les catégories : une correction du contrat DOIT arriver en base.
++  // Les quartiers sont écrits normalisés — c'est la forme que la recherche
++  // compare (D2).
++  // Revue — le repli peut changer de zone : l'ancien est d'abord levé, sinon
++  // l'index unique partiel refuserait le nouveau.
++  const repli = ZONES_LIVRAISON.find((z) => z.fallback)!.id;
++  await client.query(
++    `UPDATE delivery_zone SET is_fallback = false WHERE is_fallback AND id <> $1`,
++    [repli],
++  );
++  for (const z of ZONES_LIVRAISON) {
++    await client.query(
++      `INSERT INTO delivery_zone (id, name, neighborhoods, transit_days, position, is_fallback)
++       VALUES ($1, $2, $3::jsonb, $4, $5, $6)
++       ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name,
++         neighborhoods = EXCLUDED.neighborhoods, transit_days = EXCLUDED.transit_days,
++         position = EXCLUDED.position, is_fallback = EXCLUDED.is_fallback`,
++      [
++        z.id,
++        z.fr,
++        JSON.stringify(z.quartiers.map(normaliserQuartier)),
++        z.transitDays,
++        z.position,
++        z.fallback,
++      ],
++    );
++  }
++  console.log(`✓ zones de livraison : ${ZONES_LIVRAISON.length} à jour`);
+ } finally {
+   await client.end();
+ }
+-- 
+2.43.0
+

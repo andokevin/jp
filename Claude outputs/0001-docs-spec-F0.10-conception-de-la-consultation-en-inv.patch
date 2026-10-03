@@ -1,0 +1,227 @@
+From 7ffbcdd758f1f58f9db8c4ec4d9573f3262b274d Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 06:29:53 +0300
+Subject: [PATCH 1/5] =?UTF-8?q?docs(spec):=20F0.10=20=E2=80=94=20conceptio?=
+ =?UTF-8?q?n=20de=20la=20consultation=20en=20invit=C3=A9=20(#546)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+reservation.guest_session_id existe mais ne pointe vers rien ; l'accès
+aux routes est une liste noire implicite (publique tant qu'on oublie
+exigerIdentite) ; l'application mobile est un mur de connexion.
+
+Décisions :
+- une table guest_session, jeton opaque de 32 octets dont seule
+  l'empreinte SHA-256 est gardée ; écartés : UUID fabriqué par le client
+  (rattachable par qui le lit), JWT (non consommable), jeton en clair ;
+- session invitée créée au premier « Je prends », pas à l'ouverture :
+  consulter ne crée rien sur le serveur ; elle vit 24 h ;
+- liste blanche : toute route exige un compte sauf config.acces
+  'public' ou 'invite', vérifié une fois dans onRequest ; un test fige la
+  liste des routes publiques ; écartés : exigerIdentite route par route
+  (la liste noire), préfixe /public (mêle adresse et sécurité) ;
+- rattachement à l'ouverture de session (guestToken facultatif dans
+  otp/verifier et connexion), transaction à part sur la session invitée
+  verrouillée ; un échec rend 0 et n'empêche pas la connexion (le code
+  est déjà consommé) ;
+- POST /reservations reste à F1.10 : un second chemin de réservation
+  serait le défaut d'architecture qu'EP01 interdit ;
+- reprise exacte du parcours par une intention locale valable 30 min.
+
+Closes #546
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ docs/specs/F0.10-invite.md | 178 +++++++++++++++++++++++++++++++++++++
+ 1 file changed, 178 insertions(+)
+ create mode 100644 docs/specs/F0.10-invite.md
+
+diff --git a/docs/specs/F0.10-invite.md b/docs/specs/F0.10-invite.md
+new file mode 100644
+index 0000000..7613fe0
+--- /dev/null
++++ b/docs/specs/F0.10-invite.md
+@@ -0,0 +1,178 @@
++# F0.10 — Consultation en invité · spécification
++
++> Fonctionnalité `F0.10` · épique 00. Mini-plan :
++> [plan/EP00-identite.md §F0.10](../../plan/EP00-identite.md#f010--consultation-en-invité).
++> R-W6, US-VENTE-08 CA2. Ce document tient lieu de conception *(issue #546)* ;
++> chaque étape suivante y ajoute sa section « livré ».
++
++## 1. Ce qui existe — et ce qui manque
++
++| Existe | Où |
++|---|---|
++| `reservation.user_id` **nullable** et `reservation.guest_session_id`, avec le CHECK « un compte OU une session invitée, jamais les deux, jamais aucun » | migration `f3_commande_paiement_livraison`, `reservation_porteur_unique` |
++| L'identité de requête posée pour toute requête (`req.identite`), chaque route qui l'exige appelant `exigerIdentite` | `plateforme/serveur.ts`, `plateforme/auth.ts` |
++| L'écran de connexion mobile, affiché **dès le démarrage** sans session | `apps/mobile/app/index.tsx` |
++
++**Ce qui manque** :
++
++- `guest_session_id` ne pointe vers **rien** : pas de table, pas de clé
++  étrangère. N'importe quel UUID y passe, et rien ne peut dire si la session
++  invitée existe, a expiré, ou a déjà été rattachée.
++- L'accès aux routes est une **liste noire implicite** : une route est publique
++  tant que son auteur n'a pas pensé à appeler `exigerIdentite`. Un oubli ouvre
++  la route sans que rien ne le signale.
++- L'application mobile est un **mur de connexion** : rien n'est consultable sans
++  compte.
++- Rien ne transporte une réservation d'invité vers le compte créé ensuite.
++
++## 2. Règles
++
++**RI-1 — Tout se consulte sans compte** *(R-W6)* : fil, clips, stories, fiches,
++vitrines, replays, pages d'événement. Aucun mur de connexion à l'ouverture.
++Ces écrans arrivent avec la tranche 1 ; F0.10 livre ce qui les rend possibles
++(l'accès invité sur l'appareil, la liste blanche côté serveur) et l'accueil
++invité qui les recevra.
++
++**RI-2 — Consulter ne crée rien sur le serveur.** Une session invitée n'est
++créée qu'au **premier « Je prends »**, pas à l'ouverture de l'application.
++*Pourquoi* : une ligne par ouverture d'application serait un traceur de
++visiteurs anonymes qu'on n'a aucune raison de garder, et une table qui grossit
++au rythme des visites, pas des achats. *Contrepartie* : le premier « Je prends »
++fait une requête de plus (création de la session, puis réservation).
++
++**RI-3 — La réservation est posée AVANT l'inscription** *(US-VENTE-08 CA2)*.
++C'est le point critique de la fonctionnalité : perdre l'article pendant les
++deux écrans d'inscription tue la première conversion. L'invité réserve avec
++son jeton ; l'inscription vient après.
++
++**RI-4 — Le rattachement se fait à l'ouverture de session**, dans la même
++requête : `POST /identite/otp/verifier` et `POST /identite/connexion` acceptent
++un `guestToken` facultatif. Les réservations `active` et `queued` de la session
++invitée passent au compte, et la session invitée est marquée rattachée — les
++deux dans **une** transaction, sur la ligne de session verrouillée
++(`FOR UPDATE`). La réponse dit combien ont été rattachées.
++
++**RI-5 — Un rattachement qui échoue ne fait pas échouer la connexion.** Jeton
++inconnu, expiré ou déjà rattaché : zéro réservation rattachée, session ouverte
++normalement. *Pourquoi* : la connexion a réussi — le code a été consommé. Rendre
++une erreur à ce moment ferait rejouer un code déjà utilisé (`OTP_EXPIRE`) et
++bloquerait la personne dehors pour une réservation qui, au pire, expire seule.
++
++**RI-6 — Une session invitée vit 24 heures** et ne sert qu'une fois au
++rattachement. Une réservation dure 5 à 30 minutes *(R-H3)* : 24 heures couvrent
++l'inscription la plus lente sans garder un jeton valable indéfiniment. Passé ce
++délai, le client en crée une autre au « Je prends » suivant.
++
++**RI-7 — Reprise exacte du parcours.** Au « Je prends » d'un invité, l'appareil
++mémorise l'**intention** : l'écran d'origine, l'article, la variante (taille),
++la quantité. Après l'inscription, l'application y revient avec ces trois
++valeurs, au lieu de l'accueil. L'intention vaut 30 minutes (la réservation la
++plus longue) ; plus vieille, elle est jetée — revenir sur un article dont la
++réservation a expiré sans le dire serait pire que revenir à l'accueil.
++
++**RI-8 — Un bandeau explique JP en une phrase à l'invité**, en bas de
++l'accueil : « Vos achats sont protégés par JP » et un lien « Créer mon compte ».
++Il n'empêche rien : c'est une porte, pas un mur.
++
++## 3. Décisions techniques
++
++**D1 — Une table `guest_session`, un jeton opaque dont seule l'empreinte est
++gardée.**
++Retenu : `guest_session (id, token_hash, created_at, expires_at, attached_user_id,
++attached_at)`. Le client reçoit 32 octets aléatoires (`nouveauJeton()`, le même
++générateur que les sessions de compte) ; la base ne garde que le SHA-256.
++Écartés :
++- *Un UUID fabriqué par le client* : n'importe qui connaissant l'identifiant
++  (journal, capture d'écran de débogage) pourrait rattacher la réservation d'un
++  autre à son compte, et le serveur ne peut ni borner ni expirer ce qu'il n'a
++  pas émis.
++- *Un jeton signé sans état (JWT)* : il ne peut pas être « consommé » au
++  rattachement — rejoué, il resterait valable jusqu'à son expiration.
++- *Garder le jeton en clair* : une fuite de la base livrerait toutes les
++  réservations invitées en cours.
++
++**D2 — `reservation.guest_session_id` devient une clé étrangère `ON DELETE
++RESTRICT`.** `CASCADE` effacerait l'historique de réservations avec la session ;
++`SET NULL` violerait `reservation_porteur_unique` (plus aucun porteur). Une
++session invitée avec des réservations ne se supprime donc pas ; la purge
++(hors périmètre, §6) ne touchera que celles sans réservation.
++
++**D3 — La liste blanche : toute route exige un compte, sauf déclaration
++contraire.** Chaque route peut déclarer `config.acces` :
++
++| `acces` | Qui passe |
++|---|---|
++| absent ou `'compte'` | un jeton d'accès valide — sinon **401**, avant le gestionnaire |
++| `'invite'` | un jeton d'accès **ou** un jeton invité (`X-Guest-Session`) valide |
++| `'public'` | tout le monde |
++
++La garde est posée **une fois**, dans le crochet `onRequest` de la plateforme,
++juste après la lecture de l'identité. Une route oubliée est donc **fermée**,
++pas ouverte. Un test fige la liste exacte des routes publiques : en ajouter une
++casse le test, ce qui en fait une décision relue et non un oubli.
++Écartés :
++- *Garder `exigerIdentite` route par route* (l'existant) : c'est la liste noire
++  que le mini-plan interdit.
++- *Un préfixe d'URL `/public/…`* : il mélange l'adresse et la politique d'accès,
++  et renommer une route changerait sa sécurité.
++`exigerIdentite` reste dans les gestionnaires : il sert aussi à obtenir une
++identité **typée non nulle**, et sa présence ne coûte rien.
++
++**D4 — Le jeton invité n'est lu que sur les routes `'invite'`.** Une route
++`'compte'` ou `'public'` ne fait aucune requête de plus pour lui.
++
++**D5 — Le rattachement est une transaction à part, juste après l'ouverture de
++session**, et non dans « la transaction de création de compte » du mini-plan :
++cette transaction n'existe pas (`verifierCode` enchaîne ses écritures sans
++transaction depuis F0.1). La rendre transactionnelle en entier dépasse F0.10.
++Ce qui compte est tenu : le **transfert** lui-même est atomique (réservations et
++marquage de la session ensemble, ou rien), et un échec ne perd rien (RI-5 — la
++réservation reste à l'invité jusqu'à son expiration, l'intention reste sur
++l'appareil).
++
++**D6 — `POST /reservations` reste à F1.10.** Le mini-plan d'EP01 est formel :
++« un second chemin de réservation serait un défaut d'architecture ». F0.10
++livre le **porteur** que cette route consommera — la route déclarée `'invite'`
++lit `req.invite` ou `req.identite` et pose `guest_session_id` ou `user_id`. Le
++rattachement est testé sur des réservations insérées directement en base.
++
++**D7 — Création de session invitée bornée par adresse IP** : 20 par heure. Un
++client sain en crée une par jour au plus.
++
++## 4. Contrat
++
++- `POST /invites` *(public)* → `201 { guestToken, expiresAt }`.
++- `auth.verifyOtpSchema` et `auth.emailLoginSchema` : `guestToken` facultatif.
++- `auth.SessionResponseSchema` : `guestReservationsAttached` facultatif (entier
++  ≥ 0) — absent quand aucun jeton n'a été envoyé.
++- `HEADERS.guestSession = 'X-Guest-Session'`.
++
++## 5. Côté client
++
++- `@jp/identite` : la logique pure de l'invité — jeton utilisable ou non,
++  intention de reprise (création, validité, cible de navigation), client
++  `GuestClient.create()`.
++- Mobile : « Continuer sans compte » sur l'écran de connexion ; un accueil
++  invité avec le bandeau RI-8 ; le mode invité mémorisé sur l'appareil (on
++  rouvre en invité) ; `guestToken` envoyé à la vérification du code ; après la
++  session, reprise de l'intention si elle est encore valable.
++- Web : hors périmètre de F0.10 (aucune page de consultation n'existe encore).
++
++## 6. Hors périmètre
++
++- **La purge des sessions invitées expirées.** Elles ne naissent qu'au
++  « Je prends » et sont bornées par D7 : le volume reste celui des achats
++  tentés. La purge (sessions expirées sans réservation) ira avec les tâches
++  d'exploitation.
++- **`POST /reservations`, le minuteur, la file** : F1.10 (D6).
++- **Les écrans de consultation** (fil, fiche, vitrine…) : tranche 1.
++
++## 7. Découpage
++
++| Issue | Étape | Livre |
++|---|---|---|
++| #546 | conception | ce document |
++| #547 | bdd | `guest_session`, clé étrangère depuis `reservation` |
++| #548 | design | accueil invité, bandeau, « Continuer sans compte », ligne sous « Je prends » |
++| #549 | backend | liste blanche, `POST /invites`, rattachement à l'ouverture de session |
++| #550 | frontend | logique invitée partagée, accueil invité, reprise après inscription |
+-- 
+2.43.0
+

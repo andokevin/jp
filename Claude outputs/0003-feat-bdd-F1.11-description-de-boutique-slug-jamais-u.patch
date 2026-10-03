@@ -1,0 +1,215 @@
+From 102c59e88bc29d5e7f7acc8778a8a730fdc84585 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 14:52:43 +0300
+Subject: [PATCH 3/6] =?UTF-8?q?feat(bdd):=20F1.11=20=E2=80=94=20descriptio?=
+ =?UTF-8?q?n=20de=20boutique,=20slug=20jamais=20uuid,=20index=20de=20la=20?=
+ =?UTF-8?q?grille=20(#65)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- shop.description, 500 caractères au plus (CHECK) : le contenu de
+  l'onglet « À propos » ;
+- CHECK shop_slug_pas_uuid : /boutiques/:ref prend un identifiant ou un
+  slug ; un slug en forme d'uuid serait lu comme un identifiant et la
+  boutique deviendrait injoignable par son lien ;
+- écarté un CHECK de format complet du slug : des boutiques existantes
+  n'ont pas été créées par slugDe ;
+- index partiel article_vitrine_idx sur les articles en ligne, dans
+  l'ordre de la grille (date de publication, puis identifiant) ;
+- unité de average_shipping_delay (heures) écrite dans la base et le
+  schéma — elle ne l'était nulle part.
+
+Revue : les slugs existants en forme d'uuid sont préfixés avant le CHECK
+(sinon la migration échouerait) — leur ancien lien était déjà injoignable.
+
+Closes #65
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/bdd-vitrine.md                     |  8 +++
+ apps/api/test/vitrine-schema.test.ts          | 50 +++++++++++++++++++
+ docs/specs/F1.11-vitrine.md                   |  9 ++++
+ .../20261013100000_f1_11_vitrine/down.sql     | 12 +++++
+ .../migration.sql                             | 29 +++++++++++
+ prisma/schema.prisma                          | 10 +++-
+ 6 files changed, 116 insertions(+), 2 deletions(-)
+ create mode 100644 .changeset/bdd-vitrine.md
+ create mode 100644 apps/api/test/vitrine-schema.test.ts
+ create mode 100644 prisma/migrations/20261013100000_f1_11_vitrine/down.sql
+ create mode 100644 prisma/migrations/20261013100000_f1_11_vitrine/migration.sql
+
+diff --git a/.changeset/bdd-vitrine.md b/.changeset/bdd-vitrine.md
+new file mode 100644
+index 0000000..ed7cf83
+--- /dev/null
++++ b/.changeset/bdd-vitrine.md
+@@ -0,0 +1,8 @@
++---
++'@jp/api': minor
++---
++
++# F1.11 — base de la vitrine
++
++Issue #65. `shop.description` (500 caractères), slug jamais en forme
++d'uuid, index partiel de la grille.
+diff --git a/apps/api/test/vitrine-schema.test.ts b/apps/api/test/vitrine-schema.test.ts
+new file mode 100644
+index 0000000..608670c
+--- /dev/null
++++ b/apps/api/test/vitrine-schema.test.ts
+@@ -0,0 +1,50 @@
++/** F1.11 — ce que la base garantit de la vitrine (RV-3, RV-4, D3) */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++
++let base: BaseDeTest;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++});
++
++afterAll(async () => {
++  await base?.arreter();
++});
++
++const CHECK = { code: '23514' };
++
++async function uneBoutique(slug = `v-${crypto.randomUUID()}`) {
++  const u = await base.prisma.user.create({ data: { email: `vs-${crypto.randomUUID()}@jp.mg` } });
++  return base.appli.query<{ id: string }>(
++    `INSERT INTO shop (id, user_id, name, slug) VALUES (gen_random_uuid(), $1, 'B', $2) RETURNING id`,
++    [u.id, slug],
++  );
++}
++
++describe('F1.11 — la boutique', () => {
++  it('D3 — description : 500 caractères permis, 501 refusés', async () => {
++    const { rows } = await uneBoutique();
++    const id = rows[0]!.id;
++    await base.appli.query(`UPDATE shop SET description = $2 WHERE id = $1`, [id, 'é'.repeat(500)]);
++    await expect(
++      base.appli.query(`UPDATE shop SET description = $2 WHERE id = $1`, [id, 'é'.repeat(501)]),
++    ).rejects.toMatchObject(CHECK);
++  });
++
++  it('RV-3 — un slug en forme d’uuid est refusé, majuscules comprises', async () => {
++    await expect(uneBoutique(crypto.randomUUID())).rejects.toMatchObject(CHECK);
++    await expect(uneBoutique(crypto.randomUUID().toUpperCase())).rejects.toMatchObject(CHECK);
++    await uneBoutique(`robe-${crypto.randomUUID()}`);
++  });
++});
++
++describe('F1.11 — la grille', () => {
++  it('D4 — l’index partiel de la vitrine existe, sur les seuls articles en ligne', async () => {
++    const { rows } = await base.proprietaire.query<{ indexdef: string }>(
++      `SELECT indexdef FROM pg_indexes WHERE indexname = 'article_vitrine_idx'`,
++    );
++    expect(rows[0]?.indexdef).toMatch(/shop_id, published_at DESC, id DESC/);
++    expect(rows[0]?.indexdef).toMatch(/status = 'online'/);
++  });
++});
+diff --git a/docs/specs/F1.11-vitrine.md b/docs/specs/F1.11-vitrine.md
+index 9912f1d..e428873 100644
+--- a/docs/specs/F1.11-vitrine.md
++++ b/docs/specs/F1.11-vitrine.md
+@@ -160,3 +160,12 @@ fiche publique, description ; `delaiEnJours`, `PATHS`) — tests
+ `lire`, `articles`, `avis`, `directs`, `fiche`, `fixerDescription`) —
+ signatures, exposé par la façade (`vitrine`) ; mobile `features/vitrine`
+ et son client public `ClientVitrine` (aucun jeton envoyé).
++
++**Base (#65).** Migration `20261013100000_f1_11_vitrine` (+ `down.sql`) :
++`shop.description` et `CHECK` 500 caractères ; `CHECK shop_slug_pas_uuid`
++(un slug en forme d'uuid serait lu comme un identifiant, RV-3) ; index
++partiel `article_vitrine_idx (shop_id, published_at DESC, id DESC) WHERE
++status = 'online' AND deleted_at IS NULL` ; l'unité de
++`average_shipping_delay` (heures) écrite en commentaire de colonne et dans
++le schéma. Aucun `CHECK` de format sur le slug : les boutiques existantes
++n'ont pas été créées par `slugDe`. Tests : `test/vitrine-schema.test.ts` (3).
+diff --git a/prisma/migrations/20261013100000_f1_11_vitrine/down.sql b/prisma/migrations/20261013100000_f1_11_vitrine/down.sql
+new file mode 100644
+index 0000000..3b15962
+--- /dev/null
++++ b/prisma/migrations/20261013100000_f1_11_vitrine/down.sql
+@@ -0,0 +1,12 @@
++-- Inverse de 20261013100000_f1_11_vitrine/migration.sql.
++-- À jouer à la main (psql, propriétaire), puis :
++--   DELETE FROM _prisma_migrations WHERE migration_name = '20261013100000_f1_11_vitrine';
++-- Les descriptions saisies sont perdues. Les slugs préfixés « b- » par la
++-- migration le restent (rien ne distingue un « b- » ajouté d'un « b- » choisi).
++BEGIN;
++COMMENT ON COLUMN "shop"."average_shipping_delay" IS NULL;
++DROP INDEX "article_vitrine_idx";
++ALTER TABLE "shop" DROP CONSTRAINT "shop_slug_pas_uuid";
++ALTER TABLE "shop" DROP CONSTRAINT "shop_description_longueur";
++ALTER TABLE "shop" DROP COLUMN "description";
++COMMIT;
+diff --git a/prisma/migrations/20261013100000_f1_11_vitrine/migration.sql b/prisma/migrations/20261013100000_f1_11_vitrine/migration.sql
+new file mode 100644
+index 0000000..5e0b456
+--- /dev/null
++++ b/prisma/migrations/20261013100000_f1_11_vitrine/migration.sql
+@@ -0,0 +1,29 @@
++-- F1.11 — vitrine publique de la boutique (issue #65).
++-- Spec : docs/specs/F1.11-vitrine.md §2 RV-3, RV-4, §3 D3, D4, D6.
++
++-- D3 — « À propos » : la présentation de la boutique, 500 caractères au plus.
++ALTER TABLE "shop" ADD COLUMN "description" TEXT;
++ALTER TABLE "shop" ADD CONSTRAINT "shop_description_longueur"
++  CHECK ("description" IS NULL OR char_length("description") <= 500);
++
++-- RV-3 — `/boutiques/:ref` lit un identifiant OU un slug : un slug qui a la
++-- forme d'un uuid serait pris pour un identifiant, et la boutique deviendrait
++-- injoignable par son lien. `slugDe` peut en produire un (une boutique
++-- nommée comme un uuid) ; la base le refuse, le service ajoute un suffixe.
++-- Revue — une boutique existante qui aurait déjà un tel slug est préfixée
++-- d'abord, sinon le CHECK échouerait à la migration. Son ancien lien casse :
++-- il était déjà injoignable par `/boutiques/:ref` (lu comme un identifiant).
++UPDATE "shop" SET "slug" = 'b-' || "slug"
++ WHERE "slug" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
++ALTER TABLE "shop" ADD CONSTRAINT "shop_slug_pas_uuid"
++  CHECK ("slug" !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$');
++
++-- RV-4, D4 — la grille de la vitrine, la page la plus lue : les articles en
++-- ligne d'une boutique, les plus récemment publiés d'abord. Partiel : les
++-- brouillons et masqués n'y entrent jamais.
++CREATE INDEX "article_vitrine_idx" ON "article" ("shop_id", "published_at" DESC, "id" DESC)
++  WHERE "status" = 'online' AND "deleted_at" IS NULL;
++
++-- D6 — l'unité du délai d'expédition moyen, jusqu'ici non écrite.
++COMMENT ON COLUMN "shop"."average_shipping_delay" IS
++  'Délai moyen entre paiement et expédition, en HEURES. Dénormalisé, tâche quotidienne (F5.9).';
+diff --git a/prisma/schema.prisma b/prisma/schema.prisma
+index 5e2e2f8..ccc9bb8 100644
+--- a/prisma/schema.prisma
++++ b/prisma/schema.prisma
+@@ -815,9 +815,14 @@ model Shop {
+   userId String @unique @map("user_id") @db.Uuid
+ 
+   name String
+-  /// Dans les URL publiques. Ne change pas sans redirection.
++  /// Dans les URL publiques. Ne change pas sans redirection. Jamais la forme
++  /// d'un uuid (`CHECK shop_slug_pas_uuid`, F1.11 RV-3) : `/boutiques/:ref`
++  /// prend l'un ou l'autre.
+   slug String @unique
+ 
++  /// F1.11 (D3) — « À propos », 500 caractères au plus (`CHECK`).
++  description String?
++
+   /// **Le logo.** Facultatif : une boutique ouvre avant d'avoir une image, et
+   /// bloquer l'ouverture sur un fichier manquant coûterait des vendeuses.
+   /// L'affichage retombe sur l'initiale du nom.
+@@ -846,7 +851,8 @@ model Shop {
+   /// l'acheteuse** (`DP-07`) — il n'y a plus ni séquestre ni arbitre.
+   trustScore           Decimal @default(0) @map("trust_score") @db.Decimal(4, 2)
+   reportRate           Decimal @default(0) @map("report_rate") @db.Decimal(5, 4)
+-  /// **Dénormalisé**, tâche quotidienne — affiché AVANT achat (F5.9).
++  /// **Dénormalisé**, tâche quotidienne — affiché AVANT achat (F5.9). En
++  /// **heures** (F1.11 D6) ; l'écran l'arrondit en jours.
+   averageShippingDelay Int?    @map("average_shipping_delay")
+   /// **Dénormalisé** — abonnés au sens social, pas l'abonnement payant.
+   followersCount       Int     @default(0) @map("followers_count")
+-- 
+2.43.0
+

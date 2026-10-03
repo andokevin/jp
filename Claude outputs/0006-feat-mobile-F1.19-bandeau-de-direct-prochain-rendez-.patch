@@ -1,0 +1,826 @@
+From e56fd446c5cb467f5b130315c3e9273889cc4d44 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 20:50:21 +0300
+Subject: [PATCH 6/6] =?UTF-8?q?feat(mobile):=20F1.19=20=E2=80=94=20bandeau?=
+ =?UTF-8?q?=20de=20direct,=20prochain=20rendez-vous,=20mes=20ventes=20par?=
+ =?UTF-8?q?=20origine=20(#92)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- vitrine : bandeau « En direct maintenant » ou carte du prochain direct,
+  entre l'en-tête et les onglets — la grille n'est jamais masquée ;
+  vitrine vide avec le partage quand rien n'est prévu ;
+- le pied de liste de la grille (page en cours, échec et « Réessayer »),
+  prévu par la revue de F1.11 et resté non posé, est rétabli ;
+- écran boutique : « Mes ventes », la part hors direct en tête puis les
+  cinq origines (écarté : un graphique, moins lisible sur petit écran).
+
+Revue : prochain direct en jours de calendrier (aujourd'hui, demain, jour,
+date) ; « 1 commande » ; tirer pour rafraîchir relit aussi les ventes ;
+« Mes ventes » en erreur le dit ; étiquettes du lecteur d'écran.
+
+Closes #92
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/frontend-vitrine-catalogue.md      |  8 ++
+ apps/mobile/app/boutique/index.tsx            | 17 ++++-
+ apps/mobile/src/features/catalogue/api.ts     |  8 ++
+ .../catalogue/composants/CarteVentes.tsx      | 71 +++++++++++++++++
+ .../catalogue/ecrans/EcranMesArticles.tsx     |  8 +-
+ .../features/catalogue/hooks/useCatalogue.ts  |  6 ++
+ apps/mobile/src/features/catalogue/index.ts   |  7 +-
+ .../mobile/src/features/catalogue/libelles.ts | 44 +++++++++++
+ .../src/features/catalogue/ventes-vue.test.ts | 60 +++++++++++++++
+ .../src/features/catalogue/ventes-vue.ts      | 53 +++++++++++++
+ .../vitrine/composants/Rendezvous.tsx         | 76 +++++++++++++++++++
+ .../features/vitrine/ecrans/EcranVitrine.tsx  | 19 ++++-
+ apps/mobile/src/features/vitrine/libelles.ts  | 24 ++++++
+ .../src/features/vitrine/vitrine.test.ts      | 29 +++++++
+ apps/mobile/src/features/vitrine/vue.ts       | 22 ++++++
+ docs/specs/F1.19-vitrine-catalogue-dabord.md  | 59 ++++++++++++--
+ 16 files changed, 500 insertions(+), 11 deletions(-)
+ create mode 100644 .changeset/frontend-vitrine-catalogue.md
+ create mode 100644 apps/mobile/src/features/catalogue/composants/CarteVentes.tsx
+ create mode 100644 apps/mobile/src/features/catalogue/ventes-vue.test.ts
+ create mode 100644 apps/mobile/src/features/catalogue/ventes-vue.ts
+ create mode 100644 apps/mobile/src/features/vitrine/composants/Rendezvous.tsx
+
+diff --git a/.changeset/frontend-vitrine-catalogue.md b/.changeset/frontend-vitrine-catalogue.md
+new file mode 100644
+index 0000000..ba97a5c
+--- /dev/null
++++ b/.changeset/frontend-vitrine-catalogue.md
+@@ -0,0 +1,8 @@
++---
++'@jp/mobile': minor
++---
++
++# F1.19 — à l'écran
++
++Issue #92. Bandeau de direct et prochain rendez-vous dans la vitrine,
++vitrine vide utile, « Mes ventes » par origine.
+diff --git a/apps/mobile/app/boutique/index.tsx b/apps/mobile/app/boutique/index.tsx
+index 035fb71..fc4c94b 100644
+--- a/apps/mobile/app/boutique/index.tsx
++++ b/apps/mobile/app/boutique/index.tsx
+@@ -13,6 +13,7 @@ import {
+   useBoutique,
+   useCatalogue,
+   useMesArticles,
++  useTableauDeBord,
+ } from '../../src/features/catalogue/index.js';
+ import { PALETTE } from '../../src/features/identite/theme.js';
+ import { lienVitrine } from '../../src/features/vitrine/index.js';
+@@ -50,23 +51,33 @@ function Liste({
+ }) {
+   const { client, l } = useCatalogue();
+   const liste = useMesArticles(client);
++  // F1.19 (RC-4) — « Mes ventes », relu avec la liste.
++  const ventes = useTableauDeBord(client);
+   const premier = useRef(true);
+   const { recharger } = liste;
++  const rechargerVentes = ventes.recharger;
++  // Revue — un seul « tout relire » : au retour sur l'écran ET au tirage,
++  // la liste et le chiffre ne se contredisent jamais.
++  const toutRecharger = useCallback(() => {
++    recharger();
++    rechargerVentes();
++  }, [recharger, rechargerVentes]);
+   useFocusEffect(
+     useCallback(() => {
+       if (premier.current) {
+         premier.current = false;
+         return;
+       }
+-      recharger();
+-    }, [recharger]),
++      toutRecharger();
++    }, [toutRecharger]),
+   );
+   return (
+     <EcranMesArticles
+       l={l}
+       titre={titre}
+       liste={liste.etat}
+-      surRecharger={recharger}
++      ventes={ventes.etat}
++      surRecharger={toutRecharger}
+       surNouvel={() => router.push('/boutique/nouveau')}
+       surExpress={() => router.push('/boutique/express')}
+       surStock={() => router.push('/boutique/stock')}
+diff --git a/apps/mobile/src/features/catalogue/api.ts b/apps/mobile/src/features/catalogue/api.ts
+index 0237069..2f139d9 100644
+--- a/apps/mobile/src/features/catalogue/api.ts
++++ b/apps/mobile/src/features/catalogue/api.ts
+@@ -12,6 +12,7 @@
+ import {
+   article,
+   category,
++  dashboard,
+   HEADERS,
+   stock,
+   storefront,
+@@ -96,6 +97,13 @@ export class ClientCatalogue {
+     );
+   }
+ 
++  /** F1.19 (RC-4) — le chiffre des 30 derniers jours par origine. */
++  async tableauDeBord(): Promise<dashboard.TableauDeBord> {
++    return dashboard.TableauDeBordSchema.parse(
++      await this.appeler('GET', dashboard.PATHS.tableauDeBord),
++    );
++  }
++
+   /** F1.11 (D3) — « À propos » ; une chaîne vide efface. Rend la boutique. */
+   async fixerPresentation(description: string, cle?: string): Promise<article.ShopOwn> {
+     return article.ShopOwnSchema.parse(
+diff --git a/apps/mobile/src/features/catalogue/composants/CarteVentes.tsx b/apps/mobile/src/features/catalogue/composants/CarteVentes.tsx
+new file mode 100644
+index 0000000..38b3abc
+--- /dev/null
++++ b/apps/mobile/src/features/catalogue/composants/CarteVentes.tsx
+@@ -0,0 +1,71 @@
++/** F1.19 (RC-4, design §4) — « Mes ventes » : la part hors direct en tête, puis les origines. */
++import { Pressable, StyleSheet, Text, View } from 'react-native';
++import type { dashboard } from '@jp/contracts';
++
++import { PALETTE, RAYONS } from '../../identite/theme.js';
++import type { Chargement } from '../hooks/useCatalogue.js';
++import type { LibellesArticle } from '../libelles.js';
++import { lignesVentes, type LigneVentes } from '../ventes-vue.js';
++
++function Ligne({ v, fort }: { readonly v: LigneVentes; readonly fort?: boolean }) {
++  return (
++    <View style={styles.ligne} accessible accessibilityLabel={v.lu}>
++      <Text style={[styles.texte, fort && styles.fort]}>{v.libelle}</Text>
++      <Text style={[styles.gris, fort && styles.fort]}>{v.commandes}</Text>
++      <Text style={[styles.chiffre, fort && styles.fort]}>{v.chiffre}</Text>
++    </View>
++  );
++}
++
++export function CarteVentes(props: {
++  readonly l: LibellesArticle;
++  readonly ventes: Chargement<dashboard.TableauDeBord>;
++  readonly surReessayer: () => void;
++}) {
++  const { l, ventes } = props;
++  if (ventes.etat === 'chargement') return null;
++  // Revue — un échec se dit, au lieu de faire disparaître le bloc.
++  if (ventes.etat !== 'pret') {
++    return (
++      <Pressable onPress={props.surReessayer} accessibilityRole="button" style={styles.carte}>
++        <Text style={styles.gris}>
++          {ventes.etat === 'horsLigne' ? l.horsLigne : l.ventesErreur}{' '}
++          <Text style={styles.lien}>{l.reessayer}</Text>
++        </Text>
++      </Pressable>
++    );
++  }
++  const v = lignesVentes(l, ventes.donnee);
++  return (
++    <View style={styles.carte}>
++      <Text style={styles.section}>{l.mesVentes}</Text>
++      <Text style={styles.titre}>{v.titre}</Text>
++      {ventes.donnee.total.orders > 0 ? (
++        <>
++          {v.lignes.map((x) => (
++            <Ligne key={x.libelle} v={x} />
++          ))}
++          <Ligne v={v.total} fort />
++        </>
++      ) : null}
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  carte: {
++    gap: 6,
++    padding: 12,
++    marginBottom: 12,
++    borderRadius: RAYONS.carte,
++    backgroundColor: PALETTE.fondBandeau,
++  },
++  section: { fontSize: 13, fontWeight: '700', color: PALETTE.texteSecondaire },
++  titre: { fontSize: 20, fontWeight: '700', color: PALETTE.texte },
++  ligne: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 28 },
++  texte: { flex: 1, fontSize: 15, color: PALETTE.texte },
++  gris: { fontSize: 14, color: PALETTE.texteSecondaire },
++  chiffre: { minWidth: 96, textAlign: 'right', fontSize: 15, color: PALETTE.texte },
++  fort: { fontWeight: '700' },
++  lien: { color: PALETTE.texte, textDecorationLine: 'underline' },
++});
+diff --git a/apps/mobile/src/features/catalogue/ecrans/EcranMesArticles.tsx b/apps/mobile/src/features/catalogue/ecrans/EcranMesArticles.tsx
+index f51cca0..5f43bfc 100644
+--- a/apps/mobile/src/features/catalogue/ecrans/EcranMesArticles.tsx
++++ b/apps/mobile/src/features/catalogue/ecrans/EcranMesArticles.tsx
+@@ -3,11 +3,12 @@
+  * « Brouillon », et ce qui manque pour publier. Les quatre états.
+  */
+ import { FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+-import type { article } from '@jp/contracts';
++import type { article, dashboard } from '@jp/contracts';
+ 
+ import { PageVerification } from '../../verification/composants/cadre.js';
+ import { BoutonPrincipal } from '../../identite/composants/champs.js';
+ import { PALETTE, RAYONS } from '../../identite/theme.js';
++import { CarteVentes } from '../composants/CarteVentes.js';
+ import { PastilleEtat } from '../composants/PastilleEtat.js';
+ import { formaterPrix } from '../formulaire.js';
+ import type { Chargement } from '../hooks/useCatalogue.js';
+@@ -25,6 +26,8 @@ export function EcranMesArticles(props: {
+   readonly surOuvrir: (id: string) => void;
+   readonly surRetour: () => void;
+   /** F1.11 (RV-9) — « Voir ma vitrine », « Partager le lien », « Présentation ». */
++  /** F1.19 (RC-4) — « Mes ventes ». */
++  readonly ventes?: Chargement<dashboard.TableauDeBord>;
+   readonly vitrine?: {
+     readonly surVoir: () => void;
+     readonly surPartager: () => void;
+@@ -58,6 +61,9 @@ export function EcranMesArticles(props: {
+         </View>
+       }
+     >
++      {props.ventes ? (
++        <CarteVentes l={l} ventes={props.ventes} surReessayer={props.surRecharger} />
++      ) : null}
+       {props.vitrine ? (
+         <View style={styles.vitrine}>
+           {[
+diff --git a/apps/mobile/src/features/catalogue/hooks/useCatalogue.ts b/apps/mobile/src/features/catalogue/hooks/useCatalogue.ts
+index 0171b16..dac866e 100644
+--- a/apps/mobile/src/features/catalogue/hooks/useCatalogue.ts
++++ b/apps/mobile/src/features/catalogue/hooks/useCatalogue.ts
+@@ -60,3 +60,9 @@ export function useMesArticles(client: ClientCatalogue) {
+   const lire = useCallback(() => client.lister(), [client]);
+   return useCharge(lire);
+ }
++
++/** F1.19 (RC-4) — « Mes ventes » : relu à chaque ouverture de l'écran boutique. */
++export function useTableauDeBord(client: ClientCatalogue) {
++  const lire = useCallback(() => client.tableauDeBord(), [client]);
++  return useCharge(lire);
++}
+diff --git a/apps/mobile/src/features/catalogue/index.ts b/apps/mobile/src/features/catalogue/index.ts
+index b60247b..747fff4 100644
+--- a/apps/mobile/src/features/catalogue/index.ts
++++ b/apps/mobile/src/features/catalogue/index.ts
+@@ -16,5 +16,10 @@ export { EcranArticle } from './ecrans/EcranArticle.js';
+ export { EcranExpress } from './ecrans/EcranExpress.js';
+ export { EcranStock } from './ecrans/EcranStock.js';
+ export { EcranPresentation } from './ecrans/EcranPresentation.js';
+-export { useBoutique, useClientCatalogue, useMesArticles } from './hooks/useCatalogue.js';
++export {
++  useBoutique,
++  useClientCatalogue,
++  useMesArticles,
++  useTableauDeBord,
++} from './hooks/useCatalogue.js';
+ export { FournisseurCatalogue, useCatalogue } from './contexte.js';
+diff --git a/apps/mobile/src/features/catalogue/libelles.ts b/apps/mobile/src/features/catalogue/libelles.ts
+index 1bb5f35..c90ce64 100644
+--- a/apps/mobile/src/features/catalogue/libelles.ts
++++ b/apps/mobile/src/features/catalogue/libelles.ts
+@@ -31,6 +31,20 @@ export interface LibellesArticle {
+   readonly peuDePhotos: string;
+   readonly achatFiche: string;
+   readonly achatFicheNon: string;
++  // ── F1.19 — « Mes ventes » ──────────────────────────────────────────────
++  readonly mesVentes: string;
++  /** « Hors direct : {p} % » */
++  readonly horsDirect: string;
++  readonly aucuneVente: string;
++  readonly origines: Readonly<Record<'direct' | 'catalogue' | 'clip' | 'story' | 'event', string>>;
++  /** « {n} commandes » */
++  readonly commandes: string;
++  /** « 1 commande » */
++  readonly commandeUne: string;
++  /** « {origine} : aucune commande » (lecteur d'écran). */
++  readonly aucuneCommande: string;
++  readonly ventesErreur: string;
++  readonly total: string;
+   /** F1.11 (RV-9) — un appui depuis l'écran boutique. */
+   readonly voirVitrine: string;
+   readonly partagerLien: string;
+@@ -180,6 +194,21 @@ export const LIBELLES_ARTICLE: Readonly<Record<ScreenLanguage, LibellesArticle>>
+     peuDePhotos: 'Les articles avec 3 photos ou plus se vendent mieux.',
+     achatFiche: 'Achetable depuis la fiche, hors direct',
+     achatFicheNon: 'Cet article ne s’achètera que pendant vos directs.',
++    mesVentes: 'MES VENTES — 30 DERNIERS JOURS',
++    horsDirect: 'Hors direct : {p} %',
++    aucuneVente: 'Aucune vente sur les 30 derniers jours.',
++    origines: {
++      direct: 'Direct',
++      catalogue: 'Catalogue',
++      clip: 'Clip',
++      story: 'Story',
++      event: 'Événement',
++    },
++    commandes: '{n} commandes',
++    commandeUne: '1 commande',
++    aucuneCommande: '{origine} : aucune commande',
++    ventesErreur: 'Ventes indisponibles pour l’instant.',
++    total: 'Total',
+     voirVitrine: 'Voir ma vitrine',
+     partagerLien: 'Partager le lien',
+     presentation: 'Présentation',
+@@ -324,6 +353,21 @@ export const LIBELLES_ARTICLE: Readonly<Record<ScreenLanguage, LibellesArticle>>
+     peuDePhotos: 'Mora lafo kokoa ny entana misy sary 3 na mihoatra.',
+     achatFiche: 'Azo vidina amin’ny pejiny, ivelan’ny mivantana',
+     achatFicheNon: 'Mandritra ny mivantanao ihany no hivarotra ity.',
++    mesVentes: 'NY VAROTRAKO — 30 ANDRO FARANY',
++    horsDirect: 'Ivelan’ny mivantana : {p} %',
++    aucuneVente: 'Tsy nisy varotra tao anatin’ny 30 andro.',
++    origines: {
++      direct: 'Mivantana',
++      catalogue: 'Katalaogy',
++      clip: 'Clip',
++      story: 'Story',
++      event: 'Hetsika',
++    },
++    commandes: 'Kaomandy {n}',
++    commandeUne: 'Kaomandy 1',
++    aucuneCommande: '{origine} : tsy misy kaomandy',
++    ventesErreur: 'Tsy azo jerena aloha ny varotra.',
++    total: 'Totaliny',
+     voirVitrine: 'Jereo ny fivarotako',
+     partagerLien: 'Zarao ny rohy',
+     presentation: 'Fampahafantarana',
+diff --git a/apps/mobile/src/features/catalogue/ventes-vue.test.ts b/apps/mobile/src/features/catalogue/ventes-vue.test.ts
+new file mode 100644
+index 0000000..db5c9ec
+--- /dev/null
++++ b/apps/mobile/src/features/catalogue/ventes-vue.test.ts
+@@ -0,0 +1,60 @@
++/** F1.19 — « Mes ventes » (RC-4, design §4) */
++import { describe, expect, it } from 'vitest';
++import { dashboard } from '@jp/contracts';
++
++import { LIBELLES_ARTICLE } from './libelles.js';
++import { lignesVentes, pourcent } from './ventes-vue.js';
++
++const fr = LIBELLES_ARTICLE.fr;
++
++describe('F1.19 — mes ventes', () => {
++  it('la part hors direct en pourcentage entier ; sans vente, la phrase', () => {
++    expect(pourcent(700)).toBe(70);
++    expect(pourcent(333)).toBe(33);
++    const origines = [...dashboard.completerOrigines([])];
++    expect(
++      lignesVentes(fr, {
++        periodeJours: 30,
++        origines,
++        total: { orders: 0, revenueAriary: 0 },
++        partHorsDirectPourMille: null,
++      }).titre,
++    ).toBe('Aucune vente sur les 30 derniers jours.');
++  });
++
++  it('une ligne par origine, « — » à zéro, le total', () => {
++    const v = lignesVentes(fr, {
++      periodeJours: 30,
++      origines: [
++        ...dashboard.completerOrigines([
++          { origin: 'direct', orders: 3, revenueAriary: 90_000 },
++          { origin: 'catalogue', orders: 5, revenueAriary: 210_000 },
++        ]),
++      ],
++      total: { orders: 8, revenueAriary: 300_000 },
++      partHorsDirectPourMille: 700,
++    });
++    expect(v.titre).toBe('Hors direct : 70 %');
++    expect(v.lignes[0]).toMatchObject({ libelle: 'Direct', commandes: '3 commandes' });
++    expect(v.lignes[0]?.chiffre).toMatch(/^90\s?000 Ar$/);
++    expect(v.lignes[2]).toEqual({
++      libelle: 'Clip',
++      commandes: '—',
++      chiffre: '',
++      lu: 'Clip : aucune commande',
++    });
++    expect(v.total.commandes).toBe('8 commandes');
++  });
++
++  it('revue — « 1 commande » au singulier', () => {
++    const v = lignesVentes(fr, {
++      periodeJours: 30,
++      origines: [
++        ...dashboard.completerOrigines([{ origin: 'clip', orders: 1, revenueAriary: 5_000 }]),
++      ],
++      total: { orders: 1, revenueAriary: 5_000 },
++      partHorsDirectPourMille: 1000,
++    });
++    expect(v.lignes[2]?.commandes).toBe('1 commande');
++  });
++});
+diff --git a/apps/mobile/src/features/catalogue/ventes-vue.ts b/apps/mobile/src/features/catalogue/ventes-vue.ts
+new file mode 100644
+index 0000000..5e7cf6c
+--- /dev/null
++++ b/apps/mobile/src/features/catalogue/ventes-vue.ts
+@@ -0,0 +1,53 @@
++/** F1.19 (design §4) — « Mes ventes », sans écran. */
++import type { dashboard } from '@jp/contracts';
++
++import { formaterPrix } from './formulaire.js';
++import type { LibellesArticle } from './libelles.js';
++
++/** Le pour mille en pourcentage entier (700 ‰ → 70). */
++export const pourcent = (pourMille: number) => Math.round(pourMille / 10);
++
++export interface LigneVentes {
++  readonly libelle: string;
++  /** « — » pour une origine à zéro. */
++  readonly commandes: string;
++  readonly chiffre: string;
++  /** Ce que lit le lecteur d'écran (« — » serait lu « tiret »). */
++  readonly lu: string;
++}
++
++export function lignesVentes(
++  l: LibellesArticle,
++  t: dashboard.TableauDeBord,
++): {
++  readonly titre: string;
++  readonly lignes: readonly LigneVentes[];
++  readonly total: LigneVentes;
++} {
++  const ligne = (libelle: string, orders: number, revenue: number): LigneVentes => {
++    if (orders === 0) {
++      return {
++        libelle,
++        commandes: '—',
++        chiffre: '',
++        lu: l.aucuneCommande.replace('{origine}', libelle),
++      };
++    }
++    // Revue — « 1 commande », pas « 1 commandes ».
++    const commandes = orders === 1 ? l.commandeUne : l.commandes.replace('{n}', String(orders));
++    const chiffre = `${formaterPrix(revenue)} Ar`;
++    return { libelle, commandes, chiffre, lu: `${libelle} : ${commandes}, ${chiffre}` };
++  };
++  return {
++    // Revue — « aucune vente » d'après les COMMANDES : des commandes à 0 Ar
++    // (remise totale) ne sont pas « aucune vente ».
++    titre:
++      t.total.orders === 0 || t.partHorsDirectPourMille === null
++        ? t.total.orders === 0
++          ? l.aucuneVente
++          : l.horsDirect.replace('{p}', '0')
++        : l.horsDirect.replace('{p}', String(pourcent(t.partHorsDirectPourMille))),
++    lignes: t.origines.map((o) => ligne(l.origines[o.origin], o.orders, o.revenueAriary)),
++    total: ligne(l.total, t.total.orders, t.total.revenueAriary),
++  };
++}
+diff --git a/apps/mobile/src/features/vitrine/composants/Rendezvous.tsx b/apps/mobile/src/features/vitrine/composants/Rendezvous.tsx
+new file mode 100644
+index 0000000..977164c
+--- /dev/null
++++ b/apps/mobile/src/features/vitrine/composants/Rendezvous.tsx
+@@ -0,0 +1,76 @@
++/**
++ * F1.19 — le bandeau du direct en cours (RC-1 : entre l'en-tête et les
++ * onglets, la grille jamais masquée) et la carte du prochain direct (RC-2).
++ */
++import { StyleSheet, Text, View } from 'react-native';
++import type { storefront } from '@jp/contracts';
++
++import { PALETTE, RAYONS } from '../../identite/theme.js';
++import type { LibellesVitrine } from '../libelles.js';
++import { quandDirect } from '../vue.js';
++
++const ROUGE = '#C62828';
++
++export function Rendezvous(props: {
++  readonly l: LibellesVitrine;
++  readonly live: storefront.StorefrontHeader['live'];
++}) {
++  const { l, live } = props;
++  if (live.now) {
++    return (
++      <View
++        style={styles.bandeau}
++        accessible
++        accessibilityRole="text"
++        accessibilityLabel={`${l.enDirectMaintenant} : ${live.now.title}`}
++      >
++        <Text style={styles.bandeauTexte}>
++          ● {l.enDirectMaintenant.toUpperCase()}
++          <Text style={styles.bandeauTitre}> {live.now.title}</Text>
++        </Text>
++      </View>
++    );
++  }
++  if (live.next) return <ProchainDirect l={l} next={live.next} />;
++  return null;
++}
++
++export function ProchainDirect(props: {
++  readonly l: LibellesVitrine;
++  readonly next: NonNullable<storefront.StorefrontHeader['live']['next']>;
++}) {
++  const { l, next } = props;
++  const texte = l.prochainDirect.replace('{quand}', quandDirect(l, next.scheduledStartAt));
++  return (
++    // Revue — l'étiquette entière : sur iOS, VoiceOver lirait l'émoji.
++    <View style={styles.carte} accessible accessibilityLabel={`${texte} : ${next.title}`}>
++      <Text style={styles.carteTitre}>
++        <Text importantForAccessibility="no">📅 </Text>
++        {texte}
++      </Text>
++      <Text style={styles.texte}>{next.title}</Text>
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  bandeau: {
++    marginHorizontal: 16,
++    marginTop: 12,
++    padding: 12,
++    borderRadius: RAYONS.carte,
++    backgroundColor: ROUGE,
++  },
++  bandeauTexte: { fontSize: 14, fontWeight: '700', color: '#FFFFFF' },
++  bandeauTitre: { fontWeight: '400' },
++  carte: {
++    marginHorizontal: 16,
++    marginTop: 12,
++    padding: 12,
++    gap: 2,
++    borderRadius: RAYONS.carte,
++    backgroundColor: PALETTE.fondBandeau,
++  },
++  carteTitre: { fontSize: 15, fontWeight: '700', color: PALETTE.texte },
++  texte: { fontSize: 15, color: PALETTE.texte },
++});
+diff --git a/apps/mobile/src/features/vitrine/ecrans/EcranVitrine.tsx b/apps/mobile/src/features/vitrine/ecrans/EcranVitrine.tsx
+index 058f167..660fd12 100644
+--- a/apps/mobile/src/features/vitrine/ecrans/EcranVitrine.tsx
++++ b/apps/mobile/src/features/vitrine/ecrans/EcranVitrine.tsx
+@@ -27,6 +27,7 @@ import {
+   PiedSuite,
+ } from '../composants/ContenusOnglets.js';
+ import { EnteteBoutique } from '../composants/EnteteBoutique.js';
++import { Rendezvous } from '../composants/Rendezvous.js';
+ import { OngletsVitrine } from '../composants/OngletsVitrine.js';
+ import { VignetteArticle } from '../composants/VignetteArticle.js';
+ import { useOnglet, useVitrine } from '../hooks/useVitrine.js';
+@@ -115,6 +116,8 @@ export function EcranVitrine(props: {
+         </View>
+       ) : null}
+       <EnteteBoutique l={l} langue={props.langue} h={h} surPartager={partager} />
++      {/* F1.19 (RC-1, RC-2) — entre l'en-tête et les onglets : la grille reste entière. */}
++      <Rendezvous l={l} live={h.live} />
+       <OngletsVitrine l={l} actif={onglet} surChoisir={choisir} />
+     </View>
+   );
+@@ -122,13 +125,27 @@ export function EcranVitrine(props: {
+   const pied =
+     onglet === 'articles' ? (
+       v.tuiles.length === 0 && !v.aUneSuite ? (
++        // F1.19 (RC-3) — jamais une page blanche : le prochain direct est déjà
++        // en carte au-dessus ; sans lui, le partage de la boutique.
+         <View style={styles.centre}>
+           <Text style={styles.titre}>{l.videArticles}</Text>
+           <Text style={styles.gris}>
+             {l.videArticlesCorps.replace('{boutique}', h.boutique.nom)}
+           </Text>
++          {h.live.next || h.live.now ? null : (
++            <>
++              <Text style={styles.gris}>{l.revenezBientot}</Text>
++              <Pressable onPress={partager} accessibilityRole="button" style={styles.bouton}>
++                <Text style={styles.boutonTexte}>{l.partagerBoutique}</Text>
++              </Pressable>
++            </>
++          )}
+         </View>
+-      ) : null
++      ) : (
++        // F1.11 (revue, oublié à l'intégration) — la page suivante en cours,
++        // ou son échec et « Réessayer ».
++        <PiedSuite l={l} enCours={v.enSuite} echec={v.erreurSuite} surReessayer={v.suite} />
++      )
+     ) : onglet === 'avis' ? (
+       <EtatLecture
+         l={l}
+diff --git a/apps/mobile/src/features/vitrine/libelles.ts b/apps/mobile/src/features/vitrine/libelles.ts
+index c58d3b0..0b5d285 100644
+--- a/apps/mobile/src/features/vitrine/libelles.ts
++++ b/apps/mobile/src/features/vitrine/libelles.ts
+@@ -67,6 +67,16 @@ export interface LibellesVitrine {
+   readonly verdicts: Readonly<Record<'proche' | 'plus_petit' | 'plus_grand', string>>;
+   /** « votre tour de poitrine : {n} cm » */
+   readonly votre: Readonly<Record<'chest' | 'waist' | 'hips', string>>;
++  // ── F1.19 ──────────────────────────────────────────────────────────────
++  readonly enDirectMaintenant: string;
++  /** « Prochain direct — {quand} » */
++  readonly prochainDirect: string;
++  readonly revenezBientot: string;
++  readonly partagerBoutique: string;
++  /** dimanche … samedi (l'ordre de `Date.getDay`). */
++  readonly joursSemaine: readonly string[];
++  readonly aujourdhui: string;
++  readonly demain: string;
+   readonly mois: readonly string[];
+ }
+ 
+@@ -139,6 +149,13 @@ export const LIBELLES_VITRINE: Readonly<Record<ScreenLanguage, LibellesVitrine>>
+       waist: 'votre tour de taille : {n} cm',
+       hips: 'votre tour de hanches : {n} cm',
+     },
++    enDirectMaintenant: 'En direct maintenant',
++    prochainDirect: 'Prochain direct — {quand}',
++    revenezBientot: 'Revenez bientôt.',
++    partagerBoutique: 'Partager la boutique',
++    aujourdhui: 'aujourd’hui',
++    demain: 'demain',
++    joursSemaine: ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'],
+     mois: [
+       'janvier',
+       'février',
+@@ -222,6 +239,13 @@ export const LIBELLES_VITRINE: Readonly<Record<ScreenLanguage, LibellesVitrine>>
+       waist: 'ny refin’ny andilanao : {n} cm',
+       hips: 'ny refin’ny valahanao : {n} cm',
+     },
++    enDirectMaintenant: 'Mivantana izao',
++    prochainDirect: 'Mivantana manaraka — {quand}',
++    revenezBientot: 'Miverena tsy ho ela.',
++    partagerBoutique: 'Zarao ny fivarotana',
++    aujourdhui: 'anio',
++    demain: 'rahampitso',
++    joursSemaine: ['alahady', 'alatsinainy', 'talata', 'alarobia', 'alakamisy', 'zoma', 'asabotsy'],
+     mois: [
+       'janoary',
+       'febroary',
+diff --git a/apps/mobile/src/features/vitrine/vitrine.test.ts b/apps/mobile/src/features/vitrine/vitrine.test.ts
+index 6a00c60..3808488 100644
+--- a/apps/mobile/src/features/vitrine/vitrine.test.ts
++++ b/apps/mobile/src/features/vitrine/vitrine.test.ts
+@@ -11,6 +11,7 @@ import {
+   initiale,
+   lienVitrine,
+   MemoireFiches,
++  quandDirect,
+   MemoireVitrines,
+   uneDecimale,
+ } from './vue.js';
+@@ -66,6 +67,34 @@ describe('F1.11 — l’en-tête (design §1, RV-7)', () => {
+   });
+ });
+ 
++describe('F1.19 — le prochain direct (design §2)', () => {
++  it('le jour dans les 7 jours, la date au-delà', () => {
++    const maintenant = new Date(2026, 9, 1, 10, 0); // jeudi 1er octobre
++    expect(quandDirect(fr, new Date(2026, 9, 2, 18, 0).toISOString(), maintenant)).toBe(
++      'demain 18:00',
++    );
++    expect(quandDirect(fr, new Date(2026, 9, 12, 18, 30).toISOString(), maintenant)).toBe(
++      '12/10 · 18:30',
++    );
++    // Revue — jours de calendrier : aujourd'hui, demain, et le même jour de
++    // la semaine suivante n'est pas « jeudi ».
++    expect(quandDirect(fr, new Date(2026, 9, 1, 18, 0).toISOString(), maintenant)).toBe(
++      'aujourd’hui 18:00',
++    );
++    expect(quandDirect(fr, new Date(2026, 9, 3, 9, 0).toISOString(), maintenant)).toBe(
++      'samedi 09:00',
++    );
++    expect(quandDirect(fr, new Date(2026, 9, 8, 9, 0).toISOString(), maintenant)).toBe(
++      '08/10 · 09:00',
++    );
++  });
++
++  it('les sept jours dans les deux langues', () => {
++    expect(LIBELLES_VITRINE.mg.joursSemaine).toHaveLength(7);
++    expect(fr.joursSemaine).toHaveLength(7);
++  });
++});
++
+ describe('F1.11 — mémoire et pages', () => {
+   const v = (id: string, slug: string): storefront.Storefront => ({
+     header: entete({ boutique: { id, nom: 'M', slug, logoUrl: null, verifiee: false } }),
+diff --git a/apps/mobile/src/features/vitrine/vue.ts b/apps/mobile/src/features/vitrine/vue.ts
+index 0f1692b..244552f 100644
+--- a/apps/mobile/src/features/vitrine/vue.ts
++++ b/apps/mobile/src/features/vitrine/vue.ts
+@@ -142,3 +142,25 @@ export function ajouterPage<T extends { readonly id: string }>(
+   const vus = new Set(deja.map((x) => x.id));
+   return [...deja, ...page.filter((x) => !vus.has(x.id))];
+ }
++
++/**
++ * F1.19 (design §2) — « vendredi 18:00 » dans les 7 jours, sinon
++ * « 12/10 · 18:00 ». Heure locale de l'appareil.
++ */
++export function quandDirect(
++  l: LibellesVitrine,
++  iso: string,
++  maintenant: Date = new Date(),
++): string {
++  const d = new Date(iso);
++  const deux = (n: number) => String(n).padStart(2, '0');
++  const heure = `${deux(d.getHours())}:${deux(d.getMinutes())}`;
++  // Revue — l'écart en jours de CALENDRIER (minuit à minuit), pas en
++  // millisecondes : jeudi prochain 9 h n'est pas « jeudi 09:00 » un jeudi.
++  const minuit = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
++  const jours = Math.round((minuit(d) - minuit(maintenant)) / 86_400_000);
++  if (jours === 0) return `${l.aujourdhui} ${heure}`;
++  if (jours === 1) return `${l.demain} ${heure}`;
++  if (jours > 1 && jours < 7) return `${l.joursSemaine[d.getDay()] ?? ''} ${heure}`;
++  return `${deux(d.getDate())}/${deux(d.getMonth() + 1)} · ${heure}`;
++}
+diff --git a/docs/specs/F1.19-vitrine-catalogue-dabord.md b/docs/specs/F1.19-vitrine-catalogue-dabord.md
+index ba2c314..eeffbcb 100644
+--- a/docs/specs/F1.19-vitrine-catalogue-dabord.md
++++ b/docs/specs/F1.19-vitrine-catalogue-dabord.md
+@@ -39,7 +39,7 @@ article en ligne, « Pas encore d'article en ligne », et le prochain direct
+ s'il y en a un ; sinon « Revenez bientôt » et le partage de la boutique.
+ 
+ **RC-4 — Le chiffre par origine** *(R-H2, CA4)* : sur les 30 derniers
+-jours, pour chaque origine, le nombre de commandes et le chiffre d'affaires
++jours (comptés à la date de commande), pour chaque origine, le nombre de commandes et le chiffre d'affaires
+ (prix × quantité − remise de ligne), des seules commandes **payées ou
+ au-delà** (`paid`, `awaiting_threshold`, `preparing`, `shipped`,
+ `delivered`, `confirmed`). La part hors direct (en pour mille) est calculée
+@@ -75,6 +75,14 @@ zéro, dans l'ordre du contrat.
+ serveur aujourd'hui) — à reprendre quand le site public aura son serveur ;
+ la fonction de rendu, pure, y sera déplacée telle quelle.
+ 
++**D4 bis (revue) — Une seule vérité pour le partage** :
++`@jp/contracts/share.ts` porte les pages partageables (`/b/:slug`,
++`/a/:id`…), la locale Open Graph, l'échappement et le rendu ; l'API et
++`apps/web` l'importent (avant, `apps/web` déclarait `/v/:slug`). **Au
++déploiement**, `jp.mg/b/*` et `jp.mg/a/*` doivent être servis par l'API
++(proxy ou redirection) : Facebook relit `og:url`, et une page sans balises
++donnerait une carte vide.
++
+ **D5 — Pas de migration** : les index nécessaires existent
+ (`order_line (shop_id, created_at)`, `live_stream (shop_id,
+ scheduled_start_at)`) ; l'étape base vérifie qu'ils sont là.
+@@ -107,10 +115,12 @@ partHorsDirect(origines) → pour mille | null
+ 
+ **Squelette (#88).** Contrat `dashboard` (`SALE_ORIGINS`,
+ `TableauDeBordSchema`, `partHorsDirect` — `null` sans chiffre —,
+-`completerOrigines`) : `dashboard.test.ts` (2). `catalogue/apercu.ts`,
+-pur et éprouvé dès ici (`echapper`, `resume`, `rendreApercu`) :
+-`test/apercu.test.ts` (3). `catalogue/tableau-de-bord.ts` (`lire`,
+-`STATUTS_VENDUS`) : signature.
++`completerOrigines`) : `dashboard.test.ts` (2). Contrat `share` (revue :
++une seule vérité avec `apps/web`) : pages partageables, `lienVitrine`,
++`lienArticle`, locales Open Graph, `echapper`, `resume`, `imageSure`,
++`balisesApercu`, `pageApercu` — `share.test.ts` (5) ; `apps/web` les
++réexporte. `catalogue/tableau-de-bord.ts` (`lire`, `STATUTS_VENDUS`) :
++signature.
+ 
+ **Base (#89).** Aucune migration (D5) : les index existent,
+ `order_line (shop_id, created_at)` et `live_stream (shop_id,
+@@ -135,3 +145,42 @@ cinq origines), carte d'aperçu.
+   fiche, donc mêmes 404.
+ - Tests : `test/vitrine-catalogue.test.ts` (7) ; routes ouvertes du
+   catalogue : + `/a/:id`, `/b/:ref`.
++
++**Frontend (#92).** Mobile.
++- Vitrine : `Rendezvous` (bandeau rouge du direct en cours, sinon carte du
++  prochain direct) entre l'en-tête et les onglets ; vitrine vide qui
++  propose le partage quand rien n'est prévu ; `quandDirect` (jour de la
++  semaine dans les 7 jours, date au-delà). Le pied de liste de la grille
++  (page suivante en cours ou « Réessayer », revue F1.11) est rétabli : il
++  n'avait pas été posé.
++- Vendeuse : `CarteVentes` sur l'écran boutique (part hors direct en tête,
++  cinq origines, total ; `ventes-vue.ts` pur), relue à chaque retour sur
++  l'écran ; `ClientCatalogue.tableauDeBord`, `useTableauDeBord`.
++- Tests : `ventes-vue.test.ts` (2), `vitrine.test.ts` (+2).
++
++## 7. Revue
++
++Relecture du diff (agent `reviewer`). Aucun bloquant ; quatre points à
++corriger, tous traités :
++
++| Constat | Correction |
++|---|---|
++| Le rendu d'aperçu doublait celui d'`apps/web` (sans `og:locale`) et `apps/web` déclarait `/v/:slug` quand le mobile partage `/b/` | `@jp/contracts/share.ts` : pages partageables, locales, échappement, `balisesApercu`, `pageApercu`, `lienVitrine` / `lienArticle` ; l'API, `apps/web` et le mobile l'importent (D4 bis) |
++| `quandDirect` comptait en millisecondes : « jeudi 09:00 » pour le jeudi suivant | jours de calendrier ; « aujourd'hui », « demain », le jour jusqu'à 6 jours, la date au-delà |
++| « 1 commandes » | singulier (`commandeUne`) |
++| Tirer pour rafraîchir ne relisait pas « Mes ventes » | un seul `toutRecharger` pour le tirage et le retour sur l'écran |
++
++Suggestions retenues : statuts comparés en `order_status[]` (une faute de
++frappe échoue au lieu de ne rien compter) ; produit en `bigint` ; période
++« date de commande » écrite en RC-4 ; direct « en cours » depuis plus de
++12 h ignoré ; plafond propre aux robots d'aperçu (600 / min / réseau) ;
++`content-security-policy` stricte sur les aperçus, image `https` bien
++formée seulement ; test de la 404 sans cache ; étiquettes du lecteur
++d'écran (carte du prochain direct, « aucune commande ») ; « Mes ventes »
++en erreur dit l'erreur et propose « Réessayer » ; « aucune vente »
++d'après le nombre de commandes.
++
++**Laissé ouvert.** Au déploiement, `jp.mg/b/*` et `jp.mg/a/*` servis par
++l'API (D4 bis) ; une 404 d'aperçu répond en JSON (une page HTML d'erreur
++viendra avec le site public) ; bandeau de direct non cliquable tant que le
++direct (tranche 2) n'existe pas ; `BASE_PUBLIQUE` en constante.
+-- 
+2.43.0
+

@@ -1,0 +1,449 @@
+From 7c7d4edf7fb2314bebd4ac48b4bb73f53420c0bf Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 11:06:59 +0300
+Subject: [PATCH 2/6] =?UTF-8?q?chore(squelette):=20F1.10=20=E2=80=94=20con?=
+ =?UTF-8?q?trat=20de=20la=20r=C3=A9servation,=20signatures=20du=20moteur?=
+ =?UTF-8?q?=20et=20du=20travail=20(#58)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- contrat reservation : demande (1 à 10, catalogue ou direct), réponse
+  portant remainingS calculé par le serveur et la position dans la file ;
+- etatMinuteur écrite dès ici : pure — l'écran décompte depuis la
+  réponse, jamais depuis l'horloge du téléphone, et se fige suspendu ;
+- modules/stock/reservations.ts, seul écrivain futur de reserved_quantity,
+  et jobs/expiration-reservation.ts : signatures ;
+- erreurs STOCK_INSUFFISANT, RESERVATION_IMPOSSIBLE, RESERVATION_TERMINEE ;
+  notifications « expirée » et « c'est pour vous », trois langues.
+
+Closes #58
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/squelette-reservation.md         | 10 +++
+ apps/api/src/jobs/expiration-reservation.ts | 20 +++++
+ apps/api/src/modules/stock/erreurs.ts       | 16 ++++
+ apps/api/src/modules/stock/index.ts         |  3 +
+ apps/api/src/modules/stock/reservations.ts  | 91 +++++++++++++++++++++
+ apps/api/test/identite-erreurs.test.ts      |  3 +
+ docs/specs/F1.10-reservation.md             | 10 +++
+ packages/contracts/src/index.ts             |  1 +
+ packages/contracts/src/reservation.test.ts  | 41 ++++++++++
+ packages/contracts/src/reservation.ts       | 83 +++++++++++++++++++
+ packages/i18n/src/messages.ts               | 22 +++++
+ 11 files changed, 300 insertions(+)
+ create mode 100644 .changeset/squelette-reservation.md
+ create mode 100644 apps/api/src/jobs/expiration-reservation.ts
+ create mode 100644 apps/api/src/modules/stock/reservations.ts
+ create mode 100644 packages/contracts/src/reservation.test.ts
+ create mode 100644 packages/contracts/src/reservation.ts
+
+diff --git a/.changeset/squelette-reservation.md b/.changeset/squelette-reservation.md
+new file mode 100644
+index 0000000..07ce482
+--- /dev/null
++++ b/.changeset/squelette-reservation.md
+@@ -0,0 +1,10 @@
++---
++'@jp/contracts': minor
++'@jp/i18n': minor
++'@jp/api': minor
++---
++
++# F1.10 — squelette de la réservation
++
++Issue #58. Contrat `reservation` (minuteur calé sur le serveur), signatures
++du moteur et du travail d'expiration, erreurs et notifications.
+diff --git a/apps/api/src/jobs/expiration-reservation.ts b/apps/api/src/jobs/expiration-reservation.ts
+new file mode 100644
+index 0000000..ce8436b
+--- /dev/null
++++ b/apps/api/src/jobs/expiration-reservation.ts
+@@ -0,0 +1,20 @@
++/**
++ * La file `expiration-reservation` — F1.10 (D4)
++ *
++ * « Le travail le plus critique du projet » (FILES) : s'il prend du retard,
++ * le stock se bloque. Toutes les 5 secondes ; le module `stock` décide,
++ * l'adaptateur relaie. L'expiration paresseuse (RR-7) couvre l'intervalle.
++ */
++import type { Job } from 'bullmq';
++import type { PrismaClient } from '../genere/prisma/client.js';
++import { reservations } from '../modules/stock/index.js';
++
++export const TACHE_EXPIRATION = 'expiration' as const;
++export const PERIODE_EXPIRATION_MS = 5_000;
++
++export function traiterExpirationReservation(db: PrismaClient) {
++  return async (job: Job): Promise<void> => {
++    if (job.name !== TACHE_EXPIRATION) return;
++    await reservations.expirerEchues(db);
++  };
++}
+diff --git a/apps/api/src/modules/stock/erreurs.ts b/apps/api/src/modules/stock/erreurs.ts
+index f15b207..1e16925 100644
+--- a/apps/api/src/modules/stock/erreurs.ts
++++ b/apps/api/src/modules/stock/erreurs.ts
+@@ -15,6 +15,22 @@ export const ERREURS = {
+     new ErreurMetier('VARIANTE_RESERVEE', 409, 'error.variant_reserved', {
+       variables: { variant: variante, reserved },
+     }),
++
++  // ── Réservation (F1.10) ──────────────────────────────────────────────────
++
++  /** RR-5 — le stock physique ne suffit pas : il n'y a rien à attendre. */
++  STOCK_INSUFFISANT: (disponible: number) =>
++    new ErreurMetier('STOCK_INSUFFISANT', 409, 'error.stock_insufficient', {
++      variables: { available: disponible },
++    }),
++
++  /** RR-11 — article hors ligne, boutique gelée, variante retirée. */
++  RESERVATION_IMPOSSIBLE: () =>
++    new ErreurMetier('RESERVATION_IMPOSSIBLE', 409, 'error.reservation_unavailable'),
++
++  /** Annuler une réservation déjà expirée, consommée ou annulée. */
++  RESERVATION_TERMINEE: () =>
++    new ErreurMetier('RESERVATION_TERMINEE', 409, 'error.reservation_over'),
+ } as const;
+ 
+ export type CodeErreur = keyof typeof ERREURS;
+diff --git a/apps/api/src/modules/stock/index.ts b/apps/api/src/modules/stock/index.ts
+index cd644f0..177b0b7 100644
+--- a/apps/api/src/modules/stock/index.ts
++++ b/apps/api/src/modules/stock/index.ts
+@@ -16,6 +16,9 @@
+ export { service } from './service.js';
+ // F1.6 — l'alerte de rupture, pour le travail `alertes-stock`.
+ export * as alertes from './alertes.js';
++// F1.10 — le moteur de réservation.
++export * as reservations from './reservations.js';
++export type { Porteur } from './reservations.js';
+ export { routes } from './routes.js';
+ export { ERREURS } from './erreurs.js';
+ export type { CodeErreur } from './erreurs.js';
+diff --git a/apps/api/src/modules/stock/reservations.ts b/apps/api/src/modules/stock/reservations.ts
+new file mode 100644
+index 0000000..e3c2ceb
+--- /dev/null
++++ b/apps/api/src/modules/stock/reservations.ts
+@@ -0,0 +1,91 @@
++/**
++ * Stock — le moteur de réservation (F1.10, RR-1 à RR-9, D2)
++ *
++ * Spec : docs/specs/F1.10-reservation.md. **Le seul endroit** qui écrit
++ * `variant.reserved_quantity`. Chaque fonction prend le verrou de la
++ * variante (`FOR UPDATE`) avant de lire le disponible : RB1 se joue ici.
++ */
++import type { reservation as contrat } from '@jp/contracts';
++import type { Prisma, PrismaClient } from '../../genere/prisma/client.js';
++
++/** Qui réserve : un compte, ou une session invitée (F0.10). Jamais les deux. */
++export type Porteur =
++  | { readonly userId: string; readonly guestSessionId?: undefined }
++  | { readonly guestSessionId: string; readonly userId?: undefined };
++
++export type Issue = 'creee' | 'enFile' | 'existante';
++
++const AFAIRE = () => new Error('F1.10 — à écrire (#61)');
++
++/** RR-1, RR-4, RR-5, RR-11 — la demande « Je prends ». */
++export async function reserver(
++  db: PrismaClient,
++  porteur: Porteur,
++  saisie: contrat.ReservationCreate,
++  maintenant?: Date,
++): Promise<{ readonly issue: Issue; readonly reservation: contrat.Reservation }> {
++  void [db, porteur, saisie, maintenant];
++  throw AFAIRE();
++}
++
++/** Lire sa réservation — et l'expirer si elle est échue (RR-7). */
++export async function lire(
++  db: PrismaClient,
++  porteur: Porteur,
++  id: string,
++  maintenant?: Date,
++): Promise<contrat.Reservation> {
++  void [db, porteur, id, maintenant];
++  throw AFAIRE();
++}
++
++/** Annuler sa réservation, active ou en file (RR-6). */
++export async function annuler(
++  db: PrismaClient,
++  porteur: Porteur,
++  id: string,
++  maintenant?: Date,
++): Promise<contrat.Reservation> {
++  void [db, porteur, id, maintenant];
++  throw AFAIRE();
++}
++
++/** D4 — une passe du travail d'expiration. Renvoie le nombre expiré. */
++export async function expirerEchues(
++  db: PrismaClient,
++  maintenant?: Date,
++  limite?: number,
++): Promise<number> {
++  void [db, maintenant, limite];
++  throw AFAIRE();
++}
++
++/** RR-8 — figer le temps (attente opérateur de paiement, coupure). */
++export async function suspendre(
++  tx: Prisma.TransactionClient,
++  id: string,
++  maintenant?: Date,
++): Promise<void> {
++  void [tx, id, maintenant];
++  throw AFAIRE();
++}
++
++/** RR-8 — reprendre : l'échéance est repoussée de l'écart exact. */
++export async function reprendre(
++  tx: Prisma.TransactionClient,
++  id: string,
++  maintenant?: Date,
++): Promise<void> {
++  void [tx, id, maintenant];
++  throw AFAIRE();
++}
++
++/** RR-9 — le paiement a réussi : la réservation devient une vente. */
++export async function consommer(
++  tx: Prisma.TransactionClient,
++  id: string,
++  auteurId: string | null,
++): Promise<void> {
++  void [tx, id, auteurId];
++  throw AFAIRE();
++}
+diff --git a/apps/api/test/identite-erreurs.test.ts b/apps/api/test/identite-erreurs.test.ts
+index 040b9f3..be46c88 100644
+--- a/apps/api/test/identite-erreurs.test.ts
++++ b/apps/api/test/identite-erreurs.test.ts
+@@ -47,6 +47,9 @@ const TOUTES: readonly (readonly [string, ErreurMetier])[] = [
+   ),
+   // F1.2 — le stock.
+   ['VARIANTE_RESERVEE', STOCK.VARIANTE_RESERVEE('M Bleu', 2)],
++  ['STOCK_INSUFFISANT', STOCK.STOCK_INSUFFISANT(1)],
++  ['RESERVATION_IMPOSSIBLE', STOCK.RESERVATION_IMPOSSIBLE()],
++  ['RESERVATION_TERMINEE', STOCK.RESERVATION_TERMINEE()],
+   ['SMS_INDISPONIBLE', ERREURS.SMS_INDISPONIBLE()],
+   ['CHANGEMENT_ABSENT', ERREURS.CHANGEMENT_ABSENT()],
+   ['EMAIL_INDISPONIBLE', ERREURS.EMAIL_INDISPONIBLE()],
+diff --git a/docs/specs/F1.10-reservation.md b/docs/specs/F1.10-reservation.md
+index a391bb8..ed67010 100644
+--- a/docs/specs/F1.10-reservation.md
++++ b/docs/specs/F1.10-reservation.md
+@@ -125,3 +125,13 @@ etatMinuteur(remainingS, ecouleS, suspendu) → { texte, urgent, fini }
+ | consommer | `consumed`, stock et réservé baissent, mouvement `sale` |
+ | invité | réserve, lit, annule ; ne voit pas la réservation d'un autre |
+ | article masqué, boutique gelée, variante archivée | refusé |
++
++## 6. Livré
++
++**Squelette (#58).** Contrat `reservation` — `etatMinuteur` écrite et
++éprouvée dès ici (pure : le minuteur de l'écran et ses tests) ;
++`modules/stock/reservations.ts` (`reserver`, `lire`, `annuler`,
++`expirerEchues`, `suspendre`, `reprendre`, `consommer`) et
++`jobs/expiration-reservation.ts` — signatures. Erreurs `STOCK_INSUFFISANT`,
++`RESERVATION_IMPOSSIBLE`, `RESERVATION_TERMINEE` ; notifications
++« expirée » et « c'est pour vous » en trois langues.
+diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
+index b6aab2f..bee62fe 100644
+--- a/packages/contracts/src/index.ts
++++ b/packages/contracts/src/index.ts
+@@ -48,3 +48,4 @@ export * as emailChange from './email-change.js';
+ export * as phone from './phone.js';
+ export * as article from './article.js';
+ export * as category from './category.js';
++export * as reservation from './reservation.js';
+diff --git a/packages/contracts/src/reservation.test.ts b/packages/contracts/src/reservation.test.ts
+new file mode 100644
+index 0000000..0556d3d
+--- /dev/null
++++ b/packages/contracts/src/reservation.test.ts
+@@ -0,0 +1,41 @@
++/** F1.10 — le contrat de la réservation (RR-10, RR-11) */
++import { describe, expect, it } from 'vitest';
++
++import { etatMinuteur, ReservationCreateSchema } from './reservation.js';
++
++const V = '0192f0a0-0000-7000-8000-000000000001';
++
++describe('F1.10 — etatMinuteur (RR-10)', () => {
++  it('décompte depuis le reste du serveur, jamais négatif', () => {
++    expect(etatMinuteur(272, 0, false)).toMatchObject({ texte: '4:32', urgent: false });
++    expect(etatMinuteur(272, 224.5, false)).toMatchObject({ texte: '0:48', urgent: true });
++    expect(etatMinuteur(10, 30, false)).toMatchObject({ texte: '0:00', fini: true });
++  });
++
++  it('suspendu : figé, aucun chiffre', () => {
++    expect(etatMinuteur(100, 50, true)).toEqual({
++      texte: '',
++      urgent: false,
++      fini: false,
++      suspendu: true,
++    });
++  });
++});
++
++describe('F1.10 — ReservationCreateSchema (RR-11)', () => {
++  it('quantité 1 par défaut, de 1 à 10 ; un direct seulement en direct', () => {
++    expect(ReservationCreateSchema.parse({ variantId: V, origin: 'catalogue' }).quantity).toBe(1);
++    expect(
++      ReservationCreateSchema.safeParse({ variantId: V, origin: 'catalogue', quantity: 11 })
++        .success,
++    ).toBe(false);
++    expect(
++      ReservationCreateSchema.safeParse({ variantId: V, origin: 'catalogue', liveStreamId: V })
++        .success,
++    ).toBe(false);
++    expect(
++      ReservationCreateSchema.safeParse({ variantId: V, origin: 'direct', liveStreamId: V })
++        .success,
++    ).toBe(true);
++  });
++});
+diff --git a/packages/contracts/src/reservation.ts b/packages/contracts/src/reservation.ts
+new file mode 100644
+index 0000000..48b19ef
+--- /dev/null
++++ b/packages/contracts/src/reservation.ts
+@@ -0,0 +1,83 @@
++/**
++ * Contrat — la réservation temporaire du stock (F1.10)
++ *
++ * Spec : docs/specs/F1.10-reservation.md. Le « Je prends » : une variante
++ * gardée pour une personne (compte ou invitée) le temps de payer.
++ *
++ * **Le client ne compte pas le temps** (RR-10) : `remainingS` est calculé
++ * par le serveur à l'instant de la réponse ; l'écran décompte depuis la
++ * réception (`etatMinuteur`) et se recale à chaque réponse.
++ */
++import { z } from 'zod';
++
++export const RESERVATION_QUANTITY_MAX = 10;
++/** RR-3 — les deux origines de la tranche 1 ; clip, story, événement viendront. */
++export const RESERVATION_ORIGINS = ['catalogue', 'direct'] as const;
++export type ReservationOrigin = (typeof RESERVATION_ORIGINS)[number];
++export const RESERVATION_STATUSES = [
++  'active',
++  'queued',
++  'consumed',
++  'expired',
++  'cancelled',
++] as const;
++export type ReservationStatus = (typeof RESERVATION_STATUSES)[number];
++
++/** Sous ce reste, le minuteur passe en orange (design F1.10). */
++export const URGENT_S = 60;
++
++export const ReservationCreateSchema = z
++  .object({
++    variantId: z.uuid(),
++    quantity: z.number().int().min(1).max(RESERVATION_QUANTITY_MAX).default(1),
++    origin: z.enum(RESERVATION_ORIGINS),
++    liveStreamId: z.uuid().optional(),
++  })
++  .strict()
++  .refine((r) => r.origin === 'direct' || r.liveStreamId === undefined, {
++    message: 'Un direct seulement pour une réservation en direct.',
++    path: ['liveStreamId'],
++  });
++export type ReservationCreate = z.infer<typeof ReservationCreateSchema>;
++
++export const ReservationSchema = z.object({
++  id: z.uuid(),
++  variantId: z.uuid(),
++  quantity: z.number().int(),
++  status: z.enum(RESERVATION_STATUSES),
++  origin: z.enum(RESERVATION_ORIGINS),
++  /** Active : l'échéance (heure du serveur). En file ou terminée : `null`. */
++  expiresAt: z.iso.datetime({ offset: true }).nullable(),
++  /** RR-10 — secondes restantes à l'instant de la réponse ; `null` hors active. */
++  remainingS: z.number().int().min(0).nullable(),
++  /** RR-5, D3 — « 2 » pour « vous êtes 2ᵉ » ; `null` hors file. */
++  position: z.number().int().min(1).nullable(),
++  /** RR-8 — le temps est figé (attente de paiement, coupure). */
++  suspended: z.boolean(),
++});
++export type Reservation = z.infer<typeof ReservationSchema>;
++
++export interface EtatMinuteur {
++  /** « 4:32 » ; vide quand suspendu (aucun chiffre qui bouge, design). */
++  readonly texte: string;
++  readonly urgent: boolean;
++  readonly fini: boolean;
++  readonly suspendu: boolean;
++}
++
++/**
++ * RR-10 — ce que montre le minuteur, `ecouleS` secondes après la réponse qui
++ * disait `remainingS`. Suspendu : figé, sans chiffres. Jamais négatif.
++ */
++export function etatMinuteur(remainingS: number, ecouleS: number, suspendu: boolean): EtatMinuteur {
++  if (suspendu) return { texte: '', urgent: false, fini: false, suspendu: true };
++  const reste = Math.max(0, Math.ceil(remainingS - Math.max(0, ecouleS)));
++  const m = Math.floor(reste / 60);
++  const s = String(reste % 60).padStart(2, '0');
++  return { texte: `${m}:${s}`, urgent: reste <= URGENT_S, fini: reste === 0, suspendu: false };
++}
++
++export const PATHS = {
++  reservations: '/reservations',
++  reservation: (id: string) => `/reservations/${encodeURIComponent(id)}`,
++} as const;
+diff --git a/packages/i18n/src/messages.ts b/packages/i18n/src/messages.ts
+index f087348..87b1c38 100644
+--- a/packages/i18n/src/messages.ts
++++ b/packages/i18n/src/messages.ts
+@@ -67,6 +67,14 @@ const EN = {
+   'notification.stock_low.body': '{variant}: {available} left.',
+   'notification.stock_out.title': 'Out of stock: {article}',
+   'notification.stock_out.body': '{variant}: none left.',
++  // F1.10 — réservation.
++  'error.stock_insufficient': 'Sorry, only {available} left.',
++  'error.reservation_unavailable': 'This item cannot be reserved right now.',
++  'error.reservation_over': 'This reservation is already over.',
++  'notification.reservation_expired.title': 'Your reservation has expired',
++  'notification.reservation_expired.body': '{article} may still be available.',
++  'notification.reservation_yours.title': 'It is yours',
++  'notification.reservation_yours.body': '{article} is reserved for you. Pay before it expires.',
+   // F1.7 — états d'un article.
+   'error.transition_forbidden': 'This item cannot take this state.',
+   'error.article_incomplete': 'Complete the item before publishing it.',
+@@ -171,6 +179,13 @@ const FR: Messages = {
+   'notification.stock_out.body': '{variant} : plus aucune.',
+   'error.variant_duplicate': 'Même taille et couleur en double.',
+   'error.transition_forbidden': 'Cet état n’est pas possible ici.',
++  'error.stock_insufficient': 'Désolé, plus que {available}.',
++  'error.reservation_unavailable': 'Impossible de réserver cet article.',
++  'error.reservation_over': 'Cette réservation est terminée.',
++  'notification.reservation_expired.title': 'Réservation expirée',
++  'notification.reservation_expired.body': '{article} est peut-être encore là.',
++  'notification.reservation_yours.title': 'C’est pour vous',
++  'notification.reservation_yours.body': '{article} vous est réservé. Payez vite.',
+   'error.article_incomplete': 'Complétez la fiche avant de publier.',
+   'error.shop_frozen': 'Ventes suspendues : publication impossible.',
+   'error.variants_mixed': 'Taille unique ou tailles, pas les deux.',
+@@ -272,6 +287,13 @@ const MG: Messages = {
+   'notification.stock_out.body': '{variant} : lany tanteraka.',
+   'error.variant_duplicate': 'Habe sy loko mitovy indroa.',
+   'error.transition_forbidden': 'Tsy azo atao eto io toetra io.',
++  'error.stock_insufficient': 'Miala tsiny, {available} sisa.',
++  'error.reservation_unavailable': 'Tsy azo tehirizina izao.',
++  'error.reservation_over': 'Tapitra ity fitehirizana ity.',
++  'notification.reservation_expired.title': 'Lany fotoana',
++  'notification.reservation_expired.body': 'Mety mbola misy {article}.',
++  'notification.reservation_yours.title': 'Anao io',
++  'notification.reservation_yours.body': 'Voatokana ho anao {article}. Aloavy.',
+   'error.article_incomplete': 'Fenoy aloha ny antsipiriany.',
+   'error.shop_frozen': 'Voasakana ny varotra : tsy azo avoaka.',
+   'error.variants_mixed': 'Habe tokana na habe maro, tsy izy roa.',
+-- 
+2.43.0
+

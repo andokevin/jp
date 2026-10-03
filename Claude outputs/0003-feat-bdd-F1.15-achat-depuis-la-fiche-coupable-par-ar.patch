@@ -1,0 +1,167 @@
+From 05478ddb60d865bed403697dd7cb8de73afb1acc Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 15:30:43 +0300
+Subject: [PATCH 3/6] =?UTF-8?q?feat(bdd):=20F1.15=20=E2=80=94=20achat=20de?=
+ =?UTF-8?q?puis=20la=20fiche=20coupable=20par=20article=20(#71)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- la colonne existait : l'achat_direct_actif du mini-plan, renommée à
+  tort live_purchase_enabled à l'étape 2b4 (« achat direct » lu « live »),
+  lue par aucun code. Renommée direct_purchase_enabled, valeurs et défaut
+  conservés — écarté une seconde colonne, qui aurait laissé deux drapeaux
+  pour une seule décision. Coupée, l'article reste visible et ne s'achète
+  qu'en direct ;
+- rien d'autre : l'origine de la commande et de la réservation existe
+  depuis le schéma complet, et les délais d'acceptation (R-H8) sont des
+  réglages semés — écarté des colonnes, qui figeraient une valeur à
+  régler en exploitation.
+
+Closes #71
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/bdd-achat-immediat.md              |  8 +++++
+ apps/api/test/achat-schema.test.ts            | 34 +++++++++++++++++++
+ docs/specs/F1.15-achat-immediat.md            |  6 ++++
+ .../down.sql                                  |  6 ++++
+ .../migration.sql                             | 17 ++++++++++
+ prisma/schema.prisma                          |  6 ++--
+ 6 files changed, 75 insertions(+), 2 deletions(-)
+ create mode 100644 .changeset/bdd-achat-immediat.md
+ create mode 100644 apps/api/test/achat-schema.test.ts
+ create mode 100644 prisma/migrations/20261014100000_f1_15_achat_immediat/down.sql
+ create mode 100644 prisma/migrations/20261014100000_f1_15_achat_immediat/migration.sql
+
+diff --git a/.changeset/bdd-achat-immediat.md b/.changeset/bdd-achat-immediat.md
+new file mode 100644
+index 0000000..49a2489
+--- /dev/null
++++ b/.changeset/bdd-achat-immediat.md
+@@ -0,0 +1,8 @@
++---
++'@jp/api': minor
++---
++
++# F1.15 — base de l'achat immédiat
++
++Issue #71. `article.live_purchase_enabled` renommée `direct_purchase_enabled`
++(l'achat immédiat depuis la fiche, vrai par défaut).
+diff --git a/apps/api/test/achat-schema.test.ts b/apps/api/test/achat-schema.test.ts
+new file mode 100644
+index 0000000..b23ddc2
+--- /dev/null
++++ b/apps/api/test/achat-schema.test.ts
+@@ -0,0 +1,34 @@
++/** F1.15 — ce que la base garantit de l'achat immédiat (RA-2) */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++
++let base: BaseDeTest;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++});
++
++afterAll(async () => {
++  await base?.arreter();
++});
++
++describe('F1.15 — l’achat depuis la fiche', () => {
++  it('RA-2 — actif par défaut, jamais nul', async () => {
++    const u = await base.prisma.user.create({ data: { email: `as-${crypto.randomUUID()}@jp.mg` } });
++    const s = await base.prisma.shop.create({
++      data: { userId: u.id, name: 'B', slug: `as-${crypto.randomUUID()}` },
++    });
++    const { rows } = await base.appli.query<{ id: string; direct_purchase_enabled: boolean }>(
++      `INSERT INTO article (id, shop_id, universe_key, name, price_ariary, updated_at)
++       VALUES (gen_random_uuid(), $1, 'mode', 'Robe', 1000, now())
++       RETURNING id, direct_purchase_enabled`,
++      [s.id],
++    );
++    expect(rows[0]?.direct_purchase_enabled).toBe(true);
++    await expect(
++      base.appli.query(`UPDATE article SET direct_purchase_enabled = NULL WHERE id = $1`, [
++        rows[0]!.id,
++      ]),
++    ).rejects.toMatchObject({ code: '23502' });
++  });
++});
+diff --git a/docs/specs/F1.15-achat-immediat.md b/docs/specs/F1.15-achat-immediat.md
+index 228325b..f718986 100644
+--- a/docs/specs/F1.15-achat-immediat.md
++++ b/docs/specs/F1.15-achat-immediat.md
+@@ -151,3 +151,9 @@ jamais plus long que le plus court délai hors direct) à côté de
+ `features/achat/feuille.ts` (`taillePreferee`, `etatInitial`, `choisir`,
+ `changerQuantite`, `peutEnvoyer`, `envoyer`, `issue`, `autresDisponibles`)
+ — `feuille.test.ts` (9).
++
++**Base (#71).** Migration `20261014100000_f1_15_achat_immediat` (+
++`down.sql`) : `article.direct_purchase_enabled`, vrai par défaut, jamais
++nul. L'origine d'une commande et d'une réservation existait déjà ; les
++délais d'acceptation sont des réglages semés. Tests :
++`test/achat-schema.test.ts` (1).
+diff --git a/prisma/migrations/20261014100000_f1_15_achat_immediat/down.sql b/prisma/migrations/20261014100000_f1_15_achat_immediat/down.sql
+new file mode 100644
+index 0000000..02d2d96
+--- /dev/null
++++ b/prisma/migrations/20261014100000_f1_15_achat_immediat/down.sql
+@@ -0,0 +1,6 @@
++-- Inverse de 20261014100000_f1_15_achat_immediat/migration.sql.
++-- À jouer à la main (psql, propriétaire), puis :
++--   DELETE FROM _prisma_migrations WHERE migration_name = '20261014100000_f1_15_achat_immediat';
++BEGIN;
++ALTER TABLE "article" RENAME COLUMN "direct_purchase_enabled" TO "live_purchase_enabled";
++COMMIT;
+diff --git a/prisma/migrations/20261014100000_f1_15_achat_immediat/migration.sql b/prisma/migrations/20261014100000_f1_15_achat_immediat/migration.sql
+new file mode 100644
+index 0000000..9a45ef1
+--- /dev/null
++++ b/prisma/migrations/20261014100000_f1_15_achat_immediat/migration.sql
+@@ -0,0 +1,17 @@
++-- F1.15 — achat immédiat depuis la fiche, hors direct (issue #71).
++-- Spec : docs/specs/F1.15-achat-immediat.md §2 RA-2, RA-9.
++--
++-- `sales_order.origin`, `sales_order.live_stream_id` et `reservation.origin`
++-- existent déjà (schéma complet, étape 8) : rien à ajouter pour l'origine.
++
++-- RA-2 — la propriétaire peut couper l'achat depuis la fiche ; vrai par
++-- défaut. La colonne EXISTE : c'est l'`achat_direct_actif` du mini-plan,
++-- renommée par erreur `live_purchase_enabled` à l'étape 2b4 (« achat direct »
++-- traduit par « live » — or il s'agit de l'achat IMMÉDIAT, hors direct). Aucun
++-- code ne la lisait. On lui rend le nom de ce qu'elle porte ; valeurs et
++-- défaut (vrai, non nul) sont conservés.
++ALTER TABLE "article" RENAME COLUMN "live_purchase_enabled" TO "direct_purchase_enabled";
++
++-- RA-9 (R-H8) — les deux délais d'acceptation sont des réglages
++-- (`setting`), semés par `prisma/seed.mts` depuis `@jp/contracts` : aucune
++-- colonne.
+diff --git a/prisma/schema.prisma b/prisma/schema.prisma
+index ccc9bb8..f95577c 100644
+--- a/prisma/schema.prisma
++++ b/prisma/schema.prisma
+@@ -1185,6 +1185,10 @@ model Article {
+   /// F1.7 (D3) — la première mise en ligne ; la vitrine trie par elle.
+   /// `CHECK` : publié ⇒ daté.
+   publishedAt DateTime? @map("published_at") @db.Timestamptz(6)
++  /// F1.15 (RA-2) — l'achat depuis la fiche, hors direct. Coupé, l'article
++  /// reste visible et ne s'achète qu'en direct. (L'`achat_direct_actif` du
++  /// mini-plan, un temps nommé à tort `live_purchase_enabled`.)
++  directPurchaseEnabled Boolean @default(true) @map("direct_purchase_enabled")
+   saleType SaleType      @default(stock) @map("sale_type")
+ 
+   /// Un seul exemplaire (F1.14) : pas de sélecteur de quantité, une seule
+@@ -1221,8 +1225,6 @@ model Article {
+   pinned           Boolean @default(false)
+   showcasePosition Int     @default(0) @map("showcase_position")
+ 
+-  livePurchaseEnabled Boolean @default(true) @map("live_purchase_enabled")
+-
+   /// Suppression douce. Un article retiré reste lisible depuis les commandes
+   /// passées : sans lui, une facture perdrait son libellé.
+   deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+-- 
+2.43.0
+

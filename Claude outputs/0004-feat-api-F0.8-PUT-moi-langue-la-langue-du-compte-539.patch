@@ -1,0 +1,440 @@
+From e8dfd3f41907738079c59ed6ac19cedce3c4e896 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Sun, 27 Sep 2026 22:03:44 +0300
+Subject: [PATCH 4/5] =?UTF-8?q?feat(api):=20F0.8=20=E2=80=94=20PUT=20/moi/?=
+ =?UTF-8?q?langue,=20la=20langue=20du=20compte=20(#539)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Construit :
+- @jp/contracts/settings : APP_LANGUAGES (mg, fr), LanguageRequestSchema
+  strict, LanguageResponseSchema, PATHS.langue ; verifyOtpSchema.language
+  passe au défaut 'mg', comme la colonne ;
+- modules/identite/langue : langueCompte.lire (la porte du futur module
+  notification) et langueCompte.definir ;
+- la route PUT /moi/langue : identité, débit, schéma, une instruction.
+
+Pourquoi :
+- UPDATE … WHERE status <> 'deleted' en une instruction, sans transaction :
+  une ligne, une colonne, rien à relire — un compte anonymisé dont la
+  session vivait encore rend 401 et n'est pas réécrit ;
+- l'anglais refusé : l'interface n'a pas d'écran anglais, et des factures
+  dans une langue qu'aucun écran n'a montrée seraient une surprise ;
+- une route dédiée plutôt que PATCH /identite/profil : celle-ci accepte
+  les trois langues et journalise, ce qu'un réglage d'affichage n'a pas à
+  faire.
+
+Défauts trouvés en chemin, corrigés au frontend (#540) : le client
+envoyait `langue` à l'inscription (le contrat lit `language`, la clé était
+ignorée), et l'étape prénom rejouait un code déjà consommé (OTP_EXPIRE).
+
+Closes #539
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/backend-langue.md            |  10 +++
+ apps/api/src/modules/identite/index.ts  |   3 +
+ apps/api/src/modules/identite/langue.ts |  49 ++++++++++
+ apps/api/src/modules/identite/routes.ts |  23 +++++
+ apps/api/test/langue-routes.test.ts     | 115 ++++++++++++++++++++++++
+ docs/specs/F0.8-langue.md               |  27 ++++++
+ packages/contracts/src/auth.ts          |   3 +-
+ packages/contracts/src/index.ts         |   1 +
+ packages/contracts/src/settings.test.ts |  24 +++++
+ packages/contracts/src/settings.ts      |  25 ++++++
+ 10 files changed, 279 insertions(+), 1 deletion(-)
+ create mode 100644 .changeset/backend-langue.md
+ create mode 100644 apps/api/src/modules/identite/langue.ts
+ create mode 100644 apps/api/test/langue-routes.test.ts
+ create mode 100644 packages/contracts/src/settings.test.ts
+ create mode 100644 packages/contracts/src/settings.ts
+
+diff --git a/.changeset/backend-langue.md b/.changeset/backend-langue.md
+new file mode 100644
+index 0000000..baeee40
+--- /dev/null
++++ b/.changeset/backend-langue.md
+@@ -0,0 +1,10 @@
++---
++'@jp/contracts': minor
++'@jp/api': minor
++---
++
++# F0.8 — backend : la langue du compte
++
++Issue #539. `PUT /moi/langue` (`mg` ou `fr`, l'anglais refusé), la façade
++`langueCompte` pour les futures notifications, et le défaut `mg` de
++l'inscription dans le contrat.
+diff --git a/apps/api/src/modules/identite/index.ts b/apps/api/src/modules/identite/index.ts
+index 5571848..9e2cc9d 100644
+--- a/apps/api/src/modules/identite/index.ts
++++ b/apps/api/src/modules/identite/index.ts
+@@ -48,3 +48,6 @@ export { compte, STATUTS_VISIBLES } from './compte.js';
+ 
+ // ── F0.5 — le profil acheteur, pour le fil, le filtre et le « Je prends » ───
+ export { profilAcheteur } from './profilAcheteur.js';
++
++// ── F0.8 — la langue du compte, pour le futur module notification ──────────
++export { langueCompte } from './langue.js';
+diff --git a/apps/api/src/modules/identite/langue.ts b/apps/api/src/modules/identite/langue.ts
+new file mode 100644
+index 0000000..eb1deaa
+--- /dev/null
++++ b/apps/api/src/modules/identite/langue.ts
+@@ -0,0 +1,49 @@
++/**
++ * La langue du compte — F0.8
++ *
++ * Spec : `docs/specs/F0.8-langue.md`. La langue que liront notifications,
++ * courriels et factures (RL-4) — **jamais** celle de l'appareil au moment de
++ * l'envoi, qu'un travailleur de nuit ne connaît pas.
++ *
++ * **Pas d'`executerUneSeuleFois`** : poser une valeur est idempotent par
++ * nature. **Pas de journal d'audit** : une préférence d'affichage, pas un
++ * geste sur le compte.
++ */
++import type { settings } from '@jp/contracts';
++import type { Language } from '@jp/i18n';
++import type { PrismaClient } from '../../genere/prisma/client.js';
++import { erreurs as erreursPlateforme } from '../../plateforme/erreurs.js';
++
++export const langueCompte = {
++  /**
++   * La langue du compte, telle qu'en base — `en` compris (un compte
++   * d'administration). La porte du futur module `notification`.
++   */
++  async lire(db: PrismaClient, userId: string): Promise<Language> {
++    const u = await db.user.findUnique({
++      where: { id: userId },
++      select: { language: true, status: true },
++    });
++    if (!u || u.status === 'deleted') throw erreursPlateforme.nonAuthentifie();
++    return u.language;
++  },
++
++  /**
++   * `PUT /moi/langue`. Une seule instruction, conditionnée au statut : un
++   * compte anonymisé dont une session vivait encore n'est pas réécrit
++   * (`count = 0` ⇒ 401), sans transaction ni verrou — `UPDATE … WHERE` est
++   * atomique.
++   */
++  async definir(
++    db: PrismaClient,
++    userId: string,
++    langue: settings.AppLanguage,
++  ): Promise<settings.LanguageResponse> {
++    const { count } = await db.user.updateMany({
++      where: { id: userId, status: { not: 'deleted' } },
++      data: { language: langue },
++    });
++    if (count === 0) throw erreursPlateforme.nonAuthentifie();
++    return { langue };
++  },
++};
+diff --git a/apps/api/src/modules/identite/routes.ts b/apps/api/src/modules/identite/routes.ts
+index 40ff81d..b1de5fd 100644
+--- a/apps/api/src/modules/identite/routes.ts
++++ b/apps/api/src/modules/identite/routes.ts
+@@ -17,6 +17,7 @@ import {
+   HEADERS,
+   idempotencyKeySchema,
+   profile,
++  settings,
+   verification as contratVerification,
+ } from '@jp/contracts';
+ import { service } from './service.js';
+@@ -28,6 +29,7 @@ import { ERREURS } from './erreurs.js';
+ import { verification, type DependancesVerification } from './verification.js';
+ import { compte, SuppressionBloquee } from './compte.js';
+ import { profilAcheteur } from './profilAcheteur.js';
++import { langueCompte } from './langue.js';
+ import { recevoirWebhook } from './webhook-didit.js';
+ import { PRESTATAIRE_ABSENT } from './prestataire/didit.js';
+ import { journal, mesures } from '../../observabilite/index.js';
+@@ -112,6 +114,11 @@ export const routes = [
+     chemin: profile.PATHS.profil,
+     quoi: 'Remplacer le profil acheteur — formulaire entier (F0.5)',
+   },
++  {
++    methode: 'PUT',
++    chemin: settings.PATHS.langue,
++    quoi: 'Choisir la langue du compte — notifications, factures (F0.8)',
++  },
+   {
+     methode: 'POST',
+     chemin: '/prestataires/didit/webhook',
+@@ -171,6 +178,7 @@ export function enregistrerRoutes(
+   enregistrerRoutesVerification(app, db, limiteur, optionsVerification);
+   enregistrerRoutesCompte(app, db, limiteur);
+   enregistrerRoutesProfil(app, db, limiteur);
++  enregistrerRoutesLangue(app, db, limiteur);
+ 
+   // 1. Send an OTP
+   app.post('/identite/otp/emettre', async (req, reply) => {
+@@ -577,6 +585,21 @@ function enregistrerRoutesProfil(app: FastifyInstance, db: PrismaClient, limiteu
+   });
+ }
+ 
++// ═══════════════════════════════════════════════════════════════════════════
++// F0.8 — la langue du compte
++// ═══════════════════════════════════════════════════════════════════════════
++
++function enregistrerRoutesLangue(app: FastifyInstance, db: PrismaClient, limiteur: Limiteur) {
++  app.put(settings.PATHS.langue, async (req, reply) => {
++    const identite = exigerIdentite(req.identite);
++    const verdict = await limiteur.verifier(`langue:${identite.userId}`, REGLES.ecriture);
++    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
++    const parse = settings.LanguageRequestSchema.safeParse(req.body);
++    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
++    return reply.code(200).send(await langueCompte.definir(db, identite.userId, parse.data.langue));
++  });
++}
++
+ /**
+  * Exige une preuve d'identité récente avant de couper *(R-C17, D10)*.
+  *
+diff --git a/apps/api/test/langue-routes.test.ts b/apps/api/test/langue-routes.test.ts
+new file mode 100644
+index 0000000..ca4e708
+--- /dev/null
++++ b/apps/api/test/langue-routes.test.ts
+@@ -0,0 +1,115 @@
++/**
++ * langue-routes.test.ts — `PUT /moi/langue` (F0.8, spec §4)
++ *
++ * L'application Fastify réelle, PostgreSQL réel sous `jp_app`.
++ */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import type { FastifyInstance } from 'fastify';
++import { settings } from '@jp/contracts';
++import { creerServeur } from '../src/plateforme/serveur.js';
++import { enregistrerRoutes } from '../src/modules/identite/routes.js';
++import { langueCompte } from '../src/modules/identite/langue.js';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++import { creerUtilisateur, enTeteBearer, ouvrirUneSession, unEmailNeuf } from './fixtures.js';
++
++let base: BaseDeTest;
++let app: FastifyInstance;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++  app = await creerServeur({
++    db: base.prisma,
++    journaux: false,
++    modules: (fastify, db) => {
++      enregistrerRoutes(fastify, db);
++    },
++  });
++  await app.ready();
++});
++
++afterAll(async () => {
++  await app?.close();
++  await base?.arreter();
++});
++
++async function unCompteConnecte() {
++  const utilisateur = await creerUtilisateur(base.prisma, unEmailNeuf('langue'));
++  const session = await ouvrirUneSession(base.prisma, utilisateur.id);
++  return { utilisateur, entetes: enTeteBearer(session.jetonAcces) };
++}
++
++const poser = (entetes: Record<string, string> | undefined, payload: unknown) =>
++  app.inject({
++    method: 'PUT',
++    url: settings.PATHS.langue,
++    ...(entetes ? { headers: entetes } : {}),
++    payload: payload as Record<string, unknown>,
++  });
++
++describe('F0.8 — PUT /moi/langue', () => {
++  it('sans jeton : 401', async () => {
++    expect((await poser(undefined, { langue: 'mg' })).statusCode).toBe(401);
++  });
++
++  it('pose la langue du compte, et la façade la relit', async () => {
++    const { utilisateur, entetes } = await unCompteConnecte();
++    const r = await poser(entetes, { langue: 'fr' });
++    expect(r.statusCode).toBe(200);
++    expect(r.json()).toEqual({ langue: 'fr' });
++    expect(await langueCompte.lire(base.prisma, utilisateur.id)).toBe('fr');
++    await poser(entetes, { langue: 'mg' });
++    expect(await langueCompte.lire(base.prisma, utilisateur.id)).toBe('mg');
++  });
++
++  it('rejouer la même requête rend la même réponse', async () => {
++    const { entetes } = await unCompteConnecte();
++    const a = await poser(entetes, { langue: 'fr' });
++    const b = await poser(entetes, { langue: 'fr' });
++    expect(b.statusCode).toBe(200);
++    expect(b.json()).toEqual(a.json());
++  });
++
++  it.each([[{ langue: 'en' }], [{ langue: 'MG' }], [{}], [{ langue: 'mg', autre: 1 }]])(
++    '%j : 400 — l’anglais n’est pas une langue d’écran (RL-1)',
++    async (corps) => {
++      const { entetes } = await unCompteConnecte();
++      const r = await poser(entetes, corps);
++      expect(r.statusCode).toBe(400);
++      expect(r.json()).toMatchObject({ code: 'REQUETE_INVALIDE' });
++    },
++  );
++
++  it('un compte anonymisé dont la session vivait encore n’est pas réécrit', async () => {
++    const { utilisateur, entetes } = await unCompteConnecte();
++    await base.proprietaire.query(
++      `UPDATE app_user SET status = 'deleted', email = 'supprime+' || id || '@jp.invalid',
++         first_name = NULL, last_name = NULL, phone = NULL, photo_url = NULL, birth_date = NULL,
++         gender = NULL, password_fingerprint = NULL, deleted_at = now(), language = 'fr'
++       WHERE id = $1`,
++      [utilisateur.id],
++    );
++    expect((await poser(entetes, { langue: 'mg' })).statusCode).toBe(401);
++    const { rows } = await base.proprietaire.query(
++      `SELECT language::text AS l FROM app_user WHERE id = $1`,
++      [utilisateur.id],
++    );
++    expect(rows[0]!.l).toBe('fr');
++  });
++
++  it('l’erreur arrive dans la langue annoncée par l’en-tête', async () => {
++    const { entetes } = await unCompteConnecte();
++    const r = await app.inject({
++      method: 'PUT',
++      url: settings.PATHS.langue,
++      headers: { ...entetes, 'accept-language': 'mg' },
++      payload: { langue: 'en' },
++    });
++    const fr = await app.inject({
++      method: 'PUT',
++      url: settings.PATHS.langue,
++      headers: { ...entetes, 'accept-language': 'fr' },
++      payload: { langue: 'en' },
++    });
++    expect(r.json().message).not.toBe(fr.json().message);
++  });
++});
+diff --git a/docs/specs/F0.8-langue.md b/docs/specs/F0.8-langue.md
+index 55caf61..77618a1 100644
+--- a/docs/specs/F0.8-langue.md
++++ b/docs/specs/F0.8-langue.md
+@@ -137,3 +137,30 @@ en malgache, une langue fournie est gardée.
+ |---|---|---|
+ | Changer le **défaut** seulement | réécrire les comptes en `fr` vers `mg` | ils sont en `fr` **par défaut**, pas par choix (l'inscription n'envoyait pas la langue sous la bonne clé, §10) ; on ne peut pas savoir ce qu'ils auraient choisi, et le prochain choix explicite corrigera chacun *(justification reprise en revue)* |
+ | Garder `en` dans l'énuméré | recréer le type sans `en` | aucune ligne à protéger, et l'API sert aussi des clients non malgaches (administration) |
++
++## 10. Livré — backend *(issue #539)*
++
++| Fichier | Ce qu'il porte | Appelé par |
++|---|---|---|
++| `packages/contracts/src/settings.ts` | `APP_LANGUAGES` (`mg`, `fr`), `LanguageRequestSchema` (strict), `LanguageResponseSchema`, `PATHS.langue` | la route, les clients |
++| `packages/contracts/src/auth.ts` | `verifyOtpSchema.language` : défaut `mg` (était `fr`) | l'inscription |
++| `modules/identite/langue.ts` | `langueCompte.lire(db, userId) → Language`, `langueCompte.definir(db, userId, langue) → { langue }` | la route ; la façade, pour le futur module `notification` |
++| `modules/identite/routes.ts` | `PUT /moi/langue` | `main.ts` |
++
++**Ordre d'exécution** : identité exigée → débit (60/min) → schéma strict (400
++avec `champs`) → `UPDATE app_user SET language … WHERE id = … AND status <>
++'deleted'` → 0 ligne ⇒ 401 → 200 `{ langue }`.
++
++| Retenu | Écarté | Pourquoi |
++|---|---|---|
++| **`updateMany … status <> 'deleted'`**, une instruction | lire puis écrire, ou une transaction avec verrou (comme F0.5) | une seule ligne, une seule colonne : `UPDATE … WHERE` est atomique et n'a rien à relire |
++| **`en` refusé** | accepter les trois langues de `@jp/i18n` | RL-1 : l'interface n'a pas d'écran anglais ; un compte mis en anglais depuis l'application recevrait des factures dans une langue qu'aucun écran ne lui a montrée |
++| **Route dédiée** | `PATCH /identite/profil`, qui accepte déjà `language` | la route de profil accepte les trois langues et journalise ; un réglage d'affichage n'a ni l'un ni l'autre à faire |
++
++**Défauts découverts en chemin** *(corrigés au frontend, #540)* : le client
++d'identité envoyait `langue` à l'inscription, alors que le contrat lit
++`language` ; le schéma n'étant pas strict, la clé était ignorée et chaque compte
++naissait dans la langue par défaut. Et l'étape prénom rappelait
++`POST /identite/otp/verifier` avec un code **déjà consommé** par le premier
++appel : elle rendait `OTP_EXPIRE`, et aucun compte ne recevait son prénom.
++Elle passe désormais par `PATCH /identite/profil` avec le jeton de la session.
+diff --git a/packages/contracts/src/auth.ts b/packages/contracts/src/auth.ts
+index 61c1feb..af79933 100644
+--- a/packages/contracts/src/auth.ts
++++ b/packages/contracts/src/auth.ts
+@@ -166,7 +166,8 @@ export const verifyOtpSchema = z.object({
+   gender: gender.optional(),
+   // Dérivé de `LANGUAGES` (@jp/i18n) : une langue ajoutée là-bas vaut ici sans
+   // qu'on ait à y penser. Une énumération recopiée finit toujours par diverger.
+-  language: languageSchema.default('fr'),
++  // Malgache par défaut (F0.8, RL-2), comme la colonne en base.
++  language: languageSchema.default('mg'),
+   birthDate: birthDate.optional(),
+   phone: phone.optional(),
+   photoUrl: photoUrl,
+diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
+index b088036..445b417 100644
+--- a/packages/contracts/src/index.ts
++++ b/packages/contracts/src/index.ts
+@@ -39,3 +39,4 @@ export * as verification from './verification.js';
+ export * as shop from './shop.js';
+ export * as account from './account.js';
+ export * as profile from './profile.js';
++export * as settings from './settings.js';
+diff --git a/packages/contracts/src/settings.test.ts b/packages/contracts/src/settings.test.ts
+new file mode 100644
+index 0000000..7f0b184
+--- /dev/null
++++ b/packages/contracts/src/settings.test.ts
+@@ -0,0 +1,24 @@
++/** F0.8 — le contrat de la langue */
++import { describe, expect, it } from 'vitest';
++import { LANGUAGES } from '@jp/i18n';
++
++import { APP_LANGUAGES, LanguageRequestSchema } from './settings.js';
++import { verifyOtpSchema } from './auth.js';
++
++describe('F0.8 — la langue', () => {
++  it('l’interface propose mg et fr, toutes deux des langues de @jp/i18n', () => {
++    expect(APP_LANGUAGES).toEqual(['mg', 'fr']);
++    for (const l of APP_LANGUAGES) expect(LANGUAGES).toContain(l);
++  });
++
++  it('refuse l’anglais, une casse différente, un champ inconnu', () => {
++    expect(LanguageRequestSchema.safeParse({ langue: 'mg' }).success).toBe(true);
++    for (const corps of [{ langue: 'en' }, { langue: 'MG' }, {}, { langue: 'fr', x: 1 }]) {
++      expect(LanguageRequestSchema.safeParse(corps).success).toBe(false);
++    }
++  });
++
++  it('une inscription sans langue naît en malgache, comme la colonne en base', () => {
++    expect(verifyOtpSchema.parse({ email: 'a@jp.mg', code: '123456' }).language).toBe('mg');
++  });
++});
+diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
+new file mode 100644
+index 0000000..1e48046
+--- /dev/null
++++ b/packages/contracts/src/settings.ts
+@@ -0,0 +1,25 @@
++/**
++ * Contrat — les réglages du compte (F0.8 : la langue)
++ *
++ * Spec : `docs/specs/F0.8-langue.md` §4. Clés JSON en français, identifiants de
++ * schéma en anglais — la convention du dépôt.
++ */
++import { z } from 'zod';
++
++/**
++ * Les langues que l'INTERFACE propose (RL-1). `@jp/i18n` en déclare trois ;
++ * l'anglais reste une langue du serveur — messages d'API, administration —
++ * pas un choix d'écran. Même liste que `SCREEN_LANGUAGES` de `@jp/identite`,
++ * qui la reprend d'ici.
++ */
++export const APP_LANGUAGES = ['mg', 'fr'] as const;
++export type AppLanguage = (typeof APP_LANGUAGES)[number];
++
++/** `PUT /moi/langue`. `.strict()` : un champ mal nommé est un 400, pas un choix ignoré. */
++export const LanguageRequestSchema = z.object({ langue: z.enum(APP_LANGUAGES) }).strict();
++export type LanguageRequest = z.infer<typeof LanguageRequestSchema>;
++
++export const LanguageResponseSchema = z.object({ langue: z.enum(APP_LANGUAGES) });
++export type LanguageResponse = z.infer<typeof LanguageResponseSchema>;
++
++export const PATHS = { langue: '/moi/langue' } as const;
+-- 
+2.43.0
+

@@ -1,0 +1,371 @@
+From 7afbe1deb05bebff3bc8dc8c0c0f8d0ccb139eb1 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 06:31:46 +0300
+Subject: [PATCH 2/5] =?UTF-8?q?feat(bdd):=20F0.10=20=E2=80=94=20guest=5Fse?=
+ =?UTF-8?q?ssion,=20la=20cible=20de=20reservation.guest=5Fsession=5Fid=20(?=
+ =?UTF-8?q?#547)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+reservation.guest_session_id existait depuis F3 sans clé étrangère :
+n'importe quel UUID y passait, et rien ne disait si la session invitée
+existait, avait expiré ou avait déjà été reprise.
+
+Construit :
+- table guest_session : token_hash (SHA-256, unique), created_at,
+  expires_at, attached_user_id, attached_at ;
+- CHECK : empreinte = 64 hex (un jeton en clair écrit par erreur est
+  refusé par la base), durée positive, rattachement complet (compte et
+  date ensemble ou aucun) ;
+- reservation_guest_session_id_fkey ON DELETE RESTRICT ;
+- index partiel (guest_session_id, status) WHERE guest_session_id IS NOT
+  NULL pour le rattachement.
+
+Revue : le rôle jp_app n'a UPDATE que sur attached_user_id et
+attached_at — un défaut applicatif ne peut ni prolonger une session
+(expires_at) ni réécrire son empreinte.
+
+Pourquoi :
+- l'empreinte et non le jeton : une fuite de la base ne livre pas les
+  réservations invitées en cours ;
+- RESTRICT : CASCADE effacerait l'historique des réservations, SET NULL
+  laisserait une réservation sans porteur (reservation_porteur_unique) ;
+- pas de défaut SQL sur id : uuid(7) côté Prisma, comme les autres tables.
+
+Closes #547
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/bdd-invite.md                      |   8 ++
+ apps/api/test/invite-schema.test.ts           | 136 ++++++++++++++++++
+ docs/specs/F0.10-invite.md                    |  16 +++
+ .../down.sql                                  |   8 ++
+ .../migration.sql                             |  64 +++++++++
+ prisma/schema.prisma                          |  27 +++-
+ 6 files changed, 258 insertions(+), 1 deletion(-)
+ create mode 100644 .changeset/bdd-invite.md
+ create mode 100644 apps/api/test/invite-schema.test.ts
+ create mode 100644 prisma/migrations/20261001100000_f0_10_session_invitee/down.sql
+ create mode 100644 prisma/migrations/20261001100000_f0_10_session_invitee/migration.sql
+
+diff --git a/.changeset/bdd-invite.md b/.changeset/bdd-invite.md
+new file mode 100644
+index 0000000..3315f01
+--- /dev/null
++++ b/.changeset/bdd-invite.md
+@@ -0,0 +1,8 @@
++---
++'@jp/api': minor
++---
++
++# F0.10 — base de données : session invitée
++
++Issue #547. Table `guest_session` (empreinte du jeton, durée, rattachement) et
++clé étrangère depuis `reservation.guest_session_id`, qui ne désignait rien.
+diff --git a/apps/api/test/invite-schema.test.ts b/apps/api/test/invite-schema.test.ts
+new file mode 100644
+index 0000000..4371429
+--- /dev/null
++++ b/apps/api/test/invite-schema.test.ts
+@@ -0,0 +1,136 @@
++/** F0.10 — guest_session : la cible de reservation.guest_session_id */
++import { createHash, randomBytes } from 'node:crypto';
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++
++const CHECK = '23514';
++const DOUBLON = '23505';
++const CLE_ETRANGERE = '23503';
++
++let base: BaseDeTest;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++});
++
++afterAll(async () => {
++  await base?.arreter();
++});
++
++const empreinte = () => createHash('sha256').update(randomBytes(32)).digest('hex');
++
++async function session(hash = empreinte()): Promise<string> {
++  const { rows } = await base.appli.query<{ id: string }>(
++    `INSERT INTO guest_session (id, token_hash, expires_at)
++     VALUES (gen_random_uuid(), $1, now() + interval '1 day') RETURNING id`,
++    [hash],
++  );
++  return rows[0]!.id;
++}
++
++async function variante(): Promise<string> {
++  const u = await base.appli.query<{ id: string }>(
++    `INSERT INTO app_user (id, email) VALUES (gen_random_uuid(), $1) RETURNING id`,
++    [`v-${crypto.randomUUID()}@jp.mg`],
++  );
++  const b = await base.appli.query<{ id: string }>(
++    `INSERT INTO shop (id, user_id, name, slug) VALUES (gen_random_uuid(), $1, 'B', $2) RETURNING id`,
++    [u.rows[0]!.id, `s-${crypto.randomUUID()}`],
++  );
++  const a = await base.appli.query<{ id: string }>(
++    `INSERT INTO article (id, shop_id, universe_key, name, price_ariary)
++     VALUES (gen_random_uuid(), $1, 'mode', 'Robe', 50000) RETURNING id`,
++    [b.rows[0]!.id],
++  );
++  const v = await base.appli.query<{ id: string }>(
++    `INSERT INTO variant (id, article_id, stock_quantity) VALUES (gen_random_uuid(), $1, 3) RETURNING id`,
++    [a.rows[0]!.id],
++  );
++  return v.rows[0]!.id;
++}
++
++describe('F0.10 — guest_session', () => {
++  it('le rôle applicatif crée et relit une session invitée', async () => {
++    const id = await session();
++    const { rows } = await base.appli.query<{ attached_at: Date | null }>(
++      `SELECT attached_at FROM guest_session WHERE id = $1`,
++      [id],
++    );
++    expect(rows[0]!.attached_at).toBeNull();
++  });
++
++  it('un jeton en clair à la place de l’empreinte est refusé', async () => {
++    await expect(session(randomBytes(32).toString('base64url'))).rejects.toMatchObject({
++      code: CHECK,
++    });
++  });
++
++  it('deux sessions ne partagent pas une empreinte', async () => {
++    const hash = empreinte();
++    await session(hash);
++    await expect(session(hash)).rejects.toMatchObject({ code: DOUBLON });
++  });
++
++  it('une session qui expire avant d’être née est refusée', async () => {
++    await expect(
++      base.appli.query(
++        `INSERT INTO guest_session (id, token_hash, expires_at)
++         VALUES (gen_random_uuid(), $1, now() - interval '1 second')`,
++        [empreinte()],
++      ),
++    ).rejects.toMatchObject({ code: CHECK });
++  });
++
++  it('le rôle applicatif ne peut ni prolonger ni réécrire une session', async () => {
++    const id = await session();
++    for (const colonne of [
++      "expires_at = now() + interval '30 days'",
++      `token_hash = '${empreinte()}'`,
++    ]) {
++      await expect(
++        base.appli.query(`UPDATE guest_session SET ${colonne} WHERE id = $1`, [id]),
++      ).rejects.toMatchObject({ code: '42501' });
++    }
++  });
++
++  it('« rattachée » n’a qu’une forme : le compte ET la date', async () => {
++    const id = await session();
++    await expect(
++      base.appli.query(`UPDATE guest_session SET attached_at = now() WHERE id = $1`, [id]),
++    ).rejects.toMatchObject({ code: CHECK });
++  });
++});
++
++describe('F0.10 — reservation.guest_session_id désigne une session réelle', () => {
++  it('un identifiant inventé est refusé', async () => {
++    await expect(
++      base.appli.query(
++        `INSERT INTO reservation (id, variant_id, guest_session_id, expires_at)
++         VALUES (gen_random_uuid(), $1, gen_random_uuid(), now() + interval '30 minutes')`,
++        [await variante()],
++      ),
++    ).rejects.toMatchObject({ code: CLE_ETRANGERE });
++  });
++
++  it('une réservation invitée se pose sur une session existante', async () => {
++    const id = await session();
++    const { rows } = await base.appli.query<{ user_id: string | null }>(
++      `INSERT INTO reservation (id, variant_id, guest_session_id, expires_at)
++       VALUES (gen_random_uuid(), $1, $2, now() + interval '30 minutes') RETURNING user_id`,
++      [await variante(), id],
++    );
++    expect(rows[0]!.user_id).toBeNull();
++  });
++
++  it('une session qui porte une réservation ne se supprime pas', async () => {
++    const id = await session();
++    await base.appli.query(
++      `INSERT INTO reservation (id, variant_id, guest_session_id, expires_at)
++       VALUES (gen_random_uuid(), $1, $2, now() + interval '30 minutes')`,
++      [await variante(), id],
++    );
++    await expect(
++      base.appli.query(`DELETE FROM guest_session WHERE id = $1`, [id]),
++    ).rejects.toMatchObject({ code: CLE_ETRANGERE });
++  });
++});
+diff --git a/docs/specs/F0.10-invite.md b/docs/specs/F0.10-invite.md
+index 7613fe0..462e287 100644
+--- a/docs/specs/F0.10-invite.md
++++ b/docs/specs/F0.10-invite.md
+@@ -176,3 +176,19 @@ client sain en crée une par jour au plus.
+ | #548 | design | accueil invité, bandeau, « Continuer sans compte », ligne sous « Je prends » |
+ | #549 | backend | liste blanche, `POST /invites`, rattachement à l'ouverture de session |
+ | #550 | frontend | logique invitée partagée, accueil invité, reprise après inscription |
++
++## 8. Livré — base de données *(issue #547)*
++
++Migration `20261001100000_f0_10_session_invitee` (+ `down.sql`) :
++
++- table `guest_session (id, token_hash UNIQUE, created_at, expires_at,
++  attached_user_id → app_user RESTRICT, attached_at)` ;
++- CHECK `guest_session_empreinte` (64 hex minuscules : un jeton en clair est
++  refusé), `guest_session_duree_positive`, `guest_session_rattachement_complet`
++  (compte et date ensemble ou aucun) ;
++- clé étrangère `reservation_guest_session_id_fkey` `ON DELETE RESTRICT` (D2) ;
++- index partiel `reservation (guest_session_id, status) WHERE guest_session_id
++  IS NOT NULL` pour le rattachement.
++
++Prisma : modèle `GuestSession`, relations `Reservation.guestSession` et
++`User.guestSessionsAttached`. Tests : `apps/api/test/invite-schema.test.ts`.
+diff --git a/prisma/migrations/20261001100000_f0_10_session_invitee/down.sql b/prisma/migrations/20261001100000_f0_10_session_invitee/down.sql
+new file mode 100644
+index 0000000..9cf782a
+--- /dev/null
++++ b/prisma/migrations/20261001100000_f0_10_session_invitee/down.sql
+@@ -0,0 +1,8 @@
++-- Inverse de 20261001100000_f0_10_session_invitee/migration.sql.
++-- À jouer à la main (psql, propriétaire), puis :
++--   DELETE FROM _prisma_migrations WHERE migration_name = '20261001100000_f0_10_session_invitee';
++BEGIN;
++DROP INDEX "reservation_guest_session_id_status_idx";
++ALTER TABLE "reservation" DROP CONSTRAINT "reservation_guest_session_id_fkey";
++DROP TABLE "guest_session";
++COMMIT;
+diff --git a/prisma/migrations/20261001100000_f0_10_session_invitee/migration.sql b/prisma/migrations/20261001100000_f0_10_session_invitee/migration.sql
+new file mode 100644
+index 0000000..a0ff976
+--- /dev/null
++++ b/prisma/migrations/20261001100000_f0_10_session_invitee/migration.sql
+@@ -0,0 +1,64 @@
++-- F0.10 — la session invitée, porteuse d'une réservation avant l'inscription
++-- (issue #547). Spec : docs/specs/F0.10-invite.md §3, D1 et D2.
++--
++-- `reservation.guest_session_id` existait depuis F3 sans rien désigner :
++-- n'importe quel UUID y passait. Cette table lui donne une cible, une durée de
++-- vie et une trace du rattachement.
++
++CREATE TABLE "guest_session" (
++    "id" UUID NOT NULL,
++    -- L'empreinte SHA-256 du jeton, jamais le jeton : une fuite de la base ne
++    -- doit pas livrer les réservations invitées en cours (D1).
++    "token_hash" TEXT NOT NULL,
++    "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
++    "expires_at" TIMESTAMPTZ(6) NOT NULL,
++    -- Le compte qui a repris la session, et quand. Posés ensemble, une fois :
++    -- une session rattachée ne se rattache plus (RI-6).
++    "attached_user_id" UUID,
++    "attached_at" TIMESTAMPTZ(6),
++
++    CONSTRAINT "guest_session_pkey" PRIMARY KEY ("id")
++);
++
++CREATE UNIQUE INDEX "guest_session_token_hash_key" ON "guest_session"("token_hash");
++
++-- La forme d'une empreinte : 64 caractères hexadécimaux minuscules. Un jeton
++-- en clair écrit ici par erreur est refusé par la base, pas découvert à l'audit.
++ALTER TABLE "guest_session" ADD CONSTRAINT "guest_session_empreinte"
++  CHECK ("token_hash" ~ '^[0-9a-f]{64}$');
++
++ALTER TABLE "guest_session" ADD CONSTRAINT "guest_session_duree_positive"
++  CHECK ("expires_at" > "created_at");
++
++-- « Rattachée » a une seule forme : les deux colonnes, ou aucune. Sans ce
++-- CHECK, une session avec un compte mais sans date serait-elle rattachée ?
++ALTER TABLE "guest_session" ADD CONSTRAINT "guest_session_rattachement_complet"
++  CHECK (("attached_user_id" IS NULL) = ("attached_at" IS NULL));
++
++-- RESTRICT comme `reservation.user_id` : un compte n'est jamais supprimé,
++-- il est anonymisé (F0.11).
++ALTER TABLE "guest_session" ADD CONSTRAINT "guest_session_attached_user_id_fkey"
++  FOREIGN KEY ("attached_user_id") REFERENCES "app_user"("id")
++  ON DELETE RESTRICT ON UPDATE CASCADE;
++
++-- La clé étrangère qui manquait (D2). RESTRICT et non CASCADE (l'historique
++-- des réservations partirait avec la session) ni SET NULL (la réservation
++-- n'aurait plus aucun porteur : `reservation_porteur_unique` refuserait).
++-- Une valeur orpheline déjà en base fait échouer la migration — voulu : elle
++-- désigne une réservation que personne ne peut payer ni libérer.
++ALTER TABLE "reservation" ADD CONSTRAINT "reservation_guest_session_id_fkey"
++  FOREIGN KEY ("guest_session_id") REFERENCES "guest_session"("id")
++  ON DELETE RESTRICT ON UPDATE CASCADE;
++
++-- Le rattachement cherche « les réservations de CETTE session invitée ».
++-- Partiel : les réservations de compte, l'immense majorité, n'y entrent pas.
++CREATE INDEX "reservation_guest_session_id_status_idx" ON "reservation"("guest_session_id", "status")
++  WHERE "guest_session_id" IS NOT NULL;
++
++-- Le rôle applicatif ne modifie QUE le rattachement. Sans ce REVOKE, un
++-- défaut applicatif (ou une injection) pourrait repousser `expires_at` ou
++-- réécrire `token_hash` — prolonger ou détourner une session invitée. Les
++-- droits par défaut du socle accordent UPDATE sur toute table neuve : on le
++-- retire, puis on le rend colonne par colonne.
++REVOKE UPDATE ON "guest_session" FROM jp_app;
++GRANT UPDATE ("attached_user_id", "attached_at") ON "guest_session" TO jp_app;
+diff --git a/prisma/schema.prisma b/prisma/schema.prisma
+index 2c4e986..8c0d3d8 100644
+--- a/prisma/schema.prisma
++++ b/prisma/schema.prisma
+@@ -671,6 +671,7 @@ model User {
+   participationsDecidees  EventParticipation[] @relation("decideur_participation")
+   rappelsEvenement        EventReminder[]
+   reservations            Reservation[]
++  guestSessionsAttached   GuestSession[]
+   commandes               SalesOrder[]               @relation("acheteur")
+   commandesGenerees       SalesOrder[]               @relation("createur_attribue")
+   promotionsNominatives   PromotionBeneficiary[]
+@@ -2055,7 +2056,8 @@ model Reservation {
+   /// compte, sinon la création de compte s'intercale au pire moment.
+   user           User?   @relation(fields: [userId], references: [id], onDelete: Restrict)
+   userId         String? @map("user_id") @db.Uuid
+-  guestSessionId String? @map("guest_session_id") @db.Uuid
++  guestSession   GuestSession? @relation(fields: [guestSessionId], references: [id], onDelete: Restrict)
++  guestSessionId String?       @map("guest_session_id") @db.Uuid
+ 
+   quantity Int @default(1)
+ 
+@@ -2081,6 +2083,29 @@ model Reservation {
+   @@map("reservation")
+ }
+ 
++/// F0.10 — la session d'un invité qui a appuyé sur « Je prends » avant d'avoir
++/// un compte *(docs/specs/F0.10-invite.md, D1)*. Créée au premier « Je prends »,
++/// jamais à la simple consultation (RI-2) ; vit 24 h ; rattachée une seule
++/// fois au compte ouvert ensuite (RI-4).
++model GuestSession {
++  id String @id @default(uuid(7)) @db.Uuid
++
++  /// SHA-256 du jeton remis au client — jamais le jeton lui-même.
++  tokenHash String @unique @map("token_hash")
++
++  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
++  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
++
++  /// Posés ensemble au rattachement (CHECK `guest_session_rattachement_complet`).
++  attachedUser   User?     @relation(fields: [attachedUserId], references: [id], onDelete: Restrict)
++  attachedUserId String?   @map("attached_user_id") @db.Uuid
++  attachedAt     DateTime? @map("attached_at") @db.Timestamptz(6)
++
++  reservations Reservation[]
++
++  @@map("guest_session")
++}
++
+ // ─────────────────────────────────────────────────────────────────────────
+ // Livraison — zones et tarifs (F3.3). JP n'opère rien (DP-04)
+ // ─────────────────────────────────────────────────────────────────────────
+-- 
+2.43.0
+

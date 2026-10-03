@@ -1,0 +1,445 @@
+From 8cd991a47f73624b9358b1c917db48176e6b9ab3 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 14:49:31 +0300
+Subject: [PATCH 3/6] =?UTF-8?q?feat(bdd):=20F0.15=20=E2=80=94=20changement?=
+ =?UTF-8?q?=20d'adresse=20:=20ancienne=20gard=C3=A9e,=20contestation,=20ge?=
+ =?UTF-8?q?l=20du=20num=C3=A9ro=20(#559)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- trois étapes (requested, contested, abandoned) dans une migration à
+  part : PostgreSQL refuse d'utiliser une valeur d'énuméré dans la
+  transaction qui l'ajoute ;
+- old_email gardée : sans elle, une contestation n'aurait pas d'adresse
+  où revenir ; new_email nullable, inconnue au premier pas ;
+- la bascule a une seule forme (nouvelle adresse, date, lien de
+  contestation) et la contestation est datée — deux CHECK ;
+- une demande ouverte par compte, par index unique partiel : deux
+  démarrages simultanés ne passent pas tous deux ;
+- le déclencheur shop_msisdn_gele étendu plutôt que doublé : une
+  bascule de moins de sept jours, non contestée, gèle le numéro mobile
+  money, comme une récupération ouverte — même règle, un seul endroit ;
+- index partiel (old_email, contest_expires_at) des bascules : l'ancienne
+  adresse reste réservée pendant la contestation, et la question est
+  posée à chaque création de compte (revue) ;
+- @map("step") sur EmailChangeRequest.etape, oublié à l'étape 8.
+
+Closes #559
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/bdd-changement-email.md            |   9 ++
+ apps/api/test/changement-email-schema.test.ts | 126 ++++++++++++++++++
+ apps/api/test/compte.test.ts                  |   7 +-
+ docs/specs/F0.15-changement-email.md          |  11 ++
+ .../down.sql                                  |  12 ++
+ .../migration.sql                             |  13 ++
+ .../down.sql                                  |  37 +++++
+ .../migration.sql                             |  83 ++++++++++++
+ prisma/schema.prisma                          |  18 ++-
+ 9 files changed, 311 insertions(+), 5 deletions(-)
+ create mode 100644 .changeset/bdd-changement-email.md
+ create mode 100644 apps/api/test/changement-email-schema.test.ts
+ create mode 100644 prisma/migrations/20261006100000_f0_15_etapes_changement_email/down.sql
+ create mode 100644 prisma/migrations/20261006100000_f0_15_etapes_changement_email/migration.sql
+ create mode 100644 prisma/migrations/20261006100100_f0_15_changement_email/down.sql
+ create mode 100644 prisma/migrations/20261006100100_f0_15_changement_email/migration.sql
+
+diff --git a/.changeset/bdd-changement-email.md b/.changeset/bdd-changement-email.md
+new file mode 100644
+index 0000000..6987c00
+--- /dev/null
++++ b/.changeset/bdd-changement-email.md
+@@ -0,0 +1,9 @@
++---
++'@jp/api': patch
++---
++
++# F0.15 — base : demande de changement d'adresse
++
++Issue #559. L'ancienne adresse, la bascule et la contestation sont gardées ;
++une demande ouverte par compte ; le numéro mobile money reste gelé sept jours
++après une bascule non contestée.
+diff --git a/apps/api/test/changement-email-schema.test.ts b/apps/api/test/changement-email-schema.test.ts
+new file mode 100644
+index 0000000..ff43814
+--- /dev/null
++++ b/apps/api/test/changement-email-schema.test.ts
+@@ -0,0 +1,126 @@
++/** F0.15 — email_change_request : une ouverte par compte, bascule complète, gel du numéro */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++
++let base: BaseDeTest;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++});
++
++afterAll(async () => {
++  await base?.arreter();
++});
++
++async function compte(): Promise<{ id: string; email: string }> {
++  const email = `c-${crypto.randomUUID()}@jp.mg`;
++  const { rows } = await base.appli.query<{ id: string }>(
++    `INSERT INTO app_user (id, email) VALUES (gen_random_uuid(), $1) RETURNING id`,
++    [email],
++  );
++  return { id: rows[0]!.id, email };
++}
++
++function demande(
++  u: { id: string; email: string },
++  step = 'requested',
++  extra: Record<string, unknown> = {},
++) {
++  const champs = {
++    id: crypto.randomUUID(),
++    user_id: u.id,
++    old_email: u.email,
++    step,
++    expires_at: new Date(Date.now() + 30 * 60_000),
++    ...extra,
++  };
++  const cles = Object.keys(champs);
++  return base.appli.query(
++    `INSERT INTO email_change_request (${cles.join(', ')})
++     VALUES (${cles.map((_, i) => `$${i + 1}`).join(', ')})`,
++    Object.values(champs),
++  );
++}
++
++const bascule = (jours = 7) => ({
++  new_email: `n-${crypto.randomUUID()}@jp.mg`,
++  completed_at: new Date(),
++  contest_token_hash: crypto.randomUUID(),
++  contest_expires_at: new Date(Date.now() + jours * 86_400_000),
++});
++
++describe('F0.15 — email_change_request', () => {
++  it('D2 — une demande naît au premier pas, sans nouvelle adresse', async () => {
++    await demande(await compte());
++  });
++
++  it('RE-4 — une seule demande ouverte par compte ; une abandonnée n’en empêche pas une autre', async () => {
++    const u = await compte();
++    await demande(u, 'requested');
++    await expect(demande(u, 'old_verified')).rejects.toMatchObject({ code: '23505' });
++    const v = await compte();
++    await demande(v, 'abandoned');
++    await demande(v, 'requested');
++  });
++
++  it.each([
++    ['la même adresse', (u: { email: string }) => ({ new_email: u.email })],
++    ['une bascule sans lien de contestation', () => ({ ...bascule(), contest_token_hash: null })],
++  ])('refuse %s', async (_, extra) => {
++    const u = await compte();
++    const step = _ === 'la même adresse' ? 'old_verified' : 'completed';
++    await expect(demande(u, step, extra(u))).rejects.toMatchObject({ code: '23514' });
++  });
++
++  it('une contestation est datée, et seulement elle', async () => {
++    const u = await compte();
++    await expect(demande(u, 'contested', bascule())).rejects.toMatchObject({ code: '23514' });
++    await demande(u, 'contested', { ...bascule(), contested_at: new Date() });
++  });
++
++  describe('RE-6 — le numéro mobile money', () => {
++    async function boutique(userId: string): Promise<string> {
++      const { rows } = await base.appli.query<{ id: string }>(
++        `INSERT INTO shop (id, user_id, name, slug, mobile_money_msisdn)
++         VALUES (gen_random_uuid(), $1, 'B', $2, '+261340000001') RETURNING id`,
++        [userId, `s-${crypto.randomUUID()}`],
++      );
++      return rows[0]!.id;
++    }
++    const changerNumero = (shopId: string) =>
++      base.appli.query(`UPDATE shop SET mobile_money_msisdn = '+261340000002' WHERE id = $1`, [
++        shopId,
++      ]);
++
++    it('est gelé pendant les sept jours qui suivent une bascule', async () => {
++      const u = await compte();
++      const shop = await boutique(u.id);
++      await demande(u, 'completed', bascule());
++      await expect(changerNumero(shop)).rejects.toMatchObject({ code: '23514' });
++    });
++
++    it('se change de nouveau après la fenêtre, ou après une contestation', async () => {
++      const u = await compte();
++      const shop = await boutique(u.id);
++      await demande(u, 'completed', { ...bascule(), contest_expires_at: new Date(Date.now() - 1) });
++      await changerNumero(shop);
++
++      const v = await compte();
++      const shopV = await boutique(v.id);
++      await demande(v, 'contested', { ...bascule(), contested_at: new Date() });
++      await changerNumero(shopV);
++    });
++
++    it('le gel de la récupération (F0.3) tient toujours', async () => {
++      const u = await compte();
++      const shop = await boutique(u.id);
++      await base.appli.query(
++        `INSERT INTO password_recovery_request
++           (id, number, target_user_id, old_email, new_email, state, declared_first_name, answer_at)
++         VALUES (gen_random_uuid(), 'REC-QQQQQQQQ', $1, $2, $3, 'pending', 'X', now())`,
++        [u.id, u.email, `x-${crypto.randomUUID()}@jp.mg`],
++      );
++      await expect(changerNumero(shop)).rejects.toMatchObject({ code: '23514' });
++    });
++  });
++});
+diff --git a/apps/api/test/compte.test.ts b/apps/api/test/compte.test.ts
+index d8ec91e..cf401e0 100644
+--- a/apps/api/test/compte.test.ts
++++ b/apps/api/test/compte.test.ts
+@@ -544,9 +544,10 @@ describe('compte.anonymiserEchus — ce qui est vidé, ce qui est gardé', () =>
+       );
+     }
+     await sql(
+-      `INSERT INTO email_change_request (id, user_id, new_email, expires_at)
+-       VALUES (gen_random_uuid(), $1, $2, now() + interval '1 day')`,
+-      [u.id, `nouvelle-${randomUUID()}@jp.test`],
++      // F0.15 — l'ancienne adresse est gardée sur la demande.
++      `INSERT INTO email_change_request (id, user_id, old_email, new_email, step, expires_at)
++       VALUES (gen_random_uuid(), $1, $3, $2, 'old_verified', now() + interval '1 day')`,
++      [u.id, `nouvelle-${randomUUID()}@jp.test`, `ancienne-${randomUUID()}@jp.test`],
+     );
+     await sql(`INSERT INTO buyer_profile (user_id, updated_at) VALUES ($1, now())`, [u.id]);
+     await sql(
+diff --git a/docs/specs/F0.15-changement-email.md b/docs/specs/F0.15-changement-email.md
+index c6c5c33..c246ba0 100644
+--- a/docs/specs/F0.15-changement-email.md
++++ b/docs/specs/F0.15-changement-email.md
+@@ -178,3 +178,14 @@ confirmer, contester}`) et `codes.ts` (`emettreCode`, `verifierCode`) —
+ signatures seules ; `notification.service.courrielSecurite`. Erreurs
+ `CHANGEMENT_ABSENT`, `EMAIL_INDISPONIBLE`, `CONTESTATION_INVALIDE` et leurs
+ messages FR / EN / MG.
++
++**Base (#559).** Deux migrations : `20261006100000_f0_15_etapes_changement_email`
++(`requested`, `contested`, `abandoned` — à part, D2) et
++`20261006100100_f0_15_changement_email` : `new_email` nullable, `old_email`
++(remplie depuis le compte pour les lignes existantes, puis `NOT NULL`),
++`completed_at`, `contest_token_hash` (unique), `contest_expires_at`,
++`contested_at` ; trois `CHECK` (adresses distinctes, bascule complète,
++contestation datée) ; une demande ouverte par compte (index unique partiel) ;
++le déclencheur `shop_msisdn_gele` étendu (RE-6). Prisma : `@map("step")`
++oublié à l'étape 8, et les nouveaux champs. Tests :
++`test/changement-email-schema.test.ts` (9).
+diff --git a/prisma/migrations/20261006100000_f0_15_etapes_changement_email/down.sql b/prisma/migrations/20261006100000_f0_15_etapes_changement_email/down.sql
+new file mode 100644
+index 0000000..931a360
+--- /dev/null
++++ b/prisma/migrations/20261006100000_f0_15_etapes_changement_email/down.sql
+@@ -0,0 +1,12 @@
++-- Inverse de 20261006100000_f0_15_etapes_changement_email/migration.sql.
++-- PostgreSQL ne sait pas retirer une valeur d'un énuméré : à jouer à la main
++-- après le down de 20261006100100, seulement si aucune ligne ne les porte.
++--   ALTER TYPE "email_change_step" RENAME TO "email_change_step_ancien";
++--   (valeurs retirées : requested, contested, abandoned)
++--   CREATE TYPE "email_change_step" AS ENUM ('old_verified', 'completed');
++--   ALTER TABLE "email_change_request" ALTER COLUMN "step" DROP DEFAULT,
++--     ALTER COLUMN "step" TYPE "email_change_step" USING "step"::text::"email_change_step",
++--     ALTER COLUMN "step" SET DEFAULT 'old_verified';
++--   DROP TYPE "email_change_step_ancien";
++--   DELETE FROM _prisma_migrations WHERE migration_name = '20261006100000_f0_15_etapes_changement_email';
++SELECT 1;
+diff --git a/prisma/migrations/20261006100000_f0_15_etapes_changement_email/migration.sql b/prisma/migrations/20261006100000_f0_15_etapes_changement_email/migration.sql
+new file mode 100644
+index 0000000..ca27691
+--- /dev/null
++++ b/prisma/migrations/20261006100000_f0_15_etapes_changement_email/migration.sql
+@@ -0,0 +1,13 @@
++-- F0.15 — trois étapes de plus pour une demande de changement d'adresse
++-- (issue #559). Spec : docs/specs/F0.15-changement-email.md D2.
++--
++-- Une migration À PART : PostgreSQL refuse qu'une valeur ajoutée à un
++-- énuméré serve dans la transaction qui l'ajoute. Les contraintes qui s'en
++-- servent sont dans la migration suivante.
++--
++--   requested — créée, code envoyé à l'ANCIENNE adresse (RE-1)
++--   contested — l'ancienne adresse a contesté la bascule (RE-5)
++--   abandoned — remplacée par une demande plus récente (RE-4)
++ALTER TYPE "email_change_step" ADD VALUE IF NOT EXISTS 'requested' BEFORE 'old_verified';
++ALTER TYPE "email_change_step" ADD VALUE IF NOT EXISTS 'contested';
++ALTER TYPE "email_change_step" ADD VALUE IF NOT EXISTS 'abandoned';
+diff --git a/prisma/migrations/20261006100100_f0_15_changement_email/down.sql b/prisma/migrations/20261006100100_f0_15_changement_email/down.sql
+new file mode 100644
+index 0000000..9f235a8
+--- /dev/null
++++ b/prisma/migrations/20261006100100_f0_15_changement_email/down.sql
+@@ -0,0 +1,37 @@
++-- Inverse de 20261006100100_f0_15_changement_email/migration.sql.
++-- À jouer à la main (psql, propriétaire), puis :
++--   DELETE FROM _prisma_migrations WHERE migration_name = '20261006100100_f0_15_changement_email';
++BEGIN;
++CREATE OR REPLACE FUNCTION "shop_msisdn_gele_pendant_recuperation"() RETURNS trigger AS $$
++BEGIN
++  IF NEW."mobile_money_msisdn" IS NOT NULL
++     AND (NEW."mobile_money_msisdn" IS DISTINCT FROM OLD."mobile_money_msisdn"
++          OR NEW."user_id" IS DISTINCT FROM OLD."user_id")
++     AND EXISTS (
++       SELECT 1 FROM "password_recovery_request"
++       WHERE "target_user_id" IN (OLD."user_id", NEW."user_id")
++         AND ("state" = 'pending'
++              OR ("state" = 'accepted' AND "answer_at" > now() - interval '72 hours'))
++     ) THEN
++    RAISE EXCEPTION 'Récupération de compte en cours (F0.3) : le numéro mobile money est gelé.'
++      USING ERRCODE = 'check_violation';
++  END IF;
++  RETURN NEW;
++END;
++$$ LANGUAGE plpgsql;
++DROP INDEX "email_change_une_ouverte_par_compte";
++DROP INDEX "email_change_ancienne_reservee_idx";
++DROP INDEX "email_change_contest_token_key";
++ALTER TABLE "email_change_request"
++  DROP CONSTRAINT "email_change_adresses_distinctes",
++  DROP CONSTRAINT "email_change_bascule_complete",
++  DROP CONSTRAINT "email_change_contestation_datee",
++  DROP COLUMN "old_email",
++  DROP COLUMN "completed_at",
++  DROP COLUMN "contest_token_hash",
++  DROP COLUMN "contest_expires_at",
++  DROP COLUMN "contested_at",
++  ALTER COLUMN "step" SET DEFAULT 'old_verified';
++-- Échoue s'il existe des demandes sans nouvelle adresse : voulu.
++ALTER TABLE "email_change_request" ALTER COLUMN "new_email" SET NOT NULL;
++COMMIT;
+diff --git a/prisma/migrations/20261006100100_f0_15_changement_email/migration.sql b/prisma/migrations/20261006100100_f0_15_changement_email/migration.sql
+new file mode 100644
+index 0000000..1ea4266
+--- /dev/null
++++ b/prisma/migrations/20261006100100_f0_15_changement_email/migration.sql
+@@ -0,0 +1,83 @@
++-- F0.15 — la demande de changement d'adresse garde l'ancienne adresse, sa
++-- bascule et sa contestation ; le numéro mobile money est gelé pendant la
++-- fenêtre de contestation (issue #559). Spec : docs/specs/F0.15-changement-email.md.
++
++-- D3 — la nouvelle adresse n'est connue qu'au troisième pas ; l'ancienne est
++-- gardée pour pouvoir y revenir (RE-5). Les lignes déjà là (aucune en
++-- production) reçoivent l'adresse actuelle du compte.
++ALTER TABLE "email_change_request"
++  ALTER COLUMN "new_email" DROP NOT NULL,
++  ADD COLUMN "old_email" TEXT,
++  ADD COLUMN "completed_at" TIMESTAMPTZ(6),
++  ADD COLUMN "contest_token_hash" TEXT,
++  ADD COLUMN "contest_expires_at" TIMESTAMPTZ(6),
++  ADD COLUMN "contested_at" TIMESTAMPTZ(6);
++UPDATE "email_change_request" d SET "old_email" = u."email"
++  FROM "app_user" u WHERE u."id" = d."user_id";
++-- Une ligne `completed` d'avant F0.15 n'a pas de lien de contestation : elle
++-- ferait échouer le CHECK ci-dessous. Aucune en production ; par sûreté,
++-- elle devient `abandoned` (revue).
++UPDATE "email_change_request" SET "step" = 'abandoned' WHERE "step" = 'completed';
++ALTER TABLE "email_change_request"
++  ALTER COLUMN "old_email" SET NOT NULL,
++  -- Une demande naît au premier pas (RE-1), plus au deuxième.
++  ALTER COLUMN "step" SET DEFAULT 'requested';
++
++ALTER TABLE "email_change_request"
++  ADD CONSTRAINT "email_change_adresses_distinctes"
++    CHECK ("new_email" IS NULL OR "new_email" <> "old_email"),
++  -- « Basculée » a une seule forme : la nouvelle adresse, la date, et le
++  -- lien de contestation (RE-5) — une bascule sans lien ne se conteste pas.
++  ADD CONSTRAINT "email_change_bascule_complete"
++    CHECK ("step" NOT IN ('completed', 'contested') OR (
++      "new_email" IS NOT NULL AND "completed_at" IS NOT NULL
++      AND "contest_token_hash" IS NOT NULL AND "contest_expires_at" IS NOT NULL)),
++  ADD CONSTRAINT "email_change_contestation_datee"
++    CHECK (("step" = 'contested') = ("contested_at" IS NOT NULL));
++
++-- D4 — le lien se retrouve par son empreinte, et ne sert qu'à une demande.
++CREATE UNIQUE INDEX "email_change_contest_token_key"
++  ON "email_change_request" ("contest_token_hash");
++
++-- Revue B2 — « cette adresse est-elle réservée par une contestation ? » :
++-- lue à chaque création de compte et à chaque bascule.
++CREATE INDEX "email_change_ancienne_reservee_idx"
++  ON "email_change_request" ("old_email", "contest_expires_at")
++  WHERE "step" = 'completed';
++
++-- RE-4 — UNE demande ouverte par compte, tenue par la base : deux « Changer
++-- mon email » simultanés ne passent pas tous deux.
++CREATE UNIQUE INDEX "email_change_une_ouverte_par_compte"
++  ON "email_change_request" ("user_id")
++  WHERE "step" IN ('requested', 'old_verified');
++
++-- RE-6 — le gel du numéro mobile money s'étend : une récupération ouverte
++-- (F0.3), OU une bascule d'adresse de moins de sept jours, non contestée.
++-- Même déclencheur, même message d'origine, une condition de plus.
++CREATE OR REPLACE FUNCTION "shop_msisdn_gele_pendant_recuperation"() RETURNS trigger AS $$
++BEGIN
++  IF NEW."mobile_money_msisdn" IS NOT NULL
++     AND (NEW."mobile_money_msisdn" IS DISTINCT FROM OLD."mobile_money_msisdn"
++          OR NEW."user_id" IS DISTINCT FROM OLD."user_id") THEN
++    IF EXISTS (
++       SELECT 1 FROM "password_recovery_request"
++       WHERE "target_user_id" IN (OLD."user_id", NEW."user_id")
++         AND ("state" = 'pending'
++              OR ("state" = 'accepted' AND "answer_at" > now() - interval '72 hours'))
++     ) THEN
++      RAISE EXCEPTION 'Récupération de compte en cours (F0.3) : le numéro mobile money est gelé.'
++        USING ERRCODE = 'check_violation';
++    END IF;
++    IF EXISTS (
++       SELECT 1 FROM "email_change_request"
++       WHERE "user_id" IN (OLD."user_id", NEW."user_id")
++         AND "step" = 'completed'
++         AND "contest_expires_at" > now()
++     ) THEN
++      RAISE EXCEPTION 'Adresse email changée récemment (F0.15) : le numéro mobile money est gelé.'
++        USING ERRCODE = 'check_violation';
++    END IF;
++  END IF;
++  RETURN NEW;
++END;
++$$ LANGUAGE plpgsql;
+diff --git a/prisma/schema.prisma b/prisma/schema.prisma
+index 8c0a7eb..3ab5c35 100644
+--- a/prisma/schema.prisma
++++ b/prisma/schema.prisma
+@@ -88,8 +88,11 @@ enum RequestState {
+ }
+ 
+ enum EmailChangeStep {
++  requested
+   old_verified
+   completed
++  contested
++  abandoned
+ 
+   @@map("email_change_step")
+ }
+@@ -1619,10 +1622,21 @@ model EmailChangeRequest {
+   user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
+   userId String @map("user_id") @db.Uuid
+ 
+-  nouvelEmail String          @map("new_email")
+-  etape       EmailChangeStep @default(old_verified)
++  /// F0.15 (D3) — gardée pour pouvoir y revenir (RE-5).
++  ancienEmail String          @map("old_email")
++  /// F0.15 — inconnue au premier pas.
++  nouvelEmail String?         @map("new_email")
++  // F0.15 — la colonne s'appelle `step` depuis l'étape 8 ; sans ce `@map`,
++  // Prisma cherchait une colonne `etape` qui n'existe plus.
++  etape       EmailChangeStep @default(requested) @map("step")
+   expireLe    DateTime        @map("expires_at") @db.Timestamptz(6)
+ 
++  basculeLe            DateTime? @map("completed_at") @db.Timestamptz(6)
++  /// F0.15 (D4) — l'empreinte SHA-256 du lien, jamais le lien.
++  empreinteContestation String?  @unique(map: "email_change_contest_token_key") @map("contest_token_hash")
++  contestationJusquau  DateTime? @map("contest_expires_at") @db.Timestamptz(6)
++  contesteLe           DateTime? @map("contested_at") @db.Timestamptz(6)
++
+   creeLe DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+ 
+   @@index([userId, expireLe])
+-- 
+2.43.0
+

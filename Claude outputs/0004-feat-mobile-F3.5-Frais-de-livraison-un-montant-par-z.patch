@@ -1,0 +1,936 @@
+From c414b7a6d8847d408058a56c795f96e2953212cb Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 21:51:09 +0300
+Subject: [PATCH 4/4] =?UTF-8?q?feat(mobile):=20F3.5=20=E2=80=94=20=C2=AB?=
+ =?UTF-8?q?=20Frais=20de=20livraison=20=C2=BB=20:=20un=20montant=20par=20z?=
+ =?UTF-8?q?one,=20vide=20=3D=20pas=20livr=C3=A9=20(#156)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Retenu :
+- une ligne par zone, le champ en ariary ; « 0 » dit « livraison offerte »,
+  vide dit « vous ne livrez pas ici » — le sens se lit sous le champ ;
+- la saisie lue par `@jp/money.fromText` : « 3 000 » accepté, une décimale
+  refusée plutôt qu'arrondie ;
+- seules les zones changées partent ; rien de changé ou une saisie fautive,
+  bouton éteint ; garde par ref contre le double appui ;
+- `ClientLivraison.frais(shopId, addressId)` prêt pour le récapitulatif ;
+- `acces` dans le contexte du catalogue, pour qu'un autre domaine monte son
+  client dans la pile /boutique sans relire la session.
+
+Écarté :
+- une route à part avec sa propre lecture du trousseau : la pile /boutique
+  l'a déjà faite ;
+- un interrupteur « je livre ici » à côté du montant : deux contrôles pour
+  une seule information.
+
+Revue : seules les zones envoyées reprennent leur forme lue, champs
+figés pendant l'envoi, grille gardée pendant une relecture ;
+indication lue par le lecteur d'écran, capitales par le style.
+
+Closes #156
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/mobile-frais-zone.md               |   8 +
+ apps/mobile/app/boutique/frais.tsx            |  11 +
+ apps/mobile/app/boutique/index.tsx            |   7 +-
+ .../src/features/catalogue/contexte.tsx       |  16 +-
+ .../catalogue/ecrans/EcranMesArticles.tsx     |  11 +
+ apps/mobile/src/features/livraison/api.ts     |  36 ++-
+ .../features/livraison/ecrans/EcranTarifs.tsx | 229 ++++++++++++++++++
+ .../src/features/livraison/hooks/useCarnet.ts |   4 +-
+ .../src/features/livraison/hooks/useTarifs.ts |  67 +++++
+ apps/mobile/src/features/livraison/index.ts   |   7 +-
+ .../src/features/livraison/libelles-frais.ts  |  65 +++++
+ .../src/features/livraison/tarifs-vue.ts      |  63 +++++
+ .../src/features/livraison/tarifs.test.ts     |  80 ++++++
+ docs/specs/F3.5-frais-par-zone.md             |  62 ++++-
+ 14 files changed, 645 insertions(+), 21 deletions(-)
+ create mode 100644 .changeset/mobile-frais-zone.md
+ create mode 100644 apps/mobile/app/boutique/frais.tsx
+ create mode 100644 apps/mobile/src/features/livraison/ecrans/EcranTarifs.tsx
+ create mode 100644 apps/mobile/src/features/livraison/hooks/useTarifs.ts
+ create mode 100644 apps/mobile/src/features/livraison/libelles-frais.ts
+ create mode 100644 apps/mobile/src/features/livraison/tarifs-vue.ts
+ create mode 100644 apps/mobile/src/features/livraison/tarifs.test.ts
+
+diff --git a/.changeset/mobile-frais-zone.md b/.changeset/mobile-frais-zone.md
+new file mode 100644
+index 0000000..d056bff
+--- /dev/null
++++ b/.changeset/mobile-frais-zone.md
+@@ -0,0 +1,8 @@
++---
++'@jp/mobile': minor
++---
++
++# F3.5 — « Frais de livraison » (mobile)
++
++Issue #156. La vendeuse fixe ses frais zone par zone ; le client sait lire
++les frais d'une boutique pour une adresse.
+diff --git a/apps/mobile/app/boutique/frais.tsx b/apps/mobile/app/boutique/frais.tsx
+new file mode 100644
+index 0000000..9f8caf2
+--- /dev/null
++++ b/apps/mobile/app/boutique/frais.tsx
+@@ -0,0 +1,11 @@
++/** « /boutique/frais » — F3.5, les frais de livraison de la propriétaire. */
++import { router } from 'expo-router';
++
++import { useCatalogue } from '../../src/features/catalogue/index.js';
++import { EcranTarifs, LIBELLES_FRAIS, useTarifs } from '../../src/features/livraison/index.js';
++
++export default function Frais() {
++  const { acces, langue } = useCatalogue();
++  const tarifs = useTarifs(acces);
++  return <EcranTarifs l={LIBELLES_FRAIS[langue]} tarifs={tarifs} surRetour={() => router.back()} />;
++}
+diff --git a/apps/mobile/app/boutique/index.tsx b/apps/mobile/app/boutique/index.tsx
+index fc4c94b..12eba5d 100644
+--- a/apps/mobile/app/boutique/index.tsx
++++ b/apps/mobile/app/boutique/index.tsx
+@@ -16,6 +16,7 @@ import {
+   useTableauDeBord,
+ } from '../../src/features/catalogue/index.js';
+ import { PALETTE } from '../../src/features/identite/theme.js';
++import { LIBELLES_FRAIS } from '../../src/features/livraison/index.js';
+ import { lienVitrine } from '../../src/features/vitrine/index.js';
+ 
+ export default function Boutique() {
+@@ -49,7 +50,7 @@ function Liste({
+   readonly titre: string;
+   readonly boutique: article.ShopOwn | null;
+ }) {
+-  const { client, l } = useCatalogue();
++  const { client, l, langue } = useCatalogue();
+   const liste = useMesArticles(client);
+   // F1.19 (RC-4) — « Mes ventes », relu avec la liste.
+   const ventes = useTableauDeBord(client);
+@@ -81,6 +82,10 @@ function Liste({
+       surNouvel={() => router.push('/boutique/nouveau')}
+       surExpress={() => router.push('/boutique/express')}
+       surStock={() => router.push('/boutique/stock')}
++      frais={{
++        libelle: LIBELLES_FRAIS[langue].entree,
++        surAppui: () => router.push('/boutique/frais'),
++      }}
+       surOuvrir={(id) => router.push({ pathname: '/boutique/[id]', params: { id } })}
+       surRetour={() => router.back()}
+       // F1.11 (RV-9) — la vitrine à un appui ; le lien lisible (slug).
+diff --git a/apps/mobile/src/features/catalogue/contexte.tsx b/apps/mobile/src/features/catalogue/contexte.tsx
+index 3d5207a..1e00433 100644
+--- a/apps/mobile/src/features/catalogue/contexte.tsx
++++ b/apps/mobile/src/features/catalogue/contexte.tsx
+@@ -2,7 +2,7 @@
+  * F1.1 — le client du catalogue, monté une fois par la pile `/boutique` et lu
+  * par ses écrans. Même forme que `FournisseurCompte` (F0.11).
+  */
+-import { createContext, useContext, useRef, type ReactNode } from 'react';
++import { createContext, useContext, useMemo, useRef, type ReactNode } from 'react';
+ import type { Language } from '@jp/i18n';
+ import { screenLanguage, type ScreenLanguage } from '@jp/identite';
+ 
+@@ -15,6 +15,12 @@ interface Contexte {
+   readonly l: LibellesArticle;
+   /** F1.7 — la langue de l'écran (libellés de catégorie). */
+   readonly langue: ScreenLanguage;
++  /** F3.5 — de quoi monter le client d'un autre domaine (livraison) dans la pile. */
++  readonly acces: {
++    readonly base: string;
++    readonly language: Language;
++    readonly token: () => string | null;
++  };
+ }
+ 
+ const CONTEXTE = createContext<Contexte | null>(null);
+@@ -31,7 +37,13 @@ export function FournisseurCatalogue(props: {
+   const client = useClientCatalogue({ base: props.base, language: props.language, token });
+   const langue = screenLanguage(props.language);
+   const l = LIBELLES_ARTICLE[langue];
+-  return <CONTEXTE.Provider value={{ client, l, langue }}>{props.children}</CONTEXTE.Provider>;
++  const acces = useMemo(
++    () => ({ base: props.base, language: props.language, token }),
++    [props.base, props.language, token],
++  );
++  return (
++    <CONTEXTE.Provider value={{ client, l, langue, acces }}>{props.children}</CONTEXTE.Provider>
++  );
+ }
+ 
+ export function useCatalogue(): Contexte {
+diff --git a/apps/mobile/src/features/catalogue/ecrans/EcranMesArticles.tsx b/apps/mobile/src/features/catalogue/ecrans/EcranMesArticles.tsx
+index 5f43bfc..5c0f53d 100644
+--- a/apps/mobile/src/features/catalogue/ecrans/EcranMesArticles.tsx
++++ b/apps/mobile/src/features/catalogue/ecrans/EcranMesArticles.tsx
+@@ -23,6 +23,8 @@ export function EcranMesArticles(props: {
+   readonly surExpress: () => void;
+   /** F1.6 — l'écran « Stock ». */
+   readonly surStock: () => void;
++  /** F3.5 — l'entrée « Frais de livraison » (libellé du domaine livraison). */
++  readonly frais?: { readonly libelle: string; readonly surAppui: () => void };
+   readonly surOuvrir: (id: string) => void;
+   readonly surRetour: () => void;
+   /** F1.11 (RV-9) — « Voir ma vitrine », « Partager le lien », « Présentation ». */
+@@ -57,6 +59,15 @@ export function EcranMesArticles(props: {
+             <Pressable onPress={props.surStock} accessibilityRole="button" style={styles.second}>
+               <Text style={styles.secondTexte}>{l.stock}</Text>
+             </Pressable>
++            {props.frais ? (
++              <Pressable
++                onPress={props.frais.surAppui}
++                accessibilityRole="button"
++                style={styles.second}
++              >
++                <Text style={styles.secondTexte}>{props.frais.libelle}</Text>
++              </Pressable>
++            ) : null}
+           </View>
+         </View>
+       }
+diff --git a/apps/mobile/src/features/livraison/api.ts b/apps/mobile/src/features/livraison/api.ts
+index 5cee64c..e9ce1e3 100644
+--- a/apps/mobile/src/features/livraison/api.ts
++++ b/apps/mobile/src/features/livraison/api.ts
+@@ -1,13 +1,14 @@
+ /**
+- * F3.3 — le client du carnet d'adresses (spec D1). Compte requis : le jeton
+- * part à chaque appel. POST et PATCH portent la clé d'idempotence que
++ * Le client de la livraison : le carnet d'adresses (F3.3, spec D1) et les
++ * frais par zone (F3.5, spec D3). Compte requis : le jeton part à chaque
++ * appel. POST et PATCH portent la clé d'idempotence que
+  * l'appelant fournit (`useEnvoiUnique` : même corps, même clé).
+  */
+-import { address, HEADERS, type ApiError } from '@jp/contracts';
++import { address, HEADERS, shipping, type ApiError } from '@jp/contracts';
+ import { DEFAULT_LANGUAGE, type Language } from '@jp/i18n';
+ import { ApiRequestFailed, Offline } from '@jp/identite';
+ 
+-export interface OptionsAdresses {
++export interface OptionsLivraison {
+   readonly base: string;
+   readonly language?: Language;
+   readonly token: () => string | null;
+@@ -15,8 +16,8 @@ export interface OptionsAdresses {
+   readonly fetch?: typeof fetch;
+ }
+ 
+-export class ClientAdresses {
+-  constructor(private readonly o: OptionsAdresses) {}
++export class ClientLivraison {
++  constructor(private readonly o: OptionsLivraison) {}
+ 
+   private async appeler(
+     methode: string,
+@@ -72,4 +73,27 @@ export class ClientAdresses {
+   async supprimer(id: string): Promise<void> {
+     await this.appeler('DELETE', address.PATHS.adresse(id));
+   }
++
++  // ── F3.5 — frais par zone ────────────────────────────────────────────────
++
++  async tarifs(): Promise<shipping.DeliveryRates> {
++    return shipping.DeliveryRatesSchema.parse(await this.appeler('GET', shipping.PATHS.tarifs));
++  }
++
++  async fixerTarifs(
++    grille: shipping.DeliveryRatesPut,
++    cle: string,
++  ): Promise<shipping.DeliveryRates> {
++    return shipping.DeliveryRatesSchema.parse(
++      await this.appeler('PUT', shipping.PATHS.tarifs, { corps: grille, cle }),
++    );
++  }
++
++  /** RZ-4 — les frais d'une boutique pour une de mes adresses (F3.2 l'affiche). */
++  async frais(shopId: string, addressId: string): Promise<shipping.DeliveryFee> {
++    const q = new URLSearchParams({ shopId, addressId });
++    return shipping.DeliveryFeeSchema.parse(
++      await this.appeler('GET', `${shipping.PATHS.frais}?${q.toString()}`),
++    );
++  }
+ }
+diff --git a/apps/mobile/src/features/livraison/ecrans/EcranTarifs.tsx b/apps/mobile/src/features/livraison/ecrans/EcranTarifs.tsx
+new file mode 100644
+index 0000000..4adc45a
+--- /dev/null
++++ b/apps/mobile/src/features/livraison/ecrans/EcranTarifs.tsx
+@@ -0,0 +1,229 @@
++/**
++ * F3.5 — « Frais de livraison » (spec §6) : une ligne par zone, un montant
++ * ou rien. Enregistrer n'envoie que les zones changées.
++ */
++import { useRef, useState } from 'react';
++import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
++import type { shipping } from '@jp/contracts';
++import { ApiRequestFailed, Offline } from '@jp/identite';
++import { SPACING, TYPOGRAPHY } from '@jp/ui';
++
++import { BoutonPrincipal, MessageErreur } from '../../identite/composants/champs.js';
++import { HAUTEUR_CONTROLE, PALETTE, RAYONS } from '../../identite/theme.js';
++import { PageVerification } from '../../verification/composants/cadre.js';
++import type { UseTarifs } from '../hooks/useTarifs.js';
++import type { LibellesFrais } from '../libelles-frais.js';
++import {
++  enteteZone,
++  fautives,
++  grilleModifiee,
++  indication,
++  saisieDe,
++  type Saisie,
++} from '../tarifs-vue.js';
++
++function messageDe(e: unknown, l: LibellesFrais): string {
++  if (e instanceof Offline) return l.horsLigne;
++  if (e instanceof ApiRequestFailed && e.body?.message) return e.body.message;
++  return l.erreur;
++}
++
++export function EcranTarifs(props: {
++  readonly l: LibellesFrais;
++  readonly tarifs: UseTarifs;
++  readonly surRetour: () => void;
++}) {
++  const { l } = props;
++  const e = props.tarifs.etat;
++  return (
++    <PageVerification
++      titre={l.titre}
++      horsLigne={e.etat === 'horsLigne'}
++      texteHorsLigne={l.horsLigne}
++      surRetour={props.surRetour}
++    >
++      <Text style={styles.intro}>{l.intro}</Text>
++      {e.etat === 'chargement' ? (
++        <View style={styles.fantome} accessibilityState={{ busy: true }} />
++      ) : e.etat === 'pret' ? (
++        <Grille l={l} zones={e.grille.zones} tarifs={props.tarifs} />
++      ) : (
++        <View>
++          {e.etat === 'erreur' ? <MessageErreur texte={l.erreur} /> : null}
++          <Pressable
++            onPress={props.tarifs.reessayer}
++            accessibilityRole="button"
++            style={styles.cible}
++          >
++            <Text style={styles.lien}>{l.reessayer}</Text>
++          </Pressable>
++        </View>
++      )}
++    </PageVerification>
++  );
++}
++
++function Grille(props: {
++  readonly l: LibellesFrais;
++  readonly zones: readonly shipping.DeliveryZoneRate[];
++  readonly tarifs: UseTarifs;
++}) {
++  const { l, zones } = props;
++  const [saisie, setSaisie] = useState<Saisie>(() => saisieDe(zones));
++  const [ouverte, setOuverte] = useState<string | null>(null);
++  const [enCours, setEnCours] = useState(false);
++  const [message, setMessage] = useState<{ texte: string; erreur: boolean } | null>(null);
++  const occupe = useRef(false);
++  const patch = grilleModifiee(zones, saisie);
++  const erreurs = fautives(saisie);
++
++  const enregistrer = async () => {
++    if (!patch || occupe.current) return;
++    occupe.current = true;
++    setEnCours(true);
++    setMessage(null);
++    try {
++      const r = await props.tarifs.enregistrer(patch);
++      if (r !== null) {
++        // Revue — seules les zones envoyées reprennent leur forme lue
++        // (« 3000 » → « 3 000 ») : une autre zone touchée entre-temps garde
++        // ce que la vendeuse y a tapé.
++        const envoyees = new Set(patch.rates.map((x) => x.zoneId));
++        setSaisie((s) => ({ ...s, ...saisieDe(r.zones.filter((z) => envoyees.has(z.zoneId))) }));
++        setMessage({ texte: l.enregistre, erreur: false });
++      }
++    } catch (err) {
++      setMessage({ texte: messageDe(err, l), erreur: true });
++    } finally {
++      occupe.current = false;
++      setEnCours(false);
++    }
++  };
++
++  return (
++    <View>
++      {zones.map((z) => {
++        const texte = saisie[z.zoneId] ?? '';
++        const aide = indication(texte, l);
++        const fautif = erreurs.includes(z.zoneId);
++        return (
++          <View key={z.zoneId} style={styles.zone}>
++            <View style={styles.ligne}>
++              <Text style={styles.nom}>{enteteZone(z, l)}</Text>
++              <View style={[styles.boite, fautif && styles.fautive]}>
++                <TextInput
++                  style={styles.saisie}
++                  value={texte}
++                  onChangeText={(s) => {
++                    setMessage(null);
++                    setSaisie((x) => ({ ...x, [z.zoneId]: s }));
++                  }}
++                  editable={!enCours}
++                  keyboardType="number-pad"
++                  accessibilityLabel={l.champ.replace('{zone}', z.name)}
++                  // Revue — l'indication (erreur comprise) lue avec le champ.
++                  {...(aide ? { accessibilityHint: aide } : {})}
++                />
++                <Text
++                  style={styles.unite}
++                  importantForAccessibility="no"
++                  accessibilityElementsHidden
++                >
++                  Ar
++                </Text>
++              </View>
++            </View>
++            {z.fallback ? (
++              <Text style={styles.aide}>{l.repliAide}</Text>
++            ) : (
++              <Pressable
++                onPress={() => setOuverte(ouverte === z.zoneId ? null : z.zoneId)}
++                accessibilityRole="button"
++                accessibilityState={{ expanded: ouverte === z.zoneId }}
++                style={styles.cible}
++              >
++                <Text style={styles.aide} numberOfLines={ouverte === z.zoneId ? undefined : 1}>
++                  {z.neighborhoods.join(', ')}
++                </Text>
++                {ouverte === z.zoneId ? null : <Text style={styles.lien}>{l.voirQuartiers}</Text>}
++              </Pressable>
++            )}
++            {aide ? (
++              fautif ? (
++                <MessageErreur texte={aide} />
++              ) : (
++                <Text style={styles.indication}>{aide}</Text>
++              )
++            ) : null}
++          </View>
++        );
++      })}
++      {message ? (
++        message.erreur ? (
++          <MessageErreur texte={message.texte} />
++        ) : (
++          <Text style={styles.indication} accessibilityLiveRegion="polite">
++            {message.texte}
++          </Text>
++        )
++      ) : null}
++      <View style={styles.pied}>
++        <BoutonPrincipal
++          libelle={l.enregistrer}
++          libelleAttente={l.enregistrement}
++          enCours={enCours}
++          actif={patch !== null && !enCours}
++          surAppui={() => void enregistrer()}
++        />
++      </View>
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  intro: {
++    fontSize: TYPOGRAPHY.body.size,
++    lineHeight: TYPOGRAPHY.body.lineHeight,
++    color: PALETTE.texteSecondaire,
++    marginBottom: SPACING.m,
++  },
++  fantome: { height: 240, borderRadius: RAYONS.carte, backgroundColor: PALETTE.fondBandeau },
++  zone: {
++    paddingVertical: SPACING.m,
++    borderBottomWidth: StyleSheet.hairlineWidth,
++    borderColor: PALETTE.bordure,
++  },
++  ligne: { flexDirection: 'row', alignItems: 'center', gap: SPACING.s },
++  // Revue — capitales par le style : le lecteur d'écran lit le nom, pas un sigle.
++  nom: {
++    flex: 1,
++    fontSize: 13,
++    letterSpacing: 13 * 0.08,
++    color: PALETTE.texte,
++    textTransform: 'uppercase',
++  },
++  boite: {
++    width: 130,
++    height: HAUTEUR_CONTROLE,
++    paddingHorizontal: 14,
++    borderRadius: RAYONS.champ,
++    borderWidth: 1,
++    borderColor: PALETTE.bordure,
++    flexDirection: 'row',
++    alignItems: 'center',
++    gap: SPACING.xs,
++  },
++  fautive: { borderColor: PALETTE.danger },
++  saisie: { flex: 1, fontSize: 17, textAlign: 'right', color: PALETTE.texte },
++  unite: { fontSize: 15, color: PALETTE.texteSecondaire },
++  aide: {
++    marginTop: SPACING.xs,
++    fontSize: TYPOGRAPHY.small.size,
++    lineHeight: TYPOGRAPHY.small.lineHeight,
++    color: PALETTE.texteSecondaire,
++  },
++  indication: { marginTop: SPACING.xs, fontSize: TYPOGRAPHY.small.size, color: PALETTE.texte },
++  lien: { fontSize: 15, fontWeight: '600', color: PALETTE.action },
++  cible: { minHeight: 44, justifyContent: 'center' },
++  pied: { marginTop: SPACING.l },
++});
+diff --git a/apps/mobile/src/features/livraison/hooks/useCarnet.ts b/apps/mobile/src/features/livraison/hooks/useCarnet.ts
+index ed2f6d4..69e3554 100644
+--- a/apps/mobile/src/features/livraison/hooks/useCarnet.ts
++++ b/apps/mobile/src/features/livraison/hooks/useCarnet.ts
+@@ -10,7 +10,7 @@ import { Offline } from '@jp/identite';
+ 
+ import { useEconomie } from '../../../noyau/EconomieContexte.js';
+ import { useEnvoiUnique } from '../../../noyau/useEnvoiUnique.js';
+-import { ClientAdresses } from '../api.js';
++import { ClientLivraison } from '../api.js';
+ 
+ export type EtatCarnet =
+   | { readonly etat: 'chargement' }
+@@ -27,7 +27,7 @@ export interface OptionsCarnet {
+ export function useCarnet(o: OptionsCarnet) {
+   const dataSaver = useEconomie().actif;
+   const client = useMemo(
+-    () => new ClientAdresses({ base: o.base, language: o.language, token: o.token, dataSaver }),
++    () => new ClientLivraison({ base: o.base, language: o.language, token: o.token, dataSaver }),
+     [o.base, o.language, o.token, dataSaver],
+   );
+   const [etat, setEtat] = useState<EtatCarnet>({ etat: 'chargement' });
+diff --git a/apps/mobile/src/features/livraison/hooks/useTarifs.ts b/apps/mobile/src/features/livraison/hooks/useTarifs.ts
+new file mode 100644
+index 0000000..85c79b2
+--- /dev/null
++++ b/apps/mobile/src/features/livraison/hooks/useTarifs.ts
+@@ -0,0 +1,67 @@
++/**
++ * F3.5 — la grille de la vendeuse côté écran : lecture en quatre états,
++ * enregistrement avec la même clé tant que le corps ne change pas.
++ */
++import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
++import type { shipping } from '@jp/contracts';
++import type { Language } from '@jp/i18n';
++import { Offline } from '@jp/identite';
++
++import { useEconomie } from '../../../noyau/EconomieContexte.js';
++import { useEnvoiUnique } from '../../../noyau/useEnvoiUnique.js';
++import { ClientLivraison } from '../api.js';
++
++export type EtatTarifs =
++  | { readonly etat: 'chargement' }
++  | { readonly etat: 'pret'; readonly grille: shipping.DeliveryRates }
++  | { readonly etat: 'erreur' }
++  | { readonly etat: 'horsLigne' };
++
++export function useTarifs(o: {
++  readonly base: string;
++  readonly language: Language;
++  readonly token: () => string | null;
++}) {
++  const dataSaver = useEconomie().actif;
++  const client = useMemo(
++    () => new ClientLivraison({ base: o.base, language: o.language, token: o.token, dataSaver }),
++    [o.base, o.language, o.token, dataSaver],
++  );
++  const [etat, setEtat] = useState<EtatTarifs>({ etat: 'chargement' });
++  const tour = useRef(0);
++  const lire = useCallback(() => {
++    const moi = (tour.current += 1);
++    // Revue — une grille déjà affichée reste à l'écran pendant la relecture
++    // (langue, économie de données) : la saisie en cours n'est pas démontée.
++    setEtat((e) => (e.etat === 'pret' ? e : { etat: 'chargement' }));
++    client.tarifs().then(
++      (grille) => moi === tour.current && setEtat({ etat: 'pret', grille }),
++      (e: unknown) =>
++        moi === tour.current && setEtat({ etat: e instanceof Offline ? 'horsLigne' : 'erreur' }),
++    );
++  }, [client]);
++  useEffect(() => {
++    lire();
++    return () => {
++      tour.current += 1;
++    };
++  }, [lire]);
++
++  const envoyer = useEnvoiUnique();
++  /** `null` : un envoi déjà en vol. La grille renvoyée remplace l'affichée. */
++  const enregistrer = useCallback(
++    async (grille: shipping.DeliveryRatesPut) => {
++      const r = await envoyer(grille, (cle) => client.fixerTarifs(grille, cle));
++      if (r) {
++        tour.current += 1;
++        setEtat({ etat: 'pret', grille: r });
++      }
++      return r;
++    },
++    [client, envoyer],
++  );
++
++  return { etat, reessayer: lire, enregistrer };
++}
++
++export type UseTarifs = ReturnType<typeof useTarifs>;
+diff --git a/apps/mobile/src/features/livraison/index.ts b/apps/mobile/src/features/livraison/index.ts
+index cb5bcbe..1fdf5bc 100644
+--- a/apps/mobile/src/features/livraison/index.ts
++++ b/apps/mobile/src/features/livraison/index.ts
+@@ -13,7 +13,12 @@ export { EcranTelephone } from './ecrans/EcranTelephone.js';
+ export { useVerificationTelephone } from './hooks/useVerificationTelephone.js';
+ 
+ // F3.3 — le carnet d'adresses.
+-export { ClientAdresses } from './api.js';
++export { ClientLivraison } from './api.js';
+ export { EcranCarnet } from './ecrans/EcranCarnet.js';
+ export { useCarnet } from './hooks/useCarnet.js';
+ export { LIBELLES_ADRESSES } from './libelles.js';
++
++// F3.5 — les frais de livraison par zone.
++export { EcranTarifs } from './ecrans/EcranTarifs.js';
++export { useTarifs } from './hooks/useTarifs.js';
++export { LIBELLES_FRAIS } from './libelles-frais.js';
+diff --git a/apps/mobile/src/features/livraison/libelles-frais.ts b/apps/mobile/src/features/livraison/libelles-frais.ts
+new file mode 100644
+index 0000000..75c0eda
+--- /dev/null
++++ b/apps/mobile/src/features/livraison/libelles-frais.ts
+@@ -0,0 +1,65 @@
++/** F3.5 — la microcopie des frais de livraison. Source : spec F3.5 §6. */
++import type { ScreenLanguage } from '@jp/identite';
++
++export interface LibellesFrais {
++  readonly titre: string;
++  readonly entree: string;
++  readonly intro: string;
++  readonly unJour: string;
++  /** « {n} jours » */
++  readonly jours: string;
++  readonly voirQuartiers: string;
++  readonly repliAide: string;
++  readonly pasIci: string;
++  readonly offerte: string;
++  readonly horsBornes: string;
++  readonly enregistrer: string;
++  readonly enregistrement: string;
++  readonly enregistre: string;
++  readonly erreur: string;
++  readonly horsLigne: string;
++  readonly reessayer: string;
++  /** Lecteur d'écran : « Frais pour {zone}, en ariary » */
++  readonly champ: string;
++}
++
++export const LIBELLES_FRAIS: Readonly<Record<ScreenLanguage, LibellesFrais>> = {
++  fr: {
++    titre: 'Frais de livraison',
++    entree: 'Frais de livraison',
++    intro: 'Vous livrez par votre moyen ; ces frais s’affichent avant l’achat.',
++    unJour: '1 jour',
++    jours: '{n} jours',
++    voirQuartiers: 'Voir les quartiers',
++    repliAide: 'Tout quartier qui n’est pas dans les zones au-dessus.',
++    pasIci: 'Laissez vide : vous ne livrez pas dans cette zone.',
++    offerte: 'Livraison offerte',
++    horsBornes: 'Un montant entier, de 0 à 500 000 Ar',
++    enregistrer: 'Enregistrer',
++    enregistrement: 'Enregistrement…',
++    enregistre: 'Frais enregistrés.',
++    erreur: 'Une erreur est survenue.',
++    horsLigne: 'Pas de connexion.',
++    reessayer: 'Réessayer',
++    champ: 'Frais pour {zone}, en ariary',
++  },
++  mg: {
++    titre: 'Saran’ny fandefasana',
++    entree: 'Saran’ny fandefasana',
++    intro: 'Ianao no mandefa ; hita alohan’ny fividianana ireo sarany ireo.',
++    unJour: '1 andro',
++    jours: '{n} andro',
++    voirQuartiers: 'Jereo ny fokontany',
++    repliAide: 'Izay fokontany tsy ao amin’ireo faritra etsy ambony.',
++    pasIci: 'Avelao ho foana : tsy mandefa amin’ity faritra ity ianao.',
++    offerte: 'Maimaim-poana ny fandefasana',
++    horsBornes: 'Isa feno, 0 ka hatramin’ny 500 000 Ar',
++    enregistrer: 'Tehirizina',
++    enregistrement: 'Eo am-pitehirizana…',
++    enregistre: 'Voatahiry ny sarany.',
++    erreur: 'Nisy olana.',
++    horsLigne: 'Tsy misy fifandraisana.',
++    reessayer: 'Andramo indray',
++    champ: 'Saran’ny {zone}, amin’ny ariary',
++  },
++};
+diff --git a/apps/mobile/src/features/livraison/tarifs-vue.ts b/apps/mobile/src/features/livraison/tarifs-vue.ts
+new file mode 100644
+index 0000000..bf18016
+--- /dev/null
++++ b/apps/mobile/src/features/livraison/tarifs-vue.ts
+@@ -0,0 +1,63 @@
++/**
++ * F3.5 — la grille de la vendeuse, logique pure (spec §6) : ce qui est
++ * tapé, ce qui est fautif, ce qui a changé. À part des composants : vitest
++ * ne charge pas React Native.
++ */
++import { shipping } from '@jp/contracts';
++import { ariary, formatBare, fromText } from '@jp/money';
++
++import type { LibellesFrais } from './libelles-frais.js';
++
++/** Ce que la vendeuse a tapé, zone par zone ; `''` = elle n'y livre pas. */
++export type Saisie = Readonly<Record<string, string>>;
++
++export function saisieDe(zones: readonly shipping.DeliveryZoneRate[]): Saisie {
++  return Object.fromEntries(
++    zones.map((z) => [z.zoneId, z.amountAriary === null ? '' : formatBare(ariary(z.amountAriary))]),
++  );
++}
++
++/** Le montant d'une saisie : `null` pour vide, `undefined` pour illisible ou hors bornes. */
++export function montantDe(texte: string): number | null | undefined {
++  if (texte.trim() === '') return null;
++  try {
++    const n = fromText(texte);
++    return n >= 0 && n <= shipping.DELIVERY_FEE_MAX ? n : undefined;
++  } catch {
++    return undefined;
++  }
++}
++
++export const fautives = (s: Saisie): readonly string[] =>
++  Object.keys(s).filter((id) => montantDe(s[id]!) === undefined);
++
++/**
++ * Le corps du `PUT` : seules les zones changées. `null` si rien n'a changé
++ * ou si une saisie est fautive — rien à envoyer.
++ */
++export function grilleModifiee(
++  zones: readonly shipping.DeliveryZoneRate[],
++  s: Saisie,
++): shipping.DeliveryRatesPut | null {
++  const rates: { zoneId: string; amountAriary: number | null }[] = [];
++  for (const z of zones) {
++    const m = montantDe(s[z.zoneId] ?? '');
++    if (m === undefined) return null;
++    if (m !== z.amountAriary) rates.push({ zoneId: z.zoneId, amountAriary: m });
++  }
++  return rates.length > 0 ? { rates } : null;
++}
++
++/** Sous le champ : « Livraison offerte » à 0, « Vous ne livrez pas ici » vide. */
++export function indication(texte: string, l: LibellesFrais): string | null {
++  const m = montantDe(texte);
++  if (m === undefined) return l.horsBornes;
++  if (m === null) return l.pasIci;
++  return m === 0 ? l.offerte : null;
++}
++
++/** « Tana centre · 1 jour » */
++export function enteteZone(z: shipping.DeliveryZoneRate, l: LibellesFrais): string {
++  const delai = z.transitDays === 1 ? l.unJour : l.jours.replace('{n}', String(z.transitDays));
++  return `${z.name} · ${delai}`;
++}
+diff --git a/apps/mobile/src/features/livraison/tarifs.test.ts b/apps/mobile/src/features/livraison/tarifs.test.ts
+new file mode 100644
+index 0000000..c9407dd
+--- /dev/null
++++ b/apps/mobile/src/features/livraison/tarifs.test.ts
+@@ -0,0 +1,80 @@
++/** F3.5 — la grille de la vendeuse, logique pure (spec §6) */
++import { describe, expect, it } from 'vitest';
++import type { shipping } from '@jp/contracts';
++
++import { LIBELLES_FRAIS } from './libelles-frais.js';
++import {
++  enteteZone,
++  fautives,
++  grilleModifiee,
++  indication,
++  montantDe,
++  saisieDe,
++} from './tarifs-vue.js';
++
++const fr = LIBELLES_FRAIS.fr;
++const zone = (
++  zoneId: string,
++  amountAriary: number | null,
++  transitDays = 1,
++): shipping.DeliveryZoneRate => ({
++  zoneId,
++  name: `Zone ${zoneId}`,
++  neighborhoods: [],
++  transitDays,
++  fallback: false,
++  amountAriary,
++});
++const ZONES = [zone('a', 3000), zone('b', null), zone('c', 0, 3)];
++
++describe('F3.5 — la saisie', () => {
++  it('lue depuis la grille : montant groupé, vide sans tarif', () => {
++    const s = saisieDe(ZONES);
++    expect(s['b']).toBe('');
++    expect(montantDe(s['a']!)).toBe(3000);
++  });
++
++  it.each([
++    ['', null],
++    ['3000', 3000],
++    ['3 000', 3000],
++    ['0', 0],
++    ['500001', undefined],
++    ['-5', undefined],
++    ['12,5', undefined],
++    ['abc', undefined],
++  ])('« %s » → %s', (texte, attendu) => {
++    expect(montantDe(texte)).toBe(attendu);
++  });
++});
++
++describe('F3.5 — ce qui part', () => {
++  it('rien de changé : rien à envoyer', () => {
++    expect(grilleModifiee(ZONES, saisieDe(ZONES))).toBeNull();
++  });
++
++  it('seules les zones changées ; vidée = retirée', () => {
++    const s = { ...saisieDe(ZONES), a: '', b: '5 000' };
++    expect(grilleModifiee(ZONES, s)).toEqual({
++      rates: [
++        { zoneId: 'a', amountAriary: null },
++        { zoneId: 'b', amountAriary: 5000 },
++      ],
++    });
++  });
++
++  it('une saisie fautive bloque l’envoi et est signalée', () => {
++    const s = { ...saisieDe(ZONES), b: '1,5' };
++    expect(grilleModifiee(ZONES, s)).toBeNull();
++    expect(fautives(s)).toEqual(['b']);
++    expect(indication('1,5', fr)).toBe(fr.horsBornes);
++  });
++
++  it('indications et en-tête', () => {
++    expect(indication('0', fr)).toBe(fr.offerte);
++    expect(indication('', fr)).toBe(fr.pasIci);
++    expect(indication('2000', fr)).toBeNull();
++    expect(enteteZone(ZONES[2]!, fr)).toBe('Zone c · 3 jours');
++    expect(enteteZone(ZONES[0]!, fr)).toBe('Zone a · 1 jour');
++  });
++});
+diff --git a/docs/specs/F3.5-frais-par-zone.md b/docs/specs/F3.5-frais-par-zone.md
+index ec63023..4366a62 100644
+--- a/docs/specs/F3.5-frais-par-zone.md
++++ b/docs/specs/F3.5-frais-par-zone.md
+@@ -36,8 +36,8 @@ quartier que les autres ne connaissent pas. La vendeuse ne crée pas de zone.
+ | Autres quartiers et villes *(repli)* | — | 3 jours |
+ 
+ **RZ-2 — Le quartier se rapproche sans contrainte** : le quartier de
+-l'adresse est normalisé (minuscules, sans accents, tirets et espaces
+-réduits) et comparé à ceux des zones. « ANALAMAHITSY », « analamahitsy » et
++l'adresse est normalisé (minuscules, sans accents, sans espace ni
++ponctuation) et comparé à ceux des zones. « ANALAMAHITSY », « analamahitsy » et
+ « Analamahitsy » tombent dans la même zone ; un quartier inconnu tombe dans
+ le repli. L'adresse n'est jamais refusée pour son quartier (F3.3 D5).
+ 
+@@ -57,8 +57,9 @@ la zone. L'adresse d'un autre : 404, comme en F3.3.
+ 
+ **D1 — Les zones sont des données de référence du contrat**
+ (`ZONES_LIVRAISON`, identifiants fixes `01920000-0000-7000-8000-00000000d00N`),
+-écrites par le seed comme les catégories (F1.7) : une correction du contrat
+-arrive en base au prochain `db:seed`. `jp_app` les lit sans pouvoir les
++semées une première fois par la migration (revue), puis tenues à jour par
++le seed comme les catégories (F1.7) : une correction du contrat arrive en
++base au prochain `db:seed`. `jp_app` les lit sans pouvoir les
+ écrire. Une colonne `is_fallback` marque le repli, unique par index
+ partiel ; `position` fixe l'ordre.
+ 
+@@ -71,9 +72,10 @@ repli.
+ **D3 — Routes.**
+ - `GET /boutique/tarifs-livraison` (propriétaire) : toutes les zones, dans
+   l'ordre de référence, avec le tarif de la boutique ou `null`.
+-- `PUT /boutique/tarifs-livraison` (propriétaire, idempotent) : la grille
+-  entière, `{ rates: [{ zoneId, amountAriary | null }] }` ; `null` retire le
+-  tarif. Une zone inconnue : 400. Écrit en une transaction.
++- `PUT /boutique/tarifs-livraison` (propriétaire, idempotent) : **les zones
++  listées seulement** (revue), `{ rates: [{ zoneId, amountAriary | null }] }` ;
++  une zone absente garde son tarif, `null` le retire. Une zone inconnue : 400,
++  rien d'écrit. Écrit en une transaction.
+ - `GET /livraison/frais?shopId=&addressId=` (compte) : le calcul RZ-4.
+   Boutique supprimée ou inconnue, adresse d'un autre ou supprimée : 404.
+ 
+@@ -92,7 +94,7 @@ DELIVERY_FEE_MAX = 500_000 ; ZONES = { centre, peripherie, repli } (identifiants
+ normaliserQuartier(s) → string
+ DeliveryZoneRateSchema = { zoneId, name, neighborhoods, transitDays, fallback, amountAriary | null }
+ DeliveryRatesSchema = { zones: DeliveryZoneRate[] }
+-DeliveryRatesPutSchema = { rates: [{ zoneId, amountAriary | null }] }   // .strict(), zones uniques
++DeliveryRatesPutSchema = { rates: [{ zoneId, amountAriary | null }] }   // .strict(), zones uniques, les listées seulement
+ DeliveryFeeSchema = { deliverable: true, zone, amountAriary, transitDays } | { deliverable: false, zone }
+ PATHS = { tarifs: '/boutique/tarifs-livraison', frais: '/livraison/frais' }
+ ```
+@@ -128,7 +130,7 @@ PATHS = { tarifs: '/boutique/tarifs-livraison', frais: '/livraison/frais' }
+   « 0 » affiche « Livraison offerte ».
+ - Enregistrer éteint tant que rien n'a changé ou qu'une erreur tient.
+ 
+-Microcopie FR / MG dans `features/livraison/libelles.ts`
++Microcopie FR / MG dans `features/livraison/libelles-frais.ts`
+ (`LIBELLES_FRAIS`) ; malagasy à relire par l'équipe.
+ 
+ ## 7. Livré
+@@ -158,3 +160,45 @@ normalisés. `test/frais-zone-schema.test.ts` (7).
+ - Tests : `test/frais-zone.test.ts` (11) — grille posée, remplacée,
+   retirée ; zone inconnue ; bornes ; `BOUTIQUE_ABSENTE` ; nom en malagasy ;
+   quatre quartiers (casse, repli) ; non tarifée ; offerte ; 404 ; 400 ; 401.
++
++**Frontend (#156).** Mobile, route `/boutique/frais`, entrée « Frais de
++livraison » à côté du stock sur l'écran boutique.
++- `EcranTarifs` : une ligne par zone (nom, délai, champ en ariary),
++  quartiers dépliables, aide du repli ; indication sous le champ
++  (« Livraison offerte » à 0, « vous ne livrez pas » vide, erreur hors
++  bornes) ; Enregistrer éteint tant que rien n'a changé ou qu'une saisie est
++  fautive ; garde par ref contre le double appui.
++- `tarifs-vue.ts` (pur) : `saisieDe`, `montantDe` (`@jp/money.fromText` :
++  « 3 000 » accepté, décimale refusée), `fautives`, `grilleModifiee` (seules
++  les zones changées ; vidée = retirée), `indication`, `enteteZone`.
++- `useTarifs` (lecture en quatre états ; la grille renvoyée remplace
++  l'affichée), `ClientLivraison` (ex-`ClientAdresses`) : `tarifs`,
++  `fixerTarifs`, `frais` — ce dernier servira au récapitulatif (F3.2).
++- Le contexte du catalogue expose `acces` (base, langue, jeton) pour monter
++  un client d'un autre domaine dans la pile `/boutique`.
++- Tests : `tarifs.test.ts` (13).
++
++## 8. Revue
++
++Relecture du diff (agent `reviewer`). Aucun bloquant ; cinq points à
++corriger, tous traités :
++
++| Constat | Correction |
++|---|---|
++| Les zones n'arrivaient que par `db:seed` : une base passée par `migrate deploy` seul n'en avait aucune — grille vide, calcul en 500, P4 perdu | la migration sème les trois zones (`ON CONFLICT DO NOTHING`, quartiers normalisés) ; le seed les tient à jour et lève l'ancien repli avant d'en poser un nouveau |
++| La grille revenue du PUT remplaçait toute la saisie ; une relecture (langue, économie de données) démontait l'écran | seules les zones envoyées reprennent leur forme lue ; champs figés pendant l'envoi ; une grille affichée reste pendant la relecture |
++| Le PUT n'envoie que les zones listées, la spec disait « la grille entière » | D3 et §4 réécrits |
++| Le `CHECK` promettait « tableau de chaînes » et ne vérifiait que le tableau | `jsonb_path_exists(… ? (@.type() != "string"))` ; test |
++| `aria-invalid` ignoré par React Native ; nom de zone en capitales lu comme un sigle ; unité masquée sur Android seulement | `accessibilityHint` porte l'indication ; `textTransform` ; `accessibilityElementsHidden` |
++
++Suggestions retenues : diacritiques en échappement `\u0300-\u036f` (ils
++étaient écrits littéralement, invisibles) ; la normalisation retire aussi
++les espaces — « 67 ha » et « 67ha » tombent dans la même zone ; `nomZone`
++typé `Language` ; contrôle d'uuid mort retiré (le schéma renvoie déjà 400) ;
++« Frais enregistrés » effacé à la frappe ; libellé « Enregistrement… ».
++
++**Laissé ouvert.** La liste des quartiers est un premier jet à valider par
++l'équipe, et un quartier mal orthographié tombe dans le repli (un choix dans
++une liste viendra avec la saisie guidée) ; une zone retirée du contrat reste
++en base tant qu'un tarif la cite ; deux premiers PUT simultanés sur une même
++zone peuvent échouer une fois (P2002), le rejeu avec la même clé le couvre.
+-- 
+2.43.0
+

@@ -13,7 +13,7 @@ jp/
 ├─ apps/
 │  ├─ api/                      Fastify · service unique modulaire
 │  │  └─ src/
-│  │     ├─ serveur.ts          l'inventaire : 17 modules, 6 files, 3 canaux
+│  │     ├─ serveur.ts          l'inventaire : 17 modules, 7 files, 3 canaux
 │  │     ├─ plateforme/         le transverse, écrit UNE fois
 │  │     │  ├─ erreurs.ts       codes stables, enveloppe, traduction mg/fr
 │  │     │  ├─ auth.ts          session, contexte, garde de route
@@ -24,7 +24,7 @@ jp/
 │  │     │  ├─ audit.ts         journal_audit — ajout seul
 │  │     │  └─ contexte.ts      identifiant de corrélation de bout en bout
 │  │     ├─ modules/            17 domaines, mêmes 6 fichiers chacun
-│  │     ├─ jobs/               BullMQ — 6 files
+│  │     ├─ jobs/               BullMQ — 7 files
 │  │     └─ temps-reel/         WebSocket — 3 canaux, resynchronisation
 │  ├─ mobile/                   React Native · acheteuse, boutique, créatrice
 │  │  └─ src/{features,navigation,noyau,design}/

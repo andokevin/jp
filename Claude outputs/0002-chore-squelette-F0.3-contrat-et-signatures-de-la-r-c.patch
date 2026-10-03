@@ -1,0 +1,313 @@
+From bd052289a9602f4877e1c9e40ad06f68177cbe3e Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 09:45:49 +0300
+Subject: [PATCH 2/6] =?UTF-8?q?chore(squelette):=20F0.3=20=E2=80=94=20cont?=
+ =?UTF-8?q?rat=20et=20signatures=20de=20la=20r=C3=A9cup=C3=A9ration=20de?=
+ =?UTF-8?q?=20compte=20(#520)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- packages/contracts/src/recovery.ts : le contrat complet — délai de
+  réponse (1 h), plafond de refus (3 puis 30 jours), numéro REC-XXXXXXXX,
+  demande (ancienne et nouvelle adresse, prénom, commande, montant,
+  téléphone), réponse, état, confirmation par code, chemins ;
+- modules/identite/concordance.ts : Declarations, Historique, Points,
+  Verdict, POIDS, SEUIL, concordance ;
+- modules/identite/recuperation.ts : demander, lire, envoyerCode,
+  confirmer, annulerSurConnexion ;
+- test/recuperation.test.ts en it.todo.
+
+Pourquoi la règle à part : concordance est pure (déclarations +
+historique → verdict), elle se teste sans base ; recuperation.ts lit
+l'historique en SQL et écrit la décision. Pourquoi la nouvelle adresse
+dans la demande : c'est elle qu'on vérifiera par code, et la table
+l'exige déjà (new_email NOT NULL).
+
+Closes #520
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/squelette-recuperation.md          |  9 +++
+ apps/api/src/modules/identite/concordance.ts  | 41 ++++++++++
+ apps/api/src/modules/identite/recuperation.ts | 45 +++++++++++
+ apps/api/test/recuperation.test.ts            | 28 +++++++
+ docs/specs/F0.3-recuperation.md               | 14 ++++
+ packages/contracts/src/index.ts               |  1 +
+ packages/contracts/src/recovery.ts            | 81 +++++++++++++++++++
+ 7 files changed, 219 insertions(+)
+ create mode 100644 .changeset/squelette-recuperation.md
+ create mode 100644 apps/api/src/modules/identite/concordance.ts
+ create mode 100644 apps/api/src/modules/identite/recuperation.ts
+ create mode 100644 apps/api/test/recuperation.test.ts
+ create mode 100644 packages/contracts/src/recovery.ts
+
+diff --git a/.changeset/squelette-recuperation.md b/.changeset/squelette-recuperation.md
+new file mode 100644
+index 0000000..2b98e20
+--- /dev/null
++++ b/.changeset/squelette-recuperation.md
+@@ -0,0 +1,9 @@
++---
++'@jp/contracts': minor
++'@jp/api': patch
++---
++
++# F0.3 — squelette : récupération de compte
++
++Issue #520. Contrat `recovery` complet, signatures de `recuperation` et de la
++règle `concordance`, tests en attente.
+diff --git a/apps/api/src/modules/identite/concordance.ts b/apps/api/src/modules/identite/concordance.ts
+new file mode 100644
+index 0000000..3f30c77
+--- /dev/null
++++ b/apps/api/src/modules/identite/concordance.ts
+@@ -0,0 +1,41 @@
++/**
++ * F0.3 (RR-3) — la règle de concordance, pure : des déclarations et un
++ * historique en entrée, un score et les points comparés en sortie. Aucune
++ * base ici ; la lecture de l'historique est dans `recuperation.ts`.
++ */
++
++export interface Declarations {
++  readonly firstName: string;
++  readonly lastOrder?: string | undefined;
++  readonly amount?: number | undefined;
++  readonly phone?: string | undefined;
++}
++
++/** Ce que le compte a réellement vécu. Vide pour une adresse sans compte. */
++export interface Historique {
++  readonly firstName: string | null;
++  /** Le téléphone du compte et ceux de ses adresses de livraison, normalisés. */
++  readonly phones: readonly string[];
++  /** Les 3 dernières commandes : noms d'articles et total. */
++  readonly orders: readonly { readonly articles: readonly string[]; readonly total: number }[];
++}
++
++export interface Points {
++  readonly firstName: boolean;
++  readonly phone: boolean;
++  readonly lastOrder: boolean;
++  readonly amount: boolean;
++}
++
++export interface Verdict {
++  readonly score: number;
++  readonly points: Points;
++  readonly accepted: boolean;
++}
++
++export const POIDS = { firstName: 1, phone: 2, lastOrder: 2, amount: 1 } as const;
++export const SEUIL = 4;
++
++export function concordance(_d: Declarations, _h: Historique): Verdict {
++  throw new Error('F0.3 — concordance : issue #523');
++}
+diff --git a/apps/api/src/modules/identite/recuperation.ts b/apps/api/src/modules/identite/recuperation.ts
+new file mode 100644
+index 0000000..ce9e37e
+--- /dev/null
++++ b/apps/api/src/modules/identite/recuperation.ts
+@@ -0,0 +1,45 @@
++/**
++ * F0.3 — la récupération de compte : demande, lecture, code, confirmation.
++ * Spec : `docs/specs/F0.3-recuperation.md`.
++ */
++import type { auth, recovery } from '@jp/contracts';
++import type { PrismaClient } from '../../genere/prisma/client.js';
++
++export const recuperation = {
++  /** RR-2 — enregistre et décide ; rend toujours `{ numero, answerAt }`. */
++  async demander(
++    _db: PrismaClient,
++    _demande: recovery.RecoveryRequest,
++    _maintenant: number = Date.now(),
++  ): Promise<recovery.RecoveryAccepted> {
++    throw new Error('F0.3 — demander : issue #523');
++  },
++
++  /** RR-4 — `pending` tant que l'échéance n'est pas passée. */
++  async lire(
++    _db: PrismaClient,
++    _numero: string,
++    _maintenant: number = Date.now(),
++  ): Promise<recovery.RecoveryStatusResponse> {
++    throw new Error('F0.3 — lire : issue #523');
++  },
++
++  /** RR-7 — un code à la nouvelle adresse, pour une demande acceptée seulement. */
++  async envoyerCode(_db: PrismaClient, _numero: string): Promise<void> {
++    throw new Error('F0.3 — envoyerCode : issue #523');
++  },
++
++  /** RR-7 — code juste : adresse changée, sessions coupées, session ouverte. */
++  async confirmer(
++    _db: PrismaClient,
++    _numero: string,
++    _code: string,
++  ): Promise<auth.SessionResponse> {
++    throw new Error('F0.3 — confirmer : issue #523');
++  },
++
++  /** RR-9 — la vraie propriétaire s'est connectée : ses demandes ouvertes tombent. */
++  async annulerSurConnexion(_db: PrismaClient, _userId: string): Promise<number> {
++    throw new Error('F0.3 — annulerSurConnexion : issue #523');
++  },
++};
+diff --git a/apps/api/test/recuperation.test.ts b/apps/api/test/recuperation.test.ts
+new file mode 100644
+index 0000000..9d0cab9
+--- /dev/null
++++ b/apps/api/test/recuperation.test.ts
+@@ -0,0 +1,28 @@
++/** F0.3 — récupération de compte. Spec : docs/specs/F0.3-recuperation.md */
++import { describe, it } from 'vitest';
++
++describe('F0.3 — concordance (RR-3)', () => {
++  it.todo('prénom + téléphone + commande : acceptée');
++  it.todo('prénom + montant seuls (score 2) : refusée');
++  it.todo('score 4 sans preuve impossible par construction ; score 4 avec preuve : acceptée');
++  it.todo('compte sans commande : refusée même avec prénom et téléphone');
++});
++
++describe('F0.3 — POST /identite/recuperation', () => {
++  it.todo('adresse inconnue : 202, même forme, refusée à l’échéance (RR-2)');
++  it.todo('la décision n’est lisible qu’après une heure (RR-4)');
++  it.todo('une seule demande ouverte ; trois refus puis 30 jours fermé (RR-5)');
++  it.todo('le motif ne dit pas quel point a échoué (RR-6)');
++  it.todo('les points comparés sont journalisés, pas les valeurs (RR-3)');
++});
++
++describe('F0.3 — confirmation (RR-7)', () => {
++  it.todo('pas de code pour une demande refusée ou en attente');
++  it.todo('code juste : adresse changée, sessions coupées, session ouverte');
++  it.todo('nouvelle adresse déjà prise : 409, rien ne change');
++});
++
++describe('F0.3 — gel et annulation', () => {
++  it.todo('numéro mobile money figé tant qu’une demande est ouverte (RR-8)');
++  it.todo('une connexion de la propriétaire annule la demande (RR-9)');
++});
+diff --git a/docs/specs/F0.3-recuperation.md b/docs/specs/F0.3-recuperation.md
+index acd1a79..5d8805c 100644
+--- a/docs/specs/F0.3-recuperation.md
++++ b/docs/specs/F0.3-recuperation.md
+@@ -139,3 +139,17 @@ adresse ; mêmes mécanismes que F0.14 (fenêtre glissante, tout ou rien).
+ | #522 | design | formulaire, suivi du dossier, confirmation par code |
+ | #523 | backend | routes, concordance, échéance, confirmation, gel, annulation |
+ | #524 | frontend | écrans mobiles, numéro gardé sur l'appareil |
++
++## 8. Livré — squelette *(issue #520)*
++
++- `packages/contracts/src/recovery.ts` : le contrat complet — délai, plafond
++  de refus, format du numéro, schémas de demande, de réponse, d'état, de
++  confirmation, chemins.
++- `modules/identite/concordance.ts` : types `Declarations`, `Historique`,
++  `Points`, `Verdict`, `POIDS`, `SEUIL`, `concordance` (signature).
++- `modules/identite/recuperation.ts` : `demander`, `lire`, `envoyerCode`,
++  `confirmer`, `annulerSurConnexion` (signatures).
++- `apps/api/test/recuperation.test.ts` en `it.todo`.
++
++Pourquoi deux fichiers : la règle (`concordance.ts`) se teste sans base ;
++`recuperation.ts` ne fait que lire l'historique et écrire la décision.
+diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
+index f68a1d8..ec2b1f8 100644
+--- a/packages/contracts/src/index.ts
++++ b/packages/contracts/src/index.ts
+@@ -42,3 +42,4 @@ export * as profile from './profile.js';
+ export * as settings from './settings.js';
+ export * as guest from './guest.js';
+ export * as block from './block.js';
++export * as recovery from './recovery.js';
+diff --git a/packages/contracts/src/recovery.ts b/packages/contracts/src/recovery.ts
+new file mode 100644
+index 0000000..8ee1553
+--- /dev/null
++++ b/packages/contracts/src/recovery.ts
+@@ -0,0 +1,81 @@
++/**
++ * Contrat — la récupération d'un compte dont on a perdu la boîte mail (F0.3)
++ *
++ * Spec : `docs/specs/F0.3-recuperation.md` §5. Toutes ces routes sont
++ * PUBLIQUES : la personne n'a, par définition, plus de session.
++ */
++import { z } from 'zod';
++
++import { otpCode } from './auth.js';
++import { emailSchema, phoneSchema } from './common.js';
++
++/** RR-4 — la décision est calculée tout de suite, lisible une heure après. */
++export const RECOVERY_ANSWER_DELAY_MS = 60 * 60 * 1000;
++
++/** RR-5 — trois refus sur un même compte, puis trente jours de fermeture. */
++export const RECOVERY_MAX_REJECTIONS = 3;
++export const RECOVERY_LOCK_MS = 30 * 24 * 60 * 60 * 1000;
++
++/** D2 — `REC-` + 8 caractères base32 (sans 0, 1, 8, 9 : pas de confusion avec O, I, B, g). */
++export const recoveryNumber = z.string().regex(/^REC-[A-Z2-7]{8}$/, {
++  message: 'Le numéro de dossier est mal formé.',
++});
++
++/** RR-1 — `POST /identite/recuperation`. Montant en ariary, entier. */
++export const RecoveryRequestSchema = z
++  .object({
++    oldEmail: emailSchema,
++    newEmail: emailSchema,
++    firstName: z.string().trim().min(1).max(60),
++    lastOrder: z.string().trim().min(1).max(120).optional(),
++    amount: z.number().int().positive().max(100_000_000).optional(),
++    phone: phoneSchema.optional(),
++  })
++  .strict()
++  .refine((d) => d.oldEmail !== d.newEmail, {
++    path: ['newEmail'],
++    message: 'La nouvelle adresse doit être différente de l’ancienne.',
++  });
++export type RecoveryRequest = z.infer<typeof RecoveryRequestSchema>;
++
++/** RR-2 — la même réponse, compte ou pas. `answerAt` en millisecondes epoch. */
++export const RecoveryAcceptedSchema = z.object({
++  numero: recoveryNumber,
++  answerAt: z.number(),
++});
++export type RecoveryAccepted = z.infer<typeof RecoveryAcceptedSchema>;
++
++export const RECOVERY_STATUSES = [
++  'pending',
++  'accepted',
++  'rejected',
++  'confirmed',
++  'cancelled',
++] as const;
++export type RecoveryStatus = (typeof RECOVERY_STATUSES)[number];
++
++/** `GET /identite/recuperation/:numero`. Avant l'échéance, toujours `pending`. */
++export const RecoveryStatusSchema = z.object({
++  numero: recoveryNumber,
++  status: z.enum(RECOVERY_STATUSES),
++  answerAt: z.number(),
++  /** RR-6 — seulement pour `rejected`. */
++  reason: z.string().optional(),
++});
++export type RecoveryStatusResponse = z.infer<typeof RecoveryStatusSchema>;
++
++export const RecoveryParamsSchema = z.object({ numero: recoveryNumber }).strict();
++
++/** `POST /identite/recuperation/:numero/confirmer`. */
++export const RecoveryConfirmSchema = z.object({ code: otpCode }).strict();
++
++export const PATHS = {
++  recuperation: '/identite/recuperation',
++  dossier: '/identite/recuperation/:numero',
++  code: '/identite/recuperation/:numero/code',
++  confirmer: '/identite/recuperation/:numero/confirmer',
++} as const;
++
++export function recoveryPath(numero: string, suite: '' | '/code' | '/confirmer' = ''): string {
++  return `${PATHS.recuperation}/${encodeURIComponent(numero)}${suite}`;
++}
+-- 
+2.43.0
+

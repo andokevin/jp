@@ -1,0 +1,1351 @@
+From 04424e538a9c869811c62f446fbb4d833caa606b Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 21:19:38 +0300
+Subject: [PATCH 5/5] =?UTF-8?q?feat(mobile):=20F3.3=20=E2=80=94=20=C2=AB?=
+ =?UTF-8?q?=20Mes=20adresses=20=C2=BB=20:=20carnet,=20formulaire=20par=20r?=
+ =?UTF-8?q?ep=C3=A8res,=20erreurs=20=C3=A0=20la=20frappe=20(#147)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Retenu :
+- un écran, deux vues (carnet / formulaire) : pas de route à passer
+  l'adresse en paramètre, le carnet est relu au retour ;
+- les bornes du contrat appliquées à la frappe, seulement sur les champs
+  touchés : un formulaire neuf ne s'ouvre pas en rouge ;
+- « Maison » et « Travail » enregistrés en français, retraduits à
+  l'affichage : la boutique lit le même mot quelle que soit la langue de
+  l'acheteuse ;
+- la modification n'envoie que les champs changés ; rien de changé, bouton
+  éteint ;
+- `useEnvoiUnique` (même corps, même clé ; double appui ignoré) déplacé
+  dans noyau, partagé avec le catalogue.
+
+Écarté :
+- deux routes (/adresses/nouvelle, /adresses/[id]) : l'adresse voyagerait
+  en paramètre ou serait relue une fois de plus ;
+- l'Alert système pour confirmer la suppression : elle ne suit pas la
+  langue de l'app ;
+- un plafond de saisie sur les repères : le compteur et l'erreur disent la
+  limite, un texte collé ne disparaît pas en silence.
+
+Revue : garde par ref contre le double appui (le bouton se rallumait
+pendant l'envoi) ; « 1 adresse » au singulier ; puces annoncées
+« checked » ; réponse posée tout de suite dans le carnet ; une clé
+d'envoi par opération ; plus d'écriture après démontage.
+
+Closes #147
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/mobile-adresses.md                 |   8 +
+ apps/mobile/app/adresses.tsx                  |  54 ++++
+ apps/mobile/app/index.tsx                     |  17 +-
+ .../catalogue/ecrans/EcranArticle.tsx         |   2 +-
+ .../catalogue/ecrans/EcranExpress.tsx         |   2 +-
+ .../catalogue/ecrans/EcranOuvrirBoutique.tsx  |   2 +-
+ .../catalogue/ecrans/EcranPresentation.tsx    |   2 +-
+ .../features/catalogue/ecrans/EcranStock.tsx  |   2 +-
+ .../features/identite/composants/champs.tsx   |   5 +-
+ .../src/features/livraison/adresses-vue.ts    |  99 +++++++
+ .../src/features/livraison/adresses.test.ts   |  63 +++++
+ apps/mobile/src/features/livraison/api.ts     |  75 ++++++
+ .../livraison/composants/CarteAdresse.tsx     |  71 +++++
+ .../composants/FormulaireAdresse.tsx          | 154 +++++++++++
+ .../features/livraison/ecrans/EcranCarnet.tsx | 252 ++++++++++++++++++
+ .../src/features/livraison/hooks/useCarnet.ts | 112 ++++++++
+ apps/mobile/src/features/livraison/index.ts   |   6 +
+ .../mobile/src/features/livraison/libelles.ts | 117 ++++++++
+ .../hooks => noyau}/useEnvoiUnique.ts         |   0
+ docs/specs/F3.3-adresses.md                   |  46 ++++
+ 20 files changed, 1081 insertions(+), 8 deletions(-)
+ create mode 100644 .changeset/mobile-adresses.md
+ create mode 100644 apps/mobile/app/adresses.tsx
+ create mode 100644 apps/mobile/src/features/livraison/adresses-vue.ts
+ create mode 100644 apps/mobile/src/features/livraison/adresses.test.ts
+ create mode 100644 apps/mobile/src/features/livraison/api.ts
+ create mode 100644 apps/mobile/src/features/livraison/composants/CarteAdresse.tsx
+ create mode 100644 apps/mobile/src/features/livraison/composants/FormulaireAdresse.tsx
+ create mode 100644 apps/mobile/src/features/livraison/ecrans/EcranCarnet.tsx
+ create mode 100644 apps/mobile/src/features/livraison/hooks/useCarnet.ts
+ create mode 100644 apps/mobile/src/features/livraison/libelles.ts
+ rename apps/mobile/src/{features/catalogue/hooks => noyau}/useEnvoiUnique.ts (100%)
+
+diff --git a/.changeset/mobile-adresses.md b/.changeset/mobile-adresses.md
+new file mode 100644
+index 0000000..41a0cf6
+--- /dev/null
++++ b/.changeset/mobile-adresses.md
+@@ -0,0 +1,8 @@
++---
++'@jp/mobile': minor
++---
++
++# F3.3 — « Mes adresses » (mobile)
++
++Issue #147. Carnet, formulaire par quartier et repères, suppression
++confirmée ; entrée sur l'accueil.
+diff --git a/apps/mobile/app/adresses.tsx b/apps/mobile/app/adresses.tsx
+new file mode 100644
+index 0000000..48a64ba
+--- /dev/null
++++ b/apps/mobile/app/adresses.tsx
+@@ -0,0 +1,54 @@
++/**
++ * La route « /adresses » — F3.3. Même câblage que « /telephone » : la
++ * session est relue au trousseau ; sans session, retour à « / ».
++ */
++import { useEffect, useRef, useState } from 'react';
++import { View } from 'react-native';
++import { router } from 'expo-router';
++import { screenLanguage } from '@jp/identite';
++
++import { EcranCarnet, LIBELLES_ADRESSES, useCarnet } from '../src/features/livraison/index.js';
++import { useLangue } from '../src/noyau/LangueContexte.js';
++import { PALETTE } from '../src/features/identite/theme.js';
++import { baseApi } from '../src/noyau/config.js';
++import { etatSession } from '../src/noyau/session.js';
++import { secret } from '../src/noyau/stockage.js';
++
++const BASE = baseApi(process.env);
++
++export default function Adresses() {
++  const jeton = useRef<string | null>(null);
++  const [pret, setPret] = useState(false);
++
++  useEffect(() => {
++    let vivant = true;
++    void etatSession(secret).then((session) => {
++      if (!vivant) return;
++      if (session.quoi !== 'ouverte') {
++        router.replace('/');
++        return;
++      }
++      jeton.current = session.token;
++      setPret(true);
++    });
++    return () => {
++      vivant = false;
++    };
++  }, []);
++
++  if (!pret) return <View style={{ flex: 1, backgroundColor: PALETTE.fond }} />;
++  return <Carnet lireJeton={() => jeton.current} />;
++}
++
++function Carnet({ lireJeton }: { readonly lireJeton: () => string | null }) {
++  const { langue } = useLangue();
++  const token = useRef(lireJeton).current;
++  const carnet = useCarnet({ base: BASE, language: langue, token });
++  return (
++    <EcranCarnet
++      l={LIBELLES_ADRESSES[screenLanguage(langue)]}
++      carnet={carnet}
++      surRetour={() => router.back()}
++    />
++  );
++}
+diff --git a/apps/mobile/app/index.tsx b/apps/mobile/app/index.tsx
+index 3bcdede..19ceb1b 100644
+--- a/apps/mobile/app/index.tsx
++++ b/apps/mobile/app/index.tsx
+@@ -33,6 +33,7 @@ import {
+ import type { Language } from '@jp/i18n';
+ 
+ import { LIBELLES_ARTICLE } from '../src/features/catalogue/index.js';
++import { LIBELLES_ADRESSES } from '../src/features/livraison/index.js';
+ import { EcranConnexion } from '../src/features/identite/index.js';
+ import { AccueilInvite } from '../src/features/invite/index.js';
+ import {
+@@ -293,6 +294,7 @@ function AccueilProvisoire({ token }: { readonly token: string }) {
+           <LienMethodes langue={langue} />
+           <LienChangementEmail langue={langue} />
+           <LienTelephone langue={langue} />
++          <LienAdresses langue={langue} />
+           <LienBoutique langue={langue} />
+         </View>
+       </SafeAreaView>
+@@ -417,7 +419,7 @@ function LienBoutique({ langue }: { readonly langue: Language }) {
+   );
+ }
+ 
+-/** L'entrée vers « Mon téléphone » (F0.16), en attendant la commande (F3.3). */
++/** L'entrée vers « Mon téléphone » (F0.16), en attendant la commande (F3.7). */
+ function LienTelephone({ langue }: { readonly langue: Language }) {
+   return (
+     <Pressable
+@@ -430,6 +432,19 @@ function LienTelephone({ langue }: { readonly langue: Language }) {
+   );
+ }
+ 
++/** L'entrée vers « Mes adresses » (F3.3), en attendant l'écran Réglages. */
++function LienAdresses({ langue }: { readonly langue: Language }) {
++  return (
++    <Pressable
++      onPress={() => router.push('/adresses')}
++      accessibilityRole="link"
++      style={styles.lienCompte}
++    >
++      <Text style={styles.lienCompteTexte}>{LIBELLES_ADRESSES[screenLanguage(langue)].entree}</Text>
++    </Pressable>
++  );
++}
++
+ /** L'entrée vers « Mon profil » (F0.5), en attendant l'écran Réglages. */
+ function LienProfil({ langue }: { readonly langue: Language }) {
+   return (
+diff --git a/apps/mobile/src/features/catalogue/ecrans/EcranArticle.tsx b/apps/mobile/src/features/catalogue/ecrans/EcranArticle.tsx
+index 99ae06b..fcf4de4 100644
+--- a/apps/mobile/src/features/catalogue/ecrans/EcranArticle.tsx
++++ b/apps/mobile/src/features/catalogue/ecrans/EcranArticle.tsx
+@@ -47,7 +47,7 @@ import {
+ import { messageErreur } from '../erreur.js';
+ import { formaterPrix, lirePrix, peutEnregistrer, saisiePrix } from '../formulaire.js';
+ import { useAjoutPhotos } from '../hooks/useAjoutPhotos.js';
+-import { useEnvoiUnique } from '../hooks/useEnvoiUnique.js';
++import { useEnvoiUnique } from '../../../noyau/useEnvoiUnique.js';
+ import { useFilePhotos } from '../hooks/useFilePhotos.js';
+ import { phrasePourPublier, type LibellesArticle } from '../libelles.js';
+ 
+diff --git a/apps/mobile/src/features/catalogue/ecrans/EcranExpress.tsx b/apps/mobile/src/features/catalogue/ecrans/EcranExpress.tsx
+index ff90277..d37efc0 100644
+--- a/apps/mobile/src/features/catalogue/ecrans/EcranExpress.tsx
++++ b/apps/mobile/src/features/catalogue/ecrans/EcranExpress.tsx
+@@ -14,7 +14,7 @@ import { ChampQuantite, ChoixUnivers, type UniversOuvert } from '../composants/c
+ import { messageErreur } from '../erreur.js';
+ import { lirePrix, peutEnregistrer, saisiePrix } from '../formulaire.js';
+ import { useAjoutPhotos } from '../hooks/useAjoutPhotos.js';
+-import { useEnvoiUnique } from '../hooks/useEnvoiUnique.js';
++import { useEnvoiUnique } from '../../../noyau/useEnvoiUnique.js';
+ import { useFilePhotos } from '../hooks/useFilePhotos.js';
+ import type { LibellesArticle } from '../libelles.js';
+ 
+diff --git a/apps/mobile/src/features/catalogue/ecrans/EcranOuvrirBoutique.tsx b/apps/mobile/src/features/catalogue/ecrans/EcranOuvrirBoutique.tsx
+index de17505..9c0f9e3 100644
+--- a/apps/mobile/src/features/catalogue/ecrans/EcranOuvrirBoutique.tsx
++++ b/apps/mobile/src/features/catalogue/ecrans/EcranOuvrirBoutique.tsx
+@@ -12,7 +12,7 @@ import { BoutonPrincipal, ChampTexte, MessageErreur } from '../../identite/compo
+ import { PALETTE } from '../../identite/theme.js';
+ import { slugApercu } from '../formulaire.js';
+ import type { ClientCatalogue } from '../api.js';
+-import { useEnvoiUnique } from '../hooks/useEnvoiUnique.js';
++import { useEnvoiUnique } from '../../../noyau/useEnvoiUnique.js';
+ import { messageErreur } from '../erreur.js';
+ import type { LibellesArticle } from '../libelles.js';
+ 
+diff --git a/apps/mobile/src/features/catalogue/ecrans/EcranPresentation.tsx b/apps/mobile/src/features/catalogue/ecrans/EcranPresentation.tsx
+index de7a5db..693138c 100644
+--- a/apps/mobile/src/features/catalogue/ecrans/EcranPresentation.tsx
++++ b/apps/mobile/src/features/catalogue/ecrans/EcranPresentation.tsx
+@@ -13,7 +13,7 @@ import { BoutonPrincipal } from '../../identite/composants/champs.js';
+ import { PALETTE, RAYONS } from '../../identite/theme.js';
+ import type { ClientCatalogue } from '../api.js';
+ import { messageErreur } from '../erreur.js';
+-import { useEnvoiUnique } from '../hooks/useEnvoiUnique.js';
++import { useEnvoiUnique } from '../../../noyau/useEnvoiUnique.js';
+ import type { LibellesArticle } from '../libelles.js';
+ 
+ export function EcranPresentation(props: {
+diff --git a/apps/mobile/src/features/catalogue/ecrans/EcranStock.tsx b/apps/mobile/src/features/catalogue/ecrans/EcranStock.tsx
+index 344c81a..02455bf 100644
+--- a/apps/mobile/src/features/catalogue/ecrans/EcranStock.tsx
++++ b/apps/mobile/src/features/catalogue/ecrans/EcranStock.tsx
+@@ -13,7 +13,7 @@ import { PALETTE, RAYONS } from '../../identite/theme.js';
+ import type { ClientCatalogue } from '../api.js';
+ import { ChampQuantite, Libelle } from '../composants/controles.js';
+ import { messageErreur } from '../erreur.js';
+-import { useEnvoiUnique } from '../hooks/useEnvoiUnique.js';
++import { useEnvoiUnique } from '../../../noyau/useEnvoiUnique.js';
+ import type { LibellesArticle } from '../libelles.js';
+ import {
+   dateCourte,
+diff --git a/apps/mobile/src/features/identite/composants/champs.tsx b/apps/mobile/src/features/identite/composants/champs.tsx
+index 01355b3..0ead4c7 100644
+--- a/apps/mobile/src/features/identite/composants/champs.tsx
++++ b/apps/mobile/src/features/identite/composants/champs.tsx
+@@ -44,7 +44,8 @@ export function ChampTexte({
+   libelleAccessible,
+   ...reste
+ }: {
+-  readonly label: string;
++  /** Absent : pas de libellé visible (F3.3 : le nom libre, sous ses puces). */
++  readonly label?: string;
+   readonly valeur: string;
+   readonly exemple: string;
+   readonly enErreur: boolean;
+@@ -67,7 +68,7 @@ export function ChampTexte({
+ >) {
+   return (
+     <View style={styles.bloc}>
+-      <Text style={styles.label}>{label}</Text>
++      {label ? <Text style={styles.label}>{label}</Text> : null}
+       <View style={[styles.boite, enErreur && styles.boiteFautive]}>
+         <TextInput
+           // « go » par défaut (F0.1) ; un appelant peut le changer (F0.5 : « next »).
+diff --git a/apps/mobile/src/features/livraison/adresses-vue.ts b/apps/mobile/src/features/livraison/adresses-vue.ts
+new file mode 100644
+index 0000000..7b78f2a
+--- /dev/null
++++ b/apps/mobile/src/features/livraison/adresses-vue.ts
+@@ -0,0 +1,99 @@
++/**
++ * F3.3 — la logique pure du carnet et du formulaire (design §1, §2), à part
++ * des composants : vitest ne charge pas React Native.
++ */
++import { address, phone } from '@jp/contracts';
++
++import type { LibellesAdresses } from './libelles.js';
++
++export type Puce = 'maison' | 'travail' | 'autre';
++
++/** Le formulaire : la puce choisie et les chaînes brutes. */
++export interface Formulaire extends address.SaisieAdresse {
++  readonly puce: Puce;
++}
++
++const NOMS: Readonly<Record<Exclude<Puce, 'autre'>, string>> = {
++  maison: address.LIBELLES_SUGGERES[0],
++  travail: address.LIBELLES_SUGGERES[1],
++};
++
++/**
++ * Le nom enregistré. Revue de design — les deux noms proposés sont stockés en
++ * français, quelle que soit la langue de l'écran : la boutique lit « Maison »
++ * sans connaître la langue de l'acheteuse ; l'affichage les retraduit.
++ */
++export const nomDe = (f: Pick<Formulaire, 'puce' | 'label'>): string =>
++  f.puce === 'autre' ? f.label : NOMS[f.puce];
++
++/** Le nom à afficher : « Maison » redevient « Trano » en malgache. */
++export function nomAffiche(label: string, l: LibellesAdresses): string {
++  if (label === NOMS.maison) return l.maison;
++  if (label === NOMS.travail) return l.travail;
++  return label;
++}
++
++/** Le formulaire rempli depuis une adresse existante, ou vide. */
++export function formulaireDe(a?: address.Address | null): Formulaire {
++  if (!a) return { puce: 'maison', label: '', neighborhood: '', landmarks: '', recipientPhone: '' };
++  const puce: Puce =
++    a.label === NOMS.maison ? 'maison' : a.label === NOMS.travail ? 'travail' : 'autre';
++  return {
++    puce,
++    label: puce === 'autre' ? a.label : '',
++    neighborhood: a.neighborhood,
++    landmarks: a.landmarks ?? '',
++    recipientPhone: a.recipientPhone ? address.grouperTelephone(a.recipientPhone) : '',
++  };
++}
++
++/** Les champs fautifs, le nom compris tel qu'il sera envoyé. */
++export const fautesDe = (f: Formulaire): readonly address.ChampAdresse[] =>
++  address.champsFautifsAdresse({ ...f, label: nomDe(f) });
++
++/** `POST` : les champs facultatifs vides ne partent pas. */
++export function corpsCreation(f: Formulaire): address.AddressInput {
++  const reperes = f.landmarks.trim();
++  const numero = f.recipientPhone.trim();
++  return {
++    label: nomDe(f).trim(),
++    neighborhood: f.neighborhood.trim(),
++    ...(reperes ? { landmarks: reperes } : {}),
++    ...(numero ? { recipientPhone: numero } : {}),
++  };
++}
++
++/**
++ * `PATCH` : seuls les champs changés ; un facultatif vidé part en `null`.
++ * `null` si rien n'a changé — rien à envoyer.
++ */
++export function corpsModification(
++  avant: address.Address,
++  f: Formulaire,
++): address.AddressPatch | null {
++  const patch: {
++    label?: string;
++    neighborhood?: string;
++    landmarks?: string | null;
++    recipientPhone?: string | null;
++  } = {};
++  const nom = nomDe(f).trim();
++  if (nom !== avant.label) patch.label = nom;
++  const quartier = f.neighborhood.trim();
++  if (quartier !== avant.neighborhood) patch.neighborhood = quartier;
++  const reperes = f.landmarks.trim() || null;
++  if (reperes !== avant.landmarks) patch.landmarks = reperes;
++  const numero = f.recipientPhone.trim();
++  const normalise = numero ? (phone.normaliserTelephone(numero) ?? numero) : null;
++  if (normalise !== avant.recipientPhone) patch.recipientPhone = numero || null;
++  return Object.keys(patch).length > 0 ? patch : null;
++}
++
++/** La ligne sous le bouton : « 3 adresses sur 10 », ou le carnet plein. */
++export function ligneCompte(n: number, max: number, l: LibellesAdresses): string {
++  const gabarit = n >= max ? l.plein : n === 1 ? l.compteUn : l.compte;
++  return gabarit.replaceAll('{n}', String(n)).replaceAll('{max}', String(max));
++}
++
++/** Ajouter reste possible tant que le carnet n'est pas plein (RD-2). */
++export const peutAjouter = (n: number, max: number): boolean => n < max;
+diff --git a/apps/mobile/src/features/livraison/adresses.test.ts b/apps/mobile/src/features/livraison/adresses.test.ts
+new file mode 100644
+index 0000000..3b97f52
+--- /dev/null
++++ b/apps/mobile/src/features/livraison/adresses.test.ts
+@@ -0,0 +1,63 @@
++/** F3.3 — le formulaire et le carnet, logique pure (design §1, §2) */
++import { describe, expect, it } from 'vitest';
++import type { address } from '@jp/contracts';
++
++import {
++  corpsCreation,
++  corpsModification,
++  fautesDe,
++  formulaireDe,
++  ligneCompte,
++  nomAffiche,
++  peutAjouter,
++} from './adresses-vue.js';
++import { LIBELLES_ADRESSES } from './libelles.js';
++
++const fr = LIBELLES_ADRESSES.fr;
++const EXISTANTE: address.Address = {
++  id: '01920000-0000-7000-8000-000000000001',
++  label: 'Maison',
++  neighborhood: 'Analamahitsy',
++  landmarks: 'Portail bleu',
++  recipientPhone: '0341234567',
++  createdAt: '2026-09-30T08:00:00.000Z',
++};
++
++describe('F3.3 — le formulaire', () => {
++  it('un formulaire neuf est fautif tant que le quartier manque', () => {
++    expect(fautesDe(formulaireDe())).toEqual(['neighborhood']);
++  });
++
++  it('« Maison » part en français, les facultatifs vides ne partent pas', () => {
++    const f = { ...formulaireDe(), neighborhood: ' Ivandry ' };
++    expect(corpsCreation(f)).toEqual({ label: 'Maison', neighborhood: 'Ivandry' });
++    expect(nomAffiche('Maison', LIBELLES_ADRESSES.mg)).toBe('Trano');
++  });
++
++  it('« Autre » exige un nom libre', () => {
++    const f = { ...formulaireDe(), puce: 'autre' as const, neighborhood: 'Ivandry' };
++    expect(fautesDe(f)).toEqual(['label']);
++    expect(corpsCreation({ ...f, label: 'Chez maman' }).label).toBe('Chez maman');
++  });
++
++  it('modifier : rien n’a changé → rien à envoyer, le numéro regroupé compris', () => {
++    const f = formulaireDe(EXISTANTE);
++    expect(f.recipientPhone).toBe('034 12 345 67');
++    expect(corpsModification(EXISTANTE, f)).toBeNull();
++  });
++
++  it('modifier : seuls les champs changés ; un facultatif vidé part en null', () => {
++    const f = { ...formulaireDe(EXISTANTE), neighborhood: 'Ivandry', landmarks: '  ' };
++    expect(corpsModification(EXISTANTE, f)).toEqual({ neighborhood: 'Ivandry', landmarks: null });
++  });
++});
++
++describe('F3.3 — le carnet', () => {
++  it('le compteur, et le carnet plein à dix', () => {
++    expect(ligneCompte(3, 10, fr)).toBe('3 adresses sur 10');
++    expect(ligneCompte(1, 10, fr)).toBe('1 adresse sur 10');
++    expect(ligneCompte(10, 10, fr)).toMatch(/^10 adresses sur 10 — /);
++    expect(peutAjouter(9, 10)).toBe(true);
++    expect(peutAjouter(10, 10)).toBe(false);
++  });
++});
+diff --git a/apps/mobile/src/features/livraison/api.ts b/apps/mobile/src/features/livraison/api.ts
+new file mode 100644
+index 0000000..5cee64c
+--- /dev/null
++++ b/apps/mobile/src/features/livraison/api.ts
+@@ -0,0 +1,75 @@
++/**
++ * F3.3 — le client du carnet d'adresses (spec D1). Compte requis : le jeton
++ * part à chaque appel. POST et PATCH portent la clé d'idempotence que
++ * l'appelant fournit (`useEnvoiUnique` : même corps, même clé).
++ */
++import { address, HEADERS, type ApiError } from '@jp/contracts';
++import { DEFAULT_LANGUAGE, type Language } from '@jp/i18n';
++import { ApiRequestFailed, Offline } from '@jp/identite';
++
++export interface OptionsAdresses {
++  readonly base: string;
++  readonly language?: Language;
++  readonly token: () => string | null;
++  readonly dataSaver?: boolean;
++  readonly fetch?: typeof fetch;
++}
++
++export class ClientAdresses {
++  constructor(private readonly o: OptionsAdresses) {}
++
++  private async appeler(
++    methode: string,
++    chemin: string,
++    options: { readonly corps?: unknown; readonly cle?: string } = {},
++  ): Promise<unknown> {
++    const f = this.o.fetch ?? globalThis.fetch.bind(globalThis);
++    const headers: Record<string, string> = {
++      [HEADERS.language]: this.o.language ?? DEFAULT_LANGUAGE,
++    };
++    const jeton = this.o.token();
++    if (jeton) headers['Authorization'] = `Bearer ${jeton}`;
++    if (this.o.dataSaver) headers[HEADERS.dataSaver] = '1';
++    if (options.cle) headers[HEADERS.idempotency] = options.cle;
++    if (options.corps !== undefined) headers['Content-Type'] = 'application/json';
++    let r: Response;
++    try {
++      r = await f(`${this.o.base}${chemin}`, {
++        method: methode,
++        headers,
++        ...(options.corps !== undefined ? { body: JSON.stringify(options.corps) } : {}),
++      });
++    } catch {
++      throw new Offline('pas de connexion');
++    }
++    // 204 : pas de corps à lire.
++    const lu: unknown = r.status === 204 ? null : await r.json().catch(() => null);
++    if (!r.ok) {
++      throw new ApiRequestFailed(
++        r.status,
++        lu !== null && typeof lu === 'object' ? (lu as Partial<ApiError>) : null,
++      );
++    }
++    return lu;
++  }
++
++  async lister(): Promise<address.AddressBook> {
++    return address.AddressBookSchema.parse(await this.appeler('GET', address.PATHS.adresses));
++  }
++
++  async ajouter(saisie: address.AddressInput, cle: string): Promise<address.Address> {
++    return address.AddressSchema.parse(
++      await this.appeler('POST', address.PATHS.adresses, { corps: saisie, cle }),
++    );
++  }
++
++  async modifier(id: string, patch: address.AddressPatch, cle: string): Promise<address.Address> {
++    return address.AddressSchema.parse(
++      await this.appeler('PATCH', address.PATHS.adresse(id), { corps: patch, cle }),
++    );
++  }
++
++  async supprimer(id: string): Promise<void> {
++    await this.appeler('DELETE', address.PATHS.adresse(id));
++  }
++}
+diff --git a/apps/mobile/src/features/livraison/composants/CarteAdresse.tsx b/apps/mobile/src/features/livraison/composants/CarteAdresse.tsx
+new file mode 100644
+index 0000000..9415b4c
+--- /dev/null
++++ b/apps/mobile/src/features/livraison/composants/CarteAdresse.tsx
+@@ -0,0 +1,71 @@
++/** F3.3 — une adresse du carnet (design §1) : nom, quartier, repères, numéro. */
++import { Pressable, StyleSheet, Text, View } from 'react-native';
++import { address } from '@jp/contracts';
++import { SPACING, TYPOGRAPHY } from '@jp/ui';
++
++import { PALETTE, RAYONS } from '../../identite/theme.js';
++import { nomAffiche } from '../adresses-vue.js';
++import type { LibellesAdresses } from '../libelles.js';
++
++export function CarteAdresse(props: {
++  readonly adresse: address.Address;
++  readonly l: LibellesAdresses;
++  readonly surModifier: () => void;
++}) {
++  const a = props.adresse;
++  const nom = nomAffiche(a.label, props.l);
++  return (
++    <View style={styles.carte}>
++      <View style={styles.entete}>
++        <Text style={styles.nom} accessibilityRole="header" numberOfLines={1}>
++          {nom}
++        </Text>
++        <Pressable
++          onPress={props.surModifier}
++          accessibilityRole="button"
++          accessibilityLabel={`${props.l.modifier} ${nom}`}
++          hitSlop={8}
++          style={styles.cible}
++        >
++          <Text style={styles.lien}>{props.l.modifier}</Text>
++        </Pressable>
++      </View>
++      <Text style={styles.quartier}>{a.neighborhood}</Text>
++      {a.landmarks ? (
++        <Text style={styles.discret} numberOfLines={2}>
++          {a.landmarks}
++        </Text>
++      ) : null}
++      {a.recipientPhone ? (
++        <Text style={styles.discret}>{address.grouperTelephone(a.recipientPhone)}</Text>
++      ) : null}
++    </View>
++  );
++}
++
++/** L'attente : une carte grise de la même hauteur (design §1). */
++export function CarteFantome() {
++  return <View style={[styles.carte, styles.fantome]} importantForAccessibility="no" />;
++}
++
++const styles = StyleSheet.create({
++  carte: {
++    borderWidth: 1,
++    borderColor: PALETTE.bordure,
++    borderRadius: RAYONS.carte,
++    padding: SPACING.m,
++    marginBottom: SPACING.s,
++    gap: 2,
++  },
++  fantome: { height: 96, backgroundColor: PALETTE.fondBandeau, borderColor: PALETTE.fondBandeau },
++  entete: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
++  nom: { flex: 1, fontSize: 16, fontWeight: '600', color: PALETTE.texte },
++  quartier: { fontSize: TYPOGRAPHY.body.size, color: PALETTE.texte },
++  discret: {
++    fontSize: TYPOGRAPHY.small.size,
++    lineHeight: TYPOGRAPHY.small.lineHeight,
++    color: PALETTE.texteSecondaire,
++  },
++  lien: { fontSize: 15, fontWeight: '600', color: PALETTE.action },
++  cible: { minHeight: 44, justifyContent: 'center', paddingLeft: SPACING.s },
++});
+diff --git a/apps/mobile/src/features/livraison/composants/FormulaireAdresse.tsx b/apps/mobile/src/features/livraison/composants/FormulaireAdresse.tsx
+new file mode 100644
+index 0000000..179034a
+--- /dev/null
++++ b/apps/mobile/src/features/livraison/composants/FormulaireAdresse.tsx
+@@ -0,0 +1,154 @@
++/**
++ * F3.3 — ajouter ou modifier une adresse (design §2). Les erreurs se
++ * montrent à la frappe, mais seulement sur un champ déjà touché : un
++ * formulaire vide ne s'ouvre pas tout en rouge.
++ */
++import { useState } from 'react';
++import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
++import { address } from '@jp/contracts';
++import { SPACING, TYPOGRAPHY } from '@jp/ui';
++
++import { ChampTexte, MessageErreur } from '../../identite/composants/champs.js';
++import { HAUTEUR_CONTROLE, PALETTE, RAYONS } from '../../identite/theme.js';
++import { fautesDe, type Formulaire, type Puce } from '../adresses-vue.js';
++import type { LibellesAdresses } from '../libelles.js';
++
++const PUCES: readonly Puce[] = ['maison', 'travail', 'autre'];
++
++export function FormulaireAdresse(props: {
++  readonly l: LibellesAdresses;
++  readonly valeur: Formulaire;
++  readonly surChange: (f: Formulaire) => void;
++}) {
++  const { l, valeur: f } = props;
++  const [touches, setTouches] = useState<ReadonlySet<address.ChampAdresse>>(new Set());
++  const fautes = fautesDe(f);
++  const fautif = (c: address.ChampAdresse) => touches.has(c) && fautes.includes(c);
++  const poser = (c: address.ChampAdresse, patch: Partial<Formulaire>) => {
++    setTouches((t) => (t.has(c) ? t : new Set(t).add(c)));
++    props.surChange({ ...f, ...patch });
++  };
++
++  return (
++    <View>
++      <Text style={styles.label}>{l.nom}</Text>
++      <View style={styles.puces} accessibilityRole="radiogroup" accessibilityLabel={l.nom}>
++        {PUCES.map((p) => {
++          const choisie = p === f.puce;
++          return (
++            <Pressable
++              key={p}
++              onPress={() => props.surChange({ ...f, puce: p })}
++              accessibilityRole="radio"
++              // Revue — un « radio » s'annonce par `checked`, pas `selected`.
++              accessibilityState={{ checked: choisie }}
++              style={[styles.puce, choisie && styles.puceChoisie]}
++            >
++              <Text style={[styles.puceTexte, choisie && styles.puceTexteChoisie]}>{l[p]}</Text>
++            </Pressable>
++          );
++        })}
++      </View>
++      {f.puce === 'autre' ? (
++        <>
++          <ChampTexte
++            libelleAccessible={l.nom}
++            valeur={f.label}
++            exemple={l.nomLibre}
++            enErreur={fautif('label')}
++            surSaisie={(s) => poser('label', { label: s })}
++            maxLength={address.BORNES_ADRESSE.label.max}
++            returnKeyType="next"
++          />
++          {fautif('label') ? <MessageErreur texte={l.erreurs.label} /> : null}
++        </>
++      ) : null}
++
++      <ChampTexte
++        label={l.quartier}
++        valeur={f.neighborhood}
++        exemple="Analamahitsy"
++        enErreur={fautif('neighborhood')}
++        surSaisie={(s) => poser('neighborhood', { neighborhood: s })}
++        autoCapitalize="words"
++        maxLength={address.BORNES_ADRESSE.neighborhood.max}
++        returnKeyType="next"
++      />
++      {fautif('neighborhood') ? <MessageErreur texte={l.erreurs.neighborhood} /> : null}
++
++      <Text style={styles.label}>{l.reperes}</Text>
++      <TextInput
++        style={[styles.multi, fautif('landmarks') && styles.fautif]}
++        value={f.landmarks}
++        onChangeText={(s) => poser('landmarks', { landmarks: s })}
++        placeholder={l.reperesExemple}
++        placeholderTextColor={PALETTE.texteSecondaire}
++        multiline
++        accessibilityLabel={l.reperes}
++        aria-invalid={fautif('landmarks')}
++      />
++      <View style={styles.ligne}>
++        <Text style={[styles.aide, styles.flex]}>{l.reperesAide}</Text>
++        <Text style={styles.aide}>
++          {f.landmarks.trim().length}/{address.BORNES_ADRESSE.landmarks.max}
++        </Text>
++      </View>
++      {fautif('landmarks') ? <MessageErreur texte={l.erreurs.landmarks} /> : null}
++
++      <ChampTexte
++        label={l.numero}
++        valeur={f.recipientPhone}
++        exemple="034 12 345 67"
++        enErreur={fautif('recipientPhone')}
++        surSaisie={(s) => poser('recipientPhone', { recipientPhone: s })}
++        keyboardType="phone-pad"
++        textContentType="telephoneNumber"
++        maxLength={20}
++        returnKeyType="done"
++      />
++      <Text style={styles.aide}>{l.numeroAide}</Text>
++      {fautif('recipientPhone') ? <MessageErreur texte={l.erreurs.recipientPhone} /> : null}
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  label: {
++    marginTop: SPACING.l,
++    marginBottom: SPACING.s,
++    fontSize: 13,
++    letterSpacing: 13 * 0.08,
++    color: PALETTE.texteSecondaire,
++  },
++  puces: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.s },
++  puce: {
++    minHeight: 48,
++    paddingHorizontal: SPACING.m,
++    borderRadius: RAYONS.pilule,
++    borderWidth: 1,
++    borderColor: PALETTE.bordure,
++    justifyContent: 'center',
++  },
++  puceChoisie: { borderColor: PALETTE.texte, borderWidth: 2, backgroundColor: PALETTE.fondBandeau },
++  puceTexte: { fontSize: 15, color: PALETTE.texte },
++  puceTexteChoisie: { fontWeight: '600' },
++  multi: {
++    minHeight: HAUTEUR_CONTROLE * 1.6,
++    padding: 14,
++    borderRadius: RAYONS.champ,
++    borderWidth: 1,
++    borderColor: PALETTE.bordure,
++    fontSize: 16,
++    color: PALETTE.texte,
++    textAlignVertical: 'top',
++  },
++  fautif: { borderColor: PALETTE.danger },
++  ligne: { flexDirection: 'row', gap: SPACING.s },
++  flex: { flex: 1 },
++  aide: {
++    marginTop: SPACING.xs,
++    fontSize: TYPOGRAPHY.small.size,
++    lineHeight: TYPOGRAPHY.small.lineHeight,
++    color: PALETTE.texteSecondaire,
++  },
++});
+diff --git a/apps/mobile/src/features/livraison/ecrans/EcranCarnet.tsx b/apps/mobile/src/features/livraison/ecrans/EcranCarnet.tsx
+new file mode 100644
+index 0000000..63e5050
+--- /dev/null
++++ b/apps/mobile/src/features/livraison/ecrans/EcranCarnet.tsx
+@@ -0,0 +1,252 @@
++/**
++ * F3.3 — « Mes adresses » (design §1, §2). Un seul écran, deux vues : le
++ * carnet, et le formulaire d'ajout ou de modification. Enregistré : retour
++ * au carnet, relu depuis le serveur.
++ */
++import { useRef, useState } from 'react';
++import { Pressable, StyleSheet, Text, View } from 'react-native';
++import type { address } from '@jp/contracts';
++import { ApiRequestFailed, Offline } from '@jp/identite';
++import { SPACING, TYPOGRAPHY } from '@jp/ui';
++
++import { BoutonPrincipal, MessageErreur } from '../../identite/composants/champs.js';
++import { PALETTE, RAYONS } from '../../identite/theme.js';
++import { PageVerification } from '../../verification/composants/cadre.js';
++import {
++  corpsCreation,
++  corpsModification,
++  fautesDe,
++  formulaireDe,
++  ligneCompte,
++  nomAffiche,
++  peutAjouter,
++  type Formulaire,
++} from '../adresses-vue.js';
++import { CarteAdresse, CarteFantome } from '../composants/CarteAdresse.js';
++import { FormulaireAdresse } from '../composants/FormulaireAdresse.js';
++import type { UseCarnet } from '../hooks/useCarnet.js';
++import type { LibellesAdresses } from '../libelles.js';
++
++type Vue =
++  | { readonly quoi: 'carnet' }
++  | { readonly quoi: 'formulaire'; readonly adresse: address.Address | null };
++
++function messageDe(e: unknown, l: LibellesAdresses): string {
++  if (e instanceof Offline) return l.horsLigne;
++  if (e instanceof ApiRequestFailed && e.body?.message) return e.body.message;
++  return l.erreur;
++}
++
++export function EcranCarnet(props: {
++  readonly l: LibellesAdresses;
++  readonly carnet: UseCarnet;
++  readonly surRetour: () => void;
++}) {
++  const [vue, setVue] = useState<Vue>({ quoi: 'carnet' });
++  if (vue.quoi === 'formulaire') {
++    return (
++      <VueFormulaire
++        key={vue.adresse?.id ?? 'nouvelle'}
++        l={props.l}
++        carnet={props.carnet}
++        adresse={vue.adresse}
++        surFin={() => setVue({ quoi: 'carnet' })}
++      />
++    );
++  }
++  return (
++    <VueCarnet
++      l={props.l}
++      carnet={props.carnet}
++      surRetour={props.surRetour}
++      surOuvrir={(adresse) => setVue({ quoi: 'formulaire', adresse })}
++    />
++  );
++}
++
++function VueCarnet(props: {
++  readonly l: LibellesAdresses;
++  readonly carnet: UseCarnet;
++  readonly surRetour: () => void;
++  readonly surOuvrir: (a: address.Address | null) => void;
++}) {
++  const { l } = props;
++  const e = props.carnet.etat;
++  return (
++    <PageVerification
++      titre={l.titre}
++      horsLigne={e.etat === 'horsLigne'}
++      texteHorsLigne={l.horsLigne}
++      surRetour={props.surRetour}
++    >
++      {e.etat === 'chargement' ? (
++        <View accessibilityLabel={l.titre} accessibilityState={{ busy: true }}>
++          <CarteFantome />
++          <CarteFantome />
++          <CarteFantome />
++        </View>
++      ) : e.etat === 'erreur' || e.etat === 'horsLigne' ? (
++        <View style={styles.bloc}>
++          {e.etat === 'erreur' ? <MessageErreur texte={l.erreur} /> : null}
++          <Pressable
++            onPress={props.carnet.reessayer}
++            accessibilityRole="button"
++            style={styles.secondaire}
++          >
++            <Text style={styles.secondaireTexte}>{l.reessayer}</Text>
++          </Pressable>
++        </View>
++      ) : (
++        <>
++          {e.carnet.items.length === 0 ? <Text style={styles.vide}>{l.vide}</Text> : null}
++          {e.carnet.items.map((a) => (
++            <CarteAdresse key={a.id} adresse={a} l={l} surModifier={() => props.surOuvrir(a)} />
++          ))}
++          {peutAjouter(e.carnet.items.length, e.carnet.max) ? (
++            <View style={styles.bloc}>
++              <BoutonPrincipal
++                libelle={`+ ${l.ajouter}`}
++                libelleAttente={l.ajouter}
++                enCours={false}
++                actif
++                surAppui={() => props.surOuvrir(null)}
++              />
++            </View>
++          ) : null}
++          {e.carnet.items.length > 0 ? (
++            <Text style={styles.compte} accessibilityLiveRegion="polite">
++              {ligneCompte(e.carnet.items.length, e.carnet.max, l)}
++            </Text>
++          ) : null}
++        </>
++      )}
++    </PageVerification>
++  );
++}
++
++function VueFormulaire(props: {
++  readonly l: LibellesAdresses;
++  readonly carnet: UseCarnet;
++  readonly adresse: address.Address | null;
++  readonly surFin: () => void;
++}) {
++  const { l, adresse } = props;
++  const [f, setF] = useState<Formulaire>(() => formulaireDe(adresse));
++  const [enCours, setEnCours] = useState(false);
++  const [erreur, setErreur] = useState<string | null>(null);
++  const [confirmer, setConfirmer] = useState(false);
++  // Revue — la garde du double appui est une ref, lue à l'instant de
++  // l'appui : `enCours` n'est pas encore à jour au second appui, et son
++  // `finally` rallumerait le bouton pendant que le premier envoi vole.
++  const occupe = useRef(false);
++  const patch = adresse ? corpsModification(adresse, f) : null;
++  const valide = fautesDe(f).length === 0 && (adresse === null || patch !== null);
++
++  const agir = async (travail: () => Promise<unknown>) => {
++    if (occupe.current) return;
++    occupe.current = true;
++    setEnCours(true);
++    setErreur(null);
++    try {
++      // `null` : un envoi déjà en vol (double appui) — on attend le premier.
++      if ((await travail()) !== null) props.surFin();
++    } catch (e) {
++      setErreur(messageDe(e, l));
++    } finally {
++      occupe.current = false;
++      setEnCours(false);
++    }
++  };
++  const enregistrer = () =>
++    agir(() =>
++      adresse
++        ? patch
++          ? props.carnet.modifier(adresse.id, patch)
++          : Promise.resolve(undefined)
++        : props.carnet.ajouter(corpsCreation(f)),
++    );
++  const supprimer = () => agir(() => props.carnet.supprimer(adresse!.id));
++
++  return (
++    <PageVerification
++      titre={adresse ? l.modifierTitre : l.nouvelle}
++      horsLigne={false}
++      texteHorsLigne={l.horsLigne}
++      surRetour={props.surFin}
++      pied={
++        <BoutonPrincipal
++          libelle={l.enregistrer}
++          libelleAttente={l.enregistrer}
++          enCours={enCours}
++          actif={valide && !enCours}
++          surAppui={() => void enregistrer()}
++        />
++      }
++    >
++      <FormulaireAdresse l={l} valeur={f} surChange={setF} />
++      {erreur ? <MessageErreur texte={erreur} /> : null}
++      {adresse ? (
++        confirmer ? (
++          <View style={styles.confirmation} accessibilityLiveRegion="polite">
++            <Text style={styles.confirmationTexte}>
++              {l.confirmer.replace('{nom}', nomAffiche(adresse.label, l))}
++            </Text>
++            <View style={styles.ligne}>
++              <Pressable
++                onPress={() => void supprimer()}
++                disabled={enCours}
++                accessibilityRole="button"
++                style={styles.cible}
++              >
++                <Text style={styles.danger}>{l.confirmerOui}</Text>
++              </Pressable>
++              <Pressable
++                onPress={() => setConfirmer(false)}
++                accessibilityRole="button"
++                style={styles.cible}
++              >
++                <Text style={styles.secondaireTexte}>{l.annuler}</Text>
++              </Pressable>
++            </View>
++          </View>
++        ) : (
++          <Pressable
++            onPress={() => setConfirmer(true)}
++            accessibilityRole="button"
++            style={[styles.cible, styles.bloc]}
++          >
++            <Text style={styles.danger}>{l.supprimer}</Text>
++          </Pressable>
++        )
++      ) : null}
++    </PageVerification>
++  );
++}
++
++const styles = StyleSheet.create({
++  bloc: { marginTop: SPACING.m },
++  vide: {
++    fontSize: TYPOGRAPHY.body.size,
++    lineHeight: TYPOGRAPHY.body.lineHeight,
++    color: PALETTE.texteSecondaire,
++    marginBottom: SPACING.m,
++  },
++  compte: {
++    marginTop: SPACING.s,
++    fontSize: TYPOGRAPHY.small.size,
++    color: PALETTE.texteSecondaire,
++    textAlign: 'center',
++  },
++  secondaire: { marginTop: SPACING.m, minHeight: 44, justifyContent: 'center' },
++  secondaireTexte: { fontSize: 15, fontWeight: '600', color: PALETTE.action },
++  danger: { fontSize: 15, fontWeight: '600', color: PALETTE.danger },
++  cible: { minHeight: 44, justifyContent: 'center' },
++  ligne: { flexDirection: 'row', gap: SPACING.l },
++  confirmation: {
++    marginTop: SPACING.l,
++    padding: SPACING.m,
++    borderRadius: RAYONS.carte,
++    backgroundColor: PALETTE.fondBandeau,
++  },
++  confirmationTexte: { fontSize: TYPOGRAPHY.body.size, color: PALETTE.texte },
++});
+diff --git a/apps/mobile/src/features/livraison/hooks/useCarnet.ts b/apps/mobile/src/features/livraison/hooks/useCarnet.ts
+new file mode 100644
+index 0000000..ed2f6d4
+--- /dev/null
++++ b/apps/mobile/src/features/livraison/hooks/useCarnet.ts
+@@ -0,0 +1,112 @@
++/**
++ * F3.3 — le carnet d'adresses côté écran : la lecture (quatre états) et les
++ * trois écritures. Après chaque écriture réussie, le carnet est relu : le
++ * compteur « n sur 10 » vient toujours du serveur.
++ */
++import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
++import type { address } from '@jp/contracts';
++import type { Language } from '@jp/i18n';
++import { Offline } from '@jp/identite';
++
++import { useEconomie } from '../../../noyau/EconomieContexte.js';
++import { useEnvoiUnique } from '../../../noyau/useEnvoiUnique.js';
++import { ClientAdresses } from '../api.js';
++
++export type EtatCarnet =
++  | { readonly etat: 'chargement' }
++  | { readonly etat: 'pret'; readonly carnet: address.AddressBook }
++  | { readonly etat: 'erreur' }
++  | { readonly etat: 'horsLigne' };
++
++export interface OptionsCarnet {
++  readonly base: string;
++  readonly language: Language;
++  readonly token: () => string | null;
++}
++
++export function useCarnet(o: OptionsCarnet) {
++  const dataSaver = useEconomie().actif;
++  const client = useMemo(
++    () => new ClientAdresses({ base: o.base, language: o.language, token: o.token, dataSaver }),
++    [o.base, o.language, o.token, dataSaver],
++  );
++  const [etat, setEtat] = useState<EtatCarnet>({ etat: 'chargement' });
++  // Seule la dernière lecture écrit : une réponse lente d'avant un
++  // « Réessayer » n'écrase pas la plus récente (même garde que `useCharge`).
++  const tour = useRef(0);
++  const recharger = useCallback(() => {
++    const moi = (tour.current += 1);
++    client.lister().then(
++      (carnet) => moi === tour.current && setEtat({ etat: 'pret', carnet }),
++      (e: unknown) =>
++        moi === tour.current && setEtat({ etat: e instanceof Offline ? 'horsLigne' : 'erreur' }),
++    );
++  }, [client]);
++  const reessayer = useCallback(() => {
++    setEtat({ etat: 'chargement' });
++    recharger();
++  }, [recharger]);
++  useEffect(() => {
++    recharger();
++    // Revue — démonté, plus aucune lecture en vol n'écrit.
++    return () => {
++      tour.current += 1;
++    };
++  }, [recharger]);
++
++  // Revue — une instance par opération : un ajout coupé hors ligne garde sa
++  // clé même si une modification part entre-temps.
++  const envoyerAjout = useEnvoiUnique();
++  const envoyerModif = useEnvoiUnique();
++
++  /**
++   * Revue — la réponse du serveur est posée tout de suite (l'ajout en tête,
++   * la modification à sa place), puis le carnet est relu : pas de retour sur
++   * l'ancienne liste le temps d'un aller-retour.
++   */
++  const poser = useCallback((a: address.Address, enTete: boolean) => {
++    setEtat((e) => {
++      if (e.etat !== 'pret') return e;
++      const autres = e.carnet.items.filter((x) => x.id !== a.id);
++      const items = enTete ? [a, ...autres] : e.carnet.items.map((x) => (x.id === a.id ? a : x));
++      return { etat: 'pret', carnet: { ...e.carnet, items } };
++    });
++  }, []);
++
++  /** `null` : un envoi était déjà en vol (double appui). Lève l'erreur de l'appel. */
++  const ajouter = useCallback(
++    async (saisie: address.AddressInput) => {
++      const r = await envoyerAjout(saisie, (cle) => client.ajouter(saisie, cle));
++      if (r) {
++        poser(r, true);
++        recharger();
++      }
++      return r;
++    },
++    [client, envoyerAjout, poser, recharger],
++  );
++
++  const modifier = useCallback(
++    async (id: string, patch: address.AddressPatch) => {
++      const r = await envoyerModif({ id, patch }, (cle) => client.modifier(id, patch, cle));
++      if (r) {
++        poser(r, false);
++        recharger();
++      }
++      return r;
++    },
++    [client, envoyerModif, poser, recharger],
++  );
++
++  const supprimer = useCallback(
++    async (id: string) => {
++      await client.supprimer(id);
++      recharger();
++    },
++    [client, recharger],
++  );
++
++  return { etat, reessayer, recharger, ajouter, modifier, supprimer };
++}
++
++export type UseCarnet = ReturnType<typeof useCarnet>;
+diff --git a/apps/mobile/src/features/livraison/index.ts b/apps/mobile/src/features/livraison/index.ts
+index f44a233..cb5bcbe 100644
+--- a/apps/mobile/src/features/livraison/index.ts
++++ b/apps/mobile/src/features/livraison/index.ts
+@@ -11,3 +11,9 @@ export const DOMAINE = 'livraison' as const;
+ export { ChampTelephone } from './composants/ChampTelephone.js';
+ export { EcranTelephone } from './ecrans/EcranTelephone.js';
+ export { useVerificationTelephone } from './hooks/useVerificationTelephone.js';
++
++// F3.3 — le carnet d'adresses.
++export { ClientAdresses } from './api.js';
++export { EcranCarnet } from './ecrans/EcranCarnet.js';
++export { useCarnet } from './hooks/useCarnet.js';
++export { LIBELLES_ADRESSES } from './libelles.js';
+diff --git a/apps/mobile/src/features/livraison/libelles.ts b/apps/mobile/src/features/livraison/libelles.ts
+new file mode 100644
+index 0000000..f6b0baa
+--- /dev/null
++++ b/apps/mobile/src/features/livraison/libelles.ts
+@@ -0,0 +1,117 @@
++/** F3.3 — la microcopie du carnet d'adresses. Source : `docs/design/F3.3-adresses.md` §3. */
++import type { address } from '@jp/contracts';
++import type { ScreenLanguage } from '@jp/identite';
++
++export interface LibellesAdresses {
++  readonly titre: string;
++  readonly entree: string;
++  readonly ajouter: string;
++  readonly nouvelle: string;
++  readonly modifierTitre: string;
++  readonly modifier: string;
++  readonly vide: string;
++  /** « {n} adresses sur {max} » */
++  readonly compte: string;
++  /** Revue — « 1 adresse sur {max} » : le singulier. */
++  readonly compteUn: string;
++  /** « {max} adresses sur {max} — … » */
++  readonly plein: string;
++  readonly nom: string;
++  readonly maison: string;
++  readonly travail: string;
++  readonly autre: string;
++  readonly nomLibre: string;
++  readonly quartier: string;
++  readonly reperes: string;
++  readonly reperesExemple: string;
++  readonly reperesAide: string;
++  readonly numero: string;
++  readonly numeroAide: string;
++  readonly enregistrer: string;
++  readonly supprimer: string;
++  /** « Supprimer « {nom} » ? » */
++  readonly confirmer: string;
++  readonly confirmerOui: string;
++  readonly annuler: string;
++  readonly erreurs: Readonly<Record<address.ChampAdresse, string>>;
++  readonly erreur: string;
++  readonly horsLigne: string;
++  readonly reessayer: string;
++}
++
++export const LIBELLES_ADRESSES: Readonly<Record<ScreenLanguage, LibellesAdresses>> = {
++  fr: {
++    titre: 'Mes adresses',
++    entree: 'Mes adresses de livraison',
++    ajouter: 'Ajouter une adresse',
++    nouvelle: 'Nouvelle adresse',
++    modifierTitre: 'Modifier l’adresse',
++    modifier: 'Modifier',
++    vide: 'Aucune adresse pour l’instant. La boutique lira ce que vous écrivez ici pour vous livrer.',
++    compte: '{n} adresses sur {max}',
++    compteUn: '1 adresse sur {max}',
++    plein: '{max} adresses sur {max} — supprimez-en une pour en ajouter.',
++    nom: 'NOM DE CETTE ADRESSE',
++    maison: 'Maison',
++    travail: 'Travail',
++    autre: 'Autre',
++    nomLibre: 'Chez maman, Boutique…',
++    quartier: 'QUARTIER',
++    reperes: 'REPÈRES',
++    reperesExemple: 'Près de l’épicerie Tsara, portail bleu',
++    reperesAide: 'Décrivez comment vous trouver — c’est ce que la boutique lira.',
++    numero: 'NUMÉRO DU DESTINATAIRE (facultatif)',
++    numeroAide: 'Pas forcément le vôtre : celui qui recevra le colis.',
++    enregistrer: 'Enregistrer',
++    supprimer: 'Supprimer cette adresse',
++    confirmer: 'Supprimer « {nom} » ?',
++    confirmerOui: 'Supprimer',
++    annuler: 'Annuler',
++    erreurs: {
++      label: 'Entre 1 et 30 caractères',
++      neighborhood: 'Entre 2 et 80 caractères',
++      landmarks: '300 caractères au plus',
++      recipientPhone: 'Un numéro mobile malgache (032 à 039)',
++    },
++    erreur: 'Une erreur est survenue.',
++    horsLigne: 'Pas de connexion.',
++    reessayer: 'Réessayer',
++  },
++  mg: {
++    titre: 'Ny adiresiko',
++    entree: 'Ny adiresy fandefasana',
++    ajouter: 'Hanampy adiresy',
++    nouvelle: 'Adiresy vaovao',
++    modifierTitre: 'Hanova ny adiresy',
++    modifier: 'Hanova',
++    vide: 'Mbola tsy misy adiresy. Izay soratanao eto no ho vakian’ny fivarotana hanaterana anao.',
++    compte: 'Adiresy {n} amin’ny {max}',
++    compteUn: 'Adiresy 1 amin’ny {max}',
++    plein: 'Adiresy {max} amin’ny {max} — fafao ny iray vao manampy.',
++    nom: 'ANARAN’ITY ADIRESY ITY',
++    maison: 'Trano',
++    travail: 'Asa',
++    autre: 'Hafa',
++    nomLibre: 'Any amin’i neny, Fivarotana…',
++    quartier: 'FOKONTANY',
++    reperes: 'MARIKA',
++    reperesExemple: 'Akaikin’ny epiceri Tsara, vavahady manga',
++    reperesAide: 'Lazao ny fomba ahitana anao — izany no ho vakian’ny fivarotana.',
++    numero: 'NOMERAON’NY MPANDRAY (tsy voatery)',
++    numeroAide: 'Tsy voatery ny anao : an’ilay handray ny entana.',
++    enregistrer: 'Tehirizina',
++    supprimer: 'Fafao ity adiresy ity',
++    confirmer: 'Hofafana ve ny « {nom} » ?',
++    confirmerOui: 'Fafao',
++    annuler: 'Aoka ihany',
++    erreurs: {
++      label: 'Litera 1 ka hatramin’ny 30',
++      neighborhood: 'Litera 2 ka hatramin’ny 80',
++      landmarks: 'Litera 300 farafahabetsany',
++      recipientPhone: 'Nomerao finday malagasy (032 ka hatramin’ny 039)',
++    },
++    erreur: 'Nisy olana.',
++    horsLigne: 'Tsy misy fifandraisana.',
++    reessayer: 'Andramo indray',
++  },
++};
+diff --git a/apps/mobile/src/features/catalogue/hooks/useEnvoiUnique.ts b/apps/mobile/src/noyau/useEnvoiUnique.ts
+similarity index 100%
+rename from apps/mobile/src/features/catalogue/hooks/useEnvoiUnique.ts
+rename to apps/mobile/src/noyau/useEnvoiUnique.ts
+diff --git a/docs/specs/F3.3-adresses.md b/docs/specs/F3.3-adresses.md
+index e6c3028..db902be 100644
+--- a/docs/specs/F3.3-adresses.md
++++ b/docs/specs/F3.3-adresses.md
+@@ -133,3 +133,49 @@ la frappe, suppression confirmée dans l'écran), microcopie FR / MG.
+   servent désormais.
+ - Tests : `test/adresses.test.ts` (10) — cycle complet, rejeu de clé, 400,
+   401, onzième refusée, dix ajouts simultanés à neuf, adresse d'un autre.
++
++**Frontend (#147).** Mobile, route `/adresses` (session relue comme
++`/telephone`), entrée « Mes adresses de livraison » sur l'accueil.
++- `EcranCarnet` : le carnet (cartes, trois cartes grises au chargement,
++  erreur et hors ligne avec « Réessayer », vide expliqué, compteur « n sur
++  10 », bouton absent à dix) et le formulaire (ajout ou modification,
++  suppression confirmée dans l'écran).
++- `FormulaireAdresse` : puces Maison / Travail / Autre, quartier, repères
++  multiligne avec compteur, numéro ; erreurs à la frappe sur les champs
++  touchés, bornes du contrat (`champsFautifsAdresse`).
++- `adresses-vue.ts` (pur) : « Maison » et « Travail » enregistrés en
++  français et retraduits à l'affichage (la boutique lit le même mot) ;
++  `corpsModification` n'envoie que les champs changés (`null` si rien) ;
++  compteur.
++- `useCarnet` (lecture en quatre états, dernière lecture seule gagnante,
++  relecture après chaque écriture), `ClientAdresses` ; `useEnvoiUnique`
++  passe de `catalogue` à `noyau` (deux domaines s'en servent).
++- Tests : `adresses.test.ts` (6).
++
++## 7. Revue
++
++Relecture du diff (agent `reviewer`). Aucun bloquant ; six points à
++corriger, tous traités, et un septième trouvé par la suite complète :
++
++| Constat | Correction |
++|---|---|
++| Longueurs comptées en unités UTF-16 (`.length`) quand la base compte des caractères : un quartier « 🏠 » passait le schéma et tombait sur le `CHECK` (500) | `longueur` (`[...s].length`) dans le schéma et le formulaire ; tests contrat et API |
++| La suppression douce n'était qu'une intention : `jp_app` pouvait `DELETE` | `REVOKE DELETE ON address FROM jp_app` (et `GRANT` au retour) ; test 42501 |
++| Une clé d'idempotence rejouée par un autre compte, même corps, rendait la réponse du premier — son adresse | `executerUneSeuleFois` compare le compte de la clé : `CLE_IDEMPOTENCE_REUTILISEE` ; test en plateforme |
++| Un second appui rallumait « Enregistrer » pendant l'envoi | garde par ref dans `agir`, qui couvre aussi la confirmation de suppression |
++| *(trouvé à la suite complète)* L'anonymisation (F0.11) vide le nom et le quartier des adresses d'un compte parti : les `CHECK` de longueur l'auraient bloquée | exception écrite dans le `CHECK` : vide permis seulement sur une adresse supprimée ; test. Fixture de F0.3 au numéro normalisé |
++| « 1 adresses sur 10 » | `compteUn` |
++| Puces annoncées `selected` au lieu de `checked`, groupe sans nom | `checked`, `accessibilityLabel` du groupe |
++
++Suggestions retenues : `modifier` en une écriture conditionnée (plus de
++lecture préalable, `data` typé sans conversion) ; la réponse du serveur
++posée tout de suite dans le carnet (ajout en tête, modification en place)
++avant la relecture ; plus d'écriture après démontage ; une instance de
++`useEnvoiUnique` par opération ; libellé de `ChampTexte` facultatif ; le
++design précise « en tête après un ajout ».
++
++**Laissé ouvert.** La réponse gardée 24 h avec la clé d'idempotence contient
++l'adresse (RD-5 : lisible par son seul titulaire, désormais vérifié) ;
++annonce iOS de la confirmation de suppression (`accessibilityLiveRegion`
++n'agit que sur Android) ; `CHECK … NOT VALID` inutile tant que la table est
++vide en production.
+-- 
+2.43.0
+

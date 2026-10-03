@@ -1,0 +1,179 @@
+From dced5cf127c2301d0120c5ff26e930c64963d27a Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 21:10:14 +0300
+Subject: [PATCH 3/5] =?UTF-8?q?docs(design):=20F3.3=20=E2=80=94=20carnet?=
+ =?UTF-8?q?=20et=20formulaire=20d'adresse,=20par=20quartier=20et=20rep?=
+ =?UTF-8?q?=C3=A8res=20(#145)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Retenu :
+- une carte par adresse (nom, quartier, repères sur deux lignes, numéro
+  groupé), le compteur « n sur 10 », le bouton qui disparaît à dix ;
+- le formulaire : puces Maison / Travail / Autre (Autre ouvre un nom
+  libre), quartier, repères avec compteur, numéro facultatif ; erreurs à
+  la frappe, bouton inactif tant qu'une erreur tient ;
+- suppression confirmée dans l'écran, dans la langue de l'application.
+
+Écarté :
+- l'écran « domicile ou point relais » du prompt : DP-04 l'a retiré ;
+- le quartier en liste déroulante : sans les zones (F3.5) elle refuserait
+  des quartiers réels ;
+- l'Alert système pour confirmer : elle ne suit pas la langue de l'app.
+
+Revue : « en tête » seulement après un ajout ; une modification garde
+sa place (tri par date d'ajout).
+
+Closes #145
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/design-adresses.md |   6 ++
+ docs/design/F3.3-adresses.md  | 106 ++++++++++++++++++++++++++++++++++
+ docs/specs/F3.3-adresses.md   |   5 ++
+ 3 files changed, 117 insertions(+)
+ create mode 100644 .changeset/design-adresses.md
+ create mode 100644 docs/design/F3.3-adresses.md
+
+diff --git a/.changeset/design-adresses.md b/.changeset/design-adresses.md
+new file mode 100644
+index 0000000..5e02eb7
+--- /dev/null
++++ b/.changeset/design-adresses.md
+@@ -0,0 +1,6 @@
++---
++---
++
++# F3.3 — design du carnet d'adresses
++
++Issue #145. Carnet, formulaire, microcopie. Aucun code.
+diff --git a/docs/design/F3.3-adresses.md b/docs/design/F3.3-adresses.md
+new file mode 100644
+index 0000000..cbaf47f
+--- /dev/null
++++ b/docs/design/F3.3-adresses.md
+@@ -0,0 +1,106 @@
++# F3.3 — Carnet d'adresses · design
++
++> Issue #145 · étape `design` de F3.3. **La spec fait foi** :
++> [docs/specs/F3.3-adresses.md](../specs/F3.3-adresses.md). Écran du compte
++> (`features/livraison`), route `/adresses`.
++>
++> **Écarts au prompt Stitch** : pas d'écran « mode de livraison » (domicile
++> ou relais) — `DP-04` l'a retiré, le lieu se convient avec la boutique
++> (F5.11). Le quartier est un champ **libre** (spec D5) : la liste
++> déroulante viendra avec les zones de F3.5, en suggestion, jamais en
++> contrainte.
++
++## 1. Le carnet
++
++```
++ ←  Mes adresses
++ ┌───────────────────────────────────────────┐
++ │ 🏠 Maison                         Modifier │   une carte par adresse,
++ │ Analamahitsy                              │   les plus récentes d'abord
++ │ Près de l'épicerie Tsara, portail bleu    │   repères : 2 lignes au plus
++ │ 034 12 345 67                             │   numéro groupé 3-2-3-2
++ └───────────────────────────────────────────┘
++ ┌───────────────────────────────────────────┐
++ │ 💼 Travail                        Modifier │
++ │ Antaninarenina                            │
++ └───────────────────────────────────────────┘
++ [ + Ajouter une adresse ]                       bouton plein, pleine largeur
++ 3 adresses sur 10
++```
++
++- **Vide** : « Aucune adresse pour l'instant. La boutique lira ce que vous
++  écrivez ici pour vous livrer. » et le bouton.
++- **Dix adresses** : le bouton disparaît, la ligne dit « 10 adresses sur
++  10 — supprimez-en une pour en ajouter. »
++- **Chargement** : trois cartes grises. **Erreur / hors ligne** : le
++  message et « Réessayer ».
++
++## 2. Ajouter ou modifier
++
++```
++ ←  Nouvelle adresse
++ NOM DE CETTE ADRESSE
++ ( Maison ) ( Travail ) ( Autre )          puces ; « Autre » ouvre un champ
++ QUARTIER
++ [ Analamahitsy                         ]
++ REPÈRES
++ [ Près de l'épicerie Tsara,            ]  multiligne, compteur 0/300
++ [ portail bleu                         ]
++ Décrivez comment vous trouver — c'est ce que la boutique lira.
++ NUMÉRO DU DESTINATAIRE (facultatif)
++ [ 034 12 345 67                        ]  clavier téléphone
++ Pas forcément le vôtre : celui qui recevra le colis.
++ [          Enregistrer           ]
++ Supprimer cette adresse                    en modification seulement, rouge
++```
++
++- Aucun champ « code postal », nulle part (RD-1).
++- Les erreurs s'affichent sous le champ **à la frappe** : quartier trop
++  court, repères trop longs, numéro qui n'est pas un mobile malgache. Le
++  bouton reste inactif tant qu'une erreur tient.
++- **Supprimer** demande une confirmation dans l'écran (« Supprimer
++  « Maison » ? » · Supprimer / Annuler), pas une boîte système.
++- Enregistré : retour au carnet — un ajout y arrive en tête ; une
++  modification garde sa place (le carnet est trié par date d’ajout).
++
++## 3. Microcopie (`LIBELLES_ADRESSES`)
++
++| Clé | Français | Malagasy |
++|---|---|---|
++| `titre` | Mes adresses | Ny adiresiko |
++| `entree` | Mes adresses de livraison | Ny adiresy fandefasana |
++| `ajouter` | Ajouter une adresse | Hanampy adiresy |
++| `nouvelle` | Nouvelle adresse | Adiresy vaovao |
++| `modifierTitre` | Modifier l'adresse | Hanova ny adiresy |
++| `modifier` | Modifier | Hanova |
++| `vide` | Aucune adresse pour l'instant. La boutique lira ce que vous écrivez ici pour vous livrer. | Mbola tsy misy adiresy. Izay soratanao eto no ho vakian'ny fivarotana hanaterana anao. |
++| `compte` | {n} adresses sur {max} | Adiresy {n} amin'ny {max} |
++| `plein` | {max} adresses sur {max} — supprimez-en une pour en ajouter. | Adiresy {max} amin'ny {max} — fafao ny iray vao manampy. |
++| `nom` | NOM DE CETTE ADRESSE | ANARAN'ITY ADIRESY ITY |
++| `maison` / `travail` / `autre` | Maison / Travail / Autre | Trano / Asa / Hafa |
++| `quartier` | QUARTIER | FOKONTANY |
++| `reperes` | REPÈRES | MARIKA |
++| `reperesAide` | Décrivez comment vous trouver — c'est ce que la boutique lira. | Lazao ny fomba ahitana anao — izany no ho vakian'ny fivarotana. |
++| `numero` | NUMÉRO DU DESTINATAIRE (facultatif) | NOMERAON'NY MPANDRAY (tsy voatery) |
++| `numeroAide` | Pas forcément le vôtre : celui qui recevra le colis. | Tsy voatery ny anao : an'ilay handray ny entana. |
++| `enregistrer` | Enregistrer | Tehirizina |
++| `supprimer` | Supprimer cette adresse | Fafao ity adiresy ity |
++| `confirmer` | Supprimer « {nom} » ? | Hofafana ve ny « {nom} » ? |
++| `annuler` | Annuler | Aoka ihany |
++| `erreurs.label` | Entre 1 et 30 caractères | Litera 1 ka hatramin'ny 30 |
++| `erreurs.neighborhood` | Entre 2 et 80 caractères | Litera 2 ka hatramin'ny 80 |
++| `erreurs.landmarks` | 300 caractères au plus | Litera 300 farafahabetsany |
++| `erreurs.recipientPhone` | Un numéro mobile malgache (032 à 039) | Nomerao finday malagasy (032 ka hatramin'ny 039) |
++
++Libellés malgaches : premier jet, à relire par l'équipe.
++
++## 4. Décisions — retenu / écarté / pourquoi
++
++- **Retenu** : quartier en champ libre. *Écarté* : la liste déroulante du
++  prompt — sans les zones (F3.5), elle refuserait des quartiers réels.
++- **Retenu** : « Autre » ouvre un champ de nom libre. *Écarté* : deux noms
++  seulement — « Chez maman » est une adresse courante.
++- **Retenu** : confirmation dans l'écran. *Écarté* : `Alert` système — elle
++  ne suit pas la langue de l'application sur tous les appareils.
++- **Retenu** : l'entrée « Mes adresses de livraison » sur l'accueil, à côté
++  de « Mon téléphone », en attendant l'écran Réglages.
+diff --git a/docs/specs/F3.3-adresses.md b/docs/specs/F3.3-adresses.md
+index 5515182..d6886f0 100644
+--- a/docs/specs/F3.3-adresses.md
++++ b/docs/specs/F3.3-adresses.md
+@@ -109,3 +109,8 @@ Trouvé en route : le modèle Prisma `Address` lisait `libelle`, `quartier`,
+ `neighborhood`, `landmarks` depuis l'étape anglaise — toute requête aurait
+ échoué (42703). `@map` ajoutés. `test/adresses-schema.test.ts` (8) : les
+ quatre `CHECK`, leurs bornes exactes, l'index et sa condition.
++
++**Design (#145).** `docs/design/F3.3-adresses.md` : le carnet (cartes,
++compteur « n sur 10 », états vide / plein / erreur), le formulaire (puces
++de nom, quartier libre, repères avec compteur, numéro facultatif, erreurs à
++la frappe, suppression confirmée dans l'écran), microcopie FR / MG.
+-- 
+2.43.0
+

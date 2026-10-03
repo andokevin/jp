@@ -1,0 +1,492 @@
+From a87bc6ccf84de33df703d4f01587f7558836051a Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 14:50:53 +0300
+Subject: [PATCH 2/6] =?UTF-8?q?chore(squelette):=20F1.11=20=E2=80=94=20con?=
+ =?UTF-8?q?trat=20de=20la=20vitrine,=20signatures=20de=20la=20lecture=20pu?=
+ =?UTF-8?q?blique=20(#64)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- contrat storefront : en-tête (badge par ShopSummary, score nul tant
+  qu'aucune vente n'est honorée), vignette sans taille detail, avis,
+  directs à venir et passés, fiche publique (variantes avec leur
+  disponible, jamais le réservé), description d'« À propos » ;
+- delaiEnJours pure : le délai d'expédition arrive en heures, l'écran
+  l'arrondit au jour supérieur ;
+- modules/catalogue/vitrine.ts : signatures, exposé par la façade ;
+- mobile features/vitrine : ClientVitrine, qui n'envoie aucun jeton
+  (écarté : réutiliser le client du catalogue — il enverrait celui de la
+  vendeuse connectée, et la réponse ne serait plus publique).
+
+Closes #64
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/squelette-vitrine.md           |  10 ++
+ apps/api/src/modules/catalogue/index.ts   |   2 +
+ apps/api/src/modules/catalogue/vitrine.ts |  83 ++++++++++++
+ apps/mobile/src/features/vitrine/api.ts   |  61 +++++++++
+ apps/mobile/src/features/vitrine/index.ts |  10 ++
+ docs/specs/F1.11-vitrine.md               |   9 ++
+ packages/contracts/src/index.ts           |   1 +
+ packages/contracts/src/storefront.test.ts |  49 +++++++
+ packages/contracts/src/storefront.ts      | 158 ++++++++++++++++++++++
+ 9 files changed, 383 insertions(+)
+ create mode 100644 .changeset/squelette-vitrine.md
+ create mode 100644 apps/api/src/modules/catalogue/vitrine.ts
+ create mode 100644 apps/mobile/src/features/vitrine/api.ts
+ create mode 100644 apps/mobile/src/features/vitrine/index.ts
+ create mode 100644 packages/contracts/src/storefront.test.ts
+ create mode 100644 packages/contracts/src/storefront.ts
+
+diff --git a/.changeset/squelette-vitrine.md b/.changeset/squelette-vitrine.md
+new file mode 100644
+index 0000000..76dfafb
+--- /dev/null
++++ b/.changeset/squelette-vitrine.md
+@@ -0,0 +1,10 @@
++---
++'@jp/contracts': minor
++'@jp/api': minor
++'@jp/mobile': minor
++---
++
++# F1.11 — squelette de la vitrine
++
++Issue #64. Contrat `storefront`, signatures de `catalogue/vitrine.ts`,
++client public `ClientVitrine`.
+diff --git a/apps/api/src/modules/catalogue/index.ts b/apps/api/src/modules/catalogue/index.ts
+index 43575b3..7108f76 100644
+--- a/apps/api/src/modules/catalogue/index.ts
++++ b/apps/api/src/modules/catalogue/index.ts
+@@ -13,6 +13,8 @@
+  */
+ 
+ export { service } from './service.js';
++/** F1.11 — la vitrine publique (lecture seule, sans compte). */
++export * as vitrine from './vitrine.js';
+ export { routes } from './routes.js';
+ export { ERREURS } from './erreurs.js';
+ export type { CodeErreur } from './erreurs.js';
+diff --git a/apps/api/src/modules/catalogue/vitrine.ts b/apps/api/src/modules/catalogue/vitrine.ts
+new file mode 100644
+index 0000000..ce1cee3
+--- /dev/null
++++ b/apps/api/src/modules/catalogue/vitrine.ts
+@@ -0,0 +1,83 @@
++/**
++ * Catalogue — la vitrine publique (F1.11, RV-1 à RV-8)
++ *
++ * Spec : docs/specs/F1.11-vitrine.md. **Lecture seule, sans compte.** Chaque
++ * projection écrit ses champs un à un : rien de privé ne sort par un
++ * `select` trop large (le réservé, le statut de vérification, le msisdn).
++ */
++import type { Page, storefront as contrat } from '@jp/contracts';
++import type { PrismaClient } from '../../genere/prisma/client.js';
++import type { Stockage } from '../../plateforme/stockage.js';
++
++const AFAIRE = () => new Error('F1.11 — à écrire (#67)');
++
++/** RV-2, RV-3 — la boutique vivante désignée par son identifiant ou son slug ; 404 sinon. */
++export async function resoudre(db: PrismaClient, ref: string): Promise<{ readonly id: string }> {
++  void [db, ref];
++  throw AFAIRE();
++}
++
++/** D1 — l'en-tête et la première page d'articles. */
++export async function lire(
++  db: PrismaClient,
++  stockage: Stockage,
++  ref: string,
++  taille: number,
++): Promise<contrat.Storefront> {
++  void [db, stockage, ref, taille];
++  throw AFAIRE();
++}
++
++/** RV-4, D2 — la grille : en ligne seulement, par date de publication. */
++export async function articles(
++  db: PrismaClient,
++  stockage: Stockage,
++  ref: string,
++  curseur: string | undefined,
++  taille: number,
++): Promise<Page<contrat.StorefrontTile>> {
++  void [db, stockage, ref, curseur, taille];
++  throw AFAIRE();
++}
++
++/** RV-7, D5 — les avis, les plus récents d'abord. */
++export async function avis(
++  db: PrismaClient,
++  ref: string,
++  curseur: string | undefined,
++  taille: number,
++): Promise<Page<contrat.StorefrontReview>> {
++  void [db, ref, curseur, taille];
++  throw AFAIRE();
++}
++
++/** Les directs à venir ou en cours, puis les passés avec replay. */
++export async function directs(
++  db: PrismaClient,
++  ref: string,
++  curseur: string | undefined,
++  taille: number,
++): Promise<contrat.StorefrontLives> {
++  void [db, ref, curseur, taille];
++  throw AFAIRE();
++}
++
++/** RV-5, RV-6 — la fiche publique : en ligne ou masquée, d'une boutique vivante. */
++export async function fiche(
++  db: PrismaClient,
++  stockage: Stockage,
++  articleId: string,
++): Promise<contrat.ArticlePublic> {
++  void [db, stockage, articleId];
++  throw AFAIRE();
++}
++
++/** D3 — « À propos », par la propriétaire. */
++export async function fixerDescription(
++  db: PrismaClient,
++  userId: string,
++  saisie: contrat.ShopDescription,
++): Promise<void> {
++  void [db, userId, saisie];
++  throw AFAIRE();
++}
+diff --git a/apps/mobile/src/features/vitrine/api.ts b/apps/mobile/src/features/vitrine/api.ts
+new file mode 100644
+index 0000000..37c7334
+--- /dev/null
++++ b/apps/mobile/src/features/vitrine/api.ts
+@@ -0,0 +1,61 @@
++/**
++ * F1.11 — le client de la vitrine publique (spec D1). **Sans compte** : aucun
++ * jeton n'est envoyé, même si l'acheteuse est connectée — la vitrine est la
++ * même pour tout le monde, et une réponse publique se met en cache.
++ */
++import { storefront, type Page } from '@jp/contracts';
++import type { Language } from '@jp/i18n';
++import { createCaller } from '@jp/identite';
++
++export interface OptionsVitrine {
++  readonly base: string;
++  readonly language?: Language;
++  readonly dataSaver?: boolean;
++  readonly fetch?: typeof fetch;
++}
++
++const requete = (curseur: string | undefined, taille?: number) => {
++  const q = new URLSearchParams();
++  if (curseur) q.set('curseur', curseur);
++  if (taille) q.set('taille', String(taille));
++  const s = q.toString();
++  return s ? `?${s}` : '';
++};
++
++export class ClientVitrine {
++  private readonly appeler: ReturnType<typeof createCaller>;
++
++  constructor(o: OptionsVitrine) {
++    this.appeler = createCaller({ ...o, token: () => null });
++  }
++
++  async vitrine(ref: string): Promise<storefront.Storefront> {
++    return storefront.StorefrontSchema.parse(
++      await this.appeler('GET', storefront.PATHS.storefront(ref)),
++    );
++  }
++
++  async articles(ref: string, curseur?: string): Promise<Page<storefront.StorefrontTile>> {
++    return storefront.StorefrontTilePageSchema.parse(
++      await this.appeler('GET', `${storefront.PATHS.articles(ref)}${requete(curseur)}`),
++    );
++  }
++
++  async avis(ref: string, curseur?: string): Promise<Page<storefront.StorefrontReview>> {
++    return storefront.StorefrontReviewPageSchema.parse(
++      await this.appeler('GET', `${storefront.PATHS.reviews(ref)}${requete(curseur)}`),
++    );
++  }
++
++  async directs(ref: string, curseur?: string): Promise<storefront.StorefrontLives> {
++    return storefront.StorefrontLivesSchema.parse(
++      await this.appeler('GET', `${storefront.PATHS.lives(ref)}${requete(curseur)}`),
++    );
++  }
++
++  async fiche(id: string): Promise<storefront.ArticlePublic> {
++    return storefront.ArticlePublicSchema.parse(
++      await this.appeler('GET', storefront.PATHS.article(id)),
++    );
++  }
++}
+diff --git a/apps/mobile/src/features/vitrine/index.ts b/apps/mobile/src/features/vitrine/index.ts
+new file mode 100644
+index 0000000..f65cf8b
+--- /dev/null
++++ b/apps/mobile/src/features/vitrine/index.ts
+@@ -0,0 +1,10 @@
++/**
++ * Mobile — vitrine publique (F1.11, puis F1.19)
++ *
++ * Ce qu'une acheteuse voit d'une boutique, avec ou sans compte : l'en-tête,
++ * la grille, les avis, les directs, la fiche publique d'un article.
++ */
++
++export const DOMAINE = 'vitrine' as const;
++
++export { ClientVitrine, type OptionsVitrine } from './api.js';
+diff --git a/docs/specs/F1.11-vitrine.md b/docs/specs/F1.11-vitrine.md
+index 01046c3..9912f1d 100644
+--- a/docs/specs/F1.11-vitrine.md
++++ b/docs/specs/F1.11-vitrine.md
+@@ -151,3 +151,12 @@ delaiEnJours(heures) → nombre de jours arrondi au-dessus (≥ 1)
+ | directs | à venir en tête, passés avec replay seulement |
+ | `PATCH /moi/boutique` | description posée, 501 caractères refusés, autre compte : sa propre boutique |
+ | `cache-control` | `public, max-age=30` |
++
++## 6. Livré
++
++**Squelette (#64).** Contrat `storefront` (en-tête, vignette, avis, directs,
++fiche publique, description ; `delaiEnJours`, `PATHS`) — tests
++`storefront.test.ts` (4) ; `modules/catalogue/vitrine.ts` (`resoudre`,
++`lire`, `articles`, `avis`, `directs`, `fiche`, `fixerDescription`) —
++signatures, exposé par la façade (`vitrine`) ; mobile `features/vitrine`
++et son client public `ClientVitrine` (aucun jeton envoyé).
+diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
+index bee62fe..f1c15ed 100644
+--- a/packages/contracts/src/index.ts
++++ b/packages/contracts/src/index.ts
+@@ -49,3 +49,4 @@ export * as phone from './phone.js';
+ export * as article from './article.js';
+ export * as category from './category.js';
+ export * as reservation from './reservation.js';
++export * as storefront from './storefront.js';
+diff --git a/packages/contracts/src/storefront.test.ts b/packages/contracts/src/storefront.test.ts
+new file mode 100644
+index 0000000..70a0438
+--- /dev/null
++++ b/packages/contracts/src/storefront.test.ts
+@@ -0,0 +1,49 @@
++/** F1.11 — le contrat de la vitrine (RV-1, RV-7, RV-8, D6) */
++import { describe, expect, it } from 'vitest';
++
++import {
++  delaiEnJours,
++  PATHS,
++  ShopDescriptionSchema,
++  StorefrontTileSchema,
++  SHOP_DESCRIPTION_MAX,
++} from './storefront.js';
++
++describe('F1.11 — contrat de la vitrine', () => {
++  it('D6 — le délai en jours : arrondi au-dessus, jamais 0', () => {
++    expect(delaiEnJours(0)).toBe(1);
++    expect(delaiEnJours(24)).toBe(1);
++    expect(delaiEnJours(25)).toBe(2);
++    expect(delaiEnJours(49)).toBe(3);
++  });
++
++  it('RV-8 — une vignette ne porte jamais la taille « detail »', () => {
++    const t = {
++      id: '0192f0a0-0000-7000-8000-000000000001',
++      name: 'Robe',
++      priceAriary: 50_000,
++      soldOut: false,
++    };
++    const u = 'https://m.jp.mg/x.webp';
++    expect(
++      StorefrontTileSchema.safeParse({ ...t, cover: { thumb: u, list: u, detail: u } }).success,
++    ).toBe(false);
++    expect(StorefrontTileSchema.safeParse({ ...t, cover: { thumb: u, list: u } }).success).toBe(
++      true,
++    );
++  });
++
++  it('D3 — la description : 500 caractères au plus, rognée, effaçable', () => {
++    expect(ShopDescriptionSchema.parse({ description: '  Robes  ' }).description).toBe('Robes');
++    expect(ShopDescriptionSchema.parse({ description: null }).description).toBeNull();
++    expect(
++      ShopDescriptionSchema.safeParse({ description: 'a'.repeat(SHOP_DESCRIPTION_MAX + 1) })
++        .success,
++    ).toBe(false);
++  });
++
++  it('RV-3 — slug ou identifiant, encodé dans le chemin', () => {
++    expect(PATHS.storefront('miora-boutique')).toBe('/boutiques/miora-boutique/vitrine');
++    expect(PATHS.reviews('a/b')).toBe('/boutiques/a%2Fb/avis');
++  });
++});
+diff --git a/packages/contracts/src/storefront.ts b/packages/contracts/src/storefront.ts
+new file mode 100644
+index 0000000..f9f68b6
+--- /dev/null
++++ b/packages/contracts/src/storefront.ts
+@@ -0,0 +1,158 @@
++/**
++ * Contrat — la vitrine publique de la boutique (F1.11)
++ *
++ * Spec : docs/specs/F1.11-vitrine.md. Tout ce qu'une acheteuse — avec ou
++ * sans compte — lit d'une boutique : l'en-tête, la grille, les avis, les
++ * directs, et la fiche publique d'un article.
++ *
++ * **Rien de privé** (RV-1) : ni le réservé, ni le statut de vérification
++ * (seul le badge, via `ShopSummary`), ni le numéro de mobile money.
++ */
++import { z } from 'zod';
++import { PhotoUploadedSchema, universeKey } from './article.js';
++import { pageSchema } from './common.js';
++import { ShopSummarySchema } from './shop.js';
++
++// ── L'en-tête (RV-2, RV-7) ──────────────────────────────────────────────────
++
++/** D3 — « À propos » : 500 caractères au plus. */
++export const SHOP_DESCRIPTION_MAX = 500;
++
++const instant = z.iso.datetime({ offset: true });
++
++export const StorefrontHeaderSchema = z.object({
++  boutique: ShopSummarySchema,
++  description: z.string().nullable(),
++  /** La date d'ouverture (« Sur JP depuis… »). */
++  createdAt: instant,
++  /** RV-2 — `false` si la boutique est gelée (R-T8) : visible, rien d'achetable. */
++  salesOpen: z.boolean(),
++  /** RV-7 — `null` tant qu'aucune vente n'est honorée : « Nouvelle boutique », jamais 0. */
++  trustScore: z.number().min(0).nullable(),
++  salesCount: z.number().int().min(0),
++  rating: z.object({
++    /** De 1 à 5, une décimale ; `null` sans avis. */
++    average: z.number().min(1).max(5).nullable(),
++    count: z.number().int().min(0),
++  }),
++  /** R-Q2 — public. */
++  followersCount: z.number().int().min(0),
++  /** D6 — en heures ; l'écran l'arrondit en jours (`delaiEnJours`). */
++  averageShippingDelayH: z.number().int().min(0).nullable(),
++});
++export type StorefrontHeader = z.infer<typeof StorefrontHeaderSchema>;
++
++// ── La grille (RV-4, RV-8) ──────────────────────────────────────────────────
++
++/** Une vignette. **Jamais l'URL `detail`** (RA-6) : le champ n'existe pas. */
++export const StorefrontTileSchema = z.object({
++  id: z.uuid(),
++  name: z.string(),
++  priceAriary: z.number().int(),
++  cover: z.object({ thumb: z.url(), list: z.url() }).strict().nullable(),
++  soldOut: z.boolean(),
++});
++export type StorefrontTile = z.infer<typeof StorefrontTileSchema>;
++
++export const StorefrontTilePageSchema = pageSchema(StorefrontTileSchema);
++
++/** D1 — l'en-tête et la première page, en une réponse. */
++export const StorefrontSchema = z.object({
++  header: StorefrontHeaderSchema,
++  articles: StorefrontTilePageSchema,
++});
++export type Storefront = z.infer<typeof StorefrontSchema>;
++
++// ── Les onglets ─────────────────────────────────────────────────────────────
++
++export const StorefrontReviewSchema = z.object({
++  id: z.uuid(),
++  note: z.number().int().min(1).max(5),
++  text: z.string().nullable(),
++  /** D5 — « Hanta R. », ou `null` (l'écran écrit « Acheteuse JP »). */
++  authorName: z.string().nullable(),
++  /** La réponse de la boutique, s'il y en a une. */
++  reply: z.string().nullable(),
++  createdAt: instant,
++});
++export type StorefrontReview = z.infer<typeof StorefrontReviewSchema>;
++
++export const StorefrontReviewPageSchema = pageSchema(StorefrontReviewSchema);
++
++export const LIVE_STATUSES = ['scheduled', 'ongoing', 'paused', 'ended'] as const;
++
++export const StorefrontLiveSchema = z.object({
++  id: z.uuid(),
++  title: z.string(),
++  posterUrl: z.url().nullable(),
++  status: z.enum(LIVE_STATUSES),
++  scheduledStartAt: instant,
++  /** Un direct terminé n'est montré que s'il a un replay. */
++  hasReplay: z.boolean(),
++});
++export type StorefrontLive = z.infer<typeof StorefrontLiveSchema>;
++
++/** Les directs à venir ou en cours (10 au plus), puis les passés, paginés. */
++export const UPCOMING_LIVES_MAX = 10;
++export const StorefrontLivesSchema = z.object({
++  upcoming: z.array(StorefrontLiveSchema).max(UPCOMING_LIVES_MAX),
++  past: pageSchema(StorefrontLiveSchema),
++});
++export type StorefrontLives = z.infer<typeof StorefrontLivesSchema>;
++
++// ── La fiche publique (RV-5, RV-6) ──────────────────────────────────────────
++
++export const PublicVariantSchema = z.object({
++  id: z.uuid(),
++  size: z.string(),
++  color: z.string(),
++  /** Stock − réservé, jamais négatif. */
++  available: z.number().int().min(0),
++  /** R-A3 — barrée à l'écran, jamais masquée. */
++  soldOut: z.boolean(),
++});
++export type PublicVariant = z.infer<typeof PublicVariantSchema>;
++
++export const ArticlePublicSchema = z.object({
++  id: z.uuid(),
++  boutique: ShopSummarySchema,
++  name: z.string(),
++  description: z.string().nullable(),
++  priceAriary: z.number().int(),
++  universeKey,
++  categoryId: z.string().nullable(),
++  brand: z.string().nullable(),
++  material: z.string().nullable(),
++  photos: z.array(PhotoUploadedSchema),
++  variants: z.array(PublicVariantSchema),
++  soldOut: z.boolean(),
++  /** En ligne, pas épuisé, boutique non gelée. */
++  buyable: z.boolean(),
++  /** `false` pour un article masqué : joignable par son lien, absent des listes (RE-5). */
++  listed: z.boolean(),
++});
++export type ArticlePublic = z.infer<typeof ArticlePublicSchema>;
++
++// ── La propriétaire (D3) ────────────────────────────────────────────────────
++
++export const ShopDescriptionSchema = z
++  .object({ description: z.string().trim().max(SHOP_DESCRIPTION_MAX).nullable() })
++  .strict();
++export type ShopDescription = z.infer<typeof ShopDescriptionSchema>;
++
++// ── Présentation ────────────────────────────────────────────────────────────
++
++/** D6 — le délai en heures, en jours pour l'écran : arrondi au-dessus, 1 au moins. */
++export function delaiEnJours(heures: number): number {
++  return Math.max(1, Math.ceil(heures / 24));
++}
++
++/** RV-3 — l'identifiant ou le slug, tel qu'il va dans l'URL. */
++export const PATHS = {
++  storefront: (ref: string) => `/boutiques/${encodeURIComponent(ref)}/vitrine`,
++  articles: (ref: string) => `/boutiques/${encodeURIComponent(ref)}/articles`,
++  reviews: (ref: string) => `/boutiques/${encodeURIComponent(ref)}/avis`,
++  lives: (ref: string) => `/boutiques/${encodeURIComponent(ref)}/directs`,
++  article: (id: string) => `/articles/${encodeURIComponent(id)}`,
++  description: '/moi/boutique',
++} as const;
+-- 
+2.43.0
+

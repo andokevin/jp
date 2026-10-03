@@ -1,0 +1,159 @@
+From 7a675a38bd99ac4c6735f6582881fa170f0f2dc8 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 20:40:37 +0300
+Subject: [PATCH 1/6] =?UTF-8?q?docs(spec):=20F1.19=20=E2=80=94=20conceptio?=
+ =?UTF-8?q?n=20de=20la=20vitrine=20=C2=AB=20catalogue=20d'abord=20=C2=BB?=
+ =?UTF-8?q?=20(#87)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Retenu :
+- le direct en bandeau au-dessus des onglets, la grille jamais masquée
+  (R-H7) ; le prochain rendez-vous en carte ;
+- une vitrine vide qui propose le prochain direct, ou le partage ;
+- le chiffre des 30 derniers jours par origine, commandes payées ou
+  au-delà, et la part hors direct — calculé à la lecture (écarté :
+  shop_aggregate, qu'aucune tâche ne remplit encore) ;
+- l'aperçu de lien (Open Graph) rendu par l'API tant que apps/web n'a pas
+  de serveur — écarté pour l'instant, la fonction pure y sera déplacée ;
+- promotions, événements et « Suivre » : hors tranche 1.
+
+Closes #87
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/conception-vitrine-catalogue.md   |   8 ++
+ docs/specs/F1.19-vitrine-catalogue-dabord.md | 104 +++++++++++++++++++
+ 2 files changed, 112 insertions(+)
+ create mode 100644 .changeset/conception-vitrine-catalogue.md
+ create mode 100644 docs/specs/F1.19-vitrine-catalogue-dabord.md
+
+diff --git a/.changeset/conception-vitrine-catalogue.md b/.changeset/conception-vitrine-catalogue.md
+new file mode 100644
+index 0000000..602f048
+--- /dev/null
++++ b/.changeset/conception-vitrine-catalogue.md
+@@ -0,0 +1,8 @@
++---
++---
++
++# F1.19 — conception de la vitrine « catalogue d'abord »
++
++Issue #87. `docs/specs/F1.19-vitrine-catalogue-dabord.md` : direct en
++bandeau sans masquer le catalogue, prochain rendez-vous, vitrine vide
++utile, chiffre par origine, aperçu de lien. Aucun code.
+diff --git a/docs/specs/F1.19-vitrine-catalogue-dabord.md b/docs/specs/F1.19-vitrine-catalogue-dabord.md
+new file mode 100644
+index 0000000..3c80675
+--- /dev/null
++++ b/docs/specs/F1.19-vitrine-catalogue-dabord.md
+@@ -0,0 +1,104 @@
++# F1.19 — Vitrine « catalogue d'abord » · spécification
++
++> Fonctionnalité `F1.19` · épique 01. Mini-plan :
++> [plan/EP01-catalogue.md §F1.19](../../plan/EP01-catalogue.md#f119--vitrine-catalogue-dabord-).
++> Règles : R-H7, R-H2. Story : US-VENTE-05. Ce document tient lieu de
++> conception *(issue #87)* ; chaque étape suivante y ajoute sa section
++> « livré ». Posée sur F1.11 (la vitrine de base).
++
++## 1. Ce qui existe — et ce qui manque
++
++| Existe | Où |
++|---|---|
++| La vitrine publique : en-tête, grille, onglets, fiche | F1.11 |
++| `live_stream (status, scheduled_start_at, title)` ; l'onglet Directs | schéma, F1.11 |
++| `sales_order.origin` (`direct`, `catalogue`, `clip`, `story`, `event`) et `order_line (shop_id, unit_price, quantity, line_discount)` | schéma |
++
++**Ce qui manque** : la vitrine ne dit pas qu'un direct est en cours ni quand
++vient le prochain ; une vitrine vide n'offre rien ; la vendeuse ne voit pas
++d'où vient son chiffre ; un lien partagé sur WhatsApp ou Facebook n'a pas
++d'aperçu.
++
++**Périmètre.** Promotions en cours (F7.22) et événements (F20.2) : hors de
++la tranche 1 — rien à afficher. « Suivre » (F9.1) : hors tranche aussi.
++L'aperçu de lien est servi par l'API tant que `apps/web` n'a pas de rendu
++serveur (D4).
++
++## 2. Règles
++
++**RC-1 — Le catalogue n'attend jamais le direct** *(R-H7)*. Un direct en
++cours s'affiche en **bandeau** au-dessus des onglets — « En direct
++maintenant » et son titre — sans rien masquer ni déplacer de la grille.
++
++**RC-2 — Le prochain rendez-vous** : le prochain direct prévu (à venir,
++ou en retard de moins d'une heure — F1.11) s'affiche en carte sous
++l'en-tête : « Prochain direct — vendredi 18 h ».
++
++**RC-3 — Une vitrine vide n'est jamais blanche** *(US-VENTE-05 CA5)* : sans
++article en ligne, « Pas encore d'article en ligne », et le prochain direct
++s'il y en a un ; sinon « Revenez bientôt » et le partage de la boutique.
++
++**RC-4 — Le chiffre par origine** *(R-H2, CA4)* : sur les 30 derniers
++jours, pour chaque origine, le nombre de commandes et le chiffre d'affaires
++(prix × quantité − remise de ligne), des seules commandes **payées ou
++au-delà** (`paid`, `awaiting_threshold`, `preparing`, `shipped`,
++`delivered`, `confirmed`). La part hors direct (en pour mille) est calculée
++à côté : c'est la mesure qui dit si « vendre 24 h/24 » est vrai.
++
++**RC-5 — L'aperçu de lien** : `https://jp.mg/b/<slug>` et `/a/<id>`
++rendent une page HTML minimale avec les balises Open Graph (titre,
++description, image, URL) et un lien « Ouvrir dans l'application » — ce que
++lisent WhatsApp et Facebook pour afficher la carte. Rien de privé ; mêmes
++règles de visibilité que la vitrine (boutique vivante, article en ligne ou
++masqué).
++
++## 3. Décisions techniques
++
++**D1 — L'en-tête de la vitrine porte `live: { now, next }`** : une requête
++de plus dans la même réponse (F1.11 D1 : un aller-retour). *Écarté* : un
++appel séparé — l'écran s'afficherait d'abord sans le bandeau, puis
++sauterait.
++
++**D2 — Le chiffre est calculé à la lecture**, par une requête agrégée sur
++`order_line` (index `(shop_id, created_at)`) jointe à `sales_order`.
++*Écarté* : `shop_aggregate` (dénormalisé, tâche quotidienne) — aucune tâche
++ne le remplit encore ; il servira quand le volume l'exigera (F9, F11.7).
++
++**D3 — `GET /boutique/tableau-de-bord`** (propriétaire) :
++`{ periodeJours: 30, origines: [{ origin, orders, revenueAriary }], total,
++partHorsDirectPourMille | null }` — toutes les origines listées, même à
++zéro, dans l'ordre du contrat.
++
++**D4 — L'aperçu est rendu par l'API** (`GET /b/:ref`, `GET /a/:id`,
++`text/html`, cache public 5 min) avec un gabarit de chaînes échappées.
++*Écarté pour l'instant* : le rendu serveur dans `apps/web` (Vite sans
++serveur aujourd'hui) — à reprendre quand le site public aura son serveur ;
++la fonction de rendu, pure, y sera déplacée telle quelle.
++
++**D5 — Pas de migration** : les index nécessaires existent
++(`order_line (shop_id, created_at)`, `live_stream (shop_id,
++scheduled_start_at)`) ; l'étape base vérifie qu'ils sont là.
++
++## 4. Contrat
++
++```ts
++// storefront.ts
++StorefrontHeader += { live: { now: { id, title } | null, next: { id, title, scheduledStartAt } | null } }
++// dashboard.ts
++SALE_ORIGINS = ['direct', 'catalogue', 'clip', 'story', 'event']
++OrigineChiffre = { origin, orders, revenueAriary }
++TableauDeBordSchema = { periodeJours, origines, total: { orders, revenueAriary }, partHorsDirectPourMille }
++partHorsDirect(origines) → pour mille | null
++```
++
++## 5. Tests prévus
++
++| Cas | Attendu |
++|---|---|
++| direct en cours | `live.now`, la grille inchangée |
++| direct prévu demain / oublié il y a 5 h | `live.next` / rien |
++| vitrine vide | l'en-tête et `live.next` quand même |
++| chiffre par origine | commandes payées comptées, brouillons et annulées non ; remise déduite ; autre boutique exclue ; 30 jours |
++| part hors direct | 0 vente : `null` ; sinon pour mille |
++| tableau de bord | propriétaire seulement ; sans boutique : `BOUTIQUE_ABSENTE` |
++| aperçu | balises OG, texte échappé (`<script>` dans un nom), 404 pour une boutique supprimée ou un brouillon |
+-- 
+2.43.0
+

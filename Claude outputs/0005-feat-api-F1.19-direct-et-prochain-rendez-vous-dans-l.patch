@@ -1,0 +1,715 @@
+From a43647dfe153e1a5c9133fceae3b05764130fe9b Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 20:47:00 +0300
+Subject: [PATCH 5/6] =?UTF-8?q?feat(api):=20F1.19=20=E2=80=94=20direct=20e?=
+ =?UTF-8?q?t=20prochain=20rendez-vous=20dans=20la=20vitrine,=20chiffre=20p?=
+ =?UTF-8?q?ar=20origine,=20aper=C3=A7us=20de=20lien=20(#91)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- en-tête : live.now et live.next dans la même réponse (écarté : un appel
+  séparé, le bandeau arriverait après la grille et la ferait sauter) ;
+- GET /boutique/tableau-de-bord : une requête agrégée sur order_line
+  jointe à sales_order, 30 jours, commandes payées ou au-delà, remise de
+  ligne déduite, toutes les origines même à zéro, part hors direct ;
+- GET /b/:ref et /a/:id : HTML Open Graph échappé, par les mêmes lectures
+  que la vitrine et la fiche (mêmes 404, rien de privé), cache 5 min.
+
+Revue : statuts comparés en order_status[] et produit en bigint ; direct
+« en cours » depuis plus de 12 h ignoré ; plafond propre aux robots
+d'aperçu ; politique de contenu stricte sur les aperçus.
+
+Closes #91
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/backend-vitrine-catalogue.md       |  11 +
+ apps/api/src/modules/catalogue/routes.ts      |  97 +++++++
+ .../src/modules/catalogue/tableau-de-bord.ts  |  51 +++-
+ apps/api/src/modules/catalogue/vitrine.ts     |  62 ++++-
+ apps/api/test/etats-article.test.ts           |   2 +
+ apps/api/test/vitrine-catalogue.test.ts       | 242 ++++++++++++++++++
+ .../src/features/vitrine/vitrine.test.ts      |   1 +
+ docs/specs/F1.19-vitrine-catalogue-dabord.md  |  14 +
+ packages/contracts/src/storefront.ts          |  11 +
+ packages/i18n/src/messages.ts                 |   6 +
+ 10 files changed, 485 insertions(+), 12 deletions(-)
+ create mode 100644 .changeset/backend-vitrine-catalogue.md
+ create mode 100644 apps/api/test/vitrine-catalogue.test.ts
+
+diff --git a/.changeset/backend-vitrine-catalogue.md b/.changeset/backend-vitrine-catalogue.md
+new file mode 100644
+index 0000000..7da93ee
+--- /dev/null
++++ b/.changeset/backend-vitrine-catalogue.md
+@@ -0,0 +1,11 @@
++---
++'@jp/api': minor
++'@jp/contracts': minor
++'@jp/i18n': minor
++---
++
++# F1.19 — côté serveur
++
++Issue #91. Direct en cours et prochain direct dans l'en-tête de la
++vitrine ; `GET /boutique/tableau-de-bord` ; aperçus de lien `/b/:ref`,
++`/a/:id`.
+diff --git a/apps/api/src/modules/catalogue/routes.ts b/apps/api/src/modules/catalogue/routes.ts
+index 04e577e..8df2cc2 100644
+--- a/apps/api/src/modules/catalogue/routes.ts
++++ b/apps/api/src/modules/catalogue/routes.ts
+@@ -20,7 +20,10 @@ import {
+   category as contratCategorie,
+   stock as contratStock,
+   storefront as contratVitrine,
++  dashboard as contratTableau,
++  share,
+ } from '@jp/contracts';
++import { translate } from '@jp/i18n';
+ import type { PrismaClient } from '../../genere/prisma/client.js';
+ import { PUBLIQUE } from '../../plateforme/acces.js';
+ import { exigerIdentite } from '../../plateforme/auth.js';
+@@ -35,6 +38,8 @@ import { ERREURS } from './erreurs.js';
+ import { photos } from './photos.js';
+ import { vueStock } from './stock-vue.js';
+ import * as vitrine from './vitrine.js';
++import { ariary, formatBare } from '@jp/money';
++import * as tableauDeBord from './tableau-de-bord.js';
+ 
+ export const routes = [
+   { methode: 'GET', chemin: '/moi/boutique', quoi: 'Ma boutique, ou 403 BOUTIQUE_ABSENTE (F1.1)' },
+@@ -45,6 +50,13 @@ export const routes = [
+   { methode: 'GET', chemin: '/boutiques/:ref/avis', quoi: 'Avis publics (F1.11)' },
+   { methode: 'GET', chemin: '/boutiques/:ref/directs', quoi: 'Directs publics (F1.11)' },
+   { methode: 'GET', chemin: '/articles/:id', quoi: 'Fiche publique (F1.11)' },
++  {
++    methode: 'GET',
++    chemin: '/boutique/tableau-de-bord',
++    quoi: 'Chiffre par origine, 30 jours (F1.19)',
++  },
++  { methode: 'GET', chemin: '/b/:ref', quoi: 'Aperçu de lien d’une vitrine, HTML (F1.19)' },
++  { methode: 'GET', chemin: '/a/:id', quoi: 'Aperçu de lien d’une fiche, HTML (F1.19)' },
+   { methode: 'POST', chemin: '/boutique/photos', quoi: 'Téléverser une photo (F1.1)' },
+   { methode: 'POST', chemin: '/boutique/articles', quoi: 'Créer un article (F1.1)' },
+   { methode: 'POST', chemin: '/boutique/articles/express', quoi: 'Création express (F1.1)' },
+@@ -83,6 +95,14 @@ export const routes = [
+  */
+ export const CACHE_VITRINE = 'public, max-age=30';
+ 
++/** F1.19 (D4) — un aperçu de lien change peu ; les robots le relisent souvent. */
++export const CACHE_APERCU = 'public, max-age=300';
++
++const formaterAriary = (n: number) => formatBare(ariary(n));
++
++/** Revue F1.19 — les robots d'aperçu : 600 par minute et par réseau. */
++export const PLAFOND_APERCU = { max: 600, fenetreMs: 60_000 } as const;
++
+ /** F1.1 — une vendeuse ajoute huit photos d'un coup, plusieurs articles de suite. */
+ export const PLAFOND_PHOTOS = { max: 60, fenetreMs: 600_000 } as const;
+ 
+@@ -511,4 +531,81 @@ export function enregistrerRoutesCatalogue(
+     );
+     return reply.code(r.status).send(r.corps);
+   });
++
++  // ── Tableau de bord et aperçu de lien (F1.19) ─────────────────────────
++
++  /**
++   * Revue F1.19 — les robots d'aperçu (WhatsApp, Meta) sortent de peu
++   * d'adresses : un lien très partagé ne doit pas perdre sa carte sur un 429.
++   * Plafond propre, plus large que la lecture publique.
++   */
++  const lireApercu = async (req: FastifyRequest) => {
++    const verdict = await limiteur.verifier(
++      `apercu:${reseauIp(req.ip || 'inconnue')}`,
++      PLAFOND_APERCU,
++    );
++    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
++  };
++  /**
++   * Le cache après la lecture réussie (F1.11) ; une politique de contenu
++   * stricte en défense de plus — aucun script ne doit s'y exécuter.
++   */
++  const envoyerApercu = (reply: FastifyReply, html: string) =>
++    reply
++      .code(200)
++      .header('cache-control', CACHE_APERCU)
++      .header(
++        'content-security-policy',
++        "default-src 'none'; img-src https:; style-src 'unsafe-inline'",
++      )
++      .type('text/html; charset=utf-8')
++      .send(html);
++
++  /** RC-4, D3 — le chiffre des 30 derniers jours par origine. */
++  app.get(contratTableau.PATHS.tableauDeBord, async (req, reply) => {
++    const identite = exigerIdentite(req.identite);
++    const b = await boutique.exiger(db, identite.userId);
++    return reply.code(200).send(await tableauDeBord.lire(db, b.id));
++  });
++
++  /**
++   * RC-5, D4 — l'aperçu d'une vitrine : les mêmes règles de visibilité que
++   * `GET /boutiques/:ref/vitrine` (même lecture), rendu en HTML échappé.
++   */
++  app.get('/b/:ref', PUBLIQUE, async (req, reply) => {
++    await lireApercu(req);
++    const langue = req.contexte?.language ?? 'fr';
++    const v = await vitrine.lire(db, stockage, ref(req), 1);
++    const b = v.header.boutique;
++    const html = share.pageApercu({
++      titre: b.nom,
++      description: share.resume(v.header.description, translate('preview.shop_fallback', langue)),
++      url: share.lienVitrine(b.slug),
++      image: b.logoUrl ?? v.articles.elements[0]?.cover?.list ?? null,
++      type: 'website',
++      langue,
++      lienApplication: `jp://b/${encodeURIComponent(b.slug)}`,
++      libelleOuvrir: translate('preview.open', langue),
++    });
++    return envoyerApercu(reply, html);
++  });
++
++  /** RC-5 — l'aperçu d'une fiche : en ligne ou masquée (RE-5), comme la fiche publique. */
++  app.get('/a/:id', PUBLIQUE, async (req, reply) => {
++    await lireApercu(req);
++    const langue = req.contexte?.language ?? 'fr';
++    const { id } = req.params as { id: string };
++    const f = await vitrine.fiche(db, stockage, id);
++    const html = share.pageApercu({
++      titre: `${f.name} — ${formaterAriary(f.priceAriary)} Ar`,
++      description: share.resume(f.description, f.boutique.nom),
++      url: share.lienArticle(f.id),
++      image: f.photos[0]?.urls.list ?? null,
++      type: 'product',
++      langue,
++      lienApplication: `jp://article/${encodeURIComponent(f.id)}`,
++      libelleOuvrir: translate('preview.open', langue),
++    });
++    return envoyerApercu(reply, html);
++  });
+ }
+diff --git a/apps/api/src/modules/catalogue/tableau-de-bord.ts b/apps/api/src/modules/catalogue/tableau-de-bord.ts
+index 0ba6942..d4e4652 100644
+--- a/apps/api/src/modules/catalogue/tableau-de-bord.ts
++++ b/apps/api/src/modules/catalogue/tableau-de-bord.ts
+@@ -3,10 +3,14 @@
+  *
+  * Le chiffre des 30 derniers jours par origine, calculé à la lecture.
+  */
+-import type { dashboard as contrat } from '@jp/contracts';
++import { dashboard as contrat } from '@jp/contracts';
+ import type { PrismaClient } from '../../genere/prisma/client.js';
+ 
+-/** RC-4 — les statuts qui comptent comme vendus : payés ou au-delà. */
++/**
++ * RC-4 — les statuts qui comptent comme vendus : payés ou au-delà. Revue :
++ * comparés en `order_status[]` — Postgres refuse une valeur mal écrite, au
++ * lieu de ne rien compter en silence.
++ */
+ export const STATUTS_VENDUS = [
+   'paid',
+   'awaiting_threshold',
+@@ -16,11 +20,48 @@ export const STATUTS_VENDUS = [
+   'confirmed',
+ ] as const;
+ 
++/**
++ * RC-4, D2 — une requête agrégée : les lignes de la boutique (index
++ * `(shop_id, created_at)` — la période se compte à la DATE DE COMMANDE), leurs commandes vendues, groupées par origine.
++ * Le chiffre d'une ligne : prix × quantité − remise de ligne. La somme en
++ * `bigint` — revue : le produit aussi, `int4` débordait au-delà de 2³¹ Ar
++ * sur une ligne — puis en nombre : 30 jours de ventes d'une boutique tiennent
++ * largement dans un entier JavaScript exact (2⁵³).
++ */
+ export async function lire(
+   db: PrismaClient,
+   shopId: string,
+-  maintenant?: Date,
++  maintenant: Date = new Date(),
+ ): Promise<contrat.TableauDeBord> {
+-  void [db, shopId, maintenant];
+-  throw new Error('F1.19 — à écrire (#91)');
++  const depuis = new Date(maintenant.getTime() - contrat.PERIODE_JOURS * 86_400_000);
++  const lignes = await db.$queryRaw<{ origin: string; orders: number; revenue: bigint }[]>`
++    SELECT o.origin::text AS origin,
++           count(DISTINCT o.id)::int AS orders,
++           coalesce(sum(l.unit_price::bigint * l.quantity - l.line_discount), 0)::bigint AS revenue
++      FROM order_line l
++      JOIN sales_order o ON o.id = l.order_id
++     WHERE l.shop_id = ${shopId}::uuid
++       AND l.created_at >= ${depuis}
++       AND o.status = ANY(${[...STATUTS_VENDUS]}::order_status[])
++     GROUP BY o.origin`;
++  const origines = contrat.completerOrigines(
++    lignes
++      .filter((l): l is typeof l & { origin: contrat.SaleOrigin } =>
++        (contrat.SALE_ORIGINS as readonly string[]).includes(l.origin),
++      )
++      .map((l) => ({
++        origin: l.origin,
++        orders: l.orders,
++        revenueAriary: Number(l.revenue),
++      })),
++  );
++  return {
++    periodeJours: contrat.PERIODE_JOURS,
++    origines: [...origines],
++    total: {
++      orders: origines.reduce((s, o) => s + o.orders, 0),
++      revenueAriary: origines.reduce((s, o) => s + o.revenueAriary, 0),
++    },
++    partHorsDirectPourMille: contrat.partHorsDirect(origines),
++  };
+ }
+diff --git a/apps/api/src/modules/catalogue/vitrine.ts b/apps/api/src/modules/catalogue/vitrine.ts
+index bd144fd..33271a7 100644
+--- a/apps/api/src/modules/catalogue/vitrine.ts
++++ b/apps/api/src/modules/catalogue/vitrine.ts
+@@ -58,12 +58,46 @@ export async function resoudre(db: PrismaClient, ref: string): Promise<{ readonl
+   return trouver(db, ref, { id: true });
+ }
+ 
+-async function entete(db: PrismaClient, s: LigneEntete): Promise<contrat.StorefrontHeader> {
+-  const notes = await db.review.aggregate({
+-    where: { shopId: s.id },
+-    _avg: { note: true },
+-    _count: { _all: true },
+-  });
++async function entete(
++  db: PrismaClient,
++  s: LigneEntete,
++  maintenant: Date = new Date(),
++): Promise<contrat.StorefrontHeader> {
++  const [notes, enCours, prochain] = await Promise.all([
++    db.review.aggregate({
++      where: { shopId: s.id },
++      _avg: { note: true },
++      _count: { _all: true },
++    }),
++    // F1.19 (RC-1) — un direct en cours (ou en pause : il reprend). Revue :
++    // commencé depuis moins de 12 h — un direct jamais clôturé (application
++    // de la vendeuse tombée) ne reste pas « en direct » pour toujours.
++    db.liveStream.findFirst({
++      where: {
++        shopId: s.id,
++        status: { in: ['ongoing', 'paused'] },
++        OR: [
++          { startedAt: { gte: new Date(maintenant.getTime() - DIRECT_MAX_MS) } },
++          {
++            startedAt: null,
++            scheduledStartAt: { gte: new Date(maintenant.getTime() - DIRECT_MAX_MS) },
++          },
++        ],
++      },
++      orderBy: { scheduledStartAt: 'desc' },
++      select: { id: true, title: true },
++    }),
++    // RC-2 — le prochain prévu, retard toléré comme l'onglet Directs.
++    db.liveStream.findFirst({
++      where: {
++        shopId: s.id,
++        status: 'scheduled',
++        scheduledStartAt: { gte: new Date(maintenant.getTime() - RETARD_TOLERE_MS) },
++      },
++      orderBy: { scheduledStartAt: 'asc' },
++      select: { id: true, title: true, scheduledStartAt: true },
++    }),
++  ]);
+   const ventes = s.score?.honoredSalesCount ?? 0;
+   const moyenne = notes._avg.note;
+   return {
+@@ -80,6 +114,16 @@ async function entete(db: PrismaClient, s: LigneEntete): Promise<contrat.Storefr
+     },
+     followersCount: s.followersCount,
+     averageShippingDelayH: s.averageShippingDelay,
++    live: {
++      now: enCours,
++      next: prochain
++        ? {
++            id: prochain.id,
++            title: prochain.title,
++            scheduledStartAt: prochain.scheduledStartAt.toISOString(),
++          }
++        : null,
++    },
+   };
+ }
+ 
+@@ -184,10 +228,11 @@ export async function lire(
+   stockage: Stockage,
+   ref: string,
+   taille: number,
++  maintenant: Date = new Date(),
+ ): Promise<contrat.Storefront> {
+   const s = await trouver(db, ref, SELECT_ENTETE);
+   const [header, premiere] = await Promise.all([
+-    entete(db, s),
++    entete(db, s, maintenant),
+     grille(db, stockage, s.id, undefined, taille),
+   ]);
+   return { header, articles: premiere };
+@@ -284,6 +329,9 @@ const versDirect = (l: LigneDirect): contrat.StorefrontLive => ({
+  */
+ export const RETARD_TOLERE_MS = 60 * 60 * 1000;
+ 
++/** Revue F1.19 — au-delà, un direct « en cours » est tenu pour oublié. */
++export const DIRECT_MAX_MS = 12 * 60 * 60 * 1000;
++
+ /** En cours d'abord, puis les prévus dans l'ordre ; les passés avec replay, paginés. */
+ export async function directs(
+   db: PrismaClient,
+diff --git a/apps/api/test/etats-article.test.ts b/apps/api/test/etats-article.test.ts
+index 7bee7f1..e1217d5 100644
+--- a/apps/api/test/etats-article.test.ts
++++ b/apps/api/test/etats-article.test.ts
+@@ -200,7 +200,9 @@ describe('F1.7 — catégories (D4)', () => {
+   it('les routes ouvertes du catalogue sont exactement celles-ci', () => {
+     // Même garde que F0.10 : une ouverture est une décision relue.
+     expect(app.routesOuvertes()).toEqual([
++      'GET /a/:id (public)',
+       'GET /articles/:id (public)',
++      'GET /b/:ref (public)',
+       'GET /boutiques/:ref/articles (public)',
+       'GET /boutiques/:ref/avis (public)',
+       'GET /boutiques/:ref/directs (public)',
+diff --git a/apps/api/test/vitrine-catalogue.test.ts b/apps/api/test/vitrine-catalogue.test.ts
+new file mode 100644
+index 0000000..48cddfa
+--- /dev/null
++++ b/apps/api/test/vitrine-catalogue.test.ts
+@@ -0,0 +1,242 @@
++/** F1.19 — vitrine « catalogue d'abord ». Spec : docs/specs/F1.19-vitrine-catalogue-dabord.md */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import type { FastifyInstance } from 'fastify';
++import { dashboard, storefront } from '@jp/contracts';
++import { creerServeur } from '../src/plateforme/serveur.js';
++import { Limiteur } from '../src/plateforme/debit.js';
++import { stockageMemoire } from '../src/plateforme/stockage.js';
++import { enregistrerRoutesCatalogue } from '../src/modules/catalogue/routes.js';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++import { enTeteBearer, ouvrirUneSession, unEmailNeuf } from './fixtures.js';
++
++let base: BaseDeTest;
++let app: FastifyInstance;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++  app = await creerServeur({
++    db: base.prisma,
++    journaux: false,
++    modules: (f, db) => enregistrerRoutesCatalogue(f, db, stockageMemoire(), new Limiteur()),
++  });
++  await app.ready();
++});
++
++afterAll(async () => {
++  await app?.close();
++  await base?.arreter();
++});
++
++const lire = (url: string) => app.inject({ method: 'GET', url });
++const heure = (h: number) => new Date(Date.now() + h * 3_600_000);
++
++async function uneBoutique(nom = 'Miora') {
++  const u = await base.prisma.user.create({ data: { email: unEmailNeuf('vc') } });
++  const s = await base.prisma.shop.create({
++    data: { userId: u.id, name: nom, slug: `vc-${crypto.randomUUID()}` },
++  });
++  return { u, s };
++}
++
++async function unArticle(shopId: string, status: 'online' | 'draft' = 'online', nom = 'Robe') {
++  const a = await base.prisma.article.create({
++    data: { shopId, universeKey: 'mode', name: nom, priceAriary: 50_000 },
++  });
++  if (status === 'online') {
++    await base.proprietaire.query(
++      `UPDATE article SET status = 'online', published_at = now() WHERE id = $1`,
++      [a.id],
++    );
++  }
++  const v = await base.prisma.variant.create({ data: { articleId: a.id, stockQuantity: 3 } });
++  return { a, v };
++}
++
++const direct = (
++  shopId: string,
++  status: 'scheduled' | 'ongoing',
++  debut: Date,
++  title = 'Collection',
++) => base.prisma.liveStream.create({ data: { shopId, title, status, scheduledStartAt: debut } });
++
++describe('F1.19 — le direct en bandeau, le prochain rendez-vous (RC-1, RC-2)', () => {
++  it('en cours : live.now, et la grille reste entière', async () => {
++    const { s } = await uneBoutique();
++    await unArticle(s.id);
++    await unArticle(s.id);
++    const d = await direct(s.id, 'ongoing', heure(-1), 'Nouvelle collection');
++    const v = storefront.StorefrontSchema.parse(
++      (await lire(storefront.PATHS.storefront(s.slug))).json(),
++    );
++    expect(v.header.live.now).toEqual({ id: d.id, title: 'Nouvelle collection' });
++    expect(v.articles.elements).toHaveLength(2);
++  });
++
++  it('revue — un direct « en cours » depuis 20 h, jamais clôturé : pas de bandeau', async () => {
++    const { s } = await uneBoutique();
++    await base.prisma.liveStream.create({
++      data: {
++        shopId: s.id,
++        title: 'Oublié',
++        status: 'ongoing',
++        scheduledStartAt: heure(-20),
++        startedAt: heure(-20),
++      },
++    });
++    expect((await lire(storefront.PATHS.storefront(s.slug))).json().header.live.now).toBeNull();
++  });
++
++  it('prévu demain : live.next ; prévu il y a 5 h et jamais lancé : rien', async () => {
++    const { s } = await uneBoutique();
++    await direct(s.id, 'scheduled', heure(-5));
++    const demain = await direct(s.id, 'scheduled', heure(24));
++    const h = (await lire(storefront.PATHS.storefront(s.slug))).json().header;
++    expect(h.live.now).toBeNull();
++    expect(h.live.next).toMatchObject({ id: demain.id });
++  });
++
++  it('RC-3 — une vitrine vide porte quand même son en-tête et le prochain direct', async () => {
++    const { s } = await uneBoutique();
++    await direct(s.id, 'scheduled', heure(48));
++    const v = (await lire(storefront.PATHS.storefront(s.slug))).json();
++    expect(v.articles.elements).toEqual([]);
++    expect(v.header.live.next).not.toBeNull();
++  });
++});
++
++describe('F1.19 — le chiffre par origine (RC-4)', () => {
++  async function commande(
++    acheteuseId: string,
++    lignes: { variantId: string; shopId: string; prix: number; q: number; remise?: number }[],
++    status: string,
++    origin: 'direct' | 'catalogue' | 'clip',
++    ilYaJours = 1,
++  ) {
++    const cree = new Date(Date.now() - ilYaJours * 86_400_000);
++    const o = await base.prisma.salesOrder.create({
++      data: {
++        numero: `JP-${crypto.randomUUID()}`,
++        buyerId: acheteuseId,
++        universeKey: 'mode',
++        status: status as never,
++        origin,
++        subtotal: 1,
++        total: 1,
++        createdAt: cree,
++      },
++    });
++    for (const l of lignes) {
++      await base.prisma.orderLine.create({
++        data: {
++          orderId: o.id,
++          variantId: l.variantId,
++          shopId: l.shopId,
++          quantity: l.q,
++          unitPrice: l.prix,
++          lineDiscount: l.remise ?? 0,
++          createdAt: cree,
++        },
++      });
++    }
++  }
++
++  it('payées ou au-delà, remise déduite, autre boutique et période exclues', async () => {
++    const { u: vendeuse, s } = await uneBoutique();
++    const { s: autre } = await uneBoutique('Autre');
++    const { v } = await unArticle(s.id);
++    const { v: va } = await unArticle(autre.id);
++    const ach = await base.prisma.user.create({ data: { email: unEmailNeuf('ach') } });
++    const L = (prix: number, q: number, remise = 0) => ({
++      variantId: v.id,
++      shopId: s.id,
++      prix,
++      q,
++      remise,
++    });
++    await commande(ach.id, [L(30_000, 1)], 'paid', 'direct');
++    await commande(ach.id, [L(20_000, 2, 5_000), L(10_000, 1)], 'confirmed', 'catalogue');
++    await commande(ach.id, [L(99_000, 1)], 'awaiting_payment', 'catalogue'); // pas vendue
++    await commande(ach.id, [L(99_000, 1)], 'cancelled', 'clip'); // annulée
++    await commande(ach.id, [L(99_000, 1)], 'paid', 'catalogue', 40); // hors période
++    await commande(
++      ach.id,
++      [{ variantId: va.id, shopId: autre.id, prix: 99_000, q: 1 }],
++      'paid',
++      'direct',
++    );
++    const sess = await ouvrirUneSession(base.prisma, vendeuse.id);
++    const r = await app.inject({
++      method: 'GET',
++      url: dashboard.PATHS.tableauDeBord,
++      headers: enTeteBearer(sess.jetonAcces),
++    });
++    const t = dashboard.TableauDeBordSchema.parse(r.json());
++    expect(t.origines.find((o) => o.origin === 'direct')).toEqual({
++      origin: 'direct',
++      orders: 1,
++      revenueAriary: 30_000,
++    });
++    expect(t.origines.find((o) => o.origin === 'catalogue')).toEqual({
++      origin: 'catalogue',
++      orders: 1,
++      revenueAriary: 45_000,
++    });
++    expect(t.origines.find((o) => o.origin === 'clip')?.orders).toBe(0);
++    expect(t.total).toEqual({ orders: 2, revenueAriary: 75_000 });
++    expect(t.partHorsDirectPourMille).toBe(600);
++  });
++
++  it('sans vente : part null ; sans boutique : BOUTIQUE_ABSENTE', async () => {
++    const { u } = await uneBoutique();
++    const sess = await ouvrirUneSession(base.prisma, u.id);
++    const t = (
++      await app.inject({
++        method: 'GET',
++        url: dashboard.PATHS.tableauDeBord,
++        headers: enTeteBearer(sess.jetonAcces),
++      })
++    ).json();
++    expect(t.partHorsDirectPourMille).toBeNull();
++    const sans = await base.prisma.user.create({ data: { email: unEmailNeuf('sans') } });
++    const s2 = await ouvrirUneSession(base.prisma, sans.id);
++    const r = await app.inject({
++      method: 'GET',
++      url: dashboard.PATHS.tableauDeBord,
++      headers: enTeteBearer(s2.jetonAcces),
++    });
++    expect(r.json().code).toBe('BOUTIQUE_ABSENTE');
++  });
++});
++
++describe('F1.19 — l’aperçu de lien (RC-5)', () => {
++  it('revue — une boutique inconnue : 404, jamais en cache public', async () => {
++    const r = await lire('/b/personne-ici');
++    expect(r.statusCode).toBe(404);
++    expect(String(r.headers['cache-control'] ?? '')).not.toContain('public');
++  });
++
++  it('vitrine : HTML, Open Graph, texte échappé, cache 5 min', async () => {
++    const { s } = await uneBoutique('<script>x</script>');
++    const r = await lire(`/b/${s.slug}`);
++    expect(r.statusCode).toBe(200);
++    expect(r.headers['content-type']).toMatch(/^text\/html/);
++    expect(r.headers['cache-control']).toBe('public, max-age=300');
++    expect(r.body).toContain('og:title');
++    expect(r.body).not.toContain('<script>x');
++    expect(r.body).toContain('Boutique sur JP');
++    expect(r.body).toContain('og:locale');
++    expect(r.headers['content-security-policy']).toContain("default-src 'none'");
++  });
++
++  it('fiche : en ligne oui ; brouillon et boutique supprimée : 404', async () => {
++    const { s } = await uneBoutique();
++    const { a } = await unArticle(s.id, 'online', 'Robe wax');
++    const r = await lire(`/a/${a.id}`);
++    expect(r.body).toContain('Robe wax — 50');
++    const { a: b } = await unArticle(s.id, 'draft');
++    expect((await lire(`/a/${b.id}`)).statusCode).toBe(404);
++    const { s: morte } = await uneBoutique();
++    await base.prisma.shop.update({ where: { id: morte.id }, data: { deletedAt: new Date() } });
++    expect((await lire(`/b/${morte.slug}`)).statusCode).toBe(404);
++  });
++});
+diff --git a/apps/mobile/src/features/vitrine/vitrine.test.ts b/apps/mobile/src/features/vitrine/vitrine.test.ts
+index fabb09f..6a00c60 100644
+--- a/apps/mobile/src/features/vitrine/vitrine.test.ts
++++ b/apps/mobile/src/features/vitrine/vitrine.test.ts
+@@ -27,6 +27,7 @@ const entete = (o: Partial<storefront.StorefrontHeader> = {}): storefront.Storef
+   rating: { average: null, count: 0 },
+   followersCount: 1240,
+   averageShippingDelayH: 40,
++  live: { now: null, next: null },
+   ...o,
+ });
+ 
+diff --git a/docs/specs/F1.19-vitrine-catalogue-dabord.md b/docs/specs/F1.19-vitrine-catalogue-dabord.md
+index e893c3d..ba2c314 100644
+--- a/docs/specs/F1.19-vitrine-catalogue-dabord.md
++++ b/docs/specs/F1.19-vitrine-catalogue-dabord.md
+@@ -121,3 +121,17 @@ vérifie par leurs colonnes — leurs noms datent de l'étape française.
+ bandeau rouge entre l'en-tête et les onglets, carte du prochain direct,
+ vitrine vide avec partage, bloc « Mes ventes » (part hors direct en tête,
+ cinq origines), carte d'aperçu.
++
++**Backend (#91).**
++- Vitrine : l'en-tête porte `live.now` (direct en cours ou en pause) et
++  `live.next` (prochain prévu, retard toléré d'une heure) — deux lectures
++  de plus dans la même réponse.
++- `tableau-de-bord.lire` : une requête agrégée par origine (lignes de la
++  boutique sur 30 jours, commandes payées ou au-delà, prix × quantité −
++  remise), complétée à zéro, part hors direct ; `GET
++  /boutique/tableau-de-bord`.
++- Aperçus `GET /b/:ref` et `GET /a/:id` (publics, HTML échappé, cache
++  5 min, libellés traduits `preview.*`) — même lecture que la vitrine et la
++  fiche, donc mêmes 404.
++- Tests : `test/vitrine-catalogue.test.ts` (7) ; routes ouvertes du
++  catalogue : + `/a/:id`, `/b/:ref`.
+diff --git a/packages/contracts/src/storefront.ts b/packages/contracts/src/storefront.ts
+index 3dba4d8..1754a1c 100644
+--- a/packages/contracts/src/storefront.ts
++++ b/packages/contracts/src/storefront.ts
+@@ -40,6 +40,17 @@ export const StorefrontHeaderSchema = z.object({
+   followersCount: z.number().int().min(0),
+   /** D6 — en heures ; l'écran l'arrondit en jours (`delaiEnJours`). */
+   averageShippingDelayH: z.number().int().min(0).nullable(),
++  /**
++   * F1.19 (RC-1, RC-2) — le direct en cours (bandeau, la grille jamais
++   * masquée) et le prochain prévu. Défaut : un serveur plus ancien ne
++   * l'envoie pas.
++   */
++  live: z
++    .object({
++      now: z.object({ id: z.uuid(), title: z.string() }).nullable(),
++      next: z.object({ id: z.uuid(), title: z.string(), scheduledStartAt: instant }).nullable(),
++    })
++    .default({ now: null, next: null }),
+ });
+ export type StorefrontHeader = z.infer<typeof StorefrontHeaderSchema>;
+ 
+diff --git a/packages/i18n/src/messages.ts b/packages/i18n/src/messages.ts
+index 7ebcd0b..acb1e31 100644
+--- a/packages/i18n/src/messages.ts
++++ b/packages/i18n/src/messages.ts
+@@ -74,6 +74,8 @@ const EN = {
+   'error.reservation_paying': 'A payment is under way: cannot cancel.',
+   'error.payment_unavailable': 'This shop cannot take payments yet.',
+   'error.measurements_invalid': 'Check the measurements.',
++  'preview.open': 'Open in JP',
++  'preview.shop_fallback': 'Shop on JP',
+   'notification.reservation_expired.title': 'Your reservation has expired',
+   'notification.reservation_expired.body': '{article} may still be available.',
+   'notification.reservation_yours.title': 'It is yours',
+@@ -188,6 +190,8 @@ const FR: Messages = {
+   'error.reservation_paying': 'Paiement en cours : pas d’annulation.',
+   'error.payment_unavailable': 'Cette boutique n’encaisse pas encore.',
+   'error.measurements_invalid': 'Vérifiez les mesures.',
++  'preview.open': 'Ouvrir dans JP',
++  'preview.shop_fallback': 'Boutique sur JP',
+   'notification.reservation_expired.title': 'Réservation expirée',
+   'notification.reservation_expired.body': '{article} est peut-être encore là.',
+   'notification.reservation_yours.title': 'C’est pour vous',
+@@ -299,6 +303,8 @@ const MG: Messages = {
+   'error.reservation_paying': 'Eo am-pandoavana : tsy foanana.',
+   'error.payment_unavailable': 'Tsy mandray vola mbola ity.',
+   'error.measurements_invalid': 'Hamarino ny refy.',
++  'preview.open': 'Sokafy ao amin’ny JP',
++  'preview.shop_fallback': 'Fivarotana ao amin’ny JP',
+   'notification.reservation_expired.title': 'Lany fotoana',
+   'notification.reservation_expired.body': 'Mety mbola misy {article}.',
+   'notification.reservation_yours.title': 'Anao io',
+-- 
+2.43.0
+

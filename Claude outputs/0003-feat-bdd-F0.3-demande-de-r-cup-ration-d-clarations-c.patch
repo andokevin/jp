@@ -1,0 +1,462 @@
+From e6635b27653be5ec8976d66607ce97e896fcc8ae Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 09:47:31 +0300
+Subject: [PATCH 3/6] =?UTF-8?q?feat(bdd):=20F0.3=20=E2=80=94=20demande=20d?=
+ =?UTF-8?q?e=20r=C3=A9cup=C3=A9ration=20:=20d=C3=A9clarations,=20=C3=A9ch?=
+ =?UTF-8?q?=C3=A9ance,=20gel=20du=20num=C3=A9ro=20(#521)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Construit :
+- request_state : confirmed, cancelled (migration à part) ;
+- password_recovery_request : cible facultative, declared_*, score,
+  points (JSONB), answer_at, confirmed_at, ip_address ; six CHECK ;
+- index unique partiel : une demande ouverte (pending, accepted) par
+  compte ; index des refus par compte ;
+- déclencheur shop_msisdn_gele : pas de changement de numéro mobile money
+  tant qu'une demande est ouverte ;
+- Prisma : numero et statut @map sur les colonnes number et state.
+
+Pourquoi :
+- cible facultative : une adresse sans compte doit s'enregistrer comme
+  les autres, sinon la réponse dit qu'elle est inconnue (R-C9) ;
+- les points (concorde ou non), jamais les valeurs réelles du compte ;
+- l'unicité en base : deux demandes simultanées ne passent pas toutes
+  deux (RR-5) ;
+- le gel en déclencheur (R-C14, DP-07) : un état lisible, pas une règle
+  éparpillée, et valable pour tout rôle ;
+- les énumérés à part : PostgreSQL refuse d'employer une valeur neuve
+  dans la transaction qui l'ajoute ;
+- les @map : le modèle pointait vers des colonnes renommées à l'étape 8.
+
+Revue : état expired (RR-10) ; le déclencheur ne gèle plus une
+acceptation de plus de 72 h, surveille aussi user_id (le contournement
+par changement de propriétaire est fermé) et laisse passer NULL (sinon
+l'anonymisation F0.11 échouait) ; answer_at sans défaut (un défaut à
+now() rendait la décision lisible tout de suite).
+
+Closes #521
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/bdd-recuperation.md                |   9 ++
+ apps/api/test/recuperation-schema.test.ts     | 136 ++++++++++++++++++
+ docs/specs/F0.3-recuperation.md               |  17 +++
+ .../down.sql                                  |  10 ++
+ .../migration.sql                             |  13 ++
+ .../20261004100100_f0_3_recuperation/down.sql |  27 ++++
+ .../migration.sql                             |  83 +++++++++++
+ prisma/schema.prisma                          |  35 ++++-
+ 8 files changed, 326 insertions(+), 4 deletions(-)
+ create mode 100644 .changeset/bdd-recuperation.md
+ create mode 100644 apps/api/test/recuperation-schema.test.ts
+ create mode 100644 prisma/migrations/20261004100000_f0_3_etats_recuperation/down.sql
+ create mode 100644 prisma/migrations/20261004100000_f0_3_etats_recuperation/migration.sql
+ create mode 100644 prisma/migrations/20261004100100_f0_3_recuperation/down.sql
+ create mode 100644 prisma/migrations/20261004100100_f0_3_recuperation/migration.sql
+
+diff --git a/.changeset/bdd-recuperation.md b/.changeset/bdd-recuperation.md
+new file mode 100644
+index 0000000..a137b17
+--- /dev/null
++++ b/.changeset/bdd-recuperation.md
+@@ -0,0 +1,9 @@
++---
++'@jp/api': minor
++---
++
++# F0.3 — base de données : récupération de compte
++
++Issue #521. Déclarations, score, échéance et confirmation sur
++`password_recovery_request` ; une demande ouverte par compte ; gel du numéro
++mobile money par déclencheur.
+diff --git a/apps/api/test/recuperation-schema.test.ts b/apps/api/test/recuperation-schema.test.ts
+new file mode 100644
+index 0000000..dd3ce38
+--- /dev/null
++++ b/apps/api/test/recuperation-schema.test.ts
+@@ -0,0 +1,136 @@
++/** F0.3 — password_recovery_request : déclarations, décision, une ouverte par compte, gel */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++
++let base: BaseDeTest;
++let n = 0;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++});
++
++afterAll(async () => {
++  await base?.arreter();
++});
++
++const numero = () => {
++  n += 1;
++  const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
++  let s = '';
++  let x = Date.now() + n * 7919;
++  for (let i = 0; i < 8; i += 1) {
++    s += alpha[x % 32];
++    x = Math.floor(x / 32) + n;
++  }
++  return `REC-${s}`;
++};
++
++async function compte(): Promise<string> {
++  const { rows } = await base.appli.query<{ id: string }>(
++    `INSERT INTO app_user (id, email) VALUES (gen_random_uuid(), $1) RETURNING id`,
++    [`r-${crypto.randomUUID()}@jp.mg`],
++  );
++  return rows[0]!.id;
++}
++
++function demande(cible: string | null, etat = 'pending', extra: Record<string, unknown> = {}) {
++  const champs = {
++    id: crypto.randomUUID(),
++    number: numero(),
++    target_user_id: cible,
++    old_email: `a-${crypto.randomUUID()}@jp.mg`,
++    new_email: `b-${crypto.randomUUID()}@jp.mg`,
++    state: etat,
++    declared_first_name: 'Hanta',
++    answer_at: new Date(),
++    ...extra,
++  };
++  const cles = Object.keys(champs);
++  return base.appli.query(
++    `INSERT INTO password_recovery_request (${cles.join(', ')})
++     VALUES (${cles.map((_, i) => `$${i + 1}`).join(', ')})`,
++    Object.values(champs),
++  );
++}
++
++describe('F0.3 — password_recovery_request', () => {
++  it('RR-2 — une demande sans compte visé s’enregistre', async () => {
++    await demande(null);
++  });
++
++  it.each([
++    [{ number: 'REC-abc' }],
++    [{ declared_amount: 0 }],
++    [{ score: 7 }],
++    [{ state: 'rejected' }],
++    [{ state: 'confirmed' }],
++  ])('refuse une ligne incohérente : %j', async (extra) => {
++    await expect(demande(null, 'pending', extra)).rejects.toMatchObject({ code: '23514' });
++  });
++
++  it('les deux adresses doivent différer', async () => {
++    await expect(
++      demande(null, 'pending', { old_email: 'x@jp.mg', new_email: 'x@jp.mg' }),
++    ).rejects.toMatchObject({ code: '23514' });
++  });
++
++  it('RR-5 — une seule demande ouverte par compte ; une refusée n’en empêche pas une autre', async () => {
++    const c = await compte();
++    await demande(c, 'pending');
++    await expect(demande(c, 'accepted')).rejects.toMatchObject({ code: '23505' });
++    await demande(c, 'rejected', { decision_reason: 'non' });
++  });
++
++  it('confirmée a une seule forme : l’état et la date', async () => {
++    await demande(null, 'confirmed', { confirmed_at: new Date() });
++  });
++});
++
++describe('F0.3 — RR-8, le gel du numéro mobile money', () => {
++  async function boutique(proprietaire: string) {
++    const { rows } = await base.appli.query<{ id: string }>(
++      `INSERT INTO shop (id, user_id, name, slug, mobile_money_msisdn)
++       VALUES (gen_random_uuid(), $1, 'B', $2, '+261340000001') RETURNING id`,
++      [proprietaire, `s-${crypto.randomUUID()}`],
++    );
++    return rows[0]!.id;
++  }
++
++  it('demande ouverte : le numéro ne change pas — même pour le propriétaire de la base', async () => {
++    const c = await compte();
++    const b = await boutique(c);
++    await demande(c, 'pending');
++    for (const client of [base.appli, base.proprietaire]) {
++      await expect(
++        client.query(`UPDATE shop SET mobile_money_msisdn = '+261340000002' WHERE id = $1`, [b]),
++      ).rejects.toMatchObject({ code: '23514' });
++    }
++    // Le reste de la boutique se modifie.
++    await base.appli.query(`UPDATE shop SET name = 'Autre' WHERE id = $1`, [b]);
++  });
++
++  it('le gel ne se contourne pas en changeant de propriétaire', async () => {
++    const [c, autre] = [await compte(), await compte()];
++    const b = await boutique(c);
++    await demande(c, 'pending');
++    await expect(
++      base.appli.query(`UPDATE shop SET user_id = $2 WHERE id = $1`, [b, autre]),
++    ).rejects.toMatchObject({ code: '23514' });
++  });
++
++  it('mettre le numéro à NULL reste permis (anonymisation, F0.11)', async () => {
++    const c = await compte();
++    const b = await boutique(c);
++    await demande(c, 'pending');
++    await base.appli.query(`UPDATE shop SET mobile_money_msisdn = NULL WHERE id = $1`, [b]);
++  });
++
++  it('demande refusée : le numéro se change de nouveau', async () => {
++    const c = await compte();
++    const b = await boutique(c);
++    await demande(c, 'rejected', { decision_reason: 'non' });
++    await base.appli.query(`UPDATE shop SET mobile_money_msisdn = '+261340000003' WHERE id = $1`, [
++      b,
++    ]);
++  });
++});
+diff --git a/docs/specs/F0.3-recuperation.md b/docs/specs/F0.3-recuperation.md
+index 5d8805c..dc12685 100644
+--- a/docs/specs/F0.3-recuperation.md
++++ b/docs/specs/F0.3-recuperation.md
+@@ -153,3 +153,20 @@ adresse ; mêmes mécanismes que F0.14 (fenêtre glissante, tout ou rien).
+ 
+ Pourquoi deux fichiers : la règle (`concordance.ts`) se teste sans base ;
+ `recuperation.ts` ne fait que lire l'historique et écrire la décision.
++
++## 9. Livré — base de données *(issue #521)*
++
++- `20261004100000_f0_3_etats_recuperation` : `request_state` gagne
++  `confirmed` et `cancelled` — à part, parce que PostgreSQL refuse qu'une
++  valeur neuve d'énuméré serve dans la transaction qui l'ajoute.
++- `20261004100100_f0_3_recuperation` : `target_user_id` facultatif ; colonnes
++  `declared_*`, `score`, `points` (JSONB), `answer_at`, `confirmed_at`,
++  `ip_address` ; CHECK du numéro, des adresses distinctes, du montant, du score,
++  de la confirmation complète, du refus motivé ; index unique partiel « une
++  demande ouverte par compte » ; index des refus ; déclencheur
++  `shop_msisdn_gele` (RR-8), qui s'applique à tous les rôles.
++- Prisma : `numero @map("number")`, `statut @map("state")` (colonnes
++  renommées à l'étape 8 sans que le modèle suive), cible facultative,
++  nouveaux champs.
++
++Tests : `apps/api/test/recuperation-schema.test.ts`.
+diff --git a/prisma/migrations/20261004100000_f0_3_etats_recuperation/down.sql b/prisma/migrations/20261004100000_f0_3_etats_recuperation/down.sql
+new file mode 100644
+index 0000000..9f347d2
+--- /dev/null
++++ b/prisma/migrations/20261004100000_f0_3_etats_recuperation/down.sql
+@@ -0,0 +1,10 @@
++-- Inverse de 20261004100000_f0_3_etats_recuperation/migration.sql.
++-- PostgreSQL ne sait pas retirer une valeur d'un énuméré : à jouer à la main
++-- après le down de 20261004100100, seulement si aucune ligne ne les porte.
++--   ALTER TYPE "request_state" RENAME TO "request_state_ancien";
++--   (valeurs retirées : confirmed, cancelled, expired)
++--   CREATE TYPE "request_state" AS ENUM ('pending', 'in_progress', 'accepted', 'rejected');
++--   ALTER TABLE ... ALTER COLUMN "state" TYPE "request_state" USING "state"::text::"request_state";
++--   DROP TYPE "request_state_ancien";
++--   DELETE FROM _prisma_migrations WHERE migration_name = '20261004100000_f0_3_etats_recuperation';
++SELECT 1;
+diff --git a/prisma/migrations/20261004100000_f0_3_etats_recuperation/migration.sql b/prisma/migrations/20261004100000_f0_3_etats_recuperation/migration.sql
+new file mode 100644
+index 0000000..2798bba
+--- /dev/null
++++ b/prisma/migrations/20261004100000_f0_3_etats_recuperation/migration.sql
+@@ -0,0 +1,13 @@
++-- F0.3 — deux états de plus pour une demande de récupération (issue #521).
++-- Spec : docs/specs/F0.3-recuperation.md §5.
++--
++-- Une migration À PART : PostgreSQL refuse qu'une valeur ajoutée à un
++-- énuméré serve dans la transaction qui l'ajoute. Les contraintes qui s'en
++-- servent sont dans la migration suivante.
++--
++--   confirmed — acceptée ET nouvelle adresse vérifiée par code (RR-7)
++--   cancelled — annulée par une connexion de la propriétaire (RR-9)
++--   expired   — acceptée mais jamais confirmée dans les 72 h (RR-10)
++ALTER TYPE "request_state" ADD VALUE IF NOT EXISTS 'confirmed';
++ALTER TYPE "request_state" ADD VALUE IF NOT EXISTS 'cancelled';
++ALTER TYPE "request_state" ADD VALUE IF NOT EXISTS 'expired';
+diff --git a/prisma/migrations/20261004100100_f0_3_recuperation/down.sql b/prisma/migrations/20261004100100_f0_3_recuperation/down.sql
+new file mode 100644
+index 0000000..27758e3
+--- /dev/null
++++ b/prisma/migrations/20261004100100_f0_3_recuperation/down.sql
+@@ -0,0 +1,27 @@
++-- Inverse de 20261004100100_f0_3_recuperation/migration.sql.
++-- À jouer à la main (psql, propriétaire), puis :
++--   DELETE FROM _prisma_migrations WHERE migration_name = '20261004100100_f0_3_recuperation';
++BEGIN;
++DROP TRIGGER "shop_msisdn_gele" ON "shop";
++DROP FUNCTION "shop_msisdn_gele_pendant_recuperation"();
++DROP INDEX "recovery_refus_par_compte";
++DROP INDEX "recovery_une_ouverte_par_compte";
++ALTER TABLE "password_recovery_request"
++  DROP CONSTRAINT "recovery_numero_format",
++  DROP CONSTRAINT "recovery_adresses_distinctes",
++  DROP CONSTRAINT "recovery_montant_positif",
++  DROP CONSTRAINT "recovery_score_borne",
++  DROP CONSTRAINT "recovery_confirmation_complete",
++  DROP CONSTRAINT "recovery_refus_motive",
++  DROP COLUMN "declared_first_name",
++  DROP COLUMN "declared_last_order",
++  DROP COLUMN "declared_amount",
++  DROP COLUMN "declared_phone",
++  DROP COLUMN "score",
++  DROP COLUMN "points",
++  DROP COLUMN "answer_at",
++  DROP COLUMN "confirmed_at",
++  DROP COLUMN "ip_address";
++-- Échoue s'il existe des demandes sans compte visé : voulu.
++ALTER TABLE "password_recovery_request" ALTER COLUMN "target_user_id" SET NOT NULL;
++COMMIT;
+diff --git a/prisma/migrations/20261004100100_f0_3_recuperation/migration.sql b/prisma/migrations/20261004100100_f0_3_recuperation/migration.sql
+new file mode 100644
+index 0000000..1515da6
+--- /dev/null
++++ b/prisma/migrations/20261004100100_f0_3_recuperation/migration.sql
+@@ -0,0 +1,83 @@
++-- F0.3 — la demande de récupération garde ses déclarations, sa décision et
++-- son échéance ; le numéro mobile money est gelé pendant l'instruction
++-- (issue #521). Spec : docs/specs/F0.3-recuperation.md §3, §4 (D1).
++
++-- RR-2 — une demande sur une adresse INCONNUE s'enregistre comme les autres :
++-- le compte visé devient facultatif.
++ALTER TABLE "password_recovery_request" ALTER COLUMN "target_user_id" DROP NOT NULL;
++
++-- RR-1 — les déclarations, telles que saisies. RR-3 — le score et les points
++-- comparés : concorde ou non, JAMAIS les valeurs réelles du compte.
++-- RR-4 — l'échéance de lecture. RR-7 — la confirmation.
++ALTER TABLE "password_recovery_request"
++  ADD COLUMN "declared_first_name" TEXT NOT NULL DEFAULT '',
++  ADD COLUMN "declared_last_order" TEXT,
++  ADD COLUMN "declared_amount" INTEGER,
++  ADD COLUMN "declared_phone" TEXT,
++  ADD COLUMN "score" SMALLINT NOT NULL DEFAULT 0,
++  ADD COLUMN "points" JSONB NOT NULL DEFAULT '{}',
++  ADD COLUMN "answer_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
++  ADD COLUMN "confirmed_at" TIMESTAMPTZ(6),
++  ADD COLUMN "ip_address" INET;
++-- Les défauts ne servaient qu'aux lignes déjà là : une demande neuve DOIT
++-- dire le prénom déclaré, et son échéance — un `answer_at` par défaut à
++-- `now()` rendrait la décision lisible tout de suite (RR-4 contourné).
++ALTER TABLE "password_recovery_request"
++  ALTER COLUMN "declared_first_name" DROP DEFAULT,
++  ALTER COLUMN "answer_at" DROP DEFAULT;
++
++ALTER TABLE "password_recovery_request"
++  ADD CONSTRAINT "recovery_numero_format" CHECK ("number" ~ '^REC-[A-Z2-7]{8}$'),
++  ADD CONSTRAINT "recovery_adresses_distinctes" CHECK ("old_email" <> "new_email"),
++  ADD CONSTRAINT "recovery_montant_positif" CHECK ("declared_amount" IS NULL OR "declared_amount" > 0),
++  ADD CONSTRAINT "recovery_score_borne" CHECK ("score" BETWEEN 0 AND 6),
++  -- « Confirmée » a une seule forme : l'état ET la date.
++  ADD CONSTRAINT "recovery_confirmation_complete"
++    CHECK (("state" = 'confirmed') = ("confirmed_at" IS NOT NULL)),
++  -- RR-6 — un refus a toujours son motif écrit.
++  ADD CONSTRAINT "recovery_refus_motive"
++    CHECK ("state" <> 'rejected' OR "decision_reason" IS NOT NULL);
++
++-- RR-5 — UNE demande ouverte par compte visé, tenu par la base : deux
++-- demandes simultanées ne passent pas toutes deux. Une acceptation échue
++-- passe à `expired` (RR-10) avant toute nouvelle demande, ce qui la sort de
++-- cet index.
++CREATE UNIQUE INDEX "recovery_une_ouverte_par_compte"
++  ON "password_recovery_request" ("target_user_id")
++  WHERE "state" IN ('pending', 'accepted');
++
++-- RR-5 — « combien de refus (et d'annulations) sur ce compte depuis 30 jours ».
++CREATE INDEX "recovery_refus_par_compte"
++  ON "password_recovery_request" ("target_user_id", "created_at")
++  WHERE "state" IN ('rejected', 'cancelled');
++
++-- RR-8 — le gel du numéro mobile money (R-C14, DP-07), tenu par la base :
++-- un état lisible, pas une règle éparpillée dans le code.
++--
++-- « Ouverte » = en attente, ou acceptée depuis moins de 72 h (RR-10) : une
++-- acceptation jamais confirmée ne gèle pas le numéro pour toujours.
++-- Vérifié sur l'ANCIEN et le NOUVEAU propriétaire, et déclenché aussi sur
++-- `user_id` : sinon changer de propriétaire, puis de numéro, puis revenir,
++-- passait à travers (défaut trouvé en revue). Mettre le numéro à NULL reste
++-- permis : c'est ce que fait l'anonymisation d'un compte (F0.11).
++CREATE OR REPLACE FUNCTION "shop_msisdn_gele_pendant_recuperation"() RETURNS trigger AS $$
++BEGIN
++  IF NEW."mobile_money_msisdn" IS NOT NULL
++     AND (NEW."mobile_money_msisdn" IS DISTINCT FROM OLD."mobile_money_msisdn"
++          OR NEW."user_id" IS DISTINCT FROM OLD."user_id")
++     AND EXISTS (
++       SELECT 1 FROM "password_recovery_request"
++       WHERE "target_user_id" IN (OLD."user_id", NEW."user_id")
++         AND ("state" = 'pending'
++              OR ("state" = 'accepted' AND "answer_at" > now() - interval '72 hours'))
++     ) THEN
++    RAISE EXCEPTION 'Récupération de compte en cours (F0.3) : le numéro mobile money est gelé.'
++      USING ERRCODE = 'check_violation';
++  END IF;
++  RETURN NEW;
++END;
++$$ LANGUAGE plpgsql;
++
++CREATE TRIGGER "shop_msisdn_gele"
++  BEFORE UPDATE OF "mobile_money_msisdn", "user_id" ON "shop"
++  FOR EACH ROW EXECUTE FUNCTION "shop_msisdn_gele_pendant_recuperation"();
+diff --git a/prisma/schema.prisma b/prisma/schema.prisma
+index 0fa66ff..abb2b51 100644
+--- a/prisma/schema.prisma
++++ b/prisma/schema.prisma
+@@ -77,6 +77,12 @@ enum RequestState {
+   in_progress
+   accepted
+   rejected
++  /// F0.3 — acceptée ET nouvelle adresse vérifiée (RR-7).
++  confirmed
++  /// F0.3 — annulée par une connexion de la propriétaire (RR-9).
++  cancelled
++  /// F0.3 — acceptée mais jamais confirmée dans les 72 h (RR-10).
++  expired
+ 
+   @@map("request_state")
+ }
+@@ -1558,18 +1564,39 @@ model IdentityFingerprint {
+ ///
+ /// `numero` est **lisible et prononçable** : la personne le donne au support
+ /// par téléphone, souvent depuis un autre appareil que le sien.
++/// F0.3 — une demande de récupération d'un compte dont on a perdu la boîte
++/// mail *(docs/specs/F0.3-recuperation.md)*. Le nom de table est hérité (il
++/// n'y a pas de mot de passe) ; le renommer n'apporterait qu'une migration.
+ model PasswordRecoveryRequest {
+   id     String @id @default(uuid(7)) @db.Uuid
+-  numero String @unique
++  /// `@map` : colonne renommée à l'étape 8 (`number`) sans que le modèle suive.
++  numero String @unique @map("number")
+ 
+-  userTarget   User   @relation("cible_recuperation", fields: [userTargetId], references: [id], onDelete: Restrict)
+-  userTargetId String @map("target_user_id") @db.Uuid
++  /// `NULL` pour une adresse sans compte : la demande s'enregistre quand même,
++  /// pour que la réponse ne dise rien (RR-2).
++  userTarget   User?   @relation("cible_recuperation", fields: [userTargetId], references: [id], onDelete: Restrict)
++  userTargetId String? @map("target_user_id") @db.Uuid
+ 
+   emailAncien   String       @map("old_email")
+   emailNouveau  String       @map("new_email")
+-  statut        RequestState @default(pending)
++  statut        RequestState @default(pending) @map("state")
+   motifDecision String?      @map("decision_reason")
+ 
++  /// RR-1 — les déclarations, telles que saisies.
++  prenomDeclare         String  @map("declared_first_name")
++  derniereCommandeDecl  String? @map("declared_last_order")
++  montantDeclare        Int?    @map("declared_amount")
++  telephoneDeclare      String? @map("declared_phone")
++  /// RR-3 — le score et les points comparés (concorde ou non, jamais les
++  /// valeurs réelles du compte).
++  score  Int  @default(0) @db.SmallInt
++  points Json @default("{}")
++  /// RR-4 — la décision est lisible à partir de cet instant.
++  reponseLe DateTime  @default(now()) @map("answer_at") @db.Timestamptz(6)
++  /// RR-7 — la nouvelle adresse a été vérifiée par code.
++  confirmeLe DateTime? @map("confirmed_at") @db.Timestamptz(6)
++  ipAddress  String?   @map("ip_address") @db.Inet
++
+   decidePar   User?     @relation("decideur_recuperation", fields: [decideParId], references: [id], onDelete: Restrict, map: "demande_recuperation_decide_par_id_fkey")
+   decideParId String?   @map("decided_by_id") @db.Uuid
+   decideLe    DateTime? @map("decided_at") @db.Timestamptz(6)
+-- 
+2.43.0
+

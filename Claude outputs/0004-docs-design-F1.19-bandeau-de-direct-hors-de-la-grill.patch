@@ -1,0 +1,165 @@
+From 3f73b61e0cbe4321893296b249dad5fe384db3b4 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 20:43:28 +0300
+Subject: [PATCH 4/6] =?UTF-8?q?docs(design):=20F1.19=20=E2=80=94=20bandeau?=
+ =?UTF-8?q?=20de=20direct=20hors=20de=20la=20grille,=20prochain=20rendez-v?=
+ =?UTF-8?q?ous,=20mes=20ventes=20par=20origine=20(#90)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- bandeau « En direct maintenant » entre l'en-tête et les onglets (écarté :
+  en surimpression sur la grille, il cacherait les premières vignettes) ;
+- carte du prochain direct ; vitrine vide avec le prochain direct ou le
+  partage ;
+- « Mes ventes » : la part hors direct en tête, les cinq origines en lignes
+  (écarté : un graphique, moins lisible sur petit écran) ;
+- carte d'aperçu de lien.
+
+Closes #90
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/design-vitrine-catalogue.md        |   6 ++
+ docs/design/F1.19-vitrine-catalogue-dabord.md | 101 ++++++++++++++++++
+ docs/specs/F1.19-vitrine-catalogue-dabord.md  |   5 +
+ 3 files changed, 112 insertions(+)
+ create mode 100644 .changeset/design-vitrine-catalogue.md
+ create mode 100644 docs/design/F1.19-vitrine-catalogue-dabord.md
+
+diff --git a/.changeset/design-vitrine-catalogue.md b/.changeset/design-vitrine-catalogue.md
+new file mode 100644
+index 0000000..d457736
+--- /dev/null
++++ b/.changeset/design-vitrine-catalogue.md
+@@ -0,0 +1,6 @@
++---
++---
++
++# F1.19 — design
++
++Issue #90. `docs/design/F1.19-vitrine-catalogue-dabord.md`.
+diff --git a/docs/design/F1.19-vitrine-catalogue-dabord.md b/docs/design/F1.19-vitrine-catalogue-dabord.md
+new file mode 100644
+index 0000000..afaac97
+--- /dev/null
++++ b/docs/design/F1.19-vitrine-catalogue-dabord.md
+@@ -0,0 +1,101 @@
++# F1.19 — Vitrine « catalogue d'abord » · design
++
++> Issue #90 · étape `design` de F1.19. **La spec fait foi** :
++> [docs/specs/F1.19-vitrine-catalogue-dabord.md](../specs/F1.19-vitrine-catalogue-dabord.md).
++> Vitrine publique (mobile, `features/vitrine`), écran boutique de la
++> vendeuse (`features/catalogue`), aperçu de lien.
++>
++> **Écarts au prompt Stitch** (plan F1.19) : pas de couverture ni de pilule
++> « EN DIRECT » posée dessus (pas de couverture, F1.11), pas de nombre de
++> spectateurs (le direct n'en compte pas encore de fiable), pas de
++> promotion ni d'événement (hors tranche), pas de « Suivre » ni de « Me
++> rappeler » (F9.1).
++
++## 1. Le bandeau de direct (RC-1)
++
++```
++ (M) Miora Boutique ✓        4,8 ★ · 1 240 · 2 jours
++ ┌──────────────────────────────────────────────┐
++ │ ● EN DIRECT MAINTENANT  Nouvelle collection  │  fond rouge #C62828, texte blanc
++ └──────────────────────────────────────────────┘
++ Articles · Directs · Avis · À propos
++ [grille inchangée]
++```
++
++- Entre l'en-tête et les onglets ; ne masque et ne déplace rien d'autre.
++- Le point clignote seulement si les animations ne sont pas réduites.
++- Lecteur d'écran : « En direct maintenant : Nouvelle collection ».
++
++## 2. Le prochain rendez-vous (RC-2)
++
++Sans direct en cours, s'il y en a un de prévu :
++
++```
++ ┌──────────────────────────────────────────────┐
++ │ 📅 Prochain direct — vendredi 18:00           │
++ │    Nouvelle collection                        │
++ └──────────────────────────────────────────────┘
++```
++
++Jour de la semaine en toutes lettres si c'est dans les 7 jours, sinon la
++date (« 12/10 · 18:00 »).
++
++## 3. La vitrine vide (RC-3)
++
++```
++        Pas encore d'article en ligne
++   Miora prépare sa collection.
++   [ carte « Prochain direct » si prévu ]
++   [    Partager la boutique    ]          si rien n'est prévu
++```
++
++## 4. « Mes ventes » (RC-4) — écran boutique de la vendeuse
++
++```
++ MES VENTES — 30 DERNIERS JOURS
++ Hors direct : 70 %                        ← la mesure qui compte, en gros
++ Direct       3 commandes     90 000 Ar
++ Catalogue    5 commandes    210 000 Ar
++ Clip         —
++ Story        —
++ Événement    —
++ Total        8 commandes    300 000 Ar
++```
++
++- « — » pour une origine à zéro. Sans aucune vente : « Aucune vente sur
++  les 30 derniers jours. » au lieu du pourcentage.
++- Pourcentage arrondi à l'entier (le pour mille / 10).
++
++## 5. L'aperçu de lien (RC-5)
++
++Carte WhatsApp / Facebook : titre = nom de la boutique (ou de l'article et
++son prix), description = présentation ou « Boutique sur JP », image = logo
++ou première photo. La page elle-même : image, titre, description, bouton
++« Ouvrir dans JP ».
++
++## 6. Microcopie
++
++| Clé | Français | Malagasy |
++|---|---|---|
++| `enDirectMaintenant` | En direct maintenant | Mivantana izao |
++| `prochainDirect` | Prochain direct — {quand} | Mivantana manaraka — {quand} |
++| `jours` (semaine) | dimanche … samedi | alahady … asabotsy |
++| `revenezBientot` | Revenez bientôt. | Miverena tsy ho ela. |
++| `partagerBoutique` | Partager la boutique | Zarao ny fivarotana |
++| `mesVentes` | MES VENTES — 30 DERNIERS JOURS | NY VAROTRAKO — 30 ANDRO FARANY |
++| `horsDirect` | Hors direct : {p} % | Ivelan'ny mivantana : {p} % |
++| `aucuneVente` | Aucune vente sur les 30 derniers jours. | Tsy nisy varotra tao anatin'ny 30 andro. |
++| `origines.*` | Direct, Catalogue, Clip, Story, Événement | Mivantana, Katalaogy, Clip, Story, Hetsika |
++| `commandes` | {n} commandes | Kaomandy {n} |
++| `total` | Total | Totaliny |
++| `ouvrirJp` | Ouvrir dans JP | Sokafy ao amin'ny JP |
++| `boutiqueSurJp` | Boutique sur JP | Fivarotana ao amin'ny JP |
++
++## 7. Décisions — retenu / écarté / pourquoi
++
++- **Retenu** : le bandeau entre l'en-tête et les onglets. *Écarté* : en
++  surimpression sur la grille — il cacherait les deux premières vignettes,
++  exactement ce que R-H7 interdit.
++- **Retenu** : « Hors direct : 70 % » en tête du bloc. *Écarté* : un
++  graphique — cinq lignes se lisent plus vite qu'un camembert sur un petit
++  écran, et le chiffre qui compte est un seul.
+diff --git a/docs/specs/F1.19-vitrine-catalogue-dabord.md b/docs/specs/F1.19-vitrine-catalogue-dabord.md
+index 71844b9..e893c3d 100644
+--- a/docs/specs/F1.19-vitrine-catalogue-dabord.md
++++ b/docs/specs/F1.19-vitrine-catalogue-dabord.md
+@@ -116,3 +116,8 @@ pur et éprouvé dès ici (`echapper`, `resume`, `rendreApercu`) :
+ `order_line (shop_id, created_at)` et `live_stream (shop_id,
+ scheduled_start_at)`. `test/vitrine-catalogue-schema.test.ts` (2) les
+ vérifie par leurs colonnes — leurs noms datent de l'étape française.
++
++**Design (#90).** `docs/design/F1.19-vitrine-catalogue-dabord.md` :
++bandeau rouge entre l'en-tête et les onglets, carte du prochain direct,
++vitrine vide avec partage, bloc « Mes ventes » (part hors direct en tête,
++cinq origines), carte d'aperçu.
+-- 
+2.43.0
+

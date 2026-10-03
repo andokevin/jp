@@ -1,0 +1,1758 @@
+From 7bcf7177b7bc53e98a839ceba7fff9d68b6fe712 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Sun, 27 Sep 2026 22:08:24 +0300
+Subject: [PATCH 5/5] =?UTF-8?q?feat(clients):=20F0.8=20=E2=80=94=20choisir?=
+ =?UTF-8?q?=20sa=20langue,=20=C3=A0=20chaud,=20sur=20l'appareil=20et=20le?=
+ =?UTF-8?q?=20compte=20(#540)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Construit :
+- @jp/identite : initialScreenLanguage (choix mémorisé, sinon mg/fr de
+  l'appareil, sinon malgache), syncAfter (fait / en attente / échoué /
+  abandonné sur 401), LanguageClient, LANGUAGE_LABELS ; SCREEN_LANGUAGES
+  vient désormais du contrat ;
+- mobile : FournisseurLangue à la racine, seule source de la langue ;
+  toutes les routes la lisent (useLangue) ; écran « Langue » sans bouton ;
+  bascule MG / FR dans PageAuth ; lien bilingue « Langue · Fiteny » ;
+- web : la bascule de connexion est mémorisée (localStorage).
+
+Correctifs F0.1 trouvés en route :
+- IdentityClient.verifyCode envoyait `langue` ; le contrat lit `language`
+  et, non strict, l'ignorait — chaque compte naissait dans la langue par
+  défaut. `satisfies Partial<VerifyOtpSchema>` bloque désormais toute clé
+  inconnue à la compilation ;
+- l'étape prénom rappelait verifyCode avec un code déjà consommé
+  (OTP_EXPIRE) : aucun compte ne recevait son prénom. Elle passe par
+  IdentityClient.setFirstName → PATCH /identite/profil avec le jeton.
+
+Pourquoi :
+- un fournisseur à la racine plutôt qu'une lecture de l'appareil par
+  écran : le changement à chaud découle d'une source unique ;
+- rien rendu avant la lecture du magasin : pas d'écran dans la mauvaise
+  langue remplacé aussitôt ;
+- l'attente d'envoi mémorisée : fermer l'application hors ligne ne perd
+  pas le choix côté compte ;
+- un 401 abandonne l'envoi : le compte suivant peut être celui d'un autre.
+
+Revue : un seul envoi en vol, relancé avec la dernière valeur (deux PUT
+dans le désordre laissaient le compte sur l'avant-dernière) ; l'attente
+porte l'adresse du compte (un téléphone passé à quelqu'un d'autre ne
+rejoue pas la langue d'Alice sur le compte de Bob) ; « en attente »
+affiché seulement hors ligne ; relance aussi au retour au premier plan ;
+fond uni au lieu de null au démarrage ; localStorage lu dans le try ;
+les écrans montés seuls retombent sur la même décision (malgache).
+
+Revue : un seul envoi en vol, relancé avec la dernière valeur (deux PUT
+dans le désordre laissaient le compte sur l'avant-dernière) ; l'attente
+porte l'adresse du compte (un téléphone passé à quelqu'un d'autre ne
+rejoue pas la langue d'Alice sur le compte de Bob) ; « en attente »
+affiché seulement hors ligne ; relance aussi au retour au premier plan ;
+fond uni au lieu de null au démarrage ; localStorage lu dans le try ;
+les écrans montés seuls retombent sur la même décision (malgache).
+
+Closes #540
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/frontend-langue.md                 |  13 ++
+ apps/mobile/app/_layout.tsx                   |  14 +-
+ apps/mobile/app/compte/_layout.tsx            |  11 +-
+ apps/mobile/app/index.tsx                     |  32 ++-
+ apps/mobile/app/langue.tsx                    |  48 +++++
+ apps/mobile/app/profil.tsx                    |  11 +-
+ apps/mobile/app/verification.tsx              |   3 +
+ .../features/identite/composants/chrome.tsx   |  79 ++++++-
+ .../identite/ecrans/EcranConnexion.tsx        |  47 +++--
+ apps/mobile/src/features/identite/theme.ts    |   7 +-
+ .../src/features/profil/composants/choix.tsx  |   4 +
+ .../features/profil/ecrans/EcranProfil.tsx    |  10 +-
+ .../features/reglages/ecrans/EcranLangue.tsx  |  87 ++++++++
+ apps/mobile/src/features/reglages/index.ts    |   1 +
+ .../src/features/reglages/reglages.test.ts    |  22 ++
+ .../verification/ecrans/EcranVerification.tsx |  10 +-
+ apps/mobile/src/noyau/LangueContexte.tsx      | 197 ++++++++++++++++++
+ apps/mobile/src/noyau/magasin.ts              |   4 +
+ .../features/identite/screens/LoginScreen.tsx |  12 +-
+ apps/web/src/langue.test.ts                   |  55 +++++
+ apps/web/src/langue.ts                        |  38 ++++
+ apps/web/src/main.tsx                         |   4 +-
+ docs/specs/F0.8-langue.md                     |  49 +++++
+ packages/identite/src/api.test.ts             |  32 ++-
+ packages/identite/src/api.ts                  |  38 +++-
+ packages/identite/src/hook.ts                 |  49 +++--
+ packages/identite/src/index.ts                |   4 +
+ packages/identite/src/labels.ts               |   9 +-
+ packages/identite/src/language-labels.ts      |  65 ++++++
+ packages/identite/src/language.test.ts        |  74 +++++++
+ packages/identite/src/language.ts             |  86 ++++++++
+ 31 files changed, 1050 insertions(+), 65 deletions(-)
+ create mode 100644 .changeset/frontend-langue.md
+ create mode 100644 apps/mobile/app/langue.tsx
+ create mode 100644 apps/mobile/src/features/reglages/ecrans/EcranLangue.tsx
+ create mode 100644 apps/mobile/src/noyau/LangueContexte.tsx
+ create mode 100644 apps/web/src/langue.test.ts
+ create mode 100644 apps/web/src/langue.ts
+ create mode 100644 packages/identite/src/language-labels.ts
+ create mode 100644 packages/identite/src/language.test.ts
+ create mode 100644 packages/identite/src/language.ts
+
+diff --git a/.changeset/frontend-langue.md b/.changeset/frontend-langue.md
+new file mode 100644
+index 0000000..34a74dc
+--- /dev/null
++++ b/.changeset/frontend-langue.md
+@@ -0,0 +1,13 @@
++---
++'@jp/identite': minor
++'@jp/mobile': minor
++'@jp/web': minor
++---
++
++# F0.8 — frontend : choisir sa langue, à chaud
++
++Issue #540. Un fournisseur de langue à la racine du mobile (choix mémorisé,
++détection malgache par défaut, envoi au compte avec attente hors ligne), l'écran
++« Langue », la bascule MG / FR sur l'écran de connexion mobile, la bascule web
++mémorisée. Correctif : l'inscription envoie enfin `language` et `firstName`,
++que le serveur ignorait sous les noms `langue` et `prenom`.
+diff --git a/apps/mobile/app/_layout.tsx b/apps/mobile/app/_layout.tsx
+index 192213d..3bbedc7 100644
+--- a/apps/mobile/app/_layout.tsx
++++ b/apps/mobile/app/_layout.tsx
+@@ -18,12 +18,24 @@ import { Stack } from 'expo-router';
+ import { StatusBar } from 'expo-status-bar';
+ import { SafeAreaProvider } from 'react-native-safe-area-context';
+ 
++import { baseApi } from '../src/noyau/config.js';
++import { FournisseurLangue } from '../src/noyau/LangueContexte.js';
++
++const BASE = baseApi(process.env);
++
+ export default function Racine() {
+   return (
+     <SafeAreaProvider>
+       {/* Fond clair partout : les icônes système doivent être sombres. */}
+       <StatusBar style="dark" />
+-      <Stack screenOptions={{ headerShown: false }} />
++      {/*
++       * F0.8 — la langue est un contexte de TOUTE l'application : posée ici,
++       * une fois, pour que chaque route la lise et qu'un changement les
++       * re-rende toutes au même instant (RL-5).
++       */}
++      <FournisseurLangue base={BASE}>
++        <Stack screenOptions={{ headerShown: false }} />
++      </FournisseurLangue>
+     </SafeAreaProvider>
+   );
+ }
+diff --git a/apps/mobile/app/compte/_layout.tsx b/apps/mobile/app/compte/_layout.tsx
+index bf53208..c3ee478 100644
+--- a/apps/mobile/app/compte/_layout.tsx
++++ b/apps/mobile/app/compte/_layout.tsx
+@@ -11,18 +11,18 @@
+ import { useEffect, useRef, useState } from 'react';
+ import { View } from 'react-native';
+ import { router, Stack } from 'expo-router';
+-import { getLocales } from 'expo-localization';
+ 
+ import { FournisseurCompte } from '../../src/features/reglages/index.js';
+ import { PALETTE } from '../../src/features/identite/theme.js';
+ import { baseApi } from '../../src/noyau/config.js';
+-import { langueDepuisEtiquettes } from '../../src/noyau/langue.js';
++import { useLangue } from '../../src/noyau/LangueContexte.js';
+ import { emailSession, etatSession } from '../../src/noyau/session.js';
+ import { secret } from '../../src/noyau/stockage.js';
+ 
+ const BASE = baseApi(process.env);
+ 
+ export default function PileCompte() {
++  const { langue } = useLangue();
+   const jeton = useRef<string | null>(null);
+   const [email, setEmail] = useState<string | null>(null);
+   const [pret, setPret] = useState(false);
+@@ -50,12 +50,7 @@ export default function PileCompte() {
+   if (!pret) return <View style={{ flex: 1, backgroundColor: PALETTE.fond }} />;
+ 
+   return (
+-    <FournisseurCompte
+-      base={BASE}
+-      language={langueDepuisEtiquettes(getLocales().map((l) => l.languageTag))}
+-      token={() => jeton.current}
+-      email={email}
+-    >
++    <FournisseurCompte base={BASE} language={langue} token={() => jeton.current} email={email}>
+       <Stack screenOptions={{ headerShown: false }} />
+     </FournisseurCompte>
+   );
+diff --git a/apps/mobile/app/index.tsx b/apps/mobile/app/index.tsx
+index 74965d3..72d50c4 100644
+--- a/apps/mobile/app/index.tsx
++++ b/apps/mobile/app/index.tsx
+@@ -14,9 +14,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
+ import { Pressable, StyleSheet, Text, View } from 'react-native';
+ import { SafeAreaView } from 'react-native-safe-area-context';
+ import { router, useFocusEffect } from 'expo-router';
+-import { getLocales } from 'expo-localization';
+ import type { auth } from '@jp/contracts';
+-import { ACCOUNT_LABELS, PROFILE_LABELS, screenLanguage } from '@jp/identite';
++import { ACCOUNT_LABELS, LANGUAGE_LABELS, PROFILE_LABELS, screenLanguage } from '@jp/identite';
+ import type { Language } from '@jp/i18n';
+ 
+ import { EcranConnexion } from '../src/features/identite/index.js';
+@@ -26,7 +25,7 @@ import {
+   useContexteCompte,
+ } from '../src/features/reglages/index.js';
+ import { PALETTE, SERIF } from '../src/features/identite/theme.js';
+-import { langueDepuisEtiquettes } from '../src/noyau/langue.js';
++import { useLangue } from '../src/noyau/LangueContexte.js';
+ import { baseApi } from '../src/noyau/config.js';
+ import { departDepuis, etatSession, fermerSession, ouvrirSession } from '../src/noyau/session.js';
+ import { secret } from '../src/noyau/stockage.js';
+@@ -37,6 +36,9 @@ const BASE = baseApi(process.env);
+ type Depart = ReturnType<typeof departDepuis> | { readonly quoi: 'lecture' };
+ 
+ export default function Accueil() {
++  // La langue de l'écran de connexion vient du fournisseur (F0.8) : basculer
++  // ici la mémorise sur l'appareil, avant même qu'un compte existe (RL-3).
++  const { langue: langueEcran, choisir: choisirLangue } = useLangue();
+   const [depart, setDepart] = useState<Depart>({ quoi: 'lecture' });
+ 
+   useEffect(() => {
+@@ -83,6 +85,8 @@ export default function Accueil() {
+   return (
+     <EcranConnexion
+       base={BASE}
++      initialLanguage={langueEcran}
++      onLanguage={choisirLangue}
+       onSession={onSession}
+       {...(depart.motif === 'perimee' ? ({ motif: 'session-expiree' } as const) : {})}
+     />
+@@ -117,7 +121,7 @@ function Attente() {
+  * personne qui vient de se connecter croirait avoir échoué.
+  */
+ function AccueilProvisoire({ token }: { readonly token: string }) {
+-  const langue = langueDepuisEtiquettes(getLocales().map((l) => l.languageTag));
++  const { langue } = useLangue();
+   return (
+     // Le bandeau « compte désactivé » (F0.11) est posé ici, au-dessus du
+     // contenu, en attendant les onglets de la tranche 1 : il devra alors
+@@ -133,6 +137,7 @@ function AccueilProvisoire({ token }: { readonly token: string }) {
+           </Text>
+           <LienCompte langue={langue} />
+           <LienProfil langue={langue} />
++          <LienLangue langue={langue} />
+         </View>
+       </SafeAreaView>
+     </FournisseurCompte>
+@@ -164,6 +169,25 @@ function RechargerAuRetour() {
+   return null;
+ }
+ 
++/**
++ * L'entrée vers « Langue » (F0.8). Son libellé est BILINGUE (« Langue ·
++ * Fiteny ») : c'est la porte de sortie de quelqu'un tombé dans une langue
++ * qu'il ne lit pas, elle doit se reconnaître dans les deux.
++ */
++function LienLangue({ langue }: { readonly langue: Language }) {
++  return (
++    <Pressable
++      onPress={() => router.push('/langue')}
++      accessibilityRole="link"
++      style={styles.lienCompte}
++    >
++      <Text style={styles.lienCompteTexte}>
++        {LANGUAGE_LABELS[screenLanguage(langue)].languageEntry}
++      </Text>
++    </Pressable>
++  );
++}
++
+ /** L'entrée vers « Mon profil » (F0.5), en attendant l'écran Réglages. */
+ function LienProfil({ langue }: { readonly langue: Language }) {
+   return (
+diff --git a/apps/mobile/app/langue.tsx b/apps/mobile/app/langue.tsx
+new file mode 100644
+index 0000000..8d904f0
+--- /dev/null
++++ b/apps/mobile/app/langue.tsx
+@@ -0,0 +1,48 @@
++/**
++ * La route « /langue » — F0.8
++ *
++ * Elle branche l'écran sur le fournisseur de langue, et sait deux choses que
++ * l'écran ne sait pas : si une session est ouverte (la ligne muette change) et
++ * si le réseau est là (le bandeau).
++ */
++import { useEffect, useState } from 'react';
++import { router } from 'expo-router';
++
++import { EcranLangue } from '../src/features/reglages/index.js';
++import { ecouterReseau } from '../src/noyau/abonnements.js';
++import { useLangue } from '../src/noyau/LangueContexte.js';
++import { etatSession } from '../src/noyau/session.js';
++import { secret } from '../src/noyau/stockage.js';
++
++export default function Langue() {
++  const { langue, sync, choisir, reessayer } = useLangue();
++  const [connecte, setConnecte] = useState(false);
++  const [horsLigne, setHorsLigne] = useState(false);
++
++  useEffect(() => {
++    let vivant = true;
++    void etatSession(secret).then((s) => {
++      if (vivant) setConnecte(s.quoi === 'ouverte');
++    });
++    const fin = ecouterReseau({
++      onOffline: () => setHorsLigne(true),
++      onOnline: () => setHorsLigne(false),
++    });
++    return () => {
++      vivant = false;
++      fin();
++    };
++  }, []);
++
++  return (
++    <EcranLangue
++      langue={langue}
++      sync={sync}
++      connecte={connecte}
++      horsLigne={horsLigne}
++      surChoix={choisir}
++      surReessayer={reessayer}
++      surRetour={() => router.back()}
++    />
++  );
++}
+diff --git a/apps/mobile/app/profil.tsx b/apps/mobile/app/profil.tsx
+index 02d316c..62a24f4 100644
+--- a/apps/mobile/app/profil.tsx
++++ b/apps/mobile/app/profil.tsx
+@@ -9,6 +9,7 @@ import { View } from 'react-native';
+ import { router } from 'expo-router';
+ 
+ import { EcranProfil } from '../src/features/profil/index.js';
++import { useLangue } from '../src/noyau/LangueContexte.js';
+ import { PALETTE } from '../src/features/identite/theme.js';
+ import { baseApi } from '../src/noyau/config.js';
+ import { etatSession } from '../src/noyau/session.js';
+@@ -17,6 +18,7 @@ import { secret } from '../src/noyau/stockage.js';
+ const BASE = baseApi(process.env);
+ 
+ export default function Profil() {
++  const { langue } = useLangue();
+   const jeton = useRef<string | null>(null);
+   const [pret, setPret] = useState(false);
+ 
+@@ -37,5 +39,12 @@ export default function Profil() {
+   }, []);
+ 
+   if (!pret) return <View style={{ flex: 1, backgroundColor: PALETTE.fond }} />;
+-  return <EcranProfil base={BASE} token={() => jeton.current} surRetour={() => router.back()} />;
++  return (
++    <EcranProfil
++      base={BASE}
++      token={() => jeton.current}
++      initialLanguage={langue}
++      surRetour={() => router.back()}
++    />
++  );
+ }
+diff --git a/apps/mobile/app/verification.tsx b/apps/mobile/app/verification.tsx
+index 70dbdbe..9d1b612 100644
+--- a/apps/mobile/app/verification.tsx
++++ b/apps/mobile/app/verification.tsx
+@@ -18,6 +18,7 @@ import { StyleSheet, Text, View } from 'react-native';
+ import { router } from 'expo-router';
+ 
+ import { EcranVerification } from '../src/features/verification/index.js';
++import { useLangue } from '../src/noyau/LangueContexte.js';
+ import { PALETTE, SERIF } from '../src/features/identite/theme.js';
+ import { baseApi } from '../src/noyau/config.js';
+ import { etatSession } from '../src/noyau/session.js';
+@@ -26,6 +27,7 @@ import { secret } from '../src/noyau/stockage.js';
+ const BASE = baseApi(process.env);
+ 
+ export default function Verification() {
++  const { langue } = useLangue();
+   const jeton = useRef<string | null>(null);
+   const [pret, setPret] = useState(false);
+ 
+@@ -53,6 +55,7 @@ export default function Verification() {
+     <EcranVerification
+       base={BASE}
+       token={() => jeton.current}
++      initialLanguage={langue}
+       onRetour={() => router.back()}
+       // Le catalogue est la tranche 1 : tant qu'il n'existe pas, le bouton
+       // « Mettre un article en vente » n'est pas rendu — un bouton qui ne mène
+diff --git a/apps/mobile/src/features/identite/composants/chrome.tsx b/apps/mobile/src/features/identite/composants/chrome.tsx
+index e828732..5c2b39a 100644
+--- a/apps/mobile/src/features/identite/composants/chrome.tsx
++++ b/apps/mobile/src/features/identite/composants/chrome.tsx
+@@ -12,7 +12,9 @@
+  * français — sans ce ressort, le bouton sauterait à chaque bascule de langue.
+  */
+ import type { ReactNode } from 'react';
+-import { StyleSheet, Text, View } from 'react-native';
++import { Pressable, StyleSheet, Text, View } from 'react-native';
++import { MIN_TAP_TARGET, SPACING, TYPOGRAPHY } from '@jp/ui';
++import { LABELS, LANGUAGE_LABELS, SCREEN_LANGUAGES, type ScreenLanguage } from '@jp/identite';
+ import { SafeAreaView } from 'react-native-safe-area-context';
+ 
+ import { IconeSansReseau } from './icones.js';
+@@ -21,10 +23,15 @@ import { ESPACE, PALETTE, SERIF } from '../theme.js';
+ export function PageAuth({
+   horsLigne,
+   texteHorsLigne,
++  langue,
++  surLangue,
+   children,
+ }: {
+   readonly horsLigne: boolean;
+   readonly texteHorsLigne: string;
++  /** F0.8 — avec `surLangue`, la bascule MG / FR au-dessus du wordmark. */
++  readonly langue?: ScreenLanguage;
++  readonly surLangue?: (l: ScreenLanguage) => void;
+   readonly children: ReactNode;
+ }) {
+   return (
+@@ -43,7 +50,8 @@ export function PageAuth({
+       ) : null}
+ 
+       <View style={styles.contenu}>
+-        <View style={styles.ligneMarque}>
++        {langue && surLangue ? <BasculeLangue langue={langue} surLangue={surLangue} /> : null}
++        <View style={[styles.ligneMarque, langue && surLangue ? styles.ligneMarqueBasse : null]}>
+           <Text style={styles.marque}>
+             JP<Text style={styles.marqueSuite}> — Je prends</Text>
+           </Text>
+@@ -54,6 +62,50 @@ export function PageAuth({
+   );
+ }
+ 
++/**
++ * La bascule MG / FR — F0.8, design §3.
++ *
++ * **Une rangée à part, au-dessus du wordmark, alignée à droite** : dans la
++ * rangée du wordmark, les deux se chevaucheraient sur 320 dp. L'actif se dit
++ * par trois signes — graisse, soulignement, couleur — jamais la couleur seule
++ * *(R-Z1)*, et ni framboise ni violet : c'est un réglage, pas l'action.
++ * Chaque bouton est LU par le nom de sa langue (« Malagasy »), pas « M G ».
++ */
++function BasculeLangue({
++  langue,
++  surLangue,
++}: {
++  readonly langue: ScreenLanguage;
++  readonly surLangue: (l: ScreenLanguage) => void;
++}) {
++  return (
++    <View
++      style={styles.bascule}
++      accessibilityRole="radiogroup"
++      accessibilityLabel={LANGUAGE_LABELS[langue].languageSwitchA11y}
++    >
++      {SCREEN_LANGUAGES.map((l) => {
++        const actif = l === langue;
++        return (
++          <Pressable
++            key={l}
++            onPress={() => surLangue(l)}
++            accessibilityRole="radio"
++            accessibilityState={{ checked: actif }}
++            accessibilityLabel={LANGUAGE_LABELS[langue].languageNameOf[l]}
++            accessibilityLanguage={l}
++            style={styles.basculeBouton}
++          >
++            <Text style={[styles.basculeTexte, actif && styles.basculeActif]}>
++              {LABELS[langue].languageOf[l]}
++            </Text>
++          </Pressable>
++        );
++      })}
++    </View>
++  );
++}
++
+ /** Le ressort qui pousse le bouton en bas. Nommé, pour qu'on sache pourquoi. */
+ export function Ressort() {
+   return <View style={styles.ressort} />;
+@@ -75,6 +127,29 @@ const styles = StyleSheet.create({
+   bandeauTexte: { fontSize: 13.5, fontWeight: '500', color: PALETTE.texte },
+   contenu: { flex: 1, paddingHorizontal: ESPACE.m },
+   ligneMarque: { height: 52, alignItems: 'center', justifyContent: 'center' },
++  // Avec la bascule au-dessus : 52 → 40, pour un coût net de +36 dp que le
++  // ressort absorbe (design §3).
++  ligneMarqueBasse: { height: 40 },
++  bascule: {
++    flexDirection: 'row',
++    justifyContent: 'flex-end',
++    gap: SPACING.xs,
++    minHeight: MIN_TAP_TARGET,
++  },
++  basculeBouton: {
++    minWidth: MIN_TAP_TARGET,
++    minHeight: MIN_TAP_TARGET,
++    alignItems: 'center',
++    justifyContent: 'center',
++  },
++  basculeTexte: {
++    fontSize: TYPOGRAPHY.body.size,
++    color: PALETTE.texteSecondaire,
++    paddingBottom: 2,
++    borderBottomWidth: 2,
++    borderColor: 'transparent',
++  },
++  basculeActif: { fontWeight: '700', color: PALETTE.texte, borderColor: PALETTE.texte },
+   marque: { fontFamily: SERIF, fontSize: 17, fontWeight: '600', color: PALETTE.identite },
+   marqueSuite: { fontWeight: '400' },
+   ressort: { flex: 1, minHeight: ESPACE.m },
+diff --git a/apps/mobile/src/features/identite/ecrans/EcranConnexion.tsx b/apps/mobile/src/features/identite/ecrans/EcranConnexion.tsx
+index 5fd26f7..e90cf8c 100644
+--- a/apps/mobile/src/features/identite/ecrans/EcranConnexion.tsx
++++ b/apps/mobile/src/features/identite/ecrans/EcranConnexion.tsx
+@@ -11,21 +11,23 @@
+  * rien à mémoriser ici, et un retour arrière au milieu d'un code à usage
+  * unique ne mènerait nulle part.
+  *
+- * **Pas de bascule de language**, contrairement au web. La maquette n'en met
+- * pas : l'appareil en porte déjà une, et un second sélecteur dans
+- * l'application donnerait deux réponses à la même question. L'écran LIT donc
+- * la language de l'appareil — et `initialLanguage` reste là pour qu'un appelant
+- * puisse forcer, en test comme dans un futur réglage.
+- *
+- * Conséquence à connaître : un téléphone réglé en français affiche le
+- * français, ce qui sera le cas de la plupart. Le malgache est la language
+- * d'AUTORITÉ de la maquette — celle sur laquelle les boîtes sont dimensionnées
+- * — pas un défaut d'affichage imposé à quelqu'un qui a choisi autre chose.
++ * **La langue vient de l'appelant** depuis F0.8 : la route la lit dans le
++ * fournisseur de langue (`noyau/LangueContexte.tsx`), et `onLanguage` fait
++ * apparaître la bascule MG / FR de `PageAuth`, comme sur le web. Sans
++ * `initialLanguage`, l'écran retombe sur l'appareil — en test, ou monté seul.
++ * Basculer ne perd pas l'étape : l'état du parcours vit dans le hook, pas
++ * dans les libellés.
+  */
+ import { useMemo } from 'react';
+ import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+ import { getLocales } from 'expo-localization';
+-import { screenLanguage, LABELS, withTime, type ScreenLanguage } from '@jp/identite';
++import {
++  screenLanguage,
++  LABELS,
++  withTime,
++  type ScreenLanguage,
++  initialScreenLanguage,
++} from '@jp/identite';
+ import { reservationTimer } from '@jp/ui';
+ import type { Language } from '@jp/i18n';
+ import type { auth } from '@jp/contracts';
+@@ -44,7 +46,6 @@ import {
+ import { IconeHorloge } from '../composants/icones.js';
+ import { PALETTE } from '../theme.js';
+ import { useAuthOtp } from '../hooks/useAuthOtp.js';
+-import { langueDepuisEtiquettes } from '../../../noyau/langue.js';
+ import { ordinaire } from '../../../noyau/stockage.js';
+ 
+ export function EcranConnexion(props: {
+@@ -60,18 +61,26 @@ export function EcranConnexion(props: {
+    */
+   readonly motif?: 'session-expiree';
+   readonly onSession?: (session: auth.SessionResponse) => void;
++  /** La bascule MG / FR (F0.8). Absente : pas de bascule. */
++  readonly onLanguage?: (l: ScreenLanguage) => void;
+ }) {
+   /*
+    * `getLocales()` est synchrone et rend les locales DANS L'ORDRE de
+    * préférence de la personne. On ne garde que la première que l'on sait
+-   * rendre — le reste du travail est fait par `langueDepuisEtiquettes`, qui
+-   * réutilise l'analyseur d'`Accept-Language` plutôt que d'en écrire un
+-   * second.
++   * rendre — le reste du travail est fait par `initialScreenLanguage`
++   * (`@jp/identite`), la même décision que le fournisseur de langue : une seule
++   * réponse à « quelle langue ? » dans toute l'application.
+    */
+   const language: ScreenLanguage = useMemo(
+     () =>
+       screenLanguage(
+-        props.initialLanguage ?? langueDepuisEtiquettes(getLocales().map((l) => l.languageTag)),
++        // F0.8 — sans langue donnée, la même décision que le fournisseur
++        // (malgache pour un appareil en anglais, RL-2), pas celle d'un en-tête.
++        props.initialLanguage ??
++          initialScreenLanguage(
++            getLocales().map((l) => l.languageTag),
++            null,
++          ),
+       ),
+     [props.initialLanguage],
+   );
+@@ -91,7 +100,11 @@ export function EcranConnexion(props: {
+   const error = state.offline ? null : state.failure;
+ 
+   return (
+-    <PageAuth horsLigne={state.offline} texteHorsLigne={t.offline}>
++    <PageAuth
++      horsLigne={state.offline}
++      texteHorsLigne={t.offline}
++      {...(props.onLanguage ? { langue: language, surLangue: props.onLanguage } : {})}
++    >
+       {/*
+        * Le clavier ne doit jamais recouvrir le champ en cours : sur iOS il se
+        * pose PAR-DESSUS la vue, sur Android il redimensionne la fenêtre — d'où
+diff --git a/apps/mobile/src/features/identite/theme.ts b/apps/mobile/src/features/identite/theme.ts
+index c860b51..d90e36d 100644
+--- a/apps/mobile/src/features/identite/theme.ts
++++ b/apps/mobile/src/features/identite/theme.ts
+@@ -14,13 +14,14 @@
+  *   | rayon de champ | **16** | 14 |
+  *   | cases du code | **48 × 56**, écart 8 | 56 × 56, écart 12 |
+  *   | bouton principal | **collé en bas** | à la suite du contenu |
+- *   | bascule de langue | **absente** | présente |
++ *   | bascule de langue | présente *(F0.8)* | présente |
+  *
+  * Les deux derniers sont les seuls qui touchent à la STRUCTURE. Le bouton
+  * collé en bas met l'action sous le pouce ; sur un écran de cinq pouces, un
+  * bouton au fil du contenu se retrouve au milieu, là où la main ne va pas.
+- * Et la bascule de langue n'existe pas ici parce que le système en donne
+- * déjà une : l'application suit la langue de l'appareil.
++ * La bascule de langue, absente jusqu'à F0.8 (« l'application suit la langue
++ * de l'appareil »), est désormais présente : un téléphone malgache est très
++ * souvent réglé en anglais ou en français, et suivre l'appareil l'y enfermait.
+  *
+  * Les couleurs, elles, restent celles des jetons — pas les hexadécimaux de la
+  * maquette. `#6B6B6B` y sert de texte secondaire là où `@jp/ui` donne
+diff --git a/apps/mobile/src/features/profil/composants/choix.tsx b/apps/mobile/src/features/profil/composants/choix.tsx
+index daee8d7..f363aea 100644
+--- a/apps/mobile/src/features/profil/composants/choix.tsx
++++ b/apps/mobile/src/features/profil/composants/choix.tsx
+@@ -220,17 +220,21 @@ export function LigneRadio({
+   libelleAccessible,
+   choisie,
+   indice,
++  langue,
+   surAppui,
+ }: {
+   readonly texte: string;
+   readonly libelleAccessible: string;
+   readonly choisie: boolean;
+   readonly indice?: string;
++  /** F0.8 — la langue DU LIBELLÉ (« Malagasy » se lit en malagasy), iOS seulement. */
++  readonly langue?: string;
+   readonly surAppui: () => void;
+ }) {
+   return (
+     <Pressable
+       onPress={surAppui}
++      {...(langue ? { accessibilityLanguage: langue } : {})}
+       accessibilityRole="radio"
+       accessibilityState={{ checked: choisie }}
+       accessibilityLabel={libelleAccessible}
+diff --git a/apps/mobile/src/features/profil/ecrans/EcranProfil.tsx b/apps/mobile/src/features/profil/ecrans/EcranProfil.tsx
+index 959bbc9..e832914 100644
+--- a/apps/mobile/src/features/profil/ecrans/EcranProfil.tsx
++++ b/apps/mobile/src/features/profil/ecrans/EcranProfil.tsx
+@@ -45,6 +45,7 @@ import {
+   type ProfileSection,
+   type ScreenLanguage,
+   type SizeSlot,
++  initialScreenLanguage,
+ } from '@jp/identite';
+ import type { Language } from '@jp/i18n';
+ 
+@@ -52,7 +53,6 @@ import { BoutonPrincipal, ChampTexte, MessageErreur } from '../../identite/compo
+ import { PALETTE } from '../../identite/theme.js';
+ import { PageVerification, Ressort } from '../../verification/composants/cadre.js';
+ import { Barre, MessageSous } from '../../reglages/composants/blocs.js';
+-import { langueDepuisEtiquettes } from '../../../noyau/langue.js';
+ import { ordinaire } from '../../../noyau/stockage.js';
+ import {
+   CaseChoix,
+@@ -79,7 +79,13 @@ export function EcranProfil(props: {
+   const language: ScreenLanguage = useMemo(
+     () =>
+       screenLanguage(
+-        props.initialLanguage ?? langueDepuisEtiquettes(getLocales().map((l) => l.languageTag)),
++        // F0.8 — sans langue donnée, la même décision que le fournisseur
++        // (malgache pour un appareil en anglais, RL-2), pas celle d'un en-tête.
++        props.initialLanguage ??
++          initialScreenLanguage(
++            getLocales().map((l) => l.languageTag),
++            null,
++          ),
+       ),
+     [props.initialLanguage],
+   );
+diff --git a/apps/mobile/src/features/reglages/ecrans/EcranLangue.tsx b/apps/mobile/src/features/reglages/ecrans/EcranLangue.tsx
+new file mode 100644
+index 0000000..f1c6688
+--- /dev/null
++++ b/apps/mobile/src/features/reglages/ecrans/EcranLangue.tsx
+@@ -0,0 +1,87 @@
++/**
++ * « Langue » — F0.8, design §2
++ *
++ * Deux lignes, Malagasy toujours en premier, chaque nom écrit dans SA langue.
++ * **Pas de bouton « Enregistrer »** : l'écran entier change sous les yeux, c'est
++ * lui la confirmation, et l'application ne doit pas dépendre du réseau pour
++ * changer de langue (RL-6). L'envoi au compte part derrière.
++ *
++ * L'écran ne tient aucun état : langue, choix et envoi viennent du
++ * fournisseur de langue, passés par la route. Il n'y a donc ni chargement ni
++ * vide — la langue est connue avant le premier écran.
++ */
++import { StyleSheet, Text, View } from 'react-native';
++import { COLORS, SPACING, TYPOGRAPHY } from '@jp/ui';
++import {
++  LABELS,
++  LANGUAGE_LABELS,
++  SCREEN_LANGUAGES,
++  type LanguageSync,
++  type ScreenLanguage,
++} from '@jp/identite';
++
++import { PageVerification } from '../../verification/composants/cadre.js';
++import { LigneRadio } from '../../profil/composants/choix.js';
++import { Lien } from '../composants/blocs.js';
++
++export function EcranLangue(props: {
++  readonly langue: ScreenLanguage;
++  readonly sync: LanguageSync;
++  readonly connecte: boolean;
++  readonly horsLigne: boolean;
++  readonly surChoix: (l: ScreenLanguage) => void;
++  readonly surReessayer: () => void;
++  readonly surRetour: () => void;
++}) {
++  const t = LANGUAGE_LABELS[props.langue];
++  return (
++    <PageVerification
++      titre={t.languageTitle}
++      horsLigne={props.horsLigne}
++      texteHorsLigne={LABELS[props.langue].offline}
++      surRetour={props.surRetour}
++    >
++      <View
++        style={styles.groupe}
++        accessibilityRole="radiogroup"
++        accessibilityLabel={t.languageGroupA11y}
++      >
++        {SCREEN_LANGUAGES.map((l) => (
++          <LigneRadio
++            key={l}
++            texte={t.languageNameOf[l]}
++            libelleAccessible={t.languageNameOf[l]}
++            choisie={props.langue === l}
++            langue={l}
++            surAppui={() => props.surChoix(l)}
++          />
++        ))}
++      </View>
++
++      {props.connecte && props.sync === 'pending' ? (
++        <Text style={[styles.etat, styles.discret]}>{t.languagePendingOffline}</Text>
++      ) : null}
++      {props.connecte && props.sync === 'failed' ? (
++        // Pas en rouge : la moitié qui compte a réussi — la langue a changé.
++        <View style={styles.etat}>
++          <Text style={styles.texte}>{t.languageErrorSendFailed}</Text>
++          <Lien texte={t.languageRetry} surAppui={props.surReessayer} />
++        </View>
++      ) : null}
++
++      <Text style={[styles.note, styles.discret]}>
++        {props.connecte ? t.languageNote : t.languageNoteGuest}
++      </Text>
++    </PageVerification>
++  );
++}
++
++const petit = { fontSize: TYPOGRAPHY.small.size, lineHeight: TYPOGRAPHY.small.lineHeight };
++
++const styles = StyleSheet.create({
++  groupe: { marginTop: SPACING.l },
++  etat: { ...petit, marginTop: SPACING.m },
++  texte: { ...petit, color: COLORS.text },
++  discret: { color: COLORS.textSecondary },
++  note: { ...petit, marginTop: SPACING.m },
++});
+diff --git a/apps/mobile/src/features/reglages/index.ts b/apps/mobile/src/features/reglages/index.ts
+index 7ad5746..1f21d8c 100644
+--- a/apps/mobile/src/features/reglages/index.ts
++++ b/apps/mobile/src/features/reglages/index.ts
+@@ -13,3 +13,4 @@ export { EcranCompte } from './ecrans/EcranCompte.js';
+ export { EcranDesactivation } from './ecrans/EcranDesactivation.js';
+ export { EcranSuppression } from './ecrans/EcranSuppression.js';
+ export { EcranSuppressionProgrammee } from './ecrans/EcranSuppressionProgrammee.js';
++export { EcranLangue } from './ecrans/EcranLangue.js';
+diff --git a/apps/mobile/src/features/reglages/reglages.test.ts b/apps/mobile/src/features/reglages/reglages.test.ts
+index e49e2f6..47ee9d5 100644
+--- a/apps/mobile/src/features/reglages/reglages.test.ts
++++ b/apps/mobile/src/features/reglages/reglages.test.ts
+@@ -59,3 +59,25 @@ describe('F0.11 — les écrans du compte', () => {
+     }
+   });
+ });
++
++describe('F0.8 — une seule source de la langue', () => {
++  const APP = fileURLToPath(new URL('../../../app', import.meta.url));
++  const routes = (dossier: string): string[] =>
++    readdirSync(dossier, { withFileTypes: true }).flatMap((e) =>
++      e.isDirectory() ? routes(join(dossier, e.name)) : [join(dossier, e.name)],
++    );
++
++  it('la racine monte le fournisseur de langue', () => {
++    expect(readFileSync(join(APP, '_layout.tsx'), 'utf8')).toContain('<FournisseurLangue');
++  });
++
++  it('aucune route ne relit la langue de l’appareil : elle passe par useLangue', () => {
++    for (const f of routes(APP)) {
++      expect(readFileSync(f, 'utf8'), f).not.toMatch(/getLocales|langueDepuisEtiquettes/);
++    }
++  });
++
++  it('l’écran « Langue » n’a pas de bouton « Enregistrer » (design D-2)', () => {
++    expect(code('ecrans/EcranLangue.tsx')).not.toMatch(/BoutonPrincipal|BoutonDestructif/);
++  });
++});
+diff --git a/apps/mobile/src/features/verification/ecrans/EcranVerification.tsx b/apps/mobile/src/features/verification/ecrans/EcranVerification.tsx
+index 3941c05..9c0e469 100644
+--- a/apps/mobile/src/features/verification/ecrans/EcranVerification.tsx
++++ b/apps/mobile/src/features/verification/ecrans/EcranVerification.tsx
+@@ -23,12 +23,12 @@ import {
+   screenLanguage,
+   VERIFICATION_LABELS,
+   type ScreenLanguage,
++  initialScreenLanguage,
+ } from '@jp/identite';
+ import type { Language } from '@jp/i18n';
+ 
+ import { BoutonPrincipal, MessageErreur } from '../../identite/composants/champs.js';
+ import { ESPACE, PALETTE } from '../../identite/theme.js';
+-import { langueDepuisEtiquettes } from '../../../noyau/langue.js';
+ import { ordinaire } from '../../../noyau/stockage.js';
+ import { BlocStatut } from '../composants/blocs.js';
+ import { BadgeVerifie } from '../../../design/BadgeVerifie.js';
+@@ -49,7 +49,13 @@ export function EcranVerification(props: {
+   const language: ScreenLanguage = useMemo(
+     () =>
+       screenLanguage(
+-        props.initialLanguage ?? langueDepuisEtiquettes(getLocales().map((l) => l.languageTag)),
++        // F0.8 — sans langue donnée, la même décision que le fournisseur
++        // (malgache pour un appareil en anglais, RL-2), pas celle d'un en-tête.
++        props.initialLanguage ??
++          initialScreenLanguage(
++            getLocales().map((l) => l.languageTag),
++            null,
++          ),
+       ),
+     [props.initialLanguage],
+   );
+diff --git a/apps/mobile/src/noyau/LangueContexte.tsx b/apps/mobile/src/noyau/LangueContexte.tsx
+new file mode 100644
+index 0000000..f58cccb
+--- /dev/null
++++ b/apps/mobile/src/noyau/LangueContexte.tsx
+@@ -0,0 +1,197 @@
++/**
++ * La langue de l'application — F0.8, la SEULE source de la langue courante
++ *
++ * **Ce fichier n'est pas exporté par `src/noyau/index.ts`** : il importe React
++ * Native, le stockage et NetInfo, que `vitest` ne sait pas charger (même règle
++ * que `stockage.ts`, `abonnements.ts`).
++ *
++ * Monté UNE fois, par `app/_layout.tsx`. Tous les écrans le lisent : un
++ * changement de langue les re-rend tous au même instant (RL-5), et les
++ * clients API reconstruits avec la nouvelle langue envoient le nouvel
++ * `Accept-Language` — les erreurs du serveur suivent.
++ *
++ * Déroulé :
++ *   1. **Montage** — lire le choix mémorisé (magasin ordinaire) ; sinon
++ *      détecter depuis l'appareil (`initialScreenLanguage`, RL-2). Tant que la
++ *      lecture n'a pas répondu (quelques ms), un fond uni : un premier écran
++ *      dans la mauvaise langue, remplacé aussitôt, serait pire.
++ *   2. **`choisir(l)`** — mémoriser, re-rendre, annoncer dans la NOUVELLE
++ *      langue, puis envoyer au compte si une session est ouverte (RL-4).
++ *   3. **L'envoi** — UN seul à la fois. S'il se termine alors que la personne
++ *      a rechoisi entre-temps, il repart avec la dernière valeur : deux `PUT`
++ *      en vol pourraient arriver dans le désordre et laisser le compte sur
++ *      l'avant-dernière. `syncAfter` décide ensuite : fait, en attente du
++ *      réseau, échoué, ou abandonné (401).
++ *
++ * L'attente est mémorisée (`jp.preference.langue.envoi`) : elle survit à la
++ * fermeture. Elle porte l'**adresse du compte** pour lequel elle a été
++ * posée — rejouée sur un autre compte (téléphone prêté, déconnexion puis
++ * connexion de quelqu'un d'autre), elle écraserait la langue de ses factures.
++ */
++import {
++  createContext,
++  useCallback,
++  useContext,
++  useEffect,
++  useMemo,
++  useRef,
++  useState,
++  type ReactNode,
++} from 'react';
++import { AccessibilityInfo, View } from 'react-native';
++import { getLocales } from 'expo-localization';
++import {
++  initialScreenLanguage,
++  LANGUAGE_LABELS,
++  LanguageClient,
++  syncAfter,
++  type LanguageSync,
++  type ScreenLanguage,
++} from '@jp/identite';
++import { COLORS } from '@jp/ui';
++
++import { ecouterPremierPlan, ecouterReseau } from './abonnements.js';
++import { CLES } from './magasin.js';
++import { emailSession, etatSession } from './session.js';
++import { ordinaire, secret } from './stockage.js';
++
++export interface ValeurLangue {
++  readonly langue: ScreenLanguage;
++  readonly sync: LanguageSync;
++  readonly choisir: (l: ScreenLanguage) => void;
++  /** « Réessayer » après un échec d'envoi. */
++  readonly reessayer: () => void;
++}
++
++const Contexte = createContext<ValeurLangue | null>(null);
++
++export function FournisseurLangue({
++  base,
++  children,
++}: {
++  readonly base: string;
++  readonly children: ReactNode;
++}) {
++  const [langue, setLangue] = useState<ScreenLanguage | null>(null);
++  const [sync, setSync] = useState<LanguageSync>('idle');
++  const courante = useRef<ScreenLanguage>('mg');
++  const enVol = useRef(false);
++  const syncCourant = useRef(sync);
++  syncCourant.current = sync;
++
++  /**
++   * @param attenduPour l'identifiant du compte d'une attente mémorisée : si
++   *        la session ouverte est celle d'un autre compte, on n'envoie rien.
++   */
++  const envoyer = useCallback(
++    async (attenduPour?: string) => {
++      if (enVol.current) return;
++      const session = await etatSession(secret);
++      const compte = session.quoi === 'ouverte' ? await emailSession(secret) : null;
++      if (session.quoi !== 'ouverte' || (attenduPour !== undefined && attenduPour !== compte)) {
++        // Pas de compte, ou pas le bon : rien à envoyer, rien à garder.
++        setSync('idle');
++        await ordinaire.effacer(CLES.langueEnvoi);
++        return;
++      }
++      enVol.current = true;
++      // L'attente est posée AVANT l'envoi, sans être AFFICHÉE : une ligne
++      // « en attente du réseau » le temps d'un aller-retour réussi mentirait.
++      await ordinaire.ecrire(CLES.langueEnvoi, compte ?? '');
++      let envoyee: ScreenLanguage;
++      let erreur: unknown | null;
++      do {
++        envoyee = courante.current;
++        erreur = null;
++        try {
++          await new LanguageClient({ base, language: envoyee, token: () => session.token }).save(
++            envoyee,
++          );
++        } catch (e) {
++          erreur = e;
++        }
++        // Rechoisi pendant l'envoi : on renvoie la dernière valeur, sauf si
++        // l'envoi a échoué — le suivant échouerait pareil.
++      } while (erreur === null && envoyee !== courante.current);
++      enVol.current = false;
++      const suite = syncAfter(erreur);
++      setSync(suite);
++      if (suite === 'idle') await ordinaire.effacer(CLES.langueEnvoi);
++      if (suite === 'failed') {
++        AccessibilityInfo.announceForAccessibility(
++          LANGUAGE_LABELS[courante.current].languageErrorSendFailed,
++        );
++      }
++    },
++    [base],
++  );
++
++  // ── 1. Montage ────────────────────────────────────────────────────────────
++  useEffect(() => {
++    let vivant = true;
++    void Promise.all([ordinaire.lire(CLES.langue), ordinaire.lire(CLES.langueEnvoi)]).then(
++      ([memorisee, attente]) => {
++        if (!vivant) return;
++        const l = initialScreenLanguage(
++          getLocales().map((x) => x.languageTag),
++          memorisee,
++        );
++        courante.current = l;
++        setLangue(l);
++        // Une attente restée à la fermeture repart — pour SON compte seulement.
++        if (attente !== null) void envoyer(attente);
++      },
++    );
++    return () => {
++      vivant = false;
++    };
++  }, [envoyer]);
++
++  // ── 3. Relancer une attente : retour du réseau, ou retour au premier plan
++  // (un portail Wi-Fi fait échouer l'envoi sans que le réseau « revienne »).
++  useEffect(() => {
++    const relancer = () => {
++      if (syncCourant.current === 'pending') void envoyer();
++    };
++    const finReseau = ecouterReseau({ onOffline: () => undefined, onOnline: relancer });
++    const finPremierPlan = ecouterPremierPlan(relancer);
++    return () => {
++      finReseau();
++      finPremierPlan();
++    };
++  }, [envoyer]);
++
++  // ── 2. Choisir ────────────────────────────────────────────────────────────
++  const choisir = useCallback(
++    (l: ScreenLanguage) => {
++      if (l === courante.current) return;
++      courante.current = l;
++      setLangue(l);
++      void ordinaire.ecrire(CLES.langue, l);
++      // L'annonce, dans la langue qu'on vient de choisir : c'est celle que la
++      // personne veut entendre, et tout ce qui suit sera dans elle (design D-5).
++      AccessibilityInfo.announceForAccessibility(LANGUAGE_LABELS[l].languageChangedA11y);
++      void envoyer();
++    },
++    [envoyer],
++  );
++
++  const reessayer = useCallback(() => void envoyer(), [envoyer]);
++
++  const valeur = useMemo(
++    () => (langue === null ? null : { langue, sync, choisir, reessayer }),
++    [langue, sync, choisir, reessayer],
++  );
++
++  // Un fond uni plutôt que `null` : expo-router veut un arbre monté dès le
++  // premier rendu, et un écran noir d'un instant se voit.
++  if (valeur === null) return <View style={{ flex: 1, backgroundColor: COLORS.background }} />;
++  return <Contexte.Provider value={valeur}>{children}</Contexte.Provider>;
++}
++
++/** Lève hors du fournisseur : une erreur de câblage, pas un état. */
++export function useLangue(): ValeurLangue {
++  const v = useContext(Contexte);
++  if (v === null) throw new Error('useLangue() hors de <FournisseurLangue>.');
++  return v;
++}
+diff --git a/apps/mobile/src/noyau/magasin.ts b/apps/mobile/src/noyau/magasin.ts
+index 0bf1c2a..c573dfb 100644
+--- a/apps/mobile/src/noyau/magasin.ts
++++ b/apps/mobile/src/noyau/magasin.ts
+@@ -40,6 +40,10 @@ export const CLES = {
+   universVus: 'jp.univers.vus',
+   fileEcritures: 'jp.hors-ligne.file',
+   economieDonnees: 'jp.preference.economie',
++  /** La langue CHOISIE sur cet appareil (F0.8, RL-3) — absente tant qu'aucun choix explicite. */
++  langue: 'jp.preference.langue',
++  /** `'1'` : le dernier choix attend d'être envoyé au compte (hors ligne, échec). */
++  langueEnvoi: 'jp.preference.langue.envoi',
+ } as const;
+ 
+ /**
+diff --git a/apps/web/src/features/identite/screens/LoginScreen.tsx b/apps/web/src/features/identite/screens/LoginScreen.tsx
+index 66efb5b..231e6a3 100644
+--- a/apps/web/src/features/identite/screens/LoginScreen.tsx
++++ b/apps/web/src/features/identite/screens/LoginScreen.tsx
+@@ -23,6 +23,7 @@ import { OtpInputForm } from '../components/OtpInputForm.js';
+ import { PageAuth } from '../components/chrome.js';
+ import { withTime, screenLanguage, LABELS, type ScreenLanguage } from '@jp/identite';
+ import { useAuthOtp } from '../hooks/useAuthOtp.js';
++import { memoriserLangue } from '../../../langue.js';
+ 
+ const ID_ERREUR = 'jp-error-auth';
+ const ID_AIDE = 'jp-aide-auth';
+@@ -55,7 +56,16 @@ export function LoginScreen(props: {
+   };
+ 
+   return (
+-    <PageAuth language={language} offline={state.offline} onLanguage={setLanguage}>
++    <PageAuth
++      language={language}
++      offline={state.offline}
++      onLanguage={(l) => {
++        // F0.8 : la bascule est MÉMORISÉE — le prochain passage s'ouvre dans
++        // la langue choisie, pas dans celle du navigateur.
++        memoriserLangue(l);
++        setLanguage(l);
++      }}
++    >
+       <form onSubmit={soumettre} noValidate>
+         {state.step === 'email' || state.step === 'done' ? (
+           <>
+diff --git a/apps/web/src/langue.test.ts b/apps/web/src/langue.test.ts
+new file mode 100644
+index 0000000..a270fae
+--- /dev/null
++++ b/apps/web/src/langue.test.ts
+@@ -0,0 +1,55 @@
++/** F0.8 — la langue du web au démarrage, et sa mémoire */
++import { describe, expect, it } from 'vitest';
++
++import { CLE_LANGUE, langueAuDemarrage, memoriserLangue } from './langue.js';
++
++const stockage = (valeurs: Record<string, string> = {}) => ({
++  getItem: (k: string) => valeurs[k] ?? null,
++  setItem: (k: string, v: string) => {
++    valeurs[k] = v;
++  },
++});
++
++describe('F0.8 — web', () => {
++  it('le choix mémorisé l’emporte sur le navigateur', () => {
++    const s = stockage();
++    memoriserLangue('fr', s);
++    expect(langueAuDemarrage(['mg-MG'], s)).toBe('fr');
++  });
++
++  it('sans choix : le navigateur s’il parle mg ou fr, sinon le malgache', () => {
++    expect(langueAuDemarrage(['fr-FR'], stockage())).toBe('fr');
++    expect(langueAuDemarrage(['en-US'], stockage())).toBe('mg');
++  });
++
++  it('un stockage qui lève ne casse pas la page', () => {
++    const boite = {
++      getItem: () => {
++        throw new Error('bloqué');
++      },
++      setItem: () => {
++        throw new Error('bloqué');
++      },
++    };
++    expect(langueAuDemarrage(['fr-FR'], boite)).toBe('fr');
++    expect(() => memoriserLangue('mg', boite)).not.toThrow();
++    expect(CLE_LANGUE).toBe('jp.preference.langue');
++  });
++
++  it('un ACCÈS à localStorage qui lève ne casse pas non plus la page', () => {
++    const avant = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
++    Object.defineProperty(globalThis, 'localStorage', {
++      configurable: true,
++      get() {
++        throw new DOMException('bloqué', 'SecurityError');
++      },
++    });
++    try {
++      expect(langueAuDemarrage(['en-US'])).toBe('mg');
++      expect(() => memoriserLangue('fr')).not.toThrow();
++    } finally {
++      if (avant) Object.defineProperty(globalThis, 'localStorage', avant);
++      else delete (globalThis as { localStorage?: unknown }).localStorage;
++    }
++  });
++});
+diff --git a/apps/web/src/langue.ts b/apps/web/src/langue.ts
+new file mode 100644
+index 0000000..6f8091a
+--- /dev/null
++++ b/apps/web/src/langue.ts
+@@ -0,0 +1,38 @@
++/**
++ * La langue du web — F0.8
++ *
++ * Même décision que le mobile (`initialScreenLanguage` de `@jp/identite`) :
++ * un choix mémorisé l'emporte, sinon la langue du navigateur si c'est du
++ * malgache ou du français, sinon le malgache (RL-2, RL-3).
++ *
++ * `localStorage` peut lever (navigation privée de certains navigateurs, cookies
++ * bloqués) : on avale l'erreur. Un choix non mémorisé coûte un appui au
++ * prochain passage ; une page blanche coûterait la visite.
++ */
++import { initialScreenLanguage, type ScreenLanguage } from '@jp/identite';
++
++export const CLE_LANGUE = 'jp.preference.langue';
++
++export function langueAuDemarrage(
++  navigateur: readonly string[] = globalThis.navigator?.languages ?? [],
++  stockage?: Pick<Storage, 'getItem'>,
++): ScreenLanguage {
++  let memorisee: string | null = null;
++  try {
++    // L'ACCÈS à `localStorage` peut lever lui-même (Safari cookies bloqués,
++    // iframe isolée) : il est fait ici, dans le `try`, jamais en valeur par
++    // défaut d'un paramètre — sinon la page resterait blanche.
++    memorisee = (stockage ?? globalThis.localStorage)?.getItem(CLE_LANGUE) ?? null;
++  } catch {
++    memorisee = null;
++  }
++  return initialScreenLanguage(navigateur, memorisee);
++}
++
++export function memoriserLangue(l: ScreenLanguage, stockage?: Pick<Storage, 'setItem'>): void {
++  try {
++    (stockage ?? globalThis.localStorage)?.setItem(CLE_LANGUE, l);
++  } catch {
++    // Voir l'en-tête : un choix non mémorisé n'est pas une panne.
++  }
++}
+diff --git a/apps/web/src/main.tsx b/apps/web/src/main.tsx
+index 8d3c9e8..e4ebbb2 100644
+--- a/apps/web/src/main.tsx
++++ b/apps/web/src/main.tsx
+@@ -14,6 +14,7 @@ import { createRoot } from 'react-dom/client';
+ 
+ import { LoginScreen } from './features/identite/index.js';
+ import { RetourVerification } from './features/verification/index.js';
++import { langueAuDemarrage } from './langue.js';
+ 
+ const BASE_API = import.meta.env['VITE_API_BASE'] ?? 'http://127.0.0.1:3000';
+ 
+@@ -32,7 +33,8 @@ if (!racine) throw new Error('élément #racine introuvable');
+ const page = window.location.pathname.startsWith('/verification/retour') ? (
+   <RetourVerification search={window.location.search} />
+ ) : (
+-  <LoginScreen base={BASE_API} initialLanguage="mg" />
++  // F0.8 : le choix mémorisé, sinon le navigateur, sinon le malgache.
++  <LoginScreen base={BASE_API} initialLanguage={langueAuDemarrage()} />
+ );
+ 
+ createRoot(racine).render(<StrictMode>{page}</StrictMode>);
+diff --git a/docs/specs/F0.8-langue.md b/docs/specs/F0.8-langue.md
+index 77618a1..e5080a3 100644
+--- a/docs/specs/F0.8-langue.md
++++ b/docs/specs/F0.8-langue.md
+@@ -164,3 +164,52 @@ naissait dans la langue par défaut. Et l'étape prénom rappelait
+ `POST /identite/otp/verifier` avec un code **déjà consommé** par le premier
+ appel : elle rendait `OTP_EXPIRE`, et aucun compte ne recevait son prénom.
+ Elle passe désormais par `PATCH /identite/profil` avec le jeton de la session.
++
++## 11. Livré — frontend *(issue #540)*
++
++| Fichier | Ce qu'il porte | Appelé par |
++|---|---|---|
++| `packages/identite/src/language.ts` | `initialScreenLanguage(etiquettes, memorisee) → 'mg' \| 'fr'` (RL-2, RL-3), `isScreenLanguage`, `syncAfter(erreur) → 'idle' \| 'pending' \| 'failed'`, `LanguageClient.save(langue)` | les fournisseurs mobile et web |
++| `packages/identite/src/language-labels.ts` | `LANGUAGE_LABELS` fr/mg ; `languageNameOf` identique dans les deux | écran, bascule |
++| `packages/identite/src/labels.ts` | `SCREEN_LANGUAGES` repris de `settings.APP_LANGUAGES` | — |
++| `packages/identite/src/api.ts`, `hook.ts` | **correctifs** (voir §10) : `verifyCode` envoie `language` (`satisfies` le contrat) ; `setFirstName(jeton, prénom)` → `PATCH /identite/profil`, appelé par l'étape prénom au lieu d'un second `verifyCode` | l'inscription |
++| `apps/mobile/src/noyau/LangueContexte.tsx` | `FournisseurLangue`, `useLangue() → { langue, sync, choisir, reessayer }` | `app/_layout.tsx`, toutes les routes |
++| `apps/mobile/src/noyau/magasin.ts` | `CLES.langue`, `CLES.langueEnvoi` | le fournisseur |
++| `apps/mobile/src/features/identite/composants/chrome.tsx` | `PageAuth` : bascule MG / FR (`langue`, `surLangue`) | `EcranConnexion` (`onLanguage`) |
++| `apps/mobile/src/features/reglages/ecrans/EcranLangue.tsx`, `app/langue.tsx` | l'écran « Langue » | le lien bilingue de l'accueil |
++| `apps/web/src/langue.ts` | `langueAuDemarrage()`, `memoriserLangue(l)` (`localStorage`, erreurs avalées) | `main.tsx`, `LoginScreen` |
++
++**Ordre d'exécution d'un changement de langue (mobile)** : appui → `choisir(l)`
++→ `courante = l`, `setLangue(l)` (toutes les routes re-rendues ; les clients API
++reconstruits avec le nouvel `Accept-Language`) → écriture de `jp.preference.langue`
++→ annonce **dans `l`** → `envoyer()` : un seul envoi en vol ; session lue dans le
++trousseau, aucune ⇒ rien ; sinon attente mémorisée **avec l'adresse du compte**
++(`jp.preference.langue.envoi`), non affichée → `PUT /moi/langue` ; si la langue a
++été rechoisie pendant l'envoi, `PUT` de la dernière valeur → `syncAfter` : succès
++⇒ attente effacée ; hors ligne ⇒ `pending` (repart au retour du réseau, au retour
++au premier plan, ou au prochain lancement — **pour son compte seulement**) ; 401
++⇒ abandon ; autre ⇒ `failed` (« Réessayer »).
++
++| Retenu | Écarté | Pourquoi |
++|---|---|---|
++| **Un fournisseur à la racine** | chaque écran lit l'appareil (l'existant) | une seule source : le changement à chaud en découle, sans que chaque écran le sache |
++| **Rien rendu tant que le magasin n'a pas répondu** | rendre en malgache puis corriger | un premier écran dans la mauvaise langue, remplacé aussitôt, se voit |
++| **L'attente d'envoi mémorisée** | en mémoire seulement | fermer l'application hors ligne perdrait l'envoi : la facture suivante partirait dans l'ancienne langue |
++| **Un 401 abandonne l'envoi** | le rejouer après la prochaine connexion | le compte suivant peut être celui de quelqu'un d'autre (téléphone prêté) |
++| **Web : `localStorage`** | un cookie | rien à envoyer au serveur ; le navigateur seul en a besoin |
++| **Un seul envoi en vol**, relancé avec la dernière valeur | un numéro de choix qui jette les réponses dépassées | deux `PUT` en vol peuvent arriver dans le désordre : jeter la réponse n'annule pas l'écriture *(revue)* |
++| **L'attente porte l'adresse du compte** | un simple drapeau | Alice change la langue, l'envoi échoue, Bob se connecte sur le même téléphone : le drapeau seul aurait écrit la langue d'Alice sur le compte de Bob *(revue)* |
++| **« En attente » affiché seulement hors ligne** | l'état posé avant chaque envoi | la ligne « votre compte sera mis à jour au retour du réseau » s'affichait le temps de chaque envoi réussi *(revue)* |
++| **Fond uni pendant la lecture du magasin** | `null` | un écran noir d'un instant se voit, et expo-router veut un arbre monté *(revue)* |
++
++**Écarts au design, dits.**
++- La bascule de connexion mobile rend `LABELS.languageOf` (« MG » / « FR ») à
++  l'écran et lit le nom complet — comme demandé ; le web garde « MG » / « FR »
++  sans `aria-label` (suggestion du design, non reprise ici pour ne pas toucher
++  au web de F0.1 au-delà de la mémorisation).
++- `PageVerification` écrit toujours « Retour » en dur : dette de F0.6, signalée.
++- Une erreur de serveur déjà affichée reste dans l'ancienne langue jusqu'à la
++  requête suivante.
++- Pas de test de rendu ni du fournisseur (modules natifs) ; les décisions sont
++  testées dans `@jp/identite` et `apps/web` ; `reglages.test.ts` vérifie que la
++  racine monte le fournisseur et qu'aucune route ne relit l'appareil.
+diff --git a/packages/identite/src/api.test.ts b/packages/identite/src/api.test.ts
+index 678213a..8ffc9e2 100644
+--- a/packages/identite/src/api.test.ts
++++ b/packages/identite/src/api.test.ts
+@@ -8,6 +8,8 @@
+  */
+ import { describe, expect, it } from 'vitest';
+ 
++import { auth } from '@jp/contracts';
++
+ import { IdentityClient, Offline } from './api.js';
+ 
+ // ── Un faux `fetch`, injecté plutôt que simulé ───────────────────────────────
+@@ -118,9 +120,37 @@ describe('F0.1 — le client d’identité', () => {
+     expect(appels[0]?.body).toEqual({
+       email: 'hanta.r@gmail.com',
+       code: '482153',
+-      langue: 'fr',
++      language: 'fr',
++    });
++  });
++
++  it('F0.8 — le prénom part par PATCH /identite/profil, avec le jeton de la session', async () => {
++    const { f, appels } = fauxFetch([
++      {
++        statut: 200,
++        body: { id: 'u', email: 'hanta.r@gmail.com', firstName: 'Hanta', lastName: null },
++      },
++    ]);
++    const client = new IdentityClient({ base: '', fetch: f, newKey: () => 'k' });
++    const r = await client.setFirstName('jeton', 'Hanta');
++    expect(r.firstName).toBe('Hanta');
++    expect(appels[0]).toMatchObject({ url: '/identite/profil', body: { firstName: 'Hanta' } });
++    expect(appels[0]?.headers).toMatchObject({
++      Authorization: 'Bearer jeton',
++      'Idempotency-Key': 'k',
+     });
+   });
++
++  it('F0.8 — envoie les clés du contrat : `language` et `firstName`, lues par le serveur', async () => {
++    const { f, appels } = fauxFetch([{ statut: 200, body: SESSION_NOUVELLE }]);
++    const client = new IdentityClient({ base: '', fetch: f, language: 'mg' });
++    await client.verifyCode({ email: 'hanta.r@gmail.com', code: '482153', firstName: 'Hanta' });
++    const corps = appels[0]?.body as Record<string, unknown>;
++    expect(corps).toMatchObject({ language: 'mg', firstName: 'Hanta' });
++    // Le schéma du serveur accepte ce corps et en garde bien les deux valeurs.
++    const lu = auth.verifyOtpSchema.parse(corps);
++    expect(lu).toMatchObject({ language: 'mg', firstName: 'Hanta' });
++  });
+ });
+ 
+ // ─────────────────────────────────────────────────────────────────────────────
+diff --git a/packages/identite/src/api.ts b/packages/identite/src/api.ts
+index dd5d0c6..88bcb66 100644
+--- a/packages/identite/src/api.ts
++++ b/packages/identite/src/api.ts
+@@ -84,25 +84,49 @@ export class IdentityClient {
+   async verifyCode(params: {
+     readonly email: string;
+     readonly code: string;
+-    readonly prenom?: string;
++    readonly firstName?: string;
+   }): Promise<auth.SessionResponse> {
+-    const body: Record<string, unknown> = {
++    // Les CLÉS du contrat, pas celles de l'écran : `language` et `firstName`
++    // (`auth.verifyOtpSchema`). Jusqu'à F0.8 ce client envoyait `langue` et
++    // `prenom`, que le schéma — non strict — ignorait en silence : chaque
++    // compte naissait dans la langue par défaut, sans prénom. `satisfies`
++    // fait désormais échouer la compilation sur une clé que le contrat ne
++    // connaît pas.
++    const body = {
+       email: params.email,
+       code: params.code,
+-      langue: this.language,
+-    };
+-    if (params.prenom !== undefined) body['prenom'] = params.prenom;
++      language: this.language,
++      ...(params.firstName !== undefined ? { firstName: params.firstName } : {}),
++    } satisfies Partial<auth.VerifyOtpSchema>;
+ 
+     const brut = await this.post('/identite/otp/verifier', body);
+     return auth.SessionResponseSchema.parse(brut);
+   }
+ 
+-  private async post(path: string, body: unknown): Promise<unknown> {
++  /**
++   * Étape 3 — le prénom d'un compte qui vient de naître, par
++   * `PATCH /identite/profil` avec le jeton de la session tout juste ouverte.
++   *
++   * **Pourquoi pas un second `verifyCode`** (ce que faisait F0.1) : le premier
++   * appel a CONSOMMÉ le code et créé le compte ; le rejouer rendait
++   * `OTP_EXPIRE`, et l'étape prénom échouait toujours (défaut trouvé en F0.8).
++   */
++  async setFirstName(token: string, firstName: string): Promise<auth.ProfileResponse> {
++    const brut = await this.post('/identite/profil', { firstName }, { method: 'PATCH', token });
++    return auth.ProfileResponseSchema.parse(brut);
++  }
++
++  private async post(
++    path: string,
++    body: unknown,
++    options: { readonly method?: string; readonly token?: string } = {},
++  ): Promise<unknown> {
+     let response: Response;
+     try {
+       response = await this.f(`${this.options.base}${path}`, {
+-        method: 'POST',
++        method: options.method ?? 'POST',
+         headers: {
++          ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+           'Content-Type': 'application/json',
+           [HEADERS.language]: this.language,
+           // La clé est posée ICI et nulle part ailleurs : un écran qui
+diff --git a/packages/identite/src/hook.ts b/packages/identite/src/hook.ts
+index f43e54a..0128d6f 100644
+--- a/packages/identite/src/hook.ts
++++ b/packages/identite/src/hook.ts
+@@ -59,7 +59,7 @@ export type NetworkSubscription = (evenements: {
+ 
+ export interface FlowOptions {
+   /** Construit par l'application — c'est elle qui connaît l'URL de base. */
+-  readonly client: Pick<IdentityClient, 'requestCode' | 'verifyCode'>;
++  readonly client: Pick<IdentityClient, 'requestCode' | 'verifyCode' | 'setFirstName'>;
+   readonly subscribeNetwork?: NetworkSubscription;
+   /**
+    * Appelé une fois la session ouverte ET le prénom connu.
+@@ -145,23 +145,46 @@ export function useAuthOtp(options: FlowOptions) {
+     }
+   }, [state.email]);
+ 
+-  const verifyCode = useCallback(
+-    async (prenom?: string) => {
++  const verifyCode = useCallback(async () => {
++    dispatch({ type: 'submitStarted' });
++    try {
++      const session = await ref.current.client.verifyCode({
++        email: state.email.trim(),
++        code: assembledCode(state.boxes),
++      });
++      dispatch({ type: 'sessionOpened', session });
++      if (session.user.firstName !== null) ref.current.onSession?.(session);
++    } catch (error) {
++      if (error instanceof Offline) dispatch({ type: 'wentOffline' });
++      else dispatch({ type: 'failed', failure: failureFrom(error) });
++    }
++  }, [state.email, state.boxes]);
++
++  /**
++   * L'étape prénom — sur la session DÉJÀ ouverte par le code.
++   *
++   * Jusqu'à F0.8, elle rappelait `verifyCode` avec le même code : consommé au
++   * premier appel, il rendait `OTP_EXPIRE`, et aucun compte ne recevait jamais
++   * son prénom. Le prénom part maintenant par `PATCH /identite/profil`, avec le
++   * jeton que le premier appel a rendu.
++   */
++  const saveFirstName = useCallback(
++    async (prenom: string) => {
++      const session = state.session;
++      if (session === null) return;
+       dispatch({ type: 'submitStarted' });
+       try {
+-        const session = await ref.current.client.verifyCode({
+-          email: state.email.trim(),
+-          code: assembledCode(state.boxes),
+-          ...(prenom ? { firstName: prenom.trim() } : {}),
+-        });
+-        dispatch({ type: 'sessionOpened', session });
+-        if (session.user.firstName !== null) ref.current.onSession?.(session);
++        const nom = prenom.trim();
++        await ref.current.client.setFirstName(session.token, nom);
++        const complete = { ...session, user: { ...session.user, firstName: nom } };
++        dispatch({ type: 'sessionOpened', session: complete });
++        ref.current.onSession?.(complete);
+       } catch (error) {
+         if (error instanceof Offline) dispatch({ type: 'wentOffline' });
+         else dispatch({ type: 'failed', failure: failureFrom(error) });
+       }
+     },
+-    [state.email, state.boxes],
++    [state.session],
+   );
+ 
+   // ── Auto-vérification au sixième chiffre (EP00 §4) ────────────────────────
+@@ -187,8 +210,8 @@ export function useAuthOtp(options: FlowOptions) {
+     if (!canSubmit(state)) return;
+     if (state.step === 'email') void requestCode();
+     else if (state.step === 'code') void verifyCode();
+-    else if (state.step === 'firstName') void verifyCode(state.firstName);
+-  }, [state, requestCode, verifyCode]);
++    else if (state.step === 'firstName') void saveFirstName(state.firstName);
++  }, [state, requestCode, verifyCode, saveFirstName]);
+ 
+   const resend = useCallback(() => {
+     if (!canResend(state, Date.now())) return;
+diff --git a/packages/identite/src/index.ts b/packages/identite/src/index.ts
+index 03f186a..d134f3a 100644
+--- a/packages/identite/src/index.ts
++++ b/packages/identite/src/index.ts
+@@ -58,3 +58,7 @@ export * from './profile-labels.js';
+ export * from './profile-api.js';
+ export * from './profile-flow.js';
+ export * from './profile-hook.js';
++
++/** F0.8 — le choix de langue : la décision au lancement, l'envoi au compte. */
++export * from './language-labels.js';
++export * from './language.js';
+diff --git a/packages/identite/src/labels.ts b/packages/identite/src/labels.ts
+index 0a980a4..79041e9 100644
+--- a/packages/identite/src/labels.ts
++++ b/packages/identite/src/labels.ts
+@@ -12,10 +12,15 @@
+  * La bascule n'offre que MG et FR. Une personne arrivée en anglais lit le
+  * français — la langue écrite courante à Madagascar.
+  */
++import { settings } from '@jp/contracts';
+ import type { Language } from '@jp/i18n';
+ 
+-export const SCREEN_LANGUAGES = ['mg', 'fr'] as const;
+-export type ScreenLanguage = (typeof SCREEN_LANGUAGES)[number];
++/**
++ * Les langues de l'écran. Depuis F0.8, la liste vient du contrat
++ * (`settings.APP_LANGUAGES`) : c'est aussi ce que `PUT /moi/langue` accepte.
++ */
++export const SCREEN_LANGUAGES = settings.APP_LANGUAGES;
++export type ScreenLanguage = settings.AppLanguage;
+ 
+ export function screenLanguage(language: Language): ScreenLanguage {
+   return language === 'mg' ? 'mg' : 'fr';
+diff --git a/packages/identite/src/language-labels.ts b/packages/identite/src/language-labels.ts
+new file mode 100644
+index 0000000..cca2347
+--- /dev/null
++++ b/packages/identite/src/language-labels.ts
+@@ -0,0 +1,65 @@
++/**
++ * Les libellés du choix de langue — F0.8, repris du design
++ * *(docs/design/F0.8-langue.md §4)*
++ *
++ * ⚠ **Le malgache est proposé, non certifié** — « rindranasa », « faktiora »,
++ * « Avereno » en particulier.
++ *
++ * `languageNameOf` est **identique dans les deux catalogues** : chaque nom de
++ * langue est écrit dans sa propre langue. C'est le repère de quelqu'un tombé
++ * sur un écran qu'il ne lit pas — traduit, le seul mot qui pourrait le sauver
++ * serait dans la langue qu'il ne lit pas. Un test le vérifie.
++ *
++ * Réutilisés, pas dupliqués : `LABELS[l].languageOf` (« MG » / « FR ») et
++ * `LABELS[l].offline`.
++ */
++import type { ScreenLanguage } from './labels.js';
++
++export interface LanguageLabels {
++  readonly languageTitle: string;
++  readonly languageEntry: string;
++  readonly languageNameOf: Readonly<Record<ScreenLanguage, string>>;
++  readonly languageGroupA11y: string;
++  readonly languageSwitchA11y: string;
++  readonly languageRetry: string;
++  readonly languageNote: string;
++  readonly languageNoteGuest: string;
++  readonly languagePendingOffline: string;
++  readonly languageErrorSendFailed: string;
++  readonly languageChangedA11y: string;
++}
++
++const NOMS = { mg: 'Malagasy', fr: 'Français' } as const;
++
++const MG: LanguageLabels = {
++  languageTitle: 'Fiteny',
++  languageEntry: 'Fiteny · Langue',
++  languageNameOf: NOMS,
++  languageGroupA11y: 'Fitenin’ny rindranasa',
++  languageSwitchA11y: 'Fitenin’ny efijery',
++  languageRetry: 'Avereno',
++  languageNote: 'Io fiteny io no hampiasaina amin’ny fampandrenesana sy ny faktiora.',
++  languageNoteGuest: 'Ho an’ity finday ity io safidy io.',
++  languagePendingOffline:
++    'Efa miasa amin’ity finday ity. Havaozina ny kaontinao rehefa tafaverina ny fifandraisana.',
++  languageErrorSendFailed:
++    'Efa miasa amin’ity finday ity, fa mbola tsy voaova ao amin’ny kaontinao.',
++  languageChangedA11y: 'Amin’ny teny malagasy izao ny rindranasa.',
++};
++
++const FR: LanguageLabels = {
++  languageTitle: 'Langue',
++  languageEntry: 'Langue · Fiteny',
++  languageNameOf: NOMS,
++  languageGroupA11y: 'Langue de l’application',
++  languageSwitchA11y: 'Langue de l’écran',
++  languageRetry: 'Réessayer',
++  languageNote: 'Les notifications et les factures utiliseront cette langue.',
++  languageNoteGuest: 'Ce choix vaut pour ce téléphone.',
++  languagePendingOffline:
++    'Appliqué sur ce téléphone. Votre compte sera mis à jour au retour du réseau.',
++  languageErrorSendFailed: 'Appliqué sur ce téléphone, mais pas encore sur votre compte.',
++  languageChangedA11y: 'L’application est maintenant en français.',
++};
++
++export const LANGUAGE_LABELS: Readonly<Record<ScreenLanguage, LanguageLabels>> = { mg: MG, fr: FR };
+diff --git a/packages/identite/src/language.test.ts b/packages/identite/src/language.test.ts
+new file mode 100644
+index 0000000..dcbd9b3
+--- /dev/null
++++ b/packages/identite/src/language.test.ts
+@@ -0,0 +1,74 @@
++/** F0.8 — le choix de langue, sans écran */
++import { describe, expect, it } from 'vitest';
++
++import { Offline } from './api.js';
++import { ApiRequestFailed } from './http.js';
++import { initialScreenLanguage, isScreenLanguage, LanguageClient, syncAfter } from './language.js';
++import { LANGUAGE_LABELS } from './language-labels.js';
++import { SCREEN_LANGUAGES } from './labels.js';
++
++describe('F0.8 — la langue au lancement', () => {
++  it.each([
++    [['mg-MG', 'fr-FR'], null, 'mg'],
++    [['fr-FR'], null, 'fr'],
++    [['fr-MG', 'mg-MG'], null, 'fr'],
++    [['en-US', 'fr-FR'], null, 'fr'],
++    [['en-US'], null, 'mg'],
++    [[], null, 'mg'],
++    [['de-DE'], null, 'mg'],
++    [['fr-FR'], 'mg', 'mg'],
++    [['mg-MG'], 'fr', 'fr'],
++    [['fr-FR'], 'en', 'fr'],
++    [['en-US'], 'n’importe', 'mg'],
++  ] as const)('appareil %j, mémorisé %s → %s', (tags, memorisee, attendu) => {
++    expect(initialScreenLanguage(tags, memorisee)).toBe(attendu);
++  });
++
++  it('seules mg et fr sont des langues d’écran', () => {
++    expect(SCREEN_LANGUAGES).toEqual(['mg', 'fr']);
++    expect(isScreenLanguage('en')).toBe(false);
++  });
++});
++
++describe('F0.8 — l’envoi au compte', () => {
++  it('succès → rien à faire ; hors ligne → en attente ; refus → échec', () => {
++    expect(syncAfter(null)).toBe('idle');
++    expect(syncAfter(new Offline('x'))).toBe('pending');
++    expect(syncAfter(new ApiRequestFailed(500, null))).toBe('failed');
++    expect(syncAfter(new ApiRequestFailed(400, null))).toBe('failed');
++  });
++
++  it('un 401 abandonne l’envoi : il ne sera pas rejoué dans le compte suivant', () => {
++    expect(syncAfter(new ApiRequestFailed(401, null))).toBe('idle');
++  });
++
++  it('PUT /moi/langue avec la langue et la clé', async () => {
++    const appels: { method: string | undefined; body: unknown; url: string }[] = [];
++    const f = (async (url: string, init?: RequestInit) => {
++      appels.push({ url, method: init?.method, body: JSON.parse(String(init?.body)) });
++      return { ok: true, status: 200, json: async () => ({ langue: 'fr' }) } as Response;
++    }) as unknown as typeof fetch;
++    expect(await new LanguageClient({ base: '', fetch: f }).save('fr')).toEqual({ langue: 'fr' });
++    expect(appels[0]).toEqual({ url: '/moi/langue', method: 'PUT', body: { langue: 'fr' } });
++  });
++});
++
++describe('F0.8 — les libellés', () => {
++  it('mêmes clés ; les noms de langue identiques dans les deux catalogues', () => {
++    expect(Object.keys(LANGUAGE_LABELS.mg).sort()).toEqual(Object.keys(LANGUAGE_LABELS.fr).sort());
++    expect(LANGUAGE_LABELS.mg.languageNameOf).toEqual(LANGUAGE_LABELS.fr.languageNameOf);
++    expect(LANGUAGE_LABELS.fr.languageNameOf).toEqual({ mg: 'Malagasy', fr: 'Français' });
++  });
++
++  it('l’annonce nomme la langue du catalogue qui la porte', () => {
++    expect(LANGUAGE_LABELS.fr.languageChangedA11y).toMatch(/français/);
++    expect(LANGUAGE_LABELS.mg.languageChangedA11y).toMatch(/malagasy/);
++  });
++
++  it.each(['languageTitle', 'languageEntry', 'languageRetry', 'languageSwitchA11y'] as const)(
++    '%s tient dans 1,3 × le français',
++    (k) => {
++      expect(LANGUAGE_LABELS.mg[k].length / LANGUAGE_LABELS.fr[k].length).toBeLessThanOrEqual(1.3);
++    },
++  );
++});
+diff --git a/packages/identite/src/language.ts b/packages/identite/src/language.ts
+new file mode 100644
+index 0000000..e2e0e78
+--- /dev/null
++++ b/packages/identite/src/language.ts
+@@ -0,0 +1,86 @@
++/**
++ * Le choix de langue — F0.8, sans écran
++ *
++ * Deux décisions pures et un client :
++ *
++ *   · `initialScreenLanguage` — quelle langue au lancement (RL-2, RL-3) ;
++ *   · `syncAfter` — que devient l'envoi au compte après une réponse (RL-4,
++ *     RL-6) ;
++ *   · `LanguageClient.save` — `PUT /moi/langue`.
++ *
++ * Le fournisseur de chaque application (mobile : `noyau/LangueContexte.tsx`)
++ * tient l'état et l'appareil ; les règles sont ici, une fois.
++ */
++import { settings } from '@jp/contracts';
++
++import { Offline } from './api.js';
++import { ApiRequestFailed, createCaller, type ClientOptions } from './http.js';
++import { SCREEN_LANGUAGES, type ScreenLanguage } from './labels.js';
++
++/** Une chaîne lue dans un magasin est-elle une langue d'écran ? */
++export function isScreenLanguage(v: unknown): v is ScreenLanguage {
++  return typeof v === 'string' && (SCREEN_LANGUAGES as readonly string[]).includes(v);
++}
++
++/**
++ * La langue au lancement.
++ *
++ * 1. Un choix **mémorisé** l'emporte toujours (RL-3).
++ * 2. Sinon, la première des étiquettes de l'appareil (dans son ordre de
++ *    préférence) qui est du malgache ou du français.
++ * 3. Sinon — anglais, autre, rien — **le malgache** (RL-2).
++ *
++ * Ce n'est PAS `languageFromHeader` de `@jp/i18n` : lui retombe sur le
++ * français, parce qu'il répond à une autre question — que rendre à un en-tête
++ * illisible, pour n'importe quel client. Ici on choisit pour une personne,
++ * sur un téléphone malgache souvent réglé en anglais.
++ */
++export function initialScreenLanguage(
++  etiquettesAppareil: readonly string[],
++  memorisee: string | null,
++): ScreenLanguage {
++  if (isScreenLanguage(memorisee)) return memorisee;
++  for (const e of etiquettesAppareil) {
++    const code = e.trim().toLowerCase().slice(0, 2);
++    if (isScreenLanguage(code)) return code;
++  }
++  return 'mg';
++}
++
++/**
++ * L'état de l'envoi au compte.
++ *   · `idle` — rien à envoyer (ou déjà envoyé) ;
++ *   · `pending` — le choix attend le réseau (hors ligne) ;
++ *   · `failed` — le serveur a refusé ou est tombé : « Réessayer ».
++ */
++export type LanguageSync = 'idle' | 'pending' | 'failed';
++
++/**
++ * Après un envoi, l'état suivant.
++ *
++ * **Un 401 abandonne l'envoi**, il ne le garde pas pour après la connexion :
++ * rejouer un choix fait sur ce téléphone dans le compte de la personne qui se
++ * connectera ensuite — peut-être une autre — écraserait la langue de ses
++ * factures *(spec §2, « un téléphone prêté »)*.
++ */
++export function syncAfter(error: unknown | null): LanguageSync {
++  if (error === null) return 'idle';
++  if (error instanceof Offline) return 'pending';
++  if (error instanceof ApiRequestFailed && error.status === 401) return 'idle';
++  return 'failed';
++}
++
++export class LanguageClient {
++  private readonly call: ReturnType<typeof createCaller>;
++
++  constructor(options: ClientOptions) {
++    this.call = createCaller(options);
++  }
++
++  /** `PUT /moi/langue` — idempotent : rejouer la dernière valeur suffit. */
++  async save(langue: ScreenLanguage): Promise<settings.LanguageResponse> {
++    return settings.LanguageResponseSchema.parse(
++      await this.call('PUT', settings.PATHS.langue, { langue }),
++    );
++  }
++}
+-- 
+2.43.0
+

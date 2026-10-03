@@ -1,0 +1,213 @@
+From 23475be88a7c13bd100de9cfbff0a1c0c734b67a Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 16:00:25 +0300
+Subject: [PATCH 3/6] =?UTF-8?q?feat(bdd):=20F1.18=20=E2=80=94=20forme=20de?=
+ =?UTF-8?q?s=20mesures=20en=20CHECK,=20=C2=AB=20mesur=C3=A9=20=C2=BB=20ten?=
+ =?UTF-8?q?u=20par=20un=20d=C3=A9clencheur=20(#83)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- les colonnes existaient (état, mesures, has_measurements) ; personne ne
+  les tenait ;
+- CHECK article_mesures_forme : un objet, les cinq points connus, des
+  centimètres entiers de 1 à 300 — la forme, pas les bornes par gabarit,
+  qui dépendent de la catégorie (écarté : un CHECK par catégorie, la liste
+  de référence évoluera avec F1.4) ;
+- déclencheur article_a_mesures : has_measurements recalculé à chaque
+  écriture, même brute ; reprise des lignes existantes.
+
+Revue : jsonpath en mode strict — en lax, un filtre déroule un tableau,
+{"chest": [92]} passait.
+
+Closes #83
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/bdd-fiche-enrichie.md              |  8 +++
+ apps/api/test/fiche-enrichie-schema.test.ts   | 60 +++++++++++++++++++
+ docs/specs/F1.18-fiche-enrichie.md            |  7 +++
+ .../down.sql                                  |  8 +++
+ .../migration.sql                             | 41 +++++++++++++
+ prisma/schema.prisma                          |  4 +-
+ 6 files changed, 127 insertions(+), 1 deletion(-)
+ create mode 100644 .changeset/bdd-fiche-enrichie.md
+ create mode 100644 apps/api/test/fiche-enrichie-schema.test.ts
+ create mode 100644 prisma/migrations/20261015100000_f1_18_fiche_enrichie/down.sql
+ create mode 100644 prisma/migrations/20261015100000_f1_18_fiche_enrichie/migration.sql
+
+diff --git a/.changeset/bdd-fiche-enrichie.md b/.changeset/bdd-fiche-enrichie.md
+new file mode 100644
+index 0000000..7f8c1e5
+--- /dev/null
++++ b/.changeset/bdd-fiche-enrichie.md
+@@ -0,0 +1,8 @@
++---
++'@jp/api': minor
++---
++
++# F1.18 — base de la fiche enrichie
++
++Issue #83. Forme des mesures garantie par la base, « mesuré » tenu par un
++déclencheur.
+diff --git a/apps/api/test/fiche-enrichie-schema.test.ts b/apps/api/test/fiche-enrichie-schema.test.ts
+new file mode 100644
+index 0000000..a53dcf3
+--- /dev/null
++++ b/apps/api/test/fiche-enrichie-schema.test.ts
+@@ -0,0 +1,60 @@
++/** F1.18 — ce que la base garantit des mesures (RF-3, D3) */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++
++let base: BaseDeTest;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++});
++
++afterAll(async () => {
++  await base?.arreter();
++});
++
++async function unArticle() {
++  const u = await base.prisma.user.create({ data: { email: `fe-${crypto.randomUUID()}@jp.mg` } });
++  const s = await base.prisma.shop.create({
++    data: { userId: u.id, name: 'B', slug: `fe-${crypto.randomUUID()}` },
++  });
++  return base.prisma.article.create({
++    data: { shopId: s.id, universeKey: 'mode', name: 'Robe', priceAriary: 1000 },
++  });
++}
++
++const ecrire = (id: string, mesures: unknown) =>
++  base.appli.query<{ has_measurements: boolean }>(
++    `UPDATE article SET measurements = $2::jsonb WHERE id = $1 RETURNING has_measurements`,
++    [id, mesures === null ? null : JSON.stringify(mesures)],
++  );
++
++describe('F1.18 — « mesuré » tenu par la base (RF-3)', () => {
++  it('vrai avec un point, faux sans ; une écriture à la main ne le force pas', async () => {
++    const a = await unArticle();
++    expect((await ecrire(a.id, { chest: 92 })).rows[0]?.has_measurements).toBe(true);
++    expect((await ecrire(a.id, {})).rows[0]?.has_measurements).toBe(false);
++    expect((await ecrire(a.id, null)).rows[0]?.has_measurements).toBe(false);
++    const { rows } = await base.appli.query<{ has_measurements: boolean }>(
++      `UPDATE article SET has_measurements = true WHERE id = $1 RETURNING has_measurements`,
++      [a.id],
++    );
++    expect(rows[0]?.has_measurements).toBe(false);
++  });
++});
++
++describe('F1.18 — la forme des mesures (D3)', () => {
++  it.each([
++    ['un tableau', [92]],
++    ['un texte', { chest: '92' }],
++    ['une clé inventée', { bras: 40 }],
++    ['un décimal', { chest: 92.5 }],
++    ['zéro', { chest: 0 }],
++    ['au-delà de 300', { chest: 301 }],
++    // Revue — le mode `lax` de jsonpath déroulait ces deux-là.
++    ['une valeur en tableau', { chest: [92] }],
++    ['un tableau vide', { chest: [] }],
++  ])('%s : refusé', async (_quoi, mesures) => {
++    const a = await unArticle();
++    await expect(ecrire(a.id, mesures)).rejects.toMatchObject({ code: '23514' });
++  });
++});
+diff --git a/docs/specs/F1.18-fiche-enrichie.md b/docs/specs/F1.18-fiche-enrichie.md
+index 6b46602..232b048 100644
+--- a/docs/specs/F1.18-fiche-enrichie.md
++++ b/docs/specs/F1.18-fiche-enrichie.md
+@@ -131,3 +131,10 @@ qu'il est pur et partagé par l'API et les deux écrans : `MEASURE_KEYS`,
+ `CLOTHING_CONDITIONS`, `avertissementsPublication` (`few_photos` sous
+ 3 photos). Tests : `measure.test.ts` (11), dont la cohérence des gabarits
+ avec la liste de catégories.
++
++**Base (#83).** Migration `20261015100000_f1_18_fiche_enrichie` (+
++`down.sql`) : `CHECK article_mesures_forme` (un objet, les cinq points
++connus seulement, des entiers de 1 à 300) ; déclencheur
++`article_a_mesures` qui tient `has_measurements` — une écriture à la main
++ne le force pas ; reprise des lignes existantes. Tests :
++`test/fiche-enrichie-schema.test.ts` (7).
+diff --git a/prisma/migrations/20261015100000_f1_18_fiche_enrichie/down.sql b/prisma/migrations/20261015100000_f1_18_fiche_enrichie/down.sql
+new file mode 100644
+index 0000000..f17b7f2
+--- /dev/null
++++ b/prisma/migrations/20261015100000_f1_18_fiche_enrichie/down.sql
+@@ -0,0 +1,8 @@
++-- Inverse de 20261015100000_f1_18_fiche_enrichie/migration.sql.
++-- À jouer à la main (psql, propriétaire), puis :
++--   DELETE FROM _prisma_migrations WHERE migration_name = '20261015100000_f1_18_fiche_enrichie';
++BEGIN;
++DROP TRIGGER article_a_mesures ON "article";
++DROP FUNCTION article_a_mesures();
++ALTER TABLE "article" DROP CONSTRAINT "article_mesures_forme";
++COMMIT;
+diff --git a/prisma/migrations/20261015100000_f1_18_fiche_enrichie/migration.sql b/prisma/migrations/20261015100000_f1_18_fiche_enrichie/migration.sql
+new file mode 100644
+index 0000000..f08f1f0
+--- /dev/null
++++ b/prisma/migrations/20261015100000_f1_18_fiche_enrichie/migration.sql
+@@ -0,0 +1,41 @@
++-- F1.18 — fiche enrichie : état, mesures réelles, photos (issue #83).
++-- Spec : docs/specs/F1.18-fiche-enrichie.md §2 RF-2, RF-3, §3 D3.
++--
++-- `clothing_condition`, `measurements` et `has_measurements` existent
++-- (étapes 2a / 2b4). Personne ne les tenait : cette migration pose ce que
++-- la base peut garantir. Les BORNES par gabarit restent applicatives
++-- (`@jp/contracts/measure.ts`, D1) : elles dépendent de la catégorie, liste
++-- de référence qui évoluera avec F1.4.
++
++-- D3 — la forme : un objet, des points connus, des centimètres entiers
++-- positifs (≤ 300, la plus large borne de la forme). Une écriture brute
++-- qui glisserait un tableau, un texte ou une clé inventée est refusée.
++ALTER TABLE "article" ADD CONSTRAINT "article_mesures_forme" CHECK (
++  "measurements" IS NULL OR (
++    jsonb_typeof("measurements") = 'object'
++    AND ("measurements" - ARRAY['shoulders', 'chest', 'waist', 'hips', 'length']) = '{}'::jsonb
++    AND NOT jsonb_path_exists(
++      "measurements",
++      -- `strict` (revue) : en mode `lax` par défaut, un filtre DÉROULE un
++      -- tableau — `{"chest": [92]}` passerait, et `{"chest": []}` aussi.
++      'strict $.* ? (@.type() != "number" || @ < 1 || @ > 300 || @ != @.floor())'
++    )
++  )
++);
++
++-- RF-3 — « mesuré » est calculé, jamais saisi : au moins un point posé.
++CREATE FUNCTION article_a_mesures() RETURNS trigger LANGUAGE plpgsql AS $$
++BEGIN
++  NEW.has_measurements := NEW.measurements IS NOT NULL AND NEW.measurements <> '{}'::jsonb;
++  RETURN NEW;
++END;
++$$;
++
++CREATE TRIGGER article_a_mesures
++  BEFORE INSERT OR UPDATE OF measurements, has_measurements ON "article"
++  FOR EACH ROW EXECUTE FUNCTION article_a_mesures();
++
++-- Reprise : les lignes existantes, recalculées une fois.
++UPDATE "article"
++   SET "has_measurements" = ("measurements" IS NOT NULL AND "measurements" <> '{}'::jsonb)
++ WHERE "has_measurements" <> ("measurements" IS NOT NULL AND "measurements" <> '{}'::jsonb);
+diff --git a/prisma/schema.prisma b/prisma/schema.prisma
+index f95577c..c062e8c 100644
+--- a/prisma/schema.prisma
++++ b/prisma/schema.prisma
+@@ -1201,7 +1201,9 @@ model Article {
+   /// Épaules, poitrine, taille, longueur (R-H4). **Sans essayage, les mesures
+   /// remplacent le fait de toucher le vêtement.**
+   measurements    Json?              @map("measurements")
+-  /// Dénormalisé : sert le tri par pertinence, sans lire le JSON.
++  /// Dénormalisé : sert le tri par pertinence, sans lire le JSON. **Tenu par
++  /// le déclencheur `article_a_mesures`** (F1.18 RF-3) : jamais écrit à la main.
++  /// Forme des mesures garantie par `CHECK article_mesures_forme`.
+   hasMeasurements Boolean            @default(false) @map("has_measurements")
+ 
+   category   Category? @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+-- 
+2.43.0
+

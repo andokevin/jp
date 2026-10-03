@@ -1,0 +1,143 @@
+From afaa1959f6e92a4db53838c51a2dec3d43a457b3 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 16:16:32 +0300
+Subject: [PATCH 4/6] =?UTF-8?q?docs(design):=20F0.16=20=E2=80=94=20champ?=
+ =?UTF-8?q?=20t=C3=A9l=C3=A9phone,=20code=20en=20ligne,=20continuer=20sans?=
+ =?UTF-8?q?=20v=C3=A9rifier=20(#566)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Décisions :
+- champ et code en ligne, pas d'écran de vérification : c'est un détail
+  de la commande, pas une étape ;
+- « Continuer sans vérifier » à 60 s : plus tôt, personne ne vérifie ;
+  jamais, un SMS perdu bloque la vente (R-C16) ;
+- masque 3-2-3-2 à la frappe, normalisé à l'envoi ;
+- le composant n'expose aucun état « bloquant » : le parent n'a pas de
+  moyen de désactiver le paiement avec lui ;
+- écran provisoire « Mon téléphone » en attendant la commande (F3.3) ;
+- microcopie PHONE_LABELS FR / MG.
+
+Closes #566
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/design-telephone.md |  8 ++++
+ docs/design/F0.16-telephone.md | 75 ++++++++++++++++++++++++++++++++++
+ docs/specs/F0.16-telephone.md  |  4 ++
+ 3 files changed, 87 insertions(+)
+ create mode 100644 .changeset/design-telephone.md
+ create mode 100644 docs/design/F0.16-telephone.md
+
+diff --git a/.changeset/design-telephone.md b/.changeset/design-telephone.md
+new file mode 100644
+index 0000000..372df41
+--- /dev/null
++++ b/.changeset/design-telephone.md
+@@ -0,0 +1,8 @@
++---
++---
++
++# F0.16 — design du téléphone en contact de livraison
++
++Issue #566. `docs/design/F0.16-telephone.md` : champ avec masque et code en
++ligne, « Continuer sans vérifier » à 60 s, écran provisoire « Mon téléphone » ;
++microcopie `PHONE_LABELS`.
+diff --git a/docs/design/F0.16-telephone.md b/docs/design/F0.16-telephone.md
+new file mode 100644
+index 0000000..ac942d8
+--- /dev/null
++++ b/docs/design/F0.16-telephone.md
+@@ -0,0 +1,75 @@
++# F0.16 — Téléphone en contact de livraison · design
++
++> Issue #566 · étape `design` de F0.16. **La spec fait foi** :
++> [docs/specs/F0.16-telephone.md](../specs/F0.16-telephone.md) (RT-1 à RT-7).
++> Ce document fixe le composant `ChampTelephone` (mobile,
++> `features/livraison`), sa microcopie (`PHONE_LABELS`, `@jp/identite`) et
++> l'écran provisoire « Mon téléphone » qui l'accueille jusqu'à la commande
++> (F3.3).
++>
++> **Écart au prompt Stitch** : le composant est dessiné **seul**, sans le
++> résumé de commande ni le bouton « Payer » — ils appartiennent à F3.3. La
++> règle qui les lie est gardée et écrite ici : **rien dans ce composant ne
++> désactive un bouton de paiement** ; il ne rend qu'un état, que l'écran
++> parent n'utilise pas pour bloquer.
++
++---
++
++## 1. Le composant `ChampTelephone`
++
++```
++ NUMÉRO DU DESTINATAIRE
++┌──────────────────────────────────────┐
++│ 034 12 345 67               Vérifier │   ← lien à droite, dans le champ
++└──────────────────────────────────────┘
++ Code envoyé par SMS au 034 12 345 67
++ [ ][ ][ ][ ][ ][ ]                0:47   ← 6 cases, décompte discret
++ Continuer sans vérifier                  ← n'apparaît qu'à 0:00
++```
++
++| État | Ce qu'on voit |
++|---|---|
++| vide | le champ, exemple `034 12 345 67`, clavier téléphone ; « Vérifier » éteint tant que le numéro n'est pas lisible |
++| saisie | **masque à la frappe** : `034 12 345 67` (groupes 3-2-3-2) ; ce qui part au serveur est normalisé (`0341234567`) |
++| code envoyé | « Code envoyé par SMS au 034 12 345 67 », 6 cases (celles de F0.1), décompte `0:47` en `textSecondary` |
++| 60 s passées | le décompte laisse la place à « Renvoyer le code » **et** « Continuer sans vérifier » (lien secondaire) |
++| vérifié | coche + « Numéro vérifié » en `text` ; le champ reste modifiable — le modifier efface la vérification (RT-5) |
++| sans vérifier | « Numéro non vérifié — la boutique le saura. » en `textSecondary` ; « Vérifier » reste proposé |
++| déjà vérifié à l'ouverture | le numéro prérempli, « Numéro vérifié », aucun code (RT-6, CA4) |
++
++Le code mal saisi : le message du serveur sous les cases, les chiffres
++restent. Débit dépassé : la carte neutre d'attente de F0.14.
++
++## 2. L'écran provisoire « Mon téléphone » (`/telephone`)
++
++Titre « Mon téléphone », une phrase : « La boutique vous appelle à ce numéro
++pour la remise de vos commandes. Il n'est jamais demandé à l'inscription. »,
++puis le composant. Entrée : lien « Mon téléphone » sur l'accueil connecté. Il
++disparaîtra quand la commande (F3.3) portera le composant.
++
++## 3. Microcopie (`PHONE_LABELS`)
++
++| Clé | Français | Malagasy |
++|---|---|---|
++| `title` | Mon téléphone | Ny findaiko |
++| `intro` | La boutique vous appelle à ce numéro pour la remise de vos commandes. Il n'est jamais demandé à l'inscription. | Io laharana io no iantsoan'ny fivarotana anao amin'ny fanaterana. Tsy angatahina mihitsy rehefa misoratra anarana. |
++| `label` | NUMÉRO DU DESTINATAIRE | LAHARANA HANDRAY |
++| `example` | 034 12 345 67 | 034 12 345 67 |
++| `verify` | Vérifier | Hamarino |
++| `sentTo` | Code envoyé par SMS au {phone} | Kaody nalefa tamin'ny SMS tany amin'ny {phone} |
++| `codeLabel` | Code à 6 chiffres | Kaody misy isa 6 |
++| `resend` | Renvoyer le code | Alefaso indray ny kaody |
++| `skip` | Continuer sans vérifier | Tohizo tsy misy fanamarinana |
++| `verified` | Numéro vérifié | Voamarina ny laharana |
++| `unverified` | Numéro non vérifié — la boutique le saura. | Tsy voamarina ny laharana — ho fantatry ny fivarotana. |
++| `invalid` | Un numéro mobile malgache : 03X XX XXX XX | Laharana finday malagasy : 03X XX XXX XX |
++| `entry` | Mon téléphone | Ny findaiko |
++
++## 4. Décisions — retenu / écarté / pourquoi
++
++| Retenu | Écarté | Pourquoi |
++|---|---|---|
++| Champ + code en ligne | écran de vérification séparé | la vérification est un détail de la commande, pas une étape (mini-plan §4) |
++| « Continuer sans vérifier » à 60 s | tout de suite ; jamais | tout de suite, personne ne vérifie ; jamais, un SMS perdu bloque la vente (R-C16) |
++| Masque 3-2-3-2 à la frappe | saisie libre | c'est ainsi qu'on lit un numéro à Madagascar ; une faute se voit |
++| Le composant n'expose aucun « bloquant » | un booléen `peutPayer` | ne pas offrir au parent le moyen de désactiver le paiement |
+diff --git a/docs/specs/F0.16-telephone.md b/docs/specs/F0.16-telephone.md
+index 61a9834..bab50a6 100644
+--- a/docs/specs/F0.16-telephone.md
++++ b/docs/specs/F0.16-telephone.md
+@@ -126,3 +126,7 @@ numéros internationaux ramenés au format national, illisibles effacés ;
+ numéro ». Le contrat `auth.phone` (profil) suit le même motif — il acceptait
+ `0201234567`, que la base refuse désormais. Tests :
+ `test/telephone-schema.test.ts` (7).
++
++**Design (#566).** `docs/design/F0.16-telephone.md` : `ChampTelephone` avec
++masque 3-2-3-2, code en ligne, « Continuer sans vérifier » à 60 s ; écran
++provisoire « Mon téléphone » ; le composant n'expose aucun état bloquant.
+-- 
+2.43.0
+

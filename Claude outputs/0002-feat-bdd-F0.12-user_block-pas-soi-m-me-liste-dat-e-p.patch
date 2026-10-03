@@ -1,0 +1,234 @@
+From d1a99542cf1e9f4b3b724e09ca296245a3eda9a6 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 07:02:36 +0300
+Subject: [PATCH 2/4] =?UTF-8?q?feat(bdd):=20F0.12=20=E2=80=94=20user=5Fblo?=
+ =?UTF-8?q?ck=20:=20pas=20soi-m=C3=AAme,=20liste=20dat=C3=A9e,=20pas=20de?=
+ =?UTF-8?q?=20r=C3=A9=C3=A9criture=20(#1088)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Construit :
+- CHECK user_block_pas_soi_meme (blocker_id <> blocked_id) ;
+- created_at en TIMESTAMPTZ(3) ;
+- index (blocker_id, created_at DESC) pour « mes blocages, du plus
+  récent au plus ancien » ;
+- REVOKE UPDATE ON user_block FROM jp_app.
+
+Pourquoi :
+- se bloquer soi-même ne protège de rien et ferait disparaître ses
+  propres contenus des filtres à venir ;
+- la clé primaire (blocker_id, blocked_id) trouve une paire, pas un
+  ordre de date : la liste paginée par curseur a besoin de son index ;
+- la milliseconde en base : le curseur de la liste l'est (JavaScript
+  n'a pas mieux) ; à la microseconde, deux blocages de la même
+  milliseconde seraient sautés à la page suivante — fixé ici, toute
+  écriture future (seed, SQL) le respecte (défaut trouvé en revue) ;
+- un blocage se pose ou se retire ; sans UPDATE, le redater (ce que
+  l'idempotence RB-6 interdit) est impossible en base, pas seulement
+  dans le code.
+
+Closes #1088
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/bdd-blocage.md                     |  8 ++
+ apps/api/test/blocage-schema.test.ts          | 85 +++++++++++++++++++
+ docs/specs/F0.12-blocage.md                   |  8 ++
+ .../20261002100000_f0_12_blocage/down.sql     |  9 ++
+ .../migration.sql                             | 24 ++++++
+ prisma/schema.prisma                          |  4 +-
+ 6 files changed, 137 insertions(+), 1 deletion(-)
+ create mode 100644 .changeset/bdd-blocage.md
+ create mode 100644 apps/api/test/blocage-schema.test.ts
+ create mode 100644 prisma/migrations/20261002100000_f0_12_blocage/down.sql
+ create mode 100644 prisma/migrations/20261002100000_f0_12_blocage/migration.sql
+
+diff --git a/.changeset/bdd-blocage.md b/.changeset/bdd-blocage.md
+new file mode 100644
+index 0000000..8b4d579
+--- /dev/null
++++ b/.changeset/bdd-blocage.md
+@@ -0,0 +1,8 @@
++---
++'@jp/api': minor
++---
++
++# F0.12 — base de données : blocage
++
++Issue #1088. `user_block` refuse le blocage de soi-même, gagne l'index de la
++liste « mes blocages » et n'est plus modifiable par le rôle applicatif.
+diff --git a/apps/api/test/blocage-schema.test.ts b/apps/api/test/blocage-schema.test.ts
+new file mode 100644
+index 0000000..216d747
+--- /dev/null
++++ b/apps/api/test/blocage-schema.test.ts
+@@ -0,0 +1,85 @@
++/** F0.12 — user_block : pas soi-même, pas de réécriture, une liste datée */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++
++let base: BaseDeTest;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++});
++
++afterAll(async () => {
++  await base?.arreter();
++});
++
++async function compte(): Promise<string> {
++  const { rows } = await base.appli.query<{ id: string }>(
++    `INSERT INTO app_user (id, email) VALUES (gen_random_uuid(), $1) RETURNING id`,
++    [`b-${crypto.randomUUID()}@jp.mg`],
++  );
++  return rows[0]!.id;
++}
++
++describe('F0.12 — user_block', () => {
++  it('le rôle applicatif pose et retire un blocage', async () => {
++    const [a, b] = [await compte(), await compte()];
++    await base.appli.query(`INSERT INTO user_block (blocker_id, blocked_id) VALUES ($1, $2)`, [
++      a,
++      b,
++    ]);
++    const { rowCount } = await base.appli.query(
++      `DELETE FROM user_block WHERE blocker_id = $1 AND blocked_id = $2`,
++      [a, b],
++    );
++    expect(rowCount).toBe(1);
++  });
++
++  it('RB-5 — on ne se bloque pas soi-même', async () => {
++    const a = await compte();
++    await expect(
++      base.appli.query(`INSERT INTO user_block (blocker_id, blocked_id) VALUES ($1, $1)`, [a]),
++    ).rejects.toMatchObject({ code: '23514' });
++  });
++
++  it('la même paire deux fois est refusée par la clé primaire', async () => {
++    const [a, b] = [await compte(), await compte()];
++    await base.appli.query(`INSERT INTO user_block (blocker_id, blocked_id) VALUES ($1, $2)`, [
++      a,
++      b,
++    ]);
++    await expect(
++      base.appli.query(`INSERT INTO user_block (blocker_id, blocked_id) VALUES ($1, $2)`, [a, b]),
++    ).rejects.toMatchObject({ code: '23505' });
++  });
++
++  it('A bloque B n’empêche pas B de bloquer A : deux lignes, deux choix', async () => {
++    const [a, b] = [await compte(), await compte()];
++    await base.appli.query(`INSERT INTO user_block (blocker_id, blocked_id) VALUES ($1, $2)`, [
++      a,
++      b,
++    ]);
++    await base.appli.query(`INSERT INTO user_block (blocker_id, blocked_id) VALUES ($1, $2)`, [
++      b,
++      a,
++    ]);
++  });
++
++  it('D5 — un blocage ne se redate pas : pas d’UPDATE pour jp_app', async () => {
++    const [a, b] = [await compte(), await compte()];
++    await base.appli.query(`INSERT INTO user_block (blocker_id, blocked_id) VALUES ($1, $2)`, [
++      a,
++      b,
++    ]);
++    await expect(
++      base.appli.query(`UPDATE user_block SET created_at = now() WHERE blocker_id = $1`, [a]),
++    ).rejects.toMatchObject({ code: '42501' });
++  });
++
++  it('D3 — l’index de liste existe, trié par date décroissante', async () => {
++    // (la précision de la colonne est éprouvée dans blocage-routes.test.ts)
++    const { rows } = await base.appli.query<{ indexdef: string }>(
++      `SELECT indexdef FROM pg_indexes WHERE indexname = 'user_block_blocker_id_created_at_idx'`,
++    );
++    expect(rows[0]?.indexdef).toMatch(/\(blocker_id, created_at DESC\)/);
++  });
++});
+diff --git a/docs/specs/F0.12-blocage.md b/docs/specs/F0.12-blocage.md
+index 98f0e15..4f56677 100644
+--- a/docs/specs/F0.12-blocage.md
++++ b/docs/specs/F0.12-blocage.md
+@@ -139,3 +139,11 @@ RB-6 interdit) devient impossible en base.
+ | #1088 | bdd | CHECK « pas soi-même », index de liste, pas d'`UPDATE` pour `jp_app` |
+ | #1089 | backend | routes `/moi/blocages`, façade `blocages.relation` / `exclus` |
+ | #1090 | frontend | `BlockClient`, logique de liste, écran « Personnes bloquées » |
++
++## 9. Livré — base de données *(issue #1088)*
++
++Migration `20261002100000_f0_12_blocage` (+ `down.sql`) : CHECK
++`user_block_pas_soi_meme` ; index `user_block_blocker_id_created_at_idx
++(blocker_id, created_at DESC)` (Prisma `@@index([blockerId, createdAt(sort:
++Desc)])`) ; `REVOKE UPDATE ON user_block FROM jp_app`. Tests :
++`apps/api/test/blocage-schema.test.ts`.
+diff --git a/prisma/migrations/20261002100000_f0_12_blocage/down.sql b/prisma/migrations/20261002100000_f0_12_blocage/down.sql
+new file mode 100644
+index 0000000..0fbffca
+--- /dev/null
++++ b/prisma/migrations/20261002100000_f0_12_blocage/down.sql
+@@ -0,0 +1,9 @@
++-- Inverse de 20261002100000_f0_12_blocage/migration.sql.
++-- À jouer à la main (psql, propriétaire), puis :
++--   DELETE FROM _prisma_migrations WHERE migration_name = '20261002100000_f0_12_blocage';
++BEGIN;
++GRANT UPDATE ON "user_block" TO jp_app;
++DROP INDEX "user_block_blocker_id_created_at_idx";
++ALTER TABLE "user_block" DROP CONSTRAINT "user_block_pas_soi_meme";
++ALTER TABLE "user_block" ALTER COLUMN "created_at" TYPE TIMESTAMPTZ(6);
++COMMIT;
+diff --git a/prisma/migrations/20261002100000_f0_12_blocage/migration.sql b/prisma/migrations/20261002100000_f0_12_blocage/migration.sql
+new file mode 100644
+index 0000000..45ff159
+--- /dev/null
++++ b/prisma/migrations/20261002100000_f0_12_blocage/migration.sql
+@@ -0,0 +1,24 @@
++-- F0.12 — le blocage d'un utilisateur (issue #1088).
++-- Spec : docs/specs/F0.12-blocage.md §3, RB-5, D3, D5.
++--
++-- La table existe depuis F6. Trois choses lui manquaient.
++
++-- RB-5 — on ne se bloque pas soi-même. Une telle ligne ne protégerait de
++-- rien et ferait disparaître ses propres contenus des filtres à venir.
++ALTER TABLE "user_block" ADD CONSTRAINT "user_block_pas_soi_meme"
++  CHECK ("blocker_id" <> "blocked_id");
++
++-- D3 — la date à la MILLISECONDE. Le curseur de la liste l'est (JavaScript
++-- n'a pas mieux) ; une colonne à la microseconde ferait sauter, à la page
++-- suivante, deux blocages tombés dans la même milliseconde. Le fixer ici plutôt
++-- que dans le code : toute écriture future — seed, SQL, `create` — le respecte.
++ALTER TABLE "user_block" ALTER COLUMN "created_at" TYPE TIMESTAMPTZ(3);
++
++-- D3 — « mes blocages, du plus récent au plus ancien ». La clé primaire
++-- (blocker_id, blocked_id) trouve une paire, pas un ordre de date.
++CREATE INDEX "user_block_blocker_id_created_at_idx"
++  ON "user_block" ("blocker_id", "created_at" DESC);
++
++-- D5 — un blocage se pose ou se retire, il ne se modifie pas. Sans UPDATE,
++-- redater un blocage existant (RB-6 l'interdit) est impossible en base.
++REVOKE UPDATE ON "user_block" FROM jp_app;
+diff --git a/prisma/schema.prisma b/prisma/schema.prisma
+index 8c0d3d8..3993d3d 100644
+--- a/prisma/schema.prisma
++++ b/prisma/schema.prisma
+@@ -2785,10 +2785,12 @@ model UserBlock {
+   blocked   User   @relation("bloque", fields: [blockedId], references: [id], onDelete: Restrict)
+   blockedId String @map("blocked_id") @db.Uuid
+ 
+-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
++  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+ 
+   @@id([blockerId, blockedId])
+   @@index([blockedId])
++  /// F0.12 (D3) — la liste « mes blocages », du plus récent au plus ancien.
++  @@index([blockerId, createdAt(sort: Desc)])
+   @@map("user_block")
+ }
+ 
+-- 
+2.43.0
+

@@ -1,0 +1,626 @@
+From 8baa2498c56ac1371a9ae7364c72b4834662a00e Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 21:47:47 +0300
+Subject: [PATCH 3/4] =?UTF-8?q?feat(api):=20F3.5=20=E2=80=94=20grille=20de?=
+ =?UTF-8?q?=20tarifs=20par=20zone=20et=20calcul=20des=20frais=20pour=20une?=
+ =?UTF-8?q?=20adresse=20(#155)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Retenu :
+- `GET|PUT /boutique/tarifs-livraison` : toutes les zones dans l'ordre, le
+  tarif ou null ; la grille écrite en une transaction, une zone inconnue
+  refuse tout (400, rien d'écrit à moitié) ;
+- `GET /livraison/frais?shopId=&addressId=` : la zone du quartier
+  (`@>` sur la forme normalisée, sinon le repli), puis le tarif — un
+  montant et un délai, ou `deliverable: false` (P4) ;
+- l'adresse lue avec son titulaire et `deleted_at IS NULL` : l'adresse d'un
+  autre est un 404, et la réponse ne cite que la zone (R-L8) ;
+- les noms de zone dans la langue de l'écran, tirés du contrat.
+
+Écarté :
+- un calcul côté client à partir de la grille publique : le montant engagé
+  doit venir du serveur (RZ-4) ;
+- un tarif « par défaut » quand la zone n'est pas tarifée : la boutique
+  dirait livrer là où elle ne livre pas.
+
+Revue : le PUT ne touche que les zones listées, écrit ; « nomZone » typé
+Language ; contrôle d'uuid mort retiré.
+
+Closes #155
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/api-frais-zone.md             |   9 ++
+ apps/api/src/modules/livraison/routes.ts |  47 +++++-
+ apps/api/src/modules/livraison/zones.ts  | 130 +++++++++++++++
+ apps/api/test/frais-zone.test.ts         | 192 +++++++++++++++++++++++
+ docs/specs/F3.5-frais-par-zone.md        |  18 +++
+ packages/contracts/src/shipping.test.ts  |  24 +++
+ packages/contracts/src/shipping.ts       |  70 +++++++++
+ 7 files changed, 487 insertions(+), 3 deletions(-)
+ create mode 100644 .changeset/api-frais-zone.md
+ create mode 100644 apps/api/src/modules/livraison/zones.ts
+ create mode 100644 apps/api/test/frais-zone.test.ts
+
+diff --git a/.changeset/api-frais-zone.md b/.changeset/api-frais-zone.md
+new file mode 100644
+index 0000000..a346523
+--- /dev/null
++++ b/.changeset/api-frais-zone.md
+@@ -0,0 +1,9 @@
++---
++'@jp/contracts': minor
++'@jp/api': minor
++---
++
++# F3.5 — frais de livraison par zone (API)
++
++Issue #155. Grille de tarifs de la boutique, calcul des frais pour une
++adresse du compte : un montant ou « ne livre pas ici ».
+diff --git a/apps/api/src/modules/livraison/routes.ts b/apps/api/src/modules/livraison/routes.ts
+index bc68dfb..d5a5a1d 100644
+--- a/apps/api/src/modules/livraison/routes.ts
++++ b/apps/api/src/modules/livraison/routes.ts
+@@ -9,13 +9,15 @@
+  */
+ import type { FastifyInstance, FastifyRequest } from 'fastify';
+ import type { z } from 'zod';
+-import { HEADERS, idempotencyKeySchema, address as contrat } from '@jp/contracts';
++import { HEADERS, idempotencyKeySchema, address as contrat, shipping } from '@jp/contracts';
+ import type { PrismaClient } from '../../genere/prisma/client.js';
+ import { exigerIdentite } from '../../plateforme/auth.js';
+ import { Limiteur, REGLES } from '../../plateforme/debit.js';
+ import { champsFautifs, erreurs } from '../../plateforme/erreurs.js';
+ import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
++import { service as catalogue } from '../catalogue/index.js';
+ import * as adresses from './adresses.js';
++import * as zones from './zones.js';
+ 
+ /** Les routes du domaine. Remplies au fil des fonctionnalités. */
+ export const routes = [
+@@ -23,6 +25,9 @@ export const routes = [
+   { methode: 'POST', chemin: '/moi/adresses', quoi: 'Ajouter une adresse (F3.3)' },
+   { methode: 'PATCH', chemin: '/moi/adresses/:id', quoi: 'Modifier une adresse (F3.3)' },
+   { methode: 'DELETE', chemin: '/moi/adresses/:id', quoi: 'Supprimer une adresse (F3.3)' },
++  { methode: 'GET', chemin: '/boutique/tarifs-livraison', quoi: 'Mes frais de livraison (F3.5)' },
++  { methode: 'PUT', chemin: '/boutique/tarifs-livraison', quoi: 'Fixer mes frais (F3.5)' },
++  { methode: 'GET', chemin: '/livraison/frais', quoi: 'Les frais pour une adresse (F3.5)' },
+ ] as const;
+ 
+ function lireCle(req: FastifyRequest): string {
+@@ -32,9 +37,9 @@ function lireCle(req: FastifyRequest): string {
+   return parse.data;
+ }
+ 
+-function valider<S extends z.ZodType>(schema: S, corps: unknown): z.output<S> {
++function valider<S extends z.ZodType>(schema: S, corps: unknown, racine = 'address'): z.output<S> {
+   const r = schema.safeParse(corps);
+-  if (!r.success) throw erreurs.requeteInvalide(champsFautifs(r.error.issues, 'address'));
++  if (!r.success) throw erreurs.requeteInvalide(champsFautifs(r.error.issues, racine));
+   return r.data;
+ }
+ 
+@@ -102,4 +107,40 @@ export function enregistrerRoutesLivraison(
+     await adresses.supprimer(db, identite.userId, id);
+     return reply.code(204).send();
+   });
++
++  // ── F3.5 — frais de livraison par zone ─────────────────────────────────
++
++  const langue = (req: FastifyRequest) => req.contexte?.language ?? 'fr';
++
++  app.get(shipping.PATHS.tarifs, async (req, reply) => {
++    const identite = exigerIdentite(req.identite);
++    const b = await catalogue.boutique.exiger(db, identite.userId);
++    return reply.code(200).send(await zones.tarifs(db, b.id, langue(req)));
++  });
++
++  app.put(shipping.PATHS.tarifs, async (req, reply) => {
++    const identite = await ecrire(req);
++    const b = await catalogue.boutique.exiger(db, identite.userId);
++    const r = await executerUneSeuleFois(
++      db,
++      {
++        cle: lireCle(req),
++        methode: 'PUT',
++        chemin: shipping.PATHS.tarifs,
++        corps: req.body,
++        utilisateurId: identite.userId,
++      },
++      async () => {
++        const grille = valider(shipping.DeliveryRatesPutSchema, req.body, 'tarifs');
++        return { status: 200, corps: await zones.fixerTarifs(db, b.id, grille, langue(req)) };
++      },
++    );
++    return reply.code(r.status).send(r.corps);
++  });
++
++  app.get(shipping.PATHS.frais, async (req, reply) => {
++    const identite = exigerIdentite(req.identite);
++    const q = valider(shipping.DeliveryFeeQuerySchema, req.query, 'frais');
++    return reply.code(200).send(await zones.frais(db, identite.userId, q, langue(req)));
++  });
+ }
+diff --git a/apps/api/src/modules/livraison/zones.ts b/apps/api/src/modules/livraison/zones.ts
+new file mode 100644
+index 0000000..1d9f153
+--- /dev/null
++++ b/apps/api/src/modules/livraison/zones.ts
+@@ -0,0 +1,130 @@
++/**
++ * Livraison — zones de référence et tarifs de la boutique (F3.5)
++ *
++ * Spec : docs/specs/F3.5-frais-par-zone.md. **La boutique fixe ses frais**
++ * (DP-04) ; JP fournit les zones et le calcul. Le calcul rend un montant, ou
++ * « ne livre pas ici » — jamais un frais à découvrir au paiement (P4).
++ */
++import { shipping as contrat } from '@jp/contracts';
++import type { Language } from '@jp/i18n';
++import type { PrismaClient } from '../../genere/prisma/client.js';
++import { erreurs } from '../../plateforme/erreurs.js';
++
++type LigneZone = { id: string; name: string; transit_days: number; is_fallback: boolean };
++
++/** Le nom affiché : celui du contrat dans la langue de l'écran ; la base en repli. */
++const nom = (z: { id: string; name: string }, langue: Language) =>
++  contrat.nomZone(z.id, langue) ?? z.name;
++
++/** Les quartiers tels qu'on les écrit (le contrat), pas leur forme normalisée. */
++const quartiersAffiches = (id: string): string[] => [
++  ...(contrat.ZONES_LIVRAISON.find((z) => z.id === id)?.quartiers ?? []),
++];
++
++/** D3 — chaque zone, dans l'ordre de référence, avec le tarif de la boutique ou `null`. */
++export async function tarifs(
++  db: PrismaClient,
++  shopId: string,
++  langue: Language,
++): Promise<contrat.DeliveryRates> {
++  const [zones, poses] = await Promise.all([
++    db.deliveryZone.findMany({ orderBy: [{ position: 'asc' }, { id: 'asc' }] }),
++    db.deliveryRate.findMany({ where: { shopId }, select: { zoneId: true, amount: true } }),
++  ]);
++  const montantDe = new Map(poses.map((r) => [r.zoneId, r.amount]));
++  return {
++    zones: zones.map((z) => ({
++      zoneId: z.id,
++      name: nom(z, langue),
++      neighborhoods: quartiersAffiches(z.id),
++      transitDays: z.transitDays,
++      fallback: z.estRepli,
++      amountAriary: montantDe.get(z.id) ?? null,
++    })),
++  };
++}
++
++/**
++ * RZ-3, D3 — la grille en une transaction : un montant pose ou remplace le
++ * tarif, `null` le retire. Une zone inconnue refuse tout (400) : rien n'est
++ * écrit à moitié.
++ */
++export async function fixerTarifs(
++  db: PrismaClient,
++  shopId: string,
++  grille: contrat.DeliveryRatesPut,
++  langue: Language,
++): Promise<contrat.DeliveryRates> {
++  const ids = grille.rates.map((r) => r.zoneId);
++  const connues = await db.deliveryZone.findMany({
++    where: { id: { in: ids } },
++    select: { id: true },
++  });
++  if (connues.length !== ids.length) {
++    const ok = new Set(connues.map((z) => z.id));
++    const fautives = Object.fromEntries(
++      grille.rates.flatMap((r, k) =>
++        ok.has(r.zoneId) ? [] : [[`tarifs.rates.${k}.zoneId`, 'zone inconnue']],
++      ),
++    );
++    throw erreurs.requeteInvalide(fautives);
++  }
++  await db.$transaction(
++    grille.rates.map((r) =>
++      r.amountAriary === null
++        ? db.deliveryRate.deleteMany({ where: { shopId, zoneId: r.zoneId } })
++        : db.deliveryRate.upsert({
++            where: { shopId_zoneId: { shopId, zoneId: r.zoneId } },
++            create: { shopId, zoneId: r.zoneId, amount: r.amountAriary },
++            update: { amount: r.amountAriary },
++          }),
++    ),
++  );
++  return tarifs(db, shopId, langue);
++}
++
++/**
++ * RZ-2 — la zone d'un quartier : celle qui le liste (forme normalisée),
++ * sinon le repli. Le repli existe toujours (seed) ; son absence est une
++ * erreur d'installation, pas un cas métier.
++ */
++export async function zoneDe(db: PrismaClient, quartier: string): Promise<LigneZone> {
++  const cle = JSON.stringify([contrat.normaliserQuartier(quartier)]);
++  const [z] = await db.$queryRaw<LigneZone[]>`
++    SELECT id, name, transit_days, is_fallback FROM delivery_zone
++     WHERE neighborhoods @> ${cle}::jsonb OR is_fallback
++     ORDER BY is_fallback, position
++     LIMIT 1`;
++  if (!z) throw new Error('Aucune zone de repli : lancer `pnpm db:seed`.');
++  return z;
++}
++
++/**
++ * RZ-4, RZ-5 — les frais d'une boutique pour une adresse du compte. Adresse
++ * d'un autre ou supprimée, boutique inconnue ou supprimée : 404. La réponse
++ * ne cite que la zone — ni le quartier, ni les repères.
++ */
++export async function frais(
++  db: PrismaClient,
++  userId: string,
++  q: contrat.DeliveryFeeQuery,
++  langue: Language,
++): Promise<contrat.DeliveryFee> {
++  const [adresse, boutique] = await Promise.all([
++    db.address.findFirst({
++      where: { id: q.addressId, userId, supprimeeLe: null },
++      select: { quartier: true },
++    }),
++    db.shop.findFirst({ where: { id: q.shopId, deletedAt: null }, select: { id: true } }),
++  ]);
++  if (!adresse || !boutique) throw erreurs.introuvable();
++  const z = await zoneDe(db, adresse.quartier);
++  const zone = { id: z.id, name: nom(z, langue) };
++  const tarif = await db.deliveryRate.findUnique({
++    where: { shopId_zoneId: { shopId: boutique.id, zoneId: z.id } },
++    select: { amount: true },
++  });
++  return tarif
++    ? { deliverable: true, zone, amountAriary: tarif.amount, transitDays: z.transit_days }
++    : { deliverable: false, zone };
++}
+diff --git a/apps/api/test/frais-zone.test.ts b/apps/api/test/frais-zone.test.ts
+new file mode 100644
+index 0000000..cbf5708
+--- /dev/null
++++ b/apps/api/test/frais-zone.test.ts
+@@ -0,0 +1,192 @@
++/** F3.5 — frais de livraison par zone. Spec : docs/specs/F3.5-frais-par-zone.md §5 */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import type { FastifyInstance } from 'fastify';
++import { shipping } from '@jp/contracts';
++import { creerServeur } from '../src/plateforme/serveur.js';
++import { Limiteur } from '../src/plateforme/debit.js';
++import { enregistrerRoutesLivraison } from '../src/modules/livraison/routes.js';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++import { enTeteBearer, ouvrirUneSession, unEmailNeuf } from './fixtures.js';
++
++let base: BaseDeTest;
++let app: FastifyInstance;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++  app = await creerServeur({
++    db: base.prisma,
++    journaux: false,
++    modules: (f, db) => enregistrerRoutesLivraison(f, db, new Limiteur()),
++  });
++  await app.ready();
++});
++
++afterAll(async () => {
++  await app?.close();
++  await base?.arreter();
++});
++
++const [CENTRE, PERIPHERIE, REPLI] = shipping.ZONES_LIVRAISON.map((z) => z.id) as [
++  string,
++  string,
++  string,
++];
++const cle = () => ({ 'idempotency-key': crypto.randomUUID() });
++
++async function compte() {
++  const u = await base.prisma.user.create({ data: { email: unEmailNeuf('fz') } });
++  const s = await ouvrirUneSession(base.prisma, u.id);
++  return { id: u.id, entetes: enTeteBearer(s.jetonAcces) };
++}
++
++async function vendeuse() {
++  const c = await compte();
++  const shop = await base.prisma.shop.create({
++    data: { userId: c.id, name: 'B', slug: `fz-${crypto.randomUUID()}` },
++  });
++  return { ...c, shop };
++}
++
++const fixer = (entetes: Record<string, string>, rates: object[]) =>
++  app.inject({
++    method: 'PUT',
++    url: shipping.PATHS.tarifs,
++    headers: { ...entetes, ...cle() },
++    payload: { rates },
++  });
++
++async function uneAdresse(userId: string, quartier: string) {
++  return base.prisma.address.create({ data: { userId, libelle: 'Maison', quartier } });
++}
++
++const frais = (entetes: Record<string, string>, shopId: string, addressId: string) =>
++  app.inject({
++    method: 'GET',
++    url: `${shipping.PATHS.frais}?shopId=${shopId}&addressId=${addressId}`,
++    headers: entetes,
++  });
++
++describe('F3.5 — la grille de la boutique', () => {
++  it('toutes les zones, sans tarif au départ ; puis posé, remplacé, retiré', async () => {
++    const v = await vendeuse();
++    const lire = async () =>
++      shipping.DeliveryRatesSchema.parse(
++        (
++          await app.inject({ method: 'GET', url: shipping.PATHS.tarifs, headers: v.entetes })
++        ).json(),
++      );
++    const avant = await lire();
++    expect(avant.zones.map((z) => z.zoneId)).toEqual([CENTRE, PERIPHERIE, REPLI]);
++    expect(avant.zones.every((z) => z.amountAriary === null)).toBe(true);
++    expect(avant.zones[0]!.neighborhoods).toContain('Analakely');
++
++    const r = await fixer(v.entetes, [
++      { zoneId: CENTRE, amountAriary: 3000 },
++      { zoneId: PERIPHERIE, amountAriary: 0 },
++    ]);
++    expect(r.statusCode).toBe(200);
++    expect((await lire()).zones.map((z) => z.amountAriary)).toEqual([3000, 0, null]);
++
++    await fixer(v.entetes, [
++      { zoneId: CENTRE, amountAriary: 3500 },
++      { zoneId: PERIPHERIE, amountAriary: null },
++    ]);
++    expect((await lire()).zones.map((z) => z.amountAriary)).toEqual([3500, null, null]);
++  });
++
++  it('une zone inconnue refuse toute la grille (400), rien n’est écrit', async () => {
++    const v = await vendeuse();
++    const r = await fixer(v.entetes, [
++      { zoneId: CENTRE, amountAriary: 3000 },
++      { zoneId: crypto.randomUUID(), amountAriary: 1000 },
++    ]);
++    expect(r.statusCode).toBe(400);
++    expect(await base.prisma.deliveryRate.count({ where: { shopId: v.shop.id } })).toBe(0);
++  });
++
++  it('montant hors bornes : 400 ; sans boutique : BOUTIQUE_ABSENTE', async () => {
++    const v = await vendeuse();
++    expect((await fixer(v.entetes, [{ zoneId: CENTRE, amountAriary: 500_001 }])).statusCode).toBe(
++      400,
++    );
++    const c = await compte();
++    const r = await app.inject({ method: 'GET', url: shipping.PATHS.tarifs, headers: c.entetes });
++    expect(r.json()).toMatchObject({ code: 'BOUTIQUE_ABSENTE' });
++  });
++
++  it('le nom de zone suit la langue', async () => {
++    const v = await vendeuse();
++    const r = await app.inject({
++      method: 'GET',
++      url: shipping.PATHS.tarifs,
++      headers: { ...v.entetes, 'accept-language': 'mg' },
++    });
++    const noms = shipping.DeliveryRatesSchema.parse(r.json()).zones.map((z) => z.name);
++    expect(noms).toContain(shipping.ZONES_LIVRAISON[0].mg);
++  });
++});
++
++describe('F3.5 — le calcul (RZ-2, RZ-4)', () => {
++  it.each([
++    ['Analamahitsy', PERIPHERIE, 5000],
++    ['  ANALAMAHITSY ', PERIPHERIE, 5000],
++    ['Isoraka', CENTRE, 3000],
++    ['Toamasina, Bazary Be', REPLI, 15000],
++  ])('%s → sa zone, son tarif', async (quartier, zone, montant) => {
++    const v = await vendeuse();
++    await fixer(v.entetes, [
++      { zoneId: CENTRE, amountAriary: 3000 },
++      { zoneId: PERIPHERIE, amountAriary: 5000 },
++      { zoneId: REPLI, amountAriary: 15000 },
++    ]);
++    const a = await compte();
++    const adr = await uneAdresse(a.id, quartier);
++    const r = await frais(a.entetes, v.shop.id, adr.id);
++    expect(r.statusCode).toBe(200);
++    const f = shipping.DeliveryFeeSchema.parse(r.json());
++    expect(f).toMatchObject({ deliverable: true, zone: { id: zone }, amountAriary: montant });
++    expect(JSON.stringify(r.json())).not.toContain(quartier.trim());
++  });
++
++  it('zone non tarifée : ne livre pas ici ; tarif 0 : offerte', async () => {
++    const v = await vendeuse();
++    await fixer(v.entetes, [{ zoneId: CENTRE, amountAriary: 0 }]);
++    const a = await compte();
++    const loin = await uneAdresse(a.id, 'Ivato');
++    expect((await frais(a.entetes, v.shop.id, loin.id)).json()).toMatchObject({
++      deliverable: false,
++      zone: { id: PERIPHERIE },
++    });
++    const pres = await uneAdresse(a.id, 'Analakely');
++    expect((await frais(a.entetes, v.shop.id, pres.id)).json()).toMatchObject({
++      deliverable: true,
++      amountAriary: 0,
++      transitDays: 1,
++    });
++  });
++
++  it('RZ-5 — l’adresse d’un autre, une supprimée, une boutique supprimée : 404', async () => {
++    const v = await vendeuse();
++    const a = await compte();
++    const b = await compte();
++    const adr = await uneAdresse(a.id, 'Isoraka');
++    expect((await frais(b.entetes, v.shop.id, adr.id)).statusCode).toBe(404);
++    const supprimee = await base.prisma.address.create({
++      data: { userId: a.id, libelle: 'X', quartier: 'Isoraka', supprimeeLe: new Date() },
++    });
++    expect((await frais(a.entetes, v.shop.id, supprimee.id)).statusCode).toBe(404);
++    await base.prisma.shop.update({ where: { id: v.shop.id }, data: { deletedAt: new Date() } });
++    expect((await frais(a.entetes, v.shop.id, adr.id)).statusCode).toBe(404);
++  });
++
++  it('paramètres manquants : 400 ; sans compte : 401', async () => {
++    const a = await compte();
++    const r = await app.inject({ method: 'GET', url: shipping.PATHS.frais, headers: a.entetes });
++    expect(r.statusCode).toBe(400);
++    const s = await app.inject({
++      method: 'GET',
++      url: `${shipping.PATHS.frais}?shopId=${crypto.randomUUID()}&addressId=${crypto.randomUUID()}`,
++    });
++    expect(s.statusCode).toBe(401);
++  });
++});
+diff --git a/docs/specs/F3.5-frais-par-zone.md b/docs/specs/F3.5-frais-par-zone.md
+index 1bfad46..ec63023 100644
+--- a/docs/specs/F3.5-frais-par-zone.md
++++ b/docs/specs/F3.5-frais-par-zone.md
+@@ -140,3 +140,21 @@ Microcopie FR / MG dans `features/livraison/libelles.ts`
+ Contrat `shipping` : `normaliserQuartier`, `ZONES_LIVRAISON`,
+ `DELIVERY_FEE_MAX` — `shipping.test.ts` (9). Seed : les zones, quartiers
+ normalisés. `test/frais-zone-schema.test.ts` (7).
++
++**Backend (#155).**
++- Contrat `shipping` : `nomZone` (nom dans la langue de l'écran),
++  `DeliveryZoneRateSchema`, `DeliveryRatesSchema`, `DeliveryRatesPutSchema`
++  (strict, zone unique, montant entier borné, `null` retire),
++  `DeliveryFeeQuerySchema`, `DeliveryFeeSchema` (union sur `deliverable`),
++  `PATHS` — `shipping.test.ts` (+1).
++- `livraison/zones.ts` : `tarifs` (zones dans l'ordre, tarif ou `null`,
++  quartiers tels qu'on les écrit), `fixerTarifs` (zone inconnue → 400 sans
++  rien écrire ; puis upsert ou retrait en une transaction), `zoneDe`
++  (`neighborhoods @> [quartier normalisé]`, sinon le repli), `frais`
++  (adresse vivante du compte et boutique vivante, sinon 404 ; ne renvoie que
++  la zone).
++- Routes `GET|PUT /boutique/tarifs-livraison` (propriétaire, boutique par
++  la façade du catalogue ; PUT idempotent) et `GET /livraison/frais`.
++- Tests : `test/frais-zone.test.ts` (11) — grille posée, remplacée,
++  retirée ; zone inconnue ; bornes ; `BOUTIQUE_ABSENTE` ; nom en malagasy ;
++  quatre quartiers (casse, repli) ; non tarifée ; offerte ; 404 ; 400 ; 401.
+diff --git a/packages/contracts/src/shipping.test.ts b/packages/contracts/src/shipping.test.ts
+index cb10ad1..7fbbe85 100644
+--- a/packages/contracts/src/shipping.test.ts
++++ b/packages/contracts/src/shipping.test.ts
+@@ -38,3 +38,27 @@ describe('F3.5 — les zones de référence', () => {
+     expect(new Set(ZONES_LIVRAISON.map((z) => z.position)).size).toBe(ZONES_LIVRAISON.length);
+   });
+ });
++
++describe('F3.5 — les schémas de tarif', () => {
++  it('refuse une zone deux fois, un montant négatif ou décimal', async () => {
++    const { DeliveryRatesPutSchema } = await import('./shipping.js');
++    const z1 = ZONES_LIVRAISON[0].id;
++    expect(
++      DeliveryRatesPutSchema.safeParse({ rates: [{ zoneId: z1, amountAriary: 3000 }] }).success,
++    ).toBe(true);
++    expect(
++      DeliveryRatesPutSchema.safeParse({ rates: [{ zoneId: z1, amountAriary: null }] }).success,
++    ).toBe(true);
++    for (const rates of [
++      [
++        { zoneId: z1, amountAriary: 1 },
++        { zoneId: z1, amountAriary: 2 },
++      ],
++      [{ zoneId: z1, amountAriary: -1 }],
++      [{ zoneId: z1, amountAriary: 1.5 }],
++      [{ zoneId: z1, amountAriary: 500_001 }],
++    ]) {
++      expect(DeliveryRatesPutSchema.safeParse({ rates }).success).toBe(false);
++    }
++  });
++});
+diff --git a/packages/contracts/src/shipping.ts b/packages/contracts/src/shipping.ts
+index fbe0f02..943b437 100644
+--- a/packages/contracts/src/shipping.ts
++++ b/packages/contracts/src/shipping.ts
+@@ -10,6 +10,9 @@
+  * les écrit en base (rejouable), l'API les sert, l'écran les lit.
+  */
+ 
++import { z } from 'zod';
++import type { Language } from '@jp/i18n';
++
+ export const DOMAINE = 'livraison' as const;
+ 
+ // ── Le quartier, écrit d'une seule façon (RZ-2, D2) ─────────────────────────
+@@ -118,3 +121,70 @@ export type ZoneId = (typeof ZONES_LIVRAISON)[number]['id'];
+ 
+ /** RZ-3 — un entier d'ariary, de 0 (offerte) à ce plafond. */
+ export const DELIVERY_FEE_MAX = 500_000;
++
++/** Le nom d'une zone dans la langue de l'écran ; `null` pour un identifiant inconnu. */
++export function nomZone(id: string, langue: Language): string | null {
++  const d = ZONES_LIVRAISON.find((x) => x.id === id);
++  if (!d) return null;
++  return langue === 'mg' ? d.mg : d.fr;
++}
++
++// ── Les tarifs de la boutique (RZ-3, D3) ────────────────────────────────────
++
++const montant = z.number().int().min(0).max(DELIVERY_FEE_MAX);
++
++/** `GET /boutique/tarifs-livraison` : chaque zone, et le tarif de la boutique ou `null`. */
++export const DeliveryZoneRateSchema = z.object({
++  zoneId: z.uuid(),
++  name: z.string(),
++  neighborhoods: z.array(z.string()),
++  transitDays: z.number().int().nonnegative(),
++  fallback: z.boolean(),
++  /** `null` : la boutique ne livre pas dans cette zone. */
++  amountAriary: montant.nullable(),
++});
++export type DeliveryZoneRate = z.infer<typeof DeliveryZoneRateSchema>;
++
++export const DeliveryRatesSchema = z.object({ zones: z.array(DeliveryZoneRateSchema) });
++export type DeliveryRates = z.infer<typeof DeliveryRatesSchema>;
++
++/**
++ * `PUT /boutique/tarifs-livraison` : les zones listées seulement (revue — ce
++ * n'est pas la grille entière) ; une zone absente de la liste garde son
++ * tarif, `null` le retire. Une zone deux fois : 400.
++ */
++export const DeliveryRatesPutSchema = z
++  .object({
++    rates: z
++      .array(z.object({ zoneId: z.uuid(), amountAriary: montant.nullable() }).strict())
++      .max(ZONES_LIVRAISON.length)
++      .refine((r) => new Set(r.map((x) => x.zoneId)).size === r.length, {
++        message: 'Une zone apparaît deux fois.',
++      }),
++  })
++  .strict();
++export type DeliveryRatesPut = z.infer<typeof DeliveryRatesPutSchema>;
++
++// ── Le calcul (RZ-4, RZ-5) ──────────────────────────────────────────────────
++
++export const DeliveryFeeQuerySchema = z.object({ shopId: z.uuid(), addressId: z.uuid() }).strict();
++export type DeliveryFeeQuery = z.infer<typeof DeliveryFeeQuerySchema>;
++
++const zoneVue = z.object({ id: z.uuid(), name: z.string() });
++
++/** `GET /livraison/frais` : un montant, ou « ne livre pas ici » — jamais « à découvrir » (P4). */
++export const DeliveryFeeSchema = z.discriminatedUnion('deliverable', [
++  z.object({
++    deliverable: z.literal(true),
++    zone: zoneVue,
++    amountAriary: montant,
++    transitDays: z.number().int().nonnegative(),
++  }),
++  z.object({ deliverable: z.literal(false), zone: zoneVue }),
++]);
++export type DeliveryFee = z.infer<typeof DeliveryFeeSchema>;
++
++export const PATHS = {
++  tarifs: '/boutique/tarifs-livraison',
++  frais: '/livraison/frais',
++} as const;
+-- 
+2.43.0
+

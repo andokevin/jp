@@ -1,0 +1,212 @@
+From 5d67a0df8895bcae55d66fdb484681e0034f444e Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 14:48:01 +0300
+Subject: [PATCH 1/6] =?UTF-8?q?docs(spec):=20F1.11=20=E2=80=94=20conceptio?=
+ =?UTF-8?q?n=20de=20la=20vitrine=20publique=20de=20la=20boutique=20(#63)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Retenu :
+- vitrine, onglets et fiche lisibles sans compte ; rien de privé n'en sort
+  (réservé, statut de vérification, msisdn) ;
+- une adresse par identifiant ou par slug ; boutique supprimée : 404,
+  gelée : visible mais rien d'achetable ;
+- en-tête et première page en une réponse (un aller-retour sur réseau
+  lent) ; « À propos » sans route, porté par l'en-tête ;
+- grille triée par date de publication, curseur sur le texte exact de la
+  date — écarté le tri par identifiant, qui enterrerait un article créé
+  tôt et publié tard ;
+- fiche publique pour l'en ligne et le masqué (RE-5), variantes épuisées
+  barrées et non masquées (R-A3) ;
+- pas de score de 0 pour une boutique sans vente : « nouvelle » ;
+- écarté pour F1.19 : direct en surimpression, promotions, événements,
+  aperçu web ; « Suivre » vient avec F9.1.
+
+Closes #63
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/conception-vitrine.md |   8 ++
+ docs/specs/F1.11-vitrine.md      | 153 +++++++++++++++++++++++++++++++
+ 2 files changed, 161 insertions(+)
+ create mode 100644 .changeset/conception-vitrine.md
+ create mode 100644 docs/specs/F1.11-vitrine.md
+
+diff --git a/.changeset/conception-vitrine.md b/.changeset/conception-vitrine.md
+new file mode 100644
+index 0000000..9fe75e5
+--- /dev/null
++++ b/.changeset/conception-vitrine.md
+@@ -0,0 +1,8 @@
++---
++---
++
++# F1.11 — conception de la vitrine publique
++
++Issue #63. `docs/specs/F1.11-vitrine.md` : vitrine et fiche publiques sans
++compte, grille des articles en ligne par date de publication, onglets
++avis et directs, chiffres de confiance montrés tels qu'ils sont. Aucun code.
+diff --git a/docs/specs/F1.11-vitrine.md b/docs/specs/F1.11-vitrine.md
+new file mode 100644
+index 0000000..01046c3
+--- /dev/null
++++ b/docs/specs/F1.11-vitrine.md
+@@ -0,0 +1,153 @@
++# F1.11 — Vitrine publique de la boutique · spécification
++
++> Fonctionnalité `F1.11` · épique 01. Mini-plan :
++> [plan/EP01-catalogue.md §F1.11](../../plan/EP01-catalogue.md#f111--vitrine-publique-de-la-boutique),
++> mutualisé avec [§F1.19](../../plan/EP01-catalogue.md#f119--vitrine-catalogue-dabord-)
++> qui en porte la refonte. Règles : R-A3, R-H7, R-Q2, R-T8, RE-5 (F1.7).
++> Ce document tient lieu de conception *(issue #63)* ; chaque étape suivante
++> y ajoute sa section « livré ».
++
++## 1. Ce qui existe — et ce qui manque
++
++| Existe | Où |
++|---|---|
++| `shop.slug` unique, posé à l'ouverture (`slugDe`) | F1.1 |
++| `shop.followers_count`, `shop.average_shipping_delay`, `trust_score` (score, ventes honorées) — **dénormalisés**, calculés ailleurs | schéma |
++| `review (shop_id, note, text, reply_text)`, index `(shop_id, created_at)` | schéma |
++| `live_stream (shop_id, status, scheduled_start_at, recording_url)` | schéma |
++| Le résumé de boutique `ShopSummary` (badge calculé) — **obligatoire** pour toute réponse qui affiche une boutique | F0.7 |
++| Accès public (`PUBLIQUE`) et session invitée (`INVITE`) | F0.10 |
++| Article `online` / `hidden`, « épuisé » calculé sur le disponible | F1.7 |
++
++**Ce qui manque** : aucune lecture publique — ni boutique, ni article.
++L'acheteuse ne peut rien voir ; F1.15 (« Je prends » depuis la fiche) n'a
++pas de fiche où se poser.
++
++**Périmètre.** F1.11 pose la vitrine de base : en-tête, quatre onglets,
++pagination, la fiche article publique, et l'accès depuis le tableau de bord.
++**F1.19** ajoute le direct en surimpression, les promotions, les
++événements, le prochain rendez-vous, l'état vide enrichi et l'aperçu de lien
++web. « Suivre » (R-Q1) vient avec les abonnements (F9.1) : F1.11 n'affiche
++que le compteur.
++
++## 2. Règles
++
++**RV-1 — Publique, sans compte** *(F0.10)* : vitrine, onglets et fiche se
++lisent sans jeton ni session invitée. Rien n'y révèle ce qui est privé :
++stock réservé par qui, statut de vérification autre que « vérifiée »,
++numéro de mobile money, commandes.
++
++**RV-2 — Une boutique supprimée n'a plus de vitrine** : 404. Une boutique
++**gelée** (R-T8) reste visible — on ne cache pas une boutique à cause de
++signalements — mais rien n'y est achetable (`salesOpen: false`).
++
++**RV-3 — Deux adresses, une vitrine** : `/boutiques/:ref` où `ref` est
++l'identifiant **ou** le slug. Le slug sert au partage lisible ; l'identifiant,
++aux liens internes qui survivent à un renommage.
++
++**RV-4 — La grille ne montre que l'en ligne** : `online`, non supprimé.
++Masqué et brouillon n'y sont jamais. Les plus récemment publiés d'abord
++(`published_at`), puis l'identifiant (ordre total, pagination stable).
++
++**RV-5 — La fiche publique** (`GET /articles/:id`) : un article `online`
++**ou `hidden`** (RE-5 : une commande en cours doit pouvoir afficher son
++article) d'une boutique vivante. `draft` ou supprimé : 404. La fiche dit si
++l'article s'achète (`buyable` : en ligne, pas épuisé, boutique non gelée).
++
++**RV-6 — Une variante épuisée est barrée, pas masquée** *(R-A3)* : la fiche
++publique rend toutes les variantes actives avec leur disponible (stock −
++réservé, jamais négatif) ; l'écran barre celles à zéro.
++
++**RV-7 — Les chiffres de confiance sont montrés tels qu'ils sont** :
++note moyenne et nombre d'avis (calculés à la lecture), abonnés (R-Q2), délai
++d'expédition moyen, ventes honorées, score. Une boutique sans vente honorée
++n'affiche **pas** un score de 0 : `trustScore: null` (« Nouvelle boutique »).
++
++**RV-8 — Économie de données** *(C1, RA-6)* : les vignettes ne portent que
++les tailles `thumb` et `list` ; seule la fiche porte `detail`.
++
++**RV-9 — Un appui depuis le tableau de bord** : « Voir ma vitrine » et
++« Partager le lien » sur l'écran boutique.
++
++## 3. Décisions techniques
++
++**D1 — Routes publiques** (`PUBLIQUE`, débit par adresse IP) :
++
++| Route | Rend |
++|---|---|
++| `GET /boutiques/:ref/vitrine` | l'en-tête + la première page d'articles, en **une** réponse (l'écran s'affiche en un aller-retour sur réseau lent) |
++| `GET /boutiques/:ref/articles?curseur&taille` | les pages suivantes |
++| `GET /boutiques/:ref/avis?curseur&taille` | les avis, les plus récents d'abord |
++| `GET /boutiques/:ref/directs?curseur&taille` | les directs à venir ou en cours (10 au plus, sur chaque page) et les passés avec replay (paginés) |
++| `GET /articles/:id` | la fiche publique |
++
++« À propos » n'a pas de route : son contenu (description, date
++d'ouverture, délai d'expédition) est dans l'en-tête.
++
++**D2 — Curseur de la grille** : `(published_at, id)`. `published_at` est
++écrit par la base (`now()`, microsecondes) ; passé en JSON il perdrait sa
++précision et la page suivante sauterait ou répéterait un article. Le
++curseur porte donc le **texte** de la date tel que Postgres l'écrit
++(`published_at::text`), relu `::timestamptz` : aller-retour exact.
++*Écarté* : trier par `id` (ordre de création — un article créé il y a un
++mois et publié aujourd'hui serait enterré).
++
++**D3 — `shop.description`** (À propos), 500 caractères au plus (`CHECK`),
++modifiable par la propriétaire (`PATCH /moi/boutique`). Le nom et le slug
++n'y changent pas (RV-3 : un lien partagé ne casse pas).
++
++**D4 — Index partiel de la grille** : `(shop_id, published_at DESC, id
++DESC) WHERE status = 'online' AND deleted_at IS NULL`. La vitrine est la
++page la plus lue ; sans lui, chaque ouverture trie toute la boutique.
++
++**D5 — L'auteur d'un avis** : prénom et initiale du nom (« Hanta R. »), ou
++rien si le compte n'a pas de prénom (l'écran écrit « Acheteuse JP »).
++Jamais l'email ni le nom complet.
++
++**D6 — `average_shipping_delay` est en heures** (comme
++`trust_score.actual_shipping_delay_h`) ; l'écran l'arrondit en jours.
++Documenté dans le schéma.
++
++**D7 — Cache HTTP** : `cache-control: public, max-age=30` sur les réponses
++publiques — assez court pour que l'épuisé et le prix suivent, assez long
++pour absorber un lien partagé ouvert par cent personnes à la fois.
++
++**D8 — Le prix est entier, en ariary**, comme partout ; aucune promotion
++ici (F1.19 / F7.22).
++
++## 4. Contrat (`packages/contracts/src/storefront.ts`)
++
++```ts
++StorefrontHeaderSchema = { boutique: ShopSummary, description | null, createdAt,
++  salesOpen, trustScore | null, salesCount, rating: { average | null, count },
++  followersCount, averageShippingDelayH | null }
++StorefrontTileSchema   = { id, name, priceAriary, cover: { thumb, list } | null, soldOut }
++StorefrontSchema       = { header, articles: Page<Tile> }
++StorefrontReviewSchema = { id, note, text | null, authorName | null, reply | null, createdAt }
++StorefrontLiveSchema   = { id, title, posterUrl | null, status, scheduledStartAt, hasReplay }
++StorefrontLivesSchema  = { upcoming: Live[], past: Page<Live> }
++ArticlePublicSchema    = { id, boutique: ShopSummary, name, description, priceAriary,
++  universeKey, categoryId, brand, material, photos, variants: [{ id, size, color,
++  available, soldOut }], soldOut, buyable, listed }
++ShopDescriptionSchema  = { description: string ≤ 500 | null }
++delaiEnJours(heures) → nombre de jours arrondi au-dessus (≥ 1)
++```
++
++## 5. Tests prévus
++
++| Cas | Attendu |
++|---|---|
++| vitrine sans compte, par slug et par identifiant | 200, même en-tête |
++| boutique supprimée / inconnue | 404 |
++| boutique gelée | 200, `salesOpen: false`, fiches `buyable: false` |
++| grille | en ligne seulement, par date de publication ; brouillon et masqué absents |
++| pagination | deux pages sans doublon ni trou, même avec des dates à la microseconde près |
++| curseur forgé | première page, pas d'erreur |
++| fiche : en ligne / masquée / brouillon / supprimée | 200 / 200 `listed: false` / 404 / 404 |
++| variante tout réservée | `available: 0`, `soldOut: true`, présente |
++| aucun champ privé | ni `reserved`, ni `verificationStatus`, ni msisdn dans les réponses |
++| sans vente honorée | `trustScore: null` |
++| avis | note moyenne et nombre ; auteur « Prénom I. » |
++| directs | à venir en tête, passés avec replay seulement |
++| `PATCH /moi/boutique` | description posée, 501 caractères refusés, autre compte : sa propre boutique |
++| `cache-control` | `public, max-age=30` |
+-- 
+2.43.0
+

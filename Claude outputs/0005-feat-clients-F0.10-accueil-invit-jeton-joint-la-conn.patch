@@ -1,0 +1,1637 @@
+From 1a47fa267abfcabf27c45c54949c02a93e49cc90 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 06:45:30 +0300
+Subject: [PATCH 5/5] =?UTF-8?q?feat(clients):=20F0.10=20=E2=80=94=20accuei?=
+ =?UTF-8?q?l=20invit=C3=A9,=20jeton=20joint=20=C3=A0=20la=20connexion,=20r?=
+ =?UTF-8?q?eprise=20du=20parcours=20(#550)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Construit :
+- @jp/identite guest.ts : usableGuestToken, guestTokenToAttach,
+  shouldForgetGuestToken, makeGuestIntent / resumeTarget,
+  parseStoredGuest / parseGuestIntent, GuestClient ; GUEST_LABELS ;
+- IdentityClient.verifyCode et useAuthOtp : guestToken, lu à l'envoi ;
+- mobile noyau/invite.ts : mode invité, jeton au trousseau,
+  jetonPourReserver (pour F1.10), intention lue une fois ;
+- mobile features/invite : AccueilInvite, BandeauInvite,
+  IndicationJePrends ; EcranConnexion : lien « Continuer sans compte » /
+  « Retour » ; app/index.tsx : états invite et connexion-invite.
+
+Pourquoi :
+- deux seuils pour le jeton : un nouveau « Je prends » exige qu'il reste
+  une réservation entière (sinon il expire en pleine inscription), la
+  connexion prend tout jeton non expiré (la réservation d'il y a 20 min
+  doit être reprise) ;
+- le jeton au trousseau (il porte des réservations), le mode et
+  l'intention au magasin ordinaire ;
+- l'intention est effacée à la lecture, même trop vieille : une reprise
+  rejouée au lancement suivant ramènerait sur un article quitté ;
+- le jeton est lu par une référence synchrone, relue à chaque ouverture
+  de la connexion : le trousseau ne se lit qu'en asynchrone ;
+- web hors périmètre : aucune page de consultation n'existe encore.
+
+Revue : l'application s'ouvrait encore sur la connexion (RI-1) → accueil
+invité par défaut sans session, plus aucun « mode invité » rangé ; le
+jeton n'était oublié qu'après l'écran prénom → onCodeVerified, dès le
+code vérifié ; la reprise ignorait un rattachement nul → conditionnée à
+guestReservationsAttached ≥ 1 ; deux « Je prends » simultanés créaient
+deux sessions → une création à la fois ; bouton retour d'Android ; rôle
+summary retiré ; libellés sans « 2 écrans » ni « tranche 1 ».
+
+Closes #550
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/frontend-invite.md                 |  10 +
+ apps/mobile/app/index.tsx                     | 129 +++++++++++--
+ .../identite/ecrans/EcranConnexion.tsx        |  38 +++-
+ .../src/features/identite/hooks/useAuthOtp.ts |   6 +
+ .../invite/composants/BandeauInvite.tsx       |  62 +++++++
+ .../invite/composants/IndicationJePrends.tsx  |  29 +++
+ .../features/invite/ecrans/AccueilInvite.tsx  |  68 +++++++
+ apps/mobile/src/features/invite/index.ts      |  11 ++
+ .../mobile/src/features/invite/invite.test.ts |  62 +++++++
+ apps/mobile/src/index.ts                      |   1 +
+ apps/mobile/src/noyau/invite.test.ts          | 139 ++++++++++++++
+ apps/mobile/src/noyau/invite.ts               |  90 +++++++++
+ apps/mobile/src/noyau/magasin.ts              |   7 +
+ docs/design/F0.10-invite.md                   |  50 ++---
+ docs/specs/F0.10-invite.md                    |  91 +++++++--
+ packages/identite/src/api.test.ts             |  10 +
+ packages/identite/src/api.ts                  |   3 +
+ packages/identite/src/guest-labels.ts         |  37 ++++
+ packages/identite/src/guest.test.ts           | 135 ++++++++++++++
+ packages/identite/src/guest.ts                | 172 ++++++++++++++++++
+ packages/identite/src/hook.ts                 |  16 ++
+ packages/identite/src/index.ts                |   4 +
+ 22 files changed, 1113 insertions(+), 57 deletions(-)
+ create mode 100644 .changeset/frontend-invite.md
+ create mode 100644 apps/mobile/src/features/invite/composants/BandeauInvite.tsx
+ create mode 100644 apps/mobile/src/features/invite/composants/IndicationJePrends.tsx
+ create mode 100644 apps/mobile/src/features/invite/ecrans/AccueilInvite.tsx
+ create mode 100644 apps/mobile/src/features/invite/index.ts
+ create mode 100644 apps/mobile/src/features/invite/invite.test.ts
+ create mode 100644 apps/mobile/src/noyau/invite.test.ts
+ create mode 100644 apps/mobile/src/noyau/invite.ts
+ create mode 100644 packages/identite/src/guest-labels.ts
+ create mode 100644 packages/identite/src/guest.test.ts
+ create mode 100644 packages/identite/src/guest.ts
+
+diff --git a/.changeset/frontend-invite.md b/.changeset/frontend-invite.md
+new file mode 100644
+index 0000000..7218905
+--- /dev/null
++++ b/.changeset/frontend-invite.md
+@@ -0,0 +1,10 @@
++---
++'@jp/identite': minor
++'@jp/mobile': minor
++---
++
++# F0.10 — frontend : consultation en invité
++
++Issue #550. Logique invitée partagée (`@jp/identite`), « Continuer sans
++compte », accueil invité et son bandeau, jeton joint à la vérification du code,
++reprise exacte du parcours après l'inscription.
+diff --git a/apps/mobile/app/index.tsx b/apps/mobile/app/index.tsx
+index a7116a6..e36cc8a 100644
+--- a/apps/mobile/app/index.tsx
++++ b/apps/mobile/app/index.tsx
+@@ -11,20 +11,25 @@
+  * première requête en accusant le réseau de la personne.
+  */
+ import { useCallback, useEffect, useRef, useState } from 'react';
+-import { Pressable, StyleSheet, Text, View } from 'react-native';
++import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
+ import { SafeAreaView } from 'react-native-safe-area-context';
+ import { router, useFocusEffect } from 'expo-router';
+ import type { auth } from '@jp/contracts';
+ import {
+   ACCOUNT_LABELS,
+   DATA_SAVER_LABELS,
++  GUEST_LABELS,
++  guestTokenToAttach,
+   LANGUAGE_LABELS,
+   PROFILE_LABELS,
+   screenLanguage,
++  shouldForgetGuestToken,
++  type StoredGuest,
+ } from '@jp/identite';
+ import type { Language } from '@jp/i18n';
+ 
+ import { EcranConnexion } from '../src/features/identite/index.js';
++import { AccueilInvite } from '../src/features/invite/index.js';
+ import {
+   BandeauCompte,
+   BandeauEconomie,
+@@ -35,18 +40,41 @@ import { PALETTE, SERIF } from '../src/features/identite/theme.js';
+ import { useLangue } from '../src/noyau/LangueContexte.js';
+ import { baseApi } from '../src/noyau/config.js';
+ import { departDepuis, etatSession, fermerSession, ouvrirSession } from '../src/noyau/session.js';
+-import { secret } from '../src/noyau/stockage.js';
++import { ordinaire, secret } from '../src/noyau/stockage.js';
++import { jetonInviteRange, oublierJetonInvite, reprendreIntention } from '../src/noyau/invite.js';
+ 
+ const BASE = baseApi(process.env);
+ 
+-/** Le quatrième état, propre au démarrage : on n'a pas encore lu le trousseau. */
+-type Depart = ReturnType<typeof departDepuis> | { readonly quoi: 'lecture' };
++/**
++ * Les états de la route « / ».
++ *
++ * - `lecture` : propre au démarrage, on n'a pas encore lu le trousseau ;
++ * - `invite` : F0.10, l'accueil sans compte (RI-1) ;
++ * - `connexion-invite` : l'écran de connexion ouvert DEPUIS l'accueil invité
++ *   — son lien devient « Retour » (design §2).
++ */
++type Depart =
++  | ReturnType<typeof departDepuis>
++  | { readonly quoi: 'lecture' }
++  | { readonly quoi: 'invite' }
++  | { readonly quoi: 'connexion-invite' };
+ 
+ export default function Accueil() {
+   // La langue de l'écran de connexion vient du fournisseur (F0.8) : basculer
+   // ici la mémorise sur l'appareil, avant même qu'un compte existe (RL-3).
+   const { langue: langueEcran, choisir: choisirLangue } = useLangue();
+   const [depart, setDepart] = useState<Depart>({ quoi: 'lecture' });
++  /**
++   * F0.10 — le jeton invité, gardé en référence : l'écran de connexion le lit
++   * de façon SYNCHRONE au moment d'envoyer le code, et le trousseau ne se lit
++   * qu'en asynchrone. Relu à chaque ouverture de l'écran de connexion — un
++   * « Je prends » (F1.10) a pu en créer un entre-temps.
++   */
++  const jetonInvite = useRef<StoredGuest | null>(null);
++  const lireJetonInvite = useCallback(
++    () => guestTokenToAttach(jetonInvite.current, Date.now()),
++    [],
++  );
+ 
+   useEffect(() => {
+     /*
+@@ -57,18 +85,25 @@ export default function Accueil() {
+      * versions où cela fuit, une référence retenue.
+      */
+     let vivant = true;
+-    void etatSession(secret).then(async (session) => {
+-      const suite = departDepuis(session);
+-      /*
+-       * Le nettoyage AVANT l'affichage. Une session périmée laisse un jeton
+-       * mort dans le trousseau ; rien ne le relira jamais, puisque
+-       * `etatSession` le refuse à chaque démarrage. L'effacer ici est le seul
+-       * moment où quelqu'un s'en occupe — et c'est le même motif qui, plus
+-       * bas, fait dire à l'écran pourquoi il s'ouvre.
+-       */
+-      if (suite.quoi === 'login' && suite.motif === 'perimee') await fermerSession(secret);
+-      if (vivant) setDepart(suite);
+-    });
++    void Promise.all([etatSession(secret), jetonInviteRange(secret)]).then(
++      async ([session, jeton]) => {
++        jetonInvite.current = jeton;
++        const suite = departDepuis(session);
++        /*
++         * Le nettoyage AVANT l'affichage. Une session périmée laisse un jeton
++         * mort dans le trousseau ; rien ne le relira jamais, puisque
++         * `etatSession` le refuse à chaque démarrage. L'effacer ici est le seul
++         * moment où quelqu'un s'en occupe — et c'est le même motif qui, plus
++         * bas, fait dire à l'écran pourquoi il s'ouvre.
++         */
++        if (suite.quoi === 'login' && suite.motif === 'perimee') await fermerSession(secret);
++        // F0.10 (RI-1) — sans session, on OUVRE sur l'accueil invité : aucun mur
++        // de connexion. Une session PÉRIMÉE, elle, garde l'écran de connexion
++        // et sa phrase : cette personne a un compte, elle veut y revenir.
++        const sansCompte = suite.quoi === 'login' && suite.motif === 'aucune';
++        if (vivant) setDepart(sansCompte ? { quoi: 'invite' } : suite);
++      },
++    );
+     return () => {
+       vivant = false;
+     };
+@@ -84,18 +119,78 @@ export default function Accueil() {
+      */
+     void ouvrirSession(session.token, session.expiresAt, secret, session.user.email);
+     setDepart({ quoi: 'accueil', token: session.token });
++    // RI-7 — retour EXACT sur l'écran du « Je prends », si le compte a repris
++    // la réservation. Après `setDepart` : l'accueil est la page sous la
++    // fiche, le retour arrière y mène.
++    void reprendreIntention(ordinaire, Date.now(), session.guestReservationsAttached).then(
++      (cible) => {
++        if (cible) router.push(cible);
++      },
++    );
++  }, []);
++
++  /*
++   * F0.10 (RI-6) — dès le code vérifié, AVANT l'écran prénom : le serveur a
++   * consommé le jeton. Attendre `onSession` le laisserait au trousseau si la
++   * personne quitte sur l'écran prénom, et chaque « Je prends » suivant
++   * prendrait un 401 pendant 24 h.
++   */
++  const onCodeVerifie = useCallback((session: auth.SessionResponse) => {
++    if (!shouldForgetGuestToken(session)) return;
++    jetonInvite.current = null;
++    void oublierJetonInvite(secret);
++  }, []);
++
++  const continuerEnInvite = useCallback(() => setDepart({ quoi: 'invite' }), []);
++
++  // Le bouton retour d'Android fait ce que fait « Retour » (design §2) : sans
++  // lui, il quitterait l'application au lieu de revenir à l'accueil invité.
++  useEffect(() => {
++    if (depart.quoi !== 'connexion-invite') return undefined;
++    const abonnement = BackHandler.addEventListener('hardwareBackPress', () => {
++      setDepart({ quoi: 'invite' });
++      return true;
++    });
++    return () => abonnement.remove();
++  }, [depart.quoi]);
++
++  const ouvrirConnexionDepuisInvite = useCallback(() => {
++    void jetonInviteRange(secret).then((j) => {
++      jetonInvite.current = j;
++    });
++    setDepart({ quoi: 'connexion-invite' });
+   }, []);
+ 
+   if (depart.quoi === 'lecture') return <Attente />;
+   if (depart.quoi === 'accueil') return <AccueilProvisoire token={depart.token} />;
++  if (depart.quoi === 'invite') {
++    return (
++      <AccueilInvite
++        langue={screenLanguage(langueEcran)}
++        surCreerCompte={ouvrirConnexionDepuisInvite}
++        surLangue={() => router.push('/langue')}
++        surEconomie={() => router.push('/economie')}
++      />
++    );
++  }
+ 
++  const libellesInvite = GUEST_LABELS[screenLanguage(langueEcran)];
+   return (
+     <EcranConnexion
+       base={BASE}
+       initialLanguage={langueEcran}
+       onLanguage={choisirLangue}
+       onSession={onSession}
+-      {...(depart.motif === 'perimee' ? ({ motif: 'session-expiree' } as const) : {})}
++      onCodeVerified={onCodeVerifie}
++      guestToken={lireJetonInvite}
++      lienInvite={
++        depart.quoi === 'connexion-invite'
++          ? { libelle: libellesInvite.back, surAppui: () => setDepart({ quoi: 'invite' }) }
++          : { libelle: libellesInvite.continueAsGuest, surAppui: continuerEnInvite }
++      }
++      {...(depart.quoi === 'login' && depart.motif === 'perimee'
++        ? ({ motif: 'session-expiree' } as const)
++        : {})}
+     />
+   );
+ }
+diff --git a/apps/mobile/src/features/identite/ecrans/EcranConnexion.tsx b/apps/mobile/src/features/identite/ecrans/EcranConnexion.tsx
+index 4a9fd8d..3bd0295 100644
+--- a/apps/mobile/src/features/identite/ecrans/EcranConnexion.tsx
++++ b/apps/mobile/src/features/identite/ecrans/EcranConnexion.tsx
+@@ -19,7 +19,15 @@
+  * dans les libellés.
+  */
+ import { useMemo } from 'react';
+-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
++import {
++  KeyboardAvoidingView,
++  Platform,
++  Pressable,
++  ScrollView,
++  StyleSheet,
++  Text,
++  View,
++} from 'react-native';
+ import { getLocales } from 'expo-localization';
+ import {
+   screenLanguage,
+@@ -62,6 +70,19 @@ export function EcranConnexion(props: {
+   readonly onSession?: (session: auth.SessionResponse) => void;
+   /** La bascule MG / FR (F0.8). Absente : pas de bascule. */
+   readonly onLanguage?: (l: ScreenLanguage) => void;
++  /**
++   * F0.10 (RI-4) — le jeton invité à joindre à la vérification, lu au moment
++   * de l'envoi. Absent : rien à reprendre.
++   */
++  readonly guestToken?: () => string | null;
++  /** F0.10 (RI-6) — le code est vérifié : le jeton invité envoyé est consommé. */
++  readonly onCodeVerified?: (session: auth.SessionResponse) => void;
++  /**
++   * F0.10 — le lien sous « Recevoir le code » : « Continuer sans compte » au
++   * premier lancement, « Retour » quand l'écran vient de l'accueil invité
++   * (design §2). Absent : pas de lien.
++   */
++  readonly lienInvite?: { readonly libelle: string; readonly surAppui: () => void };
+ }) {
+   /*
+    * `getLocales()` est synchrone et rend les locales DANS L'ORDRE de
+@@ -87,6 +108,8 @@ export function EcranConnexion(props: {
+     base: props.base,
+     language,
+     ...(props.onSession ? { onSession: props.onSession } : {}),
++    ...(props.guestToken ? { guestToken: props.guestToken } : {}),
++    ...(props.onCodeVerified ? { onCodeVerified: props.onCodeVerified } : {}),
+   });
+   const { state, dispatch } = flow;
+   const t = LABELS[language];
+@@ -151,6 +174,17 @@ export function EcranConnexion(props: {
+                 actif={flow.canSubmit}
+                 surAppui={flow.submit}
+               />
++              {props.lienInvite ? (
++                // Un LIEN, pas un second bouton (design §2) : deux boutons de
++                // même poids diraient que les deux chemins se valent.
++                <Pressable
++                  onPress={props.lienInvite.surAppui}
++                  accessibilityRole="link"
++                  style={styles.lienInvite}
++                >
++                  <Text style={styles.lienInviteTexte}>{props.lienInvite.libelle}</Text>
++                </Pressable>
++              ) : null}
+             </>
+           ) : null}
+ 
+@@ -277,4 +311,6 @@ const styles = StyleSheet.create({
+   modifier: { color: PALETTE.action, textDecorationLine: 'underline' },
+   timer: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 14 },
+   timerText: { fontSize: 13, lineHeight: 17 },
++  lienInvite: { minHeight: 48, marginTop: 24, alignItems: 'center', justifyContent: 'center' },
++  lienInviteTexte: { fontSize: 16, color: PALETTE.action, textDecorationLine: 'underline' },
+ });
+diff --git a/apps/mobile/src/features/identite/hooks/useAuthOtp.ts b/apps/mobile/src/features/identite/hooks/useAuthOtp.ts
+index 4f641c5..daef479 100644
+--- a/apps/mobile/src/features/identite/hooks/useAuthOtp.ts
++++ b/apps/mobile/src/features/identite/hooks/useAuthOtp.ts
+@@ -28,6 +28,10 @@ export interface NativeFlowOptions {
+   readonly subscribeNetwork?: NetworkSubscription;
+   /** Appelé une fois la session ouverte ET le prénom connu. */
+   readonly onSession?: (session: auth.SessionResponse) => void;
++  /** F0.10 — le jeton invité à joindre à la vérification du code. */
++  readonly guestToken?: () => string | null;
++  /** F0.10 — le code est vérifié (avant l'étape prénom). */
++  readonly onCodeVerified?: (session: auth.SessionResponse) => void;
+ }
+ 
+ export function useAuthOtp(options: NativeFlowOptions) {
+@@ -53,6 +57,8 @@ export function useAuthOtp(options: NativeFlowOptions) {
+     // moins par tentative. Le bouton reste, l'utilisatrice valide elle-même.
+     autoVerifyOnComplete: !dataSaver,
+     ...(options.onSession ? { onSession: options.onSession } : {}),
++    ...(options.guestToken ? { guestToken: options.guestToken } : {}),
++    ...(options.onCodeVerified ? { onCodeVerified: options.onCodeVerified } : {}),
+   });
+ }
+ 
+diff --git a/apps/mobile/src/features/invite/composants/BandeauInvite.tsx b/apps/mobile/src/features/invite/composants/BandeauInvite.tsx
+new file mode 100644
+index 0000000..d8b1345
+--- /dev/null
++++ b/apps/mobile/src/features/invite/composants/BandeauInvite.tsx
+@@ -0,0 +1,62 @@
++/**
++ * F0.10 (RI-8) — « Vos achats sont protégés par JP · Créer mon compte »
++ *
++ * Design §3.1 : en BAS, permanent, jamais refermable. Le haut est aux alertes
++ * (compte désactivé, connexion lente) ; celui-ci explique, il ne prévient
++ * pas. Et c'est la seule porte vers le compte sur l'accueil invité.
++ */
++import { Pressable, StyleSheet, Text, View } from 'react-native';
++import { SafeAreaView } from 'react-native-safe-area-context';
++import { GUEST_LABELS, type ScreenLanguage } from '@jp/identite';
++
++import { PALETTE } from '../../identite/theme.js';
++
++export function BandeauInvite(props: {
++  readonly langue: ScreenLanguage;
++  readonly surCreerCompte: () => void;
++}) {
++  const t = GUEST_LABELS[props.langue];
++  return (
++    // `edges={['bottom']}` : le bandeau descend jusqu'au bord, son texte reste
++    // au-dessus de la barre de geste.
++    <SafeAreaView edges={['bottom']} style={styles.fond}>
++      <View style={styles.ligne}>
++        <Text style={styles.phrase}>{t.guestBanner}</Text>
++        <Pressable
++          onPress={props.surCreerCompte}
++          accessibilityRole="link"
++          hitSlop={8}
++          style={styles.lien}
++        >
++          <Text style={styles.lienTexte}>{t.createAccount}</Text>
++        </Pressable>
++      </View>
++    </SafeAreaView>
++  );
++}
++
++const styles = StyleSheet.create({
++  fond: {
++    backgroundColor: PALETTE.fondBandeau,
++    borderTopWidth: 1,
++    borderTopColor: PALETTE.bordure,
++  },
++  ligne: {
++    minHeight: 56,
++    paddingHorizontal: 16,
++    paddingVertical: 8,
++    flexDirection: 'row',
++    alignItems: 'center',
++    gap: 12,
++  },
++  // `flexShrink` : en malagasy la phrase passe sur deux lignes, le lien garde
++  // sa place au lieu d'être poussé hors de l'écran.
++  phrase: { flex: 1, flexShrink: 1, fontSize: 14, lineHeight: 20, color: PALETTE.texte },
++  lien: { minHeight: 48, minWidth: 48, justifyContent: 'center' },
++  lienTexte: {
++    fontSize: 14,
++    fontWeight: '700',
++    color: PALETTE.action,
++    textDecorationLine: 'underline',
++  },
++});
+diff --git a/apps/mobile/src/features/invite/composants/IndicationJePrends.tsx b/apps/mobile/src/features/invite/composants/IndicationJePrends.tsx
+new file mode 100644
+index 0000000..9a4b963
+--- /dev/null
++++ b/apps/mobile/src/features/invite/composants/IndicationJePrends.tsx
+@@ -0,0 +1,29 @@
++/**
++ * F0.10 — la ligne sous « Je prends », pour l'invité seulement (design §3.2)
++ *
++ * Posée par la fiche article (F1.15). À une personne connectée elle serait
++ * fausse : pas d'inscription à faire. D'où `invite` obligatoire, et `null`
++ * sinon — l'appelant n'a pas à s'en souvenir.
++ */
++import { StyleSheet, Text } from 'react-native';
++import { GUEST_LABELS, type ScreenLanguage } from '@jp/identite';
++
++import { PALETTE } from '../../identite/theme.js';
++
++export function IndicationJePrends(props: {
++  readonly invite: boolean;
++  readonly langue: ScreenLanguage;
++}) {
++  if (!props.invite) return null;
++  return <Text style={styles.ligne}>{GUEST_LABELS[props.langue].takeHint}</Text>;
++}
++
++const styles = StyleSheet.create({
++  ligne: {
++    marginTop: 8,
++    fontSize: 13,
++    lineHeight: 18,
++    textAlign: 'center',
++    color: PALETTE.texteSecondaire,
++  },
++});
+diff --git a/apps/mobile/src/features/invite/ecrans/AccueilInvite.tsx b/apps/mobile/src/features/invite/ecrans/AccueilInvite.tsx
+new file mode 100644
+index 0000000..321713e
+--- /dev/null
++++ b/apps/mobile/src/features/invite/ecrans/AccueilInvite.tsx
+@@ -0,0 +1,68 @@
++/**
++ * F0.10 — l'accueil de l'invité (design §3)
++ *
++ * Le CADRE qui recevra le fil de la tranche 1, bandeau à sa place définitive.
++ * Aucune requête (RI-2) : il ne connaît ni chargement, ni erreur, ni hors
++ * ligne (design §7). « Mon compte » et « Mon profil » n'y sont pas — il n'y a
++ * pas de compte ; « Langue » et « Économie de données » y sont, parce qu'ils
++ * valent sur l'appareil sans compte (F0.8 RL-3, F0.9 RE-2).
++ */
++import { Pressable, StyleSheet, Text, View } from 'react-native';
++import { SafeAreaView } from 'react-native-safe-area-context';
++import {
++  DATA_SAVER_LABELS,
++  GUEST_LABELS,
++  LANGUAGE_LABELS,
++  type ScreenLanguage,
++} from '@jp/identite';
++
++import { PALETTE } from '../../identite/theme.js';
++import { BandeauInvite } from '../composants/BandeauInvite.js';
++
++export function AccueilInvite(props: {
++  readonly langue: ScreenLanguage;
++  readonly surCreerCompte: () => void;
++  readonly surLangue: () => void;
++  readonly surEconomie: () => void;
++}) {
++  const t = GUEST_LABELS[props.langue];
++  return (
++    <View style={styles.page}>
++      <SafeAreaView edges={['top']} style={styles.contenu}>
++        <Text style={styles.titre} accessibilityRole="header">
++          {t.guestHomeTitle}
++        </Text>
++        <Text style={styles.texte}>{t.guestHomeText}</Text>
++        <Lien libelle={LANGUAGE_LABELS[props.langue].languageEntry} surAppui={props.surLangue} />
++        <Lien
++          libelle={DATA_SAVER_LABELS[props.langue].dataSaverTitle}
++          surAppui={props.surEconomie}
++        />
++      </SafeAreaView>
++      <BandeauInvite langue={props.langue} surCreerCompte={props.surCreerCompte} />
++    </View>
++  );
++}
++
++function Lien(props: { readonly libelle: string; readonly surAppui: () => void }) {
++  return (
++    <Pressable onPress={props.surAppui} accessibilityRole="link" style={styles.lien}>
++      <Text style={styles.lienTexte}>{props.libelle}</Text>
++    </Pressable>
++  );
++}
++
++const styles = StyleSheet.create({
++  page: { flex: 1, backgroundColor: PALETTE.fond },
++  contenu: {
++    flex: 1,
++    alignItems: 'center',
++    justifyContent: 'center',
++    padding: 24,
++    gap: 8,
++  },
++  titre: { fontSize: 22, fontWeight: '700', color: PALETTE.texte, textAlign: 'center' },
++  texte: { fontSize: 16, lineHeight: 24, textAlign: 'center', color: PALETTE.texteSecondaire },
++  lien: { minHeight: 48, justifyContent: 'center' },
++  lienTexte: { fontSize: 16, color: PALETTE.action, textDecorationLine: 'underline' },
++});
+diff --git a/apps/mobile/src/features/invite/index.ts b/apps/mobile/src/features/invite/index.ts
+new file mode 100644
+index 0000000..06bc624
+--- /dev/null
++++ b/apps/mobile/src/features/invite/index.ts
+@@ -0,0 +1,11 @@
++/**
++ * Mobile — invite (F0.10)
++ *
++ * La consultation sans compte : l'accueil invité, son bandeau, la ligne sous
++ * « Je prends ». Le rangement (mode, jeton, intention) est dans
++ * `noyau/invite.ts`, partagé avec le « Je prends » de F1.10.
++ */
++export const DOMAINE = 'invite' as const;
++export { AccueilInvite } from './ecrans/AccueilInvite.js';
++export { BandeauInvite } from './composants/BandeauInvite.js';
++export { IndicationJePrends } from './composants/IndicationJePrends.js';
+diff --git a/apps/mobile/src/features/invite/invite.test.ts b/apps/mobile/src/features/invite/invite.test.ts
+new file mode 100644
+index 0000000..fe27ee8
+--- /dev/null
++++ b/apps/mobile/src/features/invite/invite.test.ts
+@@ -0,0 +1,62 @@
++/**
++ * F0.10 — ce qui peut casser sans bruit dans le rendu de l'invité
++ *
++ * Même méthode que `reglages.test.ts` : pas de moteur de rendu, donc les
++ * règles du DESIGN qui vivent dans le JSX sont vérifiées sur la source.
++ */
++import { readdirSync, readFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { describe, expect, it } from 'vitest';
++import { GUEST_LABELS } from '@jp/identite';
++
++const ICI = fileURLToPath(new URL('.', import.meta.url));
++const lire = (chemin: string) => readFileSync(join(ICI, chemin), 'utf8');
++const code = (chemin: string) =>
++  lire(chemin)
++    .replace(/\/\*[\s\S]*?\*\//g, '')
++    .replace(/^\s*\/\/.*$/gm, '');
++const ECRANS = ['ecrans', 'composants'].flatMap((d) =>
++  readdirSync(join(ICI, d)).map((f) => `${d}/${f}`),
++);
++
++describe('F0.10 — l’invité', () => {
++  it('le bandeau n’a pas de croix : c’est la seule porte vers le compte (design §3.1)', () => {
++    const c = code('composants/BandeauInvite.tsx');
++    expect(c).not.toMatch(/IconeCroix|surFermer|onDismiss/);
++    expect(c).toContain('accessibilityRole="link"');
++  });
++
++  it('l’accueil invité ne fait aucune requête (RI-2)', () => {
++    const c = code('ecrans/AccueilInvite.tsx');
++    expect(c).not.toMatch(/fetch|Client\(|useEffect/);
++  });
++
++  it('l’accueil invité ne propose ni « Mon compte » ni « Mon profil »', () => {
++    const c = code('ecrans/AccueilInvite.tsx');
++    expect(c).not.toMatch(/ACCOUNT_LABELS|PROFILE_LABELS|\/compte|\/profil/);
++  });
++
++  it('la ligne sous « Je prends » ne s’affiche qu’à l’invité', () => {
++    expect(code('composants/IndicationJePrends.tsx')).toContain('if (!props.invite) return null;');
++  });
++
++  it('aucun libellé de l’invité n’est écrit en dur hors de GUEST_LABELS', () => {
++    const libelles = [...Object.values(GUEST_LABELS.fr), ...Object.values(GUEST_LABELS.mg)];
++    for (const f of ECRANS) for (const l of libelles) expect(code(f)).not.toContain(l);
++  });
++
++  it('la route « / » ouvre en invité sans session, et joint le jeton au code (RI-1, RI-4)', () => {
++    const racine = code('../../../app/index.tsx');
++    expect(racine).toContain("sansCompte ? { quoi: 'invite' } : suite");
++    expect(racine).toContain('guestToken={lireJetonInvite}');
++    expect(racine).toContain('onCodeVerified={onCodeVerifie}');
++    expect(racine).toContain('session.guestReservationsAttached');
++  });
++
++  it('le jeton invité est au trousseau, jamais au magasin ordinaire (D1)', () => {
++    const noyau = code('../../noyau/invite.ts');
++    expect(noyau).toMatch(/trousseau\.ecrire\(CLES\.inviteJeton/);
++    expect(noyau).not.toMatch(/magasin\.ecrire\(CLES\.inviteJeton/);
++  });
++});
+diff --git a/apps/mobile/src/index.ts b/apps/mobile/src/index.ts
+index 834ab3b..03ff5e1 100644
+--- a/apps/mobile/src/index.ts
++++ b/apps/mobile/src/index.ts
+@@ -21,6 +21,7 @@
+ export * from './noyau/client-api.js';
+ export * from './noyau/config.js';
+ export * from './noyau/hors-ligne.js';
++export * from './noyau/invite.js';
+ export * from './noyau/langue.js';
+ export * from './noyau/magasin.js';
+ export * from './noyau/reseau.js';
+diff --git a/apps/mobile/src/noyau/invite.test.ts b/apps/mobile/src/noyau/invite.test.ts
+new file mode 100644
+index 0000000..9608b6f
+--- /dev/null
++++ b/apps/mobile/src/noyau/invite.test.ts
+@@ -0,0 +1,139 @@
++/** F0.10 — l'invité sur l'appareil : quel magasin, quelle durée, une seule reprise */
++import { describe, expect, it } from 'vitest';
++import { GUEST_TOKEN_MIN_REMAINING_MS } from '@jp/identite';
++
++import { CLES, type Magasin } from './magasin.js';
++import {
++  jetonInviteRange,
++  jetonPourReserver,
++  memoriserIntention,
++  oublierJetonInvite,
++  reprendreIntention,
++} from './invite.js';
++
++function magasin(): Magasin & { readonly contenu: Map<string, string> } {
++  const contenu = new Map<string, string>();
++  return {
++    contenu,
++    async lire(c) {
++      return contenu.get(c) ?? null;
++    },
++    async ecrire(c, v) {
++      contenu.set(c, v);
++    },
++    async effacer(c) {
++      contenu.delete(c);
++    },
++  };
++}
++
++const T = 1_800_000_000_000;
++const JETON = 'j'.repeat(43);
++
++describe('F0.10 — le jeton pour « Je prends » (RI-2)', () => {
++  it('rien de rangé : il est créé, rangé, et rendu', async () => {
++    const t = magasin();
++    let appels = 0;
++    const client = {
++      create: async () => {
++        appels += 1;
++        return { token: JETON, expiresAt: T + 86_400_000 };
++      },
++    };
++    expect(await jetonPourReserver(t, client, T)).toBe(JETON);
++    expect(appels).toBe(1);
++    expect(await jetonInviteRange(t)).toEqual({ token: JETON, expiresAt: T + 86_400_000 });
++    // Au second « Je prends », le même : pas de nouvelle session sur le serveur.
++    expect(await jetonPourReserver(t, client, T + 1000)).toBe(JETON);
++    expect(appels).toBe(1);
++  });
++
++  it('deux « Je prends » simultanés : une seule session créée', async () => {
++    const t = magasin();
++    let appels = 0;
++    const client = {
++      create: async () => {
++        appels += 1;
++        await new Promise((r) => setTimeout(r, 5));
++        return { token: JETON, expiresAt: T + 86_400_000 };
++      },
++    };
++    const [a, b] = await Promise.all([
++      jetonPourReserver(t, client, T),
++      jetonPourReserver(t, client, T),
++    ]);
++    expect([a, b]).toEqual([JETON, JETON]);
++    expect(appels).toBe(1);
++  });
++
++  it('un jeton trop près de son échéance est remplacé', async () => {
++    const t = magasin();
++    await t.ecrire(
++      CLES.inviteJeton,
++      JSON.stringify({ token: 'v'.repeat(43), expiresAt: T + GUEST_TOKEN_MIN_REMAINING_MS - 1 }),
++    );
++    const neuf = await jetonPourReserver(
++      t,
++      { create: async () => ({ token: JETON, expiresAt: T + 86_400_000 }) },
++      T,
++    );
++    expect(neuf).toBe(JETON);
++  });
++
++  it('un échec de création remonte : le « Je prends » doit le dire', async () => {
++    const t = magasin();
++    await expect(
++      jetonPourReserver(
++        t,
++        {
++          create: async () => {
++            throw new Error('hors ligne');
++          },
++        },
++        T,
++      ),
++    ).rejects.toThrow('hors ligne');
++    expect(await jetonInviteRange(t)).toBeNull();
++  });
++
++  it('s’oublie', async () => {
++    const t = magasin();
++    await t.ecrire(CLES.inviteJeton, JSON.stringify({ token: JETON, expiresAt: T }));
++    await oublierJetonInvite(t);
++    expect(t.contenu.has(CLES.inviteJeton)).toBe(false);
++  });
++});
++
++describe('F0.10 — l’intention (RI-7)', () => {
++  const entree = { path: '/article/robe', articleId: 'robe', variantId: 'v-m', quantity: 1 };
++
++  it('reprise une fois, puis effacée', async () => {
++    const m = magasin();
++    expect(await memoriserIntention(m, entree, T)).toBe(true);
++    expect(await reprendreIntention(m, T + 1000, 1)).toEqual({
++      pathname: '/article/robe',
++      params: { article: 'robe', variante: 'v-m', quantite: '1' },
++    });
++    expect(await reprendreIntention(m, T + 2000, 1)).toBeNull();
++  });
++
++  it('aucune réservation reprise : pas de retour sur la fiche, intention effacée', async () => {
++    const m = magasin();
++    await memoriserIntention(m, entree, T);
++    expect(await reprendreIntention(m, T + 1000, 0)).toBeNull();
++    expect(m.contenu.has(CLES.inviteIntention)).toBe(false);
++  });
++
++  it('trop vieille : rien, et effacée quand même', async () => {
++    const m = magasin();
++    await memoriserIntention(m, entree, T);
++    expect(await reprendreIntention(m, T + 31 * 60_000, 1)).toBeNull();
++    expect(m.contenu.has(CLES.inviteIntention)).toBe(false);
++  });
++
++  it('une intention impossible n’est pas rangée', async () => {
++    const m = magasin();
++    expect(await memoriserIntention(m, { ...entree, quantity: 0 }, T)).toBe(false);
++    expect(m.contenu.size).toBe(0);
++  });
++});
+diff --git a/apps/mobile/src/noyau/invite.ts b/apps/mobile/src/noyau/invite.ts
+new file mode 100644
+index 0000000..9b273d9
+--- /dev/null
++++ b/apps/mobile/src/noyau/invite.ts
+@@ -0,0 +1,90 @@
++/**
++ * F0.10 — l'invité sur l'appareil : le mode, le jeton, l'intention
++ *
++ * Spec : `docs/specs/F0.10-invite.md` RI-2, RI-6, RI-7. Les DÉCISIONS sont
++ * dans `@jp/identite` (`usableGuestToken`, `resumeTarget`…) ; ce fichier ne
++ * fait que ranger et relire, dans le bon magasin :
++ *
++ *   · le mode invité et l'intention → magasin ordinaire (pas des secrets) ;
++ *   · le jeton → trousseau : il permet de réserver et de rattacher.
++ */
++import {
++  makeGuestIntent,
++  parseGuestIntent,
++  parseStoredGuest,
++  resumeTarget,
++  usableGuestToken,
++  type GuestClient,
++  type GuestIntent,
++  type ResumeTarget,
++  type StoredGuest,
++} from '@jp/identite';
++
++import { CLES, type Magasin } from './magasin.js';
++
++export async function jetonInviteRange(trousseau: Magasin): Promise<StoredGuest | null> {
++  return parseStoredGuest(await trousseau.lire(CLES.inviteJeton));
++}
++
++/**
++ * Le jeton pour un « Je prends » (F1.10 l'appellera) : celui rangé s'il lui
++ * reste une réservation entière, sinon un neuf — créé seulement MAINTENANT,
++ * jamais à l'ouverture de l'application (RI-2).
++ */
++export function jetonPourReserver(
++  trousseau: Magasin,
++  client: Pick<GuestClient, 'create'>,
++  maintenant: number,
++): Promise<string> {
++  /*
++   * Une création À LA FOIS par trousseau. Deux « Je prends » rapprochés
++   * créeraient sinon deux sessions ; la seconde écraserait la première au
++   * trousseau, et la réservation posée avec la première ne serait jamais
++   * rattachée (défaut trouvé en revue). Le second appel attend le premier.
++   */
++  const enCours = creations.get(trousseau);
++  if (enCours) return enCours;
++  const promesse = (async () => {
++    const range = usableGuestToken(await jetonInviteRange(trousseau), maintenant);
++    if (range !== null) return range;
++    const neuf = await client.create();
++    await trousseau.ecrire(CLES.inviteJeton, JSON.stringify(neuf));
++    return neuf.token;
++  })().finally(() => creations.delete(trousseau));
++  creations.set(trousseau, promesse);
++  return promesse;
++}
++
++/** Les créations en vol, par trousseau — une `WeakMap` : rien ne retient un magasin jeté. */
++const creations = new WeakMap<Magasin, Promise<string>>();
++
++export async function oublierJetonInvite(trousseau: Magasin): Promise<void> {
++  await trousseau.effacer(CLES.inviteJeton);
++}
++
++/** RI-7 — mémorise où revenir. `false` si l'intention ne décrit pas un retour possible. */
++export async function memoriserIntention(
++  magasin: Magasin,
++  entree: Omit<GuestIntent, 'createdAt'>,
++  maintenant: number,
++): Promise<boolean> {
++  const intention = makeGuestIntent(entree, maintenant);
++  if (intention === null) return false;
++  await magasin.ecrire(CLES.inviteIntention, JSON.stringify(intention));
++  return true;
++}
++
++/**
++ * RI-7 — lit l'intention ET l'efface, puis dit où aller — seulement si le
++ * compte a repris au moins une réservation. Effacée même trop vieille : une intention ne sert qu'une fois, et une reprise rejouée au
++ * lancement suivant ramènerait sur un article qu'on a quitté.
++ */
++export async function reprendreIntention(
++  magasin: Magasin,
++  maintenant: number,
++  reservationsRattachees: number | undefined,
++): Promise<ResumeTarget | null> {
++  const intention = parseGuestIntent(await magasin.lire(CLES.inviteIntention));
++  await magasin.effacer(CLES.inviteIntention);
++  return resumeTarget(intention, maintenant, reservationsRattachees);
++}
+diff --git a/apps/mobile/src/noyau/magasin.ts b/apps/mobile/src/noyau/magasin.ts
+index 618790f..c6665ab 100644
+--- a/apps/mobile/src/noyau/magasin.ts
++++ b/apps/mobile/src/noyau/magasin.ts
+@@ -48,6 +48,13 @@ export const CLES = {
+   langue: 'jp.preference.langue',
+   /** `'1'` : le dernier choix attend d'être envoyé au compte (hors ligne, échec). */
+   langueEnvoi: 'jp.preference.langue.envoi',
++  /**
++   * F0.10 — le jeton de session invitée et son échéance, en JSON. Au
++   * TROUSSEAU : il porte des réservations, c'est un secret (D1).
++   */
++  inviteJeton: 'jp.invite.jeton',
++  /** F0.10 (RI-7) — l'intention de reprise après inscription, en JSON. */
++  inviteIntention: 'jp.invite.intention',
+ } as const;
+ 
+ /**
+diff --git a/docs/design/F0.10-invite.md b/docs/design/F0.10-invite.md
+index a39b91b..bf9cebf 100644
+--- a/docs/design/F0.10-invite.md
++++ b/docs/design/F0.10-invite.md
+@@ -22,16 +22,15 @@
+ ## 1. Parcours
+ 
+ ```
+- Premier lancement, pas de session
+-   └─ Écran de connexion (adresse e-mail)
+-        ├─ « Recevoir le code » ──► parcours F0.1 inchangé
+-        └─ « Continuer sans compte » ──► Accueil invité          (mémorisé : on rouvre ici)
+-                                           │
+-                                           ├─ contenu (tranche 1 : fil, fiches, vitrines…)
+-                                           ├─ « Langue · Fiteny », « Économie de données »
+-                                           └─ bandeau bas : « Vos achats sont protégés par JP »
+-                                                            « Créer mon compte » ──► Écran de connexion
+-                                                                                    (retour possible)
++ Lancement sans session ──► Accueil invité                      (RI-1 : aucun mur)
++                              │
++                              ├─ contenu (tranche 1 : fil, fiches, vitrines…)
++                              ├─ « Langue · Fiteny », « Économie de données »
++                              └─ bandeau bas : « Vos achats sont protégés par JP »
++                                               « Créer mon compte » ──► Écran de connexion
++                                                                         lien « Retour » (et retour Android)
++ Lancement, session périmée ──► Écran de connexion « votre session a expiré »
++                                   lien « Continuer sans compte » ──► Accueil invité
+  Sur une fiche (F1.15), invité :
+    « Je prends » ──► 1. session invitée créée si besoin (RI-2)
+                      2. réservation posée (F1.10)          ← AVANT l'inscription (RI-3)
+@@ -46,7 +45,7 @@ connexion n'apparaît que sur une action qui en a besoin, ou sur demande.
+ 
+ ---
+ 
+-## 2. L'écran de connexion — « Continuer sans compte »
++## 2. L'écran de connexion — « Retour » ou « Continuer sans compte »
+ 
+ Sous le bouton principal « Recevoir le code », séparé de 24 :
+ 
+@@ -58,17 +57,18 @@ Sous le bouton principal « Recevoir le code », séparé de 24 :
+ diraient « les deux se valent ». Le compte reste le chemin proposé ; le lien
+ dit qu'on n'y est pas obligé.
+ 
+-Quand l'écran est ouvert **depuis** l'accueil invité (« Créer mon compte ») ou
+-depuis « Je prends », le lien devient « Retour » et ramène où l'on était
+-(l'intention n'est pas effacée — RI-7).
++Ouvert **depuis** l'accueil invité (« Créer mon compte ») ou depuis « Je
++prends », le lien dit « Retour » et ramène où l'on était (l'intention n'est pas
++effacée — RI-7) ; le bouton retour d'Android fait de même. Ouvert après une
++session périmée, il dit « Continuer sans compte ».
+ 
+ ---
+ 
+ ## 3. L'accueil invité
+ 
+ Même fond et même marge que l'accueil connecté (`PALETTE.fond`, 24). Tant que
+-la tranche 1 n'a pas livré le fil : un jalon centré (« La vitrine arrive avec
+-la tranche 1 »), puis les entrées « Langue · Fiteny » et « Économie de
++la tranche 1 n'a pas livré le fil : un titre et une phrase centrés (« Bientôt
++ici : les vitrines et les directs »), puis les entrées « Langue · Fiteny » et « Économie de
+ données », qui ont un sens sans compte (F0.8 RL-3, F0.9 RE-2). « Mon compte »
+ et « Mon profil » n'y sont **pas**.
+ 
+@@ -101,7 +101,9 @@ l'accueil invité. Le fermer laisserait un invité sans chemin visible.
+ ### 3.2 La ligne sous « Je prends » (pour F1.15)
+ 
+ Sous le bouton principal, 8 d'écart, centrée, 13, `COLORS.textSecondary` :
+-« Inscription en 2 écrans, votre article est réservé. »
++« Inscription rapide, votre article reste réservé. » — et non « en 2 écrans »
++comme le prompt : depuis « Je prends », un compte neuf en voit trois (adresse,
++code, prénom).
+ Affichée **uniquement** à l'invité : à une personne connectée elle serait
+ fausse.
+ 
+@@ -116,10 +118,11 @@ fausse.
+ | `guestBanner` | Vos achats sont protégés par JP. | Voaaro amin'ny JP ny fividiananao. |
+ | `createAccount` | Créer mon compte | Hanokatra kaonty |
+ | `guestHomeTitle` | Bienvenue sur JP | Tongasoa eto amin'ny JP |
+-| `guestHomeText` | La vitrine arrive avec la tranche 1. Vous pouvez déjà choisir votre langue. | Ho avy miaraka amin'ny dingana 1 ny fivarotana. Afaka misafidy ny fiteninao ianao izao. |
+-| `takeHint` | Inscription en 2 écrans, votre article est réservé. | Efijery 2 ny fisoratana anarana, voatahiry ho anao ny entana. |
++| `guestHomeText` | Bientôt ici : les vitrines et les directs. Choisissez déjà votre langue. | Tsy ho ela dia ho hita eto ny fivarotana sy ny fandefasana mivantana. Afaka misafidy ny fiteninao ianao izao. |
++| `takeHint` | Inscription rapide, votre article reste réservé. | Fisoratana anarana haingana, voatahiry ho anao ny entana. |
+ 
+-**À faire relire** (malgache) : « fividiananao », « dingana 1 », « voatahiry ».
++**À faire relire** (malgache) : « fividiananao », « fandefasana mivantana »,
++« voatahiry ».
+ 
+ ---
+ 
+@@ -135,8 +138,9 @@ fausse.
+ 
+ ## 6. Accessibilité
+ 
+-- Le bandeau est une région (`accessibilityRole="summary"` sur le conteneur) :
+-  un lecteur d'écran lit la phrase, puis le lien.
++- Le bandeau n'a pas de rôle propre : un lecteur d'écran lit la phrase, puis
++  le lien. (`summary` est, sur Android, le résumé de l'application au
++  lancement — pas un bandeau.)
+ - « Créer mon compte » et « Continuer sans compte » : rôle `link`, libellé
+   identique au texte.
+ - Rien ne bouge seul : aucune annonce vocale à l'ouverture de l'accueil
+@@ -164,5 +168,5 @@ prends » ; son échec est l'état d'erreur de la fiche (F1.15), pas de l'accuei
+ |---|---|---|
+ | Lien « Continuer sans compte » | second bouton de même poids | le compte reste le chemin proposé |
+ | Bandeau en bas, permanent | en haut ; refermable | le haut est réservé aux alertes ; sans lui, plus de porte vers le compte |
+-| Mode invité mémorisé sur l'appareil | redemander à chaque lancement | un invité rouvrirait sur un mur à chaque fois |
++| Accueil invité à l'ouverture sans session | écran de connexion + lien « Continuer sans compte » | RI-1 : aucun mur ; et plus rien à ranger pour « se souvenir » du choix |
+ | Ligne sous « Je prends » seulement pour l'invité | toujours visible | fausse pour une personne connectée |
+diff --git a/docs/specs/F0.10-invite.md b/docs/specs/F0.10-invite.md
+index 475d022..8b365af 100644
+--- a/docs/specs/F0.10-invite.md
++++ b/docs/specs/F0.10-invite.md
+@@ -28,7 +28,10 @@
+ ## 2. Règles
+ 
+ **RI-1 — Tout se consulte sans compte** *(R-W6)* : fil, clips, stories, fiches,
+-vitrines, replays, pages d'événement. Aucun mur de connexion à l'ouverture.
++vitrines, replays, pages d'événement. Aucun mur de connexion à l'ouverture :
++**sans session, l'application ouvre sur l'accueil invité**. L'écran de
++connexion n'apparaît que sur demande (« Créer mon compte »), sur une action qui
++exige un compte, ou après une session périmée (la personne a un compte).
+ Ces écrans arrivent avec la tranche 1 ; F0.10 livre ce qui les rend possibles
+ (l'accès invité sur l'appareil, la liste blanche côté serveur) et l'accueil
+ invité qui les recevra.
+@@ -66,9 +69,12 @@ délai, le client en crée une autre au « Je prends » suivant.
+ **RI-7 — Reprise exacte du parcours.** Au « Je prends » d'un invité, l'appareil
+ mémorise l'**intention** : l'écran d'origine, l'article, la variante (taille),
+ la quantité. Après l'inscription, l'application y revient avec ces trois
+-valeurs, au lieu de l'accueil. L'intention vaut 30 minutes (la réservation la
+-plus longue) ; plus vieille, elle est jetée — revenir sur un article dont la
+-réservation a expiré sans le dire serait pire que revenir à l'accueil.
++valeurs, au lieu de l'accueil — **seulement si le compte a repris au moins une
++réservation** (`guestReservationsAttached ≥ 1`). L'intention vaut 30 minutes
++(la réservation la plus longue) ; plus vieille, ou sans réservation reprise
++(expirée pendant l'inscription, rattachement en échec), elle est jetée :
++revenir sur un article comme s'il était réservé serait pire que revenir à
++l'accueil.
+ 
+ **RI-8 — Un bandeau explique JP en une phrase à l'invité**, en bas de
+ l'accueil : « Vos achats sont protégés par JP » et un lien « Créer mon compte ».
+@@ -117,6 +123,11 @@ casse le test, ce qui en fait une décision relue et non un oubli.
+   et renommer une route changerait sa sécurité.
+ `exigerIdentite` reste dans les gestionnaires : il sert aussi à obtenir une
+ identité **typée non nulle**, et sa présence ne coûte rien.
++Deux passages libres, et seulement deux : une URL sans route (le 404 répond) et
++la route `OPTIONS *` de `@fastify/cors` (la pré-requête ne porte pas de jeton).
++Sur une route `'invite'`, un jeton de compte **présenté mais refusé** rend 401 :
++une personne dont l'accès a expiré doit rafraîchir sa session, pas réserver en
++invité.
+ 
+ **D4 — Le jeton invité n'est lu que sur les routes `'invite'`.** Une route
+ `'compte'` ou `'public'` ne fait aucune requête de plus pour lui.
+@@ -136,8 +147,13 @@ livre le **porteur** que cette route consommera — la route déclarée `'invite
+ lit `req.invite` ou `req.identite` et pose `guest_session_id` ou `user_id`. Le
+ rattachement est testé sur des réservations insérées directement en base.
+ 
+-**D7 — Création de session invitée bornée par adresse IP** : 20 par heure. Un
+-client sain en crée une par jour au plus.
++**D7 — Création de session invitée bornée** : 300 par heure et par adresse,
++5 000 par heure en tout. Large par adresse : les opérateurs mobiles font sortir
++des milliers d'abonnés par une même adresse publique (CGNAT), et un plafond
++serré refuserait le « Je prends » de la 21ᵉ cliente de l'heure. Le plafond
++global existe parce que l'adresse est lue derrière `trustProxy: true`
++(préexistant) : `X-Forwarded-For` est écrit par le client tant que le nombre
++de proxys de confiance n'est pas fixé — à régler au déploiement.
+ 
+ ## 4. Contrat
+ 
+@@ -152,10 +168,11 @@ client sain en crée une par jour au plus.
+ - `@jp/identite` : la logique pure de l'invité — jeton utilisable ou non,
+   intention de reprise (création, validité, cible de navigation), client
+   `GuestClient.create()`.
+-- Mobile : « Continuer sans compte » sur l'écran de connexion ; un accueil
+-  invité avec le bandeau RI-8 ; le mode invité mémorisé sur l'appareil (on
+-  rouvre en invité) ; `guestToken` envoyé à la vérification du code ; après la
+-  session, reprise de l'intention si elle est encore valable.
++- Mobile : l'accueil invité à l'ouverture sans session, avec le bandeau RI-8 ;
++  « Créer mon compte » → connexion avec « Retour » ; « Continuer sans compte »
++  sous une session périmée ; `guestToken` envoyé à la vérification du code ;
++  jeton oublié dès le code vérifié ; après la session, reprise de l'intention
++  si une réservation a été reprise.
+ - Web : hors périmètre de F0.10 (aucune page de consultation n'existe encore).
+ 
+ ## 6. Hors périmètre
+@@ -206,8 +223,9 @@ prends » réservée à l'invité, microcopie `GUEST_LABELS` FR / MG, contrastes
+   `PUBLIQUE`, `INVITE` — les options de route qui ouvrent.
+ - `plateforme/serveur.ts` : la garde dans `onRequest`, après le contexte (le
+   401 sort dans la langue de la requête) ; deux passages libres, une URL sans
+-  route (404) et `OPTIONS` (pré-requête CORS) ; `req.invite` posé sur les
+-  seules routes `'invite'` appelées sans compte ; registre
++  route (404) et `OPTIONS *` de CORS ; un jeton de compte refusé ne bascule
++  pas en invité ; `req.invite` posé sur les seules routes `'invite'` appelées
++  sans compte ; registre
+   `app.routesOuvertes()` tenu par un crochet `onRoute`.
+ - Routes ouvertes : `POST /identite/otp/emettre`, `…/otp/verifier`,
+   `…/connexion`, `…/rafraichir`, `POST /invites`,
+@@ -215,13 +233,54 @@ prends » réservée à l'invité, microcopie `GUEST_LABELS` FR / MG, contrastes
+   un compte avant leur gestionnaire.
+ - `plateforme/invite.ts` : `creerSessionInvitee`, `verifierJetonInvite`
+   (`null` indifférencié), `rattacherInvite` (transaction, `FOR UPDATE`,
+-  `active` et `queued` seulement).
+-- `POST /invites` → 201, débit 20 / h / adresse, sans table d'idempotence (la
+-  réponse porte un secret).
++  `active` et `queued` seulement, horloge de l'application ; `null` quand le
++  jeton ne désigne aucune session reprenable).
++- `POST /invites` → 201, débit 300 / h / adresse et 5 000 / h au total, sans
++  table d'idempotence (la réponse porte un secret).
++- Journaux : `X-Guest-Session` et `guestToken` masqués (pino `redact`,
++  nettoyeur d'observabilité).
+ - `verifierCode` et `connexionEmailMotDePasse` : `reprendreInvite` après
+   l'ouverture de session ; `guestReservationsAttached` dans la réponse quand un
+   jeton a été envoyé ; toute erreur rend 0 (RI-5).
+-- Événements `invite.creee`, `invite.rattachee`, `invite.rattachement_echoue`.
++- Événements `invite.creee`, `invite.rattachee`, `invite.jeton_refuse`,
++  `invite.rattachement_echoue`.
++
++**Revue** (agent reviewer) : aucun bloquant ; traités — plafond par adresse
++trop serré pour le CGNAT et plafond global ajouté, secrets absents du
++masquage des journaux, `OPTIONS` ouvert pour toute route (seule `OPTIONS *`
++l'est), jeton de compte refusé qui basculait en invité, deux horloges,
++entonnoir faussé par les jetons refusés, droit `UPDATE` du rôle applicatif
++réduit aux colonnes du rattachement. **Signalé hors périmètre** :
++`executerUneSeuleFois` garde 24 h en clair la réponse de
++`/identite/otp/verifier`, jetons de session compris (préexistant, F0.1) —
++à traiter dans une issue dédiée.
+ 
+ Tests : `apps/api/test/invite-routes.test.ts` (liste figée, garde, jeton
+ expiré ou repris, débit, rattachement sélectif, rejeu, concurrence).
++
++## 11. Livré — frontend *(issue #550)*
++
++- `@jp/identite` `guest.ts` : `usableGuestToken` (reste ≥ une réservation pour
++  un nouveau « Je prends »), `guestTokenToAttach` (tout jeton non expiré, pour la
++  connexion), `shouldForgetGuestToken` (le serveur l'a reçu),
++  `makeGuestIntent` / `resumeTarget` (30 min, `router.push` prêt),
++  `parseStoredGuest` / `parseGuestIntent` (illisible → `null`, jamais d'exception),
++  `GuestClient.create()` ; `guest-labels.ts` `GUEST_LABELS`.
++- `IdentityClient.verifyCode` et `useAuthOtp` : `guestToken`, lu au moment de
++  l'envoi.
++- Mobile `noyau/invite.ts` : jeton (trousseau), `jetonPourReserver` (pour
++  F1.10 ; une création à la fois), intention lue une fois puis effacée, reprise
++  seulement si une réservation a été reprise.
++- Mobile `features/invite` : `AccueilInvite`, `BandeauInvite`,
++  `IndicationJePrends`. `EcranConnexion` : `guestToken`, `lienInvite`
++  (« Continuer sans compte » / « Retour »), `onCodeVerified`. `app/index.tsx` :
++  états `invite` et `connexion-invite`, ouverture en invité sans session,
++  jeton oublié dès le code vérifié, bouton retour d'Android, reprise de
++  l'intention après la session.
++
++**Revue** : l'application s'ouvrait encore sur l'écran de connexion (RI-1) →
++accueil invité par défaut, plus de « mode invité » à ranger ; le jeton n'était
++oublié qu'après l'écran prénom → dès le code vérifié ; la reprise ignorait
++l'échec du rattachement → conditionnée à `guestReservationsAttached ≥ 1` ;
++deux « Je prends » simultanés créaient deux sessions → une création à la fois ;
++rôle `summary` retiré du bandeau ; libellés sans « 2 écrans » ni « tranche 1 ».
+diff --git a/packages/identite/src/api.test.ts b/packages/identite/src/api.test.ts
+index 8ffc9e2..20d4756 100644
+--- a/packages/identite/src/api.test.ts
++++ b/packages/identite/src/api.test.ts
+@@ -151,6 +151,16 @@ describe('F0.1 — le client d’identité', () => {
+     const lu = auth.verifyOtpSchema.parse(corps);
+     expect(lu).toMatchObject({ language: 'mg', firstName: 'Hanta' });
+   });
++
++  it('F0.10 — joint le jeton invité sous la clé du contrat, et seulement s’il est donné', async () => {
++    const jeton = 'g'.repeat(43);
++    const { f, appels } = fauxFetch([{ statut: 200, body: SESSION_NOUVELLE }]);
++    const client = new IdentityClient({ base: '', fetch: f });
++    await client.verifyCode({ email: 'hanta.r@gmail.com', code: '482153', guestToken: jeton });
++    await client.verifyCode({ email: 'hanta.r@gmail.com', code: '482153' });
++    expect(auth.verifyOtpSchema.parse(appels[0]?.body)).toMatchObject({ guestToken: jeton });
++    expect(appels[1]?.body).not.toHaveProperty('guestToken');
++  });
+ });
+ 
+ // ─────────────────────────────────────────────────────────────────────────────
+diff --git a/packages/identite/src/api.ts b/packages/identite/src/api.ts
+index 88bcb66..76661e4 100644
+--- a/packages/identite/src/api.ts
++++ b/packages/identite/src/api.ts
+@@ -85,6 +85,8 @@ export class IdentityClient {
+     readonly email: string;
+     readonly code: string;
+     readonly firstName?: string;
++    /** F0.10 (RI-4) — la session invitée que ce compte reprend. */
++    readonly guestToken?: string;
+   }): Promise<auth.SessionResponse> {
+     // Les CLÉS du contrat, pas celles de l'écran : `language` et `firstName`
+     // (`auth.verifyOtpSchema`). Jusqu'à F0.8 ce client envoyait `langue` et
+@@ -97,6 +99,7 @@ export class IdentityClient {
+       code: params.code,
+       language: this.language,
+       ...(params.firstName !== undefined ? { firstName: params.firstName } : {}),
++      ...(params.guestToken !== undefined ? { guestToken: params.guestToken } : {}),
+     } satisfies Partial<auth.VerifyOtpSchema>;
+ 
+     const brut = await this.post('/identite/otp/verifier', body);
+diff --git a/packages/identite/src/guest-labels.ts b/packages/identite/src/guest-labels.ts
+new file mode 100644
+index 0000000..e1e7ef8
+--- /dev/null
++++ b/packages/identite/src/guest-labels.ts
+@@ -0,0 +1,37 @@
++/**
++ * F0.10 — la microcopie de l'invité. Source : `docs/design/F0.10-invite.md` §4.
++ * Malagasy à faire relire : « fividiananao », « fandefasana mivantana », « voatahiry ».
++ */
++import type { ScreenLanguage } from './labels.js';
++
++export interface GuestLabels {
++  readonly continueAsGuest: string;
++  readonly back: string;
++  readonly guestBanner: string;
++  readonly createAccount: string;
++  readonly guestHomeTitle: string;
++  readonly guestHomeText: string;
++  readonly takeHint: string;
++}
++
++export const GUEST_LABELS: Readonly<Record<ScreenLanguage, GuestLabels>> = {
++  fr: {
++    continueAsGuest: 'Continuer sans compte',
++    back: 'Retour',
++    guestBanner: 'Vos achats sont protégés par JP.',
++    createAccount: 'Créer mon compte',
++    guestHomeTitle: 'Bienvenue sur JP',
++    guestHomeText: 'Bientôt ici : les vitrines et les directs. Choisissez déjà votre langue.',
++    takeHint: 'Inscription rapide, votre article reste réservé.',
++  },
++  mg: {
++    continueAsGuest: 'Hanohy tsy misy kaonty',
++    back: 'Hiverina',
++    guestBanner: "Voaaro amin'ny JP ny fividiananao.",
++    createAccount: 'Hanokatra kaonty',
++    guestHomeTitle: "Tongasoa eto amin'ny JP",
++    guestHomeText:
++      'Tsy ho ela dia ho hita eto ny fivarotana sy ny fandefasana mivantana. Afaka misafidy ny fiteninao ianao izao.',
++    takeHint: 'Fisoratana anarana haingana, voatahiry ho anao ny entana.',
++  },
++};
+diff --git a/packages/identite/src/guest.test.ts b/packages/identite/src/guest.test.ts
+new file mode 100644
+index 0000000..e9e1de3
+--- /dev/null
++++ b/packages/identite/src/guest.test.ts
+@@ -0,0 +1,135 @@
++/** F0.10 — l'invité, sans écran */
++import { describe, expect, it } from 'vitest';
++import type { auth } from '@jp/contracts';
++
++import {
++  GUEST_INTENT_TTL_MS,
++  GUEST_TOKEN_MIN_REMAINING_MS,
++  GuestClient,
++  guestTokenToAttach,
++  makeGuestIntent,
++  parseGuestIntent,
++  parseStoredGuest,
++  resumeTarget,
++  shouldForgetGuestToken,
++  usableGuestToken,
++} from './guest.js';
++import { GUEST_LABELS } from './guest-labels.js';
++
++const JETON = 'a'.repeat(43);
++const T = 1_800_000_000_000;
++
++describe('F0.10 — le jeton rangé', () => {
++  it('réutilisé pour un « Je prends » s’il lui reste au moins une réservation', () => {
++    const rangé = { token: JETON, expiresAt: T + GUEST_TOKEN_MIN_REMAINING_MS };
++    expect(usableGuestToken(rangé, T)).toBe(JETON);
++    expect(usableGuestToken(rangé, T + 1)).toBeNull();
++    expect(usableGuestToken(null, T)).toBeNull();
++  });
++
++  it('joint à la connexion tant qu’il n’a pas expiré — même trop court pour réserver', () => {
++    const rangé = { token: JETON, expiresAt: T + 60_000 };
++    expect(usableGuestToken(rangé, T)).toBeNull();
++    expect(guestTokenToAttach(rangé, T)).toBe(JETON);
++    expect(guestTokenToAttach(rangé, T + 60_000)).toBeNull();
++  });
++
++  it('oublié dès que le serveur l’a reçu, qu’il ait rattaché ou non (RI-6)', () => {
++    const session = { token: 't', expiresAt: T, user: {} } as unknown as auth.SessionResponse;
++    expect(shouldForgetGuestToken(session)).toBe(false);
++    expect(shouldForgetGuestToken({ ...session, guestReservationsAttached: 0 })).toBe(true);
++    expect(shouldForgetGuestToken({ ...session, guestReservationsAttached: 2 })).toBe(true);
++  });
++
++  it.each([
++    [null],
++    ['pas du json'],
++    ['[]'],
++    [JSON.stringify({ token: 'court', expiresAt: T })],
++    [JSON.stringify({ token: JETON, expiresAt: 'demain' })],
++  ])('une valeur illisible rend null sans lever : %s', (brut) => {
++    expect(parseStoredGuest(brut)).toBeNull();
++  });
++
++  it('relit ce qui a été rangé', () => {
++    expect(parseStoredGuest(JSON.stringify({ token: JETON, expiresAt: T }))).toEqual({
++      token: JETON,
++      expiresAt: T,
++    });
++  });
++});
++
++describe('F0.10 — l’intention de reprise (RI-7)', () => {
++  const entree = { path: '/article/robe', articleId: 'robe', variantId: 'v-m', quantity: 2 };
++
++  it('ramène au même écran avec l’article, la taille et la quantité', () => {
++    const intent = makeGuestIntent(entree, T);
++    expect(resumeTarget(intent, T + 60_000, 1)).toEqual({
++      pathname: '/article/robe',
++      params: { article: 'robe', variante: 'v-m', quantite: '2' },
++    });
++  });
++
++  it('sans variante, pas de paramètre `variante`', () => {
++    const intent = makeGuestIntent({ ...entree, variantId: null }, T);
++    expect(resumeTarget(intent, T, 1)?.params).toEqual({ article: 'robe', quantite: '2' });
++  });
++
++  it('aucune réservation reprise : pas de retour sur la fiche', () => {
++    const intent = makeGuestIntent(entree, T);
++    expect(resumeTarget(intent, T, 0)).toBeNull();
++    expect(resumeTarget(intent, T, undefined)).toBeNull();
++  });
++
++  it('au-delà de 30 minutes, ou datée du futur, elle est jetée', () => {
++    const intent = makeGuestIntent(entree, T);
++    expect(resumeTarget(intent, T + GUEST_INTENT_TTL_MS, 1)).not.toBeNull();
++    expect(resumeTarget(intent, T + GUEST_INTENT_TTL_MS + 1, 1)).toBeNull();
++    expect(resumeTarget(intent, T - 1, 1)).toBeNull();
++    expect(resumeTarget(null, T, 1)).toBeNull();
++  });
++
++  it.each([
++    [{ ...entree, path: 'article/robe' }],
++    [{ ...entree, articleId: '' }],
++    [{ ...entree, quantity: 0 }],
++    [{ ...entree, quantity: 1.5 }],
++  ])('refuse une intention qui ne mène nulle part : %j', (mauvaise) => {
++    expect(makeGuestIntent(mauvaise, T)).toBeNull();
++  });
++
++  it('survit à un aller-retour par le stockage, et refuse ce qui est illisible', () => {
++    const intent = makeGuestIntent(entree, T);
++    expect(parseGuestIntent(JSON.stringify(intent))).toEqual(intent);
++    expect(parseGuestIntent('{')).toBeNull();
++    expect(parseGuestIntent(JSON.stringify({ ...intent, variantId: 3 }))).toBeNull();
++    expect(parseGuestIntent(JSON.stringify({ ...intent, quantity: -1 }))).toBeNull();
++  });
++});
++
++describe('F0.10 — GuestClient', () => {
++  it('POST /invites sans Authorization, et relit la réponse', async () => {
++    const appels: { url: string; init: RequestInit | undefined }[] = [];
++    const f = (async (url: string, init?: RequestInit) => {
++      appels.push({ url, init });
++      return {
++        ok: true,
++        status: 201,
++        json: async () => ({ guestToken: JETON, expiresAt: T }),
++      };
++    }) as unknown as typeof fetch;
++    const r = await new GuestClient({ base: 'https://api.jp.mg', fetch: f }).create();
++    expect(r).toEqual({ token: JETON, expiresAt: T });
++    expect(appels[0]?.url).toBe('https://api.jp.mg/invites');
++    expect(appels[0]?.init?.method).toBe('POST');
++    expect(appels[0]?.init?.headers).not.toHaveProperty('Authorization');
++  });
++});
++
++describe('F0.10 — microcopie', () => {
++  it('les deux langues ont les mêmes clés, aucune vide', () => {
++    expect(Object.keys(GUEST_LABELS.mg).sort()).toEqual(Object.keys(GUEST_LABELS.fr).sort());
++    for (const l of ['fr', 'mg'] as const)
++      for (const v of Object.values(GUEST_LABELS[l])) expect(v.trim()).not.toBe('');
++  });
++});
+diff --git a/packages/identite/src/guest.ts b/packages/identite/src/guest.ts
+new file mode 100644
+index 0000000..6c08c83
+--- /dev/null
++++ b/packages/identite/src/guest.ts
+@@ -0,0 +1,172 @@
++/**
++ * F0.10 — la consultation en invité, côté client : ce qui se décide sans écran
++ *
++ * Spec : `docs/specs/F0.10-invite.md` RI-2, RI-6, RI-7. Tout est pur ici, sauf
++ * `GuestClient` : l'application range, relit et navigue ; ces fonctions
++ * disent QUOI ranger et OÙ aller.
++ */
++import { guest, type auth } from '@jp/contracts';
++
++import { createCaller, type ClientOptions } from './http.js';
++
++/**
++ * RI-7 — une intention vaut 30 minutes : la réservation la plus longue
++ * (catalogue, R-H3). Plus vieille, la réservation qu'elle suppose a expiré.
++ */
++export const GUEST_INTENT_TTL_MS = 30 * 60_000;
++
++/**
++ * Un jeton invité n'est RÉUTILISÉ pour un nouveau « Je prends » que s'il lui
++ * reste au moins la durée d'une réservation. Sinon il pourrait expirer au
++ * milieu de l'inscription, et le rattachement rendrait 0 pour une
++ * réservation encore vivante.
++ */
++export const GUEST_TOKEN_MIN_REMAINING_MS = GUEST_INTENT_TTL_MS;
++
++/** Le jeton tel que l'appareil le range : le secret et son échéance. */
++export interface StoredGuest {
++  readonly token: string;
++  readonly expiresAt: number;
++}
++
++/**
++ * RI-7 — ce qu'il faut pour revenir EXACTEMENT où l'on était : l'écran,
++ * l'article, la taille (la variante), la quantité.
++ */
++export interface GuestIntent {
++  /** Le chemin expo-router de l'écran d'origine, ex. `/article/abc`. */
++  readonly path: string;
++  readonly articleId: string;
++  /** `null` pour un article sans variante choisie (taille unique). */
++  readonly variantId: string | null;
++  readonly quantity: number;
++  readonly createdAt: number;
++}
++
++/** Où aller après l'inscription, dans la forme que `router.push` accepte. */
++export interface ResumeTarget {
++  readonly pathname: string;
++  readonly params: {
++    readonly article: string;
++    readonly quantite: string;
++    readonly variante?: string;
++  };
++}
++
++/** Le jeton rangé, s'il peut encore servir à un « Je prends » (sinon en créer un). */
++export function usableGuestToken(stored: StoredGuest | null, now: number): string | null {
++  if (stored === null) return null;
++  return stored.expiresAt - now >= GUEST_TOKEN_MIN_REMAINING_MS ? stored.token : null;
++}
++
++/**
++ * Le jeton à joindre à la vérification du code : tout jeton non expiré. Plus
++ * large que `usableGuestToken` — une réservation posée il y a 20 minutes avec
++ * un jeton qui expire dans 10 doit quand même être reprise.
++ */
++export function guestTokenToAttach(stored: StoredGuest | null, now: number): string | null {
++  if (stored === null) return null;
++  return stored.expiresAt > now ? stored.token : null;
++}
++
++/**
++ * Après une session ouverte, le jeton envoyé est consommé — qu'il ait rattaché
++ * quelque chose ou non (RI-6). `guestReservationsAttached` présent = le
++ * serveur l'a reçu ; on l'oublie alors. Absent = on ne l'avait pas envoyé.
++ */
++export function shouldForgetGuestToken(session: auth.SessionResponse): boolean {
++  return session.guestReservationsAttached !== undefined;
++}
++
++/**
++ * Fabrique une intention valide, ou `null` si les valeurs ne décrivent pas un
++ * retour possible : chemin qui ne commence pas par `/`, quantité non entière
++ * ou nulle. Une intention fausse ferait revenir sur un écran cassé.
++ */
++export function makeGuestIntent(
++  input: Omit<GuestIntent, 'createdAt'>,
++  now: number,
++): GuestIntent | null {
++  if (!input.path.startsWith('/') || input.articleId.length === 0) return null;
++  if (!Number.isInteger(input.quantity) || input.quantity < 1) return null;
++  return { ...input, createdAt: now };
++}
++
++/**
++ * RI-7 — la cible de reprise, ou `null` : pas d'intention, trop vieille, ou
++ * **aucune réservation reprise** par le compte. Ce dernier cas compte : la
++ * réservation a expiré pendant l'inscription, ou le rattachement a échoué
++ * (RI-5) ; ramener sur la fiche comme si l'article était réservé est ce que
++ * RI-7 dit pire que l'accueil.
++ */
++export function resumeTarget(
++  intent: GuestIntent | null,
++  now: number,
++  reservationsAttached: number | undefined,
++): ResumeTarget | null {
++  if (intent === null || reservationsAttached === undefined || reservationsAttached < 1) {
++    return null;
++  }
++  const age = now - intent.createdAt;
++  if (age < 0 || age > GUEST_INTENT_TTL_MS) return null;
++  return {
++    pathname: intent.path,
++    params: {
++      article: intent.articleId,
++      quantite: String(intent.quantity),
++      ...(intent.variantId !== null ? { variante: intent.variantId } : {}),
++    },
++  };
++}
++
++/**
++ * Relit ce que l'appareil a rangé. Tout ce qui n'a pas la forme attendue —
++ * JSON cassé, champ manquant, valeur d'une version antérieure — rend `null`
++ * plutôt que de lever : une préférence locale illisible ne doit jamais
++ * empêcher l'application de démarrer.
++ */
++export function parseStoredGuest(raw: string | null): StoredGuest | null {
++  const o = parseObject(raw);
++  if (o === null) return null;
++  const { token, expiresAt } = o;
++  if (typeof token !== 'string' || !guest.guestToken.safeParse(token).success) return null;
++  if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) return null;
++  return { token, expiresAt };
++}
++
++export function parseGuestIntent(raw: string | null): GuestIntent | null {
++  const o = parseObject(raw);
++  if (o === null) return null;
++  const { path, articleId, variantId, quantity, createdAt } = o;
++  if (typeof path !== 'string' || typeof articleId !== 'string') return null;
++  if (variantId !== null && typeof variantId !== 'string') return null;
++  if (typeof quantity !== 'number' || typeof createdAt !== 'number') return null;
++  const intent = makeGuestIntent({ path, articleId, variantId, quantity }, createdAt);
++  return intent;
++}
++
++function parseObject(raw: string | null): Record<string, unknown> | null {
++  if (raw === null) return null;
++  try {
++    const v: unknown = JSON.parse(raw);
++    return v !== null && typeof v === 'object' && !Array.isArray(v)
++      ? (v as Record<string, unknown>)
++      : null;
++  } catch {
++    return null;
++  }
++}
++
++/** `POST /invites` — sans jeton de compte : c'est ce qu'on demande quand on n'en a pas. */
++export class GuestClient {
++  private readonly call: ReturnType<typeof createCaller>;
++
++  constructor(options: Omit<ClientOptions, 'token'>) {
++    this.call = createCaller(options);
++  }
++
++  async create(): Promise<StoredGuest> {
++    const r = guest.GuestSessionResponseSchema.parse(await this.call('POST', guest.PATHS.invites));
++    return { token: r.guestToken, expiresAt: r.expiresAt };
++  }
++}
+diff --git a/packages/identite/src/hook.ts b/packages/identite/src/hook.ts
+index 0128d6f..7db6e1d 100644
+--- a/packages/identite/src/hook.ts
++++ b/packages/identite/src/hook.ts
+@@ -80,6 +80,19 @@ export interface FlowOptions {
+    * available so the user can still validate herself.
+    */
+   readonly autoVerifyOnComplete?: boolean;
++  /**
++   * F0.10 (RI-4) — le jeton invité à joindre à la vérification du code, lu AU
++   * MOMENT de l'envoi : un « Je prends » fait pendant que l'écran était ouvert
++   * doit être repris aussi. `null` : rien à reprendre.
++   */
++  readonly guestToken?: () => string | null;
++  /**
++   * F0.10 — appelé dès que le code est vérifié, AVANT l'étape prénom. Le
++   * serveur a alors consommé le jeton invité : l'appareil doit l'oublier
++   * même si la personne quitte l'application sur l'écran prénom, où
++   * `onSession` n'est jamais appelé (défaut trouvé en revue).
++   */
++  readonly onCodeVerified?: (session: auth.SessionResponse) => void;
+ }
+ 
+ export function useAuthOtp(options: FlowOptions) {
+@@ -148,11 +161,14 @@ export function useAuthOtp(options: FlowOptions) {
+   const verifyCode = useCallback(async () => {
+     dispatch({ type: 'submitStarted' });
+     try {
++      const guestToken = ref.current.guestToken?.() ?? null;
+       const session = await ref.current.client.verifyCode({
+         email: state.email.trim(),
+         code: assembledCode(state.boxes),
++        ...(guestToken !== null ? { guestToken } : {}),
+       });
+       dispatch({ type: 'sessionOpened', session });
++      ref.current.onCodeVerified?.(session);
+       if (session.user.firstName !== null) ref.current.onSession?.(session);
+     } catch (error) {
+       if (error instanceof Offline) dispatch({ type: 'wentOffline' });
+diff --git a/packages/identite/src/index.ts b/packages/identite/src/index.ts
+index 1118845..c4c45a8 100644
+--- a/packages/identite/src/index.ts
++++ b/packages/identite/src/index.ts
+@@ -66,3 +66,7 @@ export * from './language.js';
+ /** F0.9 — l'économie de données : réseau lent, bandeau, copie sur le compte. */
+ export * from './data-saver-labels.js';
+ export * from './data-saver.js';
++
++// F0.10 — consultation en invité
++export * from './guest-labels.js';
++export * from './guest.js';
+-- 
+2.43.0
+

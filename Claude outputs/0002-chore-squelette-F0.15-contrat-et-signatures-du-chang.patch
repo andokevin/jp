@@ -1,0 +1,393 @@
+From e43fbe5102db295cd62bc6849f118dbcf25e1dc2 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 14:47:08 +0300
+Subject: [PATCH 2/6] =?UTF-8?q?chore(squelette):=20F0.15=20=E2=80=94=20con?=
+ =?UTF-8?q?trat=20et=20signatures=20du=20changement=20d'adresse=20email=20?=
+ =?UTF-8?q?(#558)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- contrat emailChange : état ouvert (pour reprendre), envoi, code,
+  nouvelle adresse, résultat, jeton de contestation (43 caractères
+  base64url) ; durées 30 min et 7 jours ;
+- changementEmail.ts : la machine à quatre pas, clés de code propres à la
+  demande (RE-2) ;
+- codes.ts : émettre et vérifier un code sous une clé — la copie de F0.3
+  y sera ramenée plutôt que recopiée une troisième fois ;
+- notification.service.courrielSecurite : l'avertissement écrit dans la
+  transaction de l'appelant, sans plafond ni préférence ;
+- erreurs CHANGEMENT_ABSENT, EMAIL_INDISPONIBLE (neutre),
+  CONTESTATION_INVALIDE (une seule réponse pour inconnu, usé, périmé).
+
+Closes #558
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/squelette-changement-email.md      | 10 +++
+ .../src/modules/identite/changementEmail.ts   | 54 +++++++++++++
+ apps/api/src/modules/identite/codes.ts        | 45 +++++++++++
+ apps/api/src/modules/identite/erreurs.ts      | 15 ++++
+ apps/api/src/modules/notification/service.ts  | 27 ++++++-
+ apps/api/test/identite-erreurs.test.ts        |  3 +
+ docs/specs/F0.15-changement-email.md          | 10 +++
+ packages/contracts/src/email-change.ts        | 76 +++++++++++++++++++
+ packages/contracts/src/index.ts               |  1 +
+ packages/i18n/src/messages.ts                 | 10 +++
+ 10 files changed, 250 insertions(+), 1 deletion(-)
+ create mode 100644 .changeset/squelette-changement-email.md
+ create mode 100644 apps/api/src/modules/identite/changementEmail.ts
+ create mode 100644 apps/api/src/modules/identite/codes.ts
+ create mode 100644 packages/contracts/src/email-change.ts
+
+diff --git a/.changeset/squelette-changement-email.md b/.changeset/squelette-changement-email.md
+new file mode 100644
+index 0000000..452d4c0
+--- /dev/null
++++ b/.changeset/squelette-changement-email.md
+@@ -0,0 +1,10 @@
++---
++'@jp/contracts': minor
++'@jp/i18n': patch
++'@jp/api': patch
++---
++
++# F0.15 — squelette du changement d'adresse email
++
++Issue #558. Contrat `emailChange`, signatures du parcours et des codes à clé,
++courriel de sécurité du module notification, trois codes d'erreur.
+diff --git a/apps/api/src/modules/identite/changementEmail.ts b/apps/api/src/modules/identite/changementEmail.ts
+new file mode 100644
+index 0000000..70a125f
+--- /dev/null
++++ b/apps/api/src/modules/identite/changementEmail.ts
+@@ -0,0 +1,54 @@
++/**
++ * Identite — le changement d'adresse email (F0.15)
++ *
++ * Spec : `docs/specs/F0.15-changement-email.md`. Une machine à quatre pas :
++ * `requested` (code à l'ancienne) → `old_verified` (nouvelle adresse, code à
++ * la nouvelle) → `completed` (bascule, avertissement à l'ancienne) →
++ * éventuellement `contested` (l'ancienne adresse a dit « ce n'est pas moi »).
++ */
++import type { Language, PrismaClient } from '../../genere/prisma/client.js';
++import type { emailChange } from '@jp/contracts';
++
++/** RE-2 — les deux clés des codes d'une demande, jamais celles d'un autre parcours. */
++export const cleCodeChangement = (demande: string, cote: 'ancienne' | 'nouvelle') =>
++  `changement-email:${demande}:${cote}`;
++
++export const changementEmail = {
++  /** `GET /moi/email/changement`. */
++  async lire(_db: PrismaClient, _userId: string): Promise<emailChange.EmailChangeState> {
++    throw new Error('F0.15 — à écrire à l’étape backend (#561)');
++  },
++  /** `POST /moi/email/changement` — RE-4 : abandonne l'ouverte, code à l'ancienne. */
++  async commencer(_db: PrismaClient, _userId: string): Promise<emailChange.EmailChangeSent> {
++    throw new Error('F0.15 — à écrire à l’étape backend (#561)');
++  },
++  /** `POST …/ancienne` — RE-1. */
++  async verifierAncienne(
++    _db: PrismaClient,
++    _userId: string,
++    _code: string,
++  ): Promise<emailChange.EmailChangeState> {
++    throw new Error('F0.15 — à écrire à l’étape backend (#561)');
++  },
++  /** `POST …/nouvelle` — RE-3 : même réponse, adresse prise ou non. */
++  async choisirNouvelle(
++    _db: PrismaClient,
++    _userId: string,
++    _nouvelle: string,
++  ): Promise<emailChange.EmailChangeSent> {
++    throw new Error('F0.15 — à écrire à l’étape backend (#561)');
++  },
++  /** `POST …/confirmer` — la bascule, l'avertissement, l'audit (RE-5, RE-7). */
++  async confirmer(
++    _db: PrismaClient,
++    _userId: string,
++    _code: string,
++    _langue: Language,
++  ): Promise<emailChange.EmailChangeDone> {
++    throw new Error('F0.15 — à écrire à l’étape backend (#561)');
++  },
++  /** `POST /identite/email/contester` — RE-5. */
++  async contester(_db: PrismaClient, _jeton: string): Promise<emailChange.EmailChangeDone> {
++    throw new Error('F0.15 — à écrire à l’étape backend (#561)');
++  },
++};
+diff --git a/apps/api/src/modules/identite/codes.ts b/apps/api/src/modules/identite/codes.ts
+new file mode 100644
+index 0000000..56f3d2f
+--- /dev/null
++++ b/apps/api/src/modules/identite/codes.ts
+@@ -0,0 +1,45 @@
++/**
++ * Identite — les codes à six chiffres rangés sous une CLÉ (F0.3, F0.15)
++ *
++ * `otp_code` range un code par « adresse ». La connexion (F0.1) y met
++ * l'adresse elle-même ; les parcours qui ne doivent pas se mélanger avec elle
++ * y mettent une clé à espace de noms (`recuperation:<numero>`,
++ * `changement-email:<demande>:ancienne`). Un code émis sous une clé ne se
++ * vérifie que sous la même clé : c'est tout ce qui empêche un code de
++ * connexion de servir de code de changement (F0.15 RE-2).
++ *
++ * Spec F0.15 D9 — écrit une fois ici, pour F0.3 et F0.15.
++ */
++import type { PrismaClient } from '../../genere/prisma/client.js';
++
++export interface CodeEmis {
++  readonly expiresInS: number;
++}
++
++/**
++ * Tire un code, range son empreinte sous `cle`, et (développement seulement)
++ * l'affiche pour `destinataire`. Ne consomme rien d'autre.
++ */
++export async function emettreCode(
++  _db: PrismaClient,
++  _cle: string,
++  _destinataire: string,
++  _maintenant?: number,
++): Promise<CodeEmis> {
++  throw new Error('F0.15 — à écrire à l’étape backend (#561)');
++}
++
++/**
++ * Vérifie `code` contre le dernier code actif sous `cle`. Lève
++ * `OTP_EXPIRE`, `OTP_TENTATIVES_DEPASSEES` ou `OTP_INVALIDE` (et compte la
++ * saisie). Rend l'identifiant de la ligne, à CONSOMMER par l'appelant dans
++ * sa propre transaction.
++ */
++export async function verifierCode(
++  _db: PrismaClient,
++  _cle: string,
++  _code: string,
++  _maintenant?: number,
++): Promise<string> {
++  throw new Error('F0.15 — à écrire à l’étape backend (#561)');
++}
+diff --git a/apps/api/src/modules/identite/erreurs.ts b/apps/api/src/modules/identite/erreurs.ts
+index d43c6e5..89afe6f 100644
+--- a/apps/api/src/modules/identite/erreurs.ts
++++ b/apps/api/src/modules/identite/erreurs.ts
+@@ -30,6 +30,21 @@ export const ERREURS = {
+   IDENTIFIANTS_INCORRECTS: () =>
+     new ErreurMetier('IDENTIFIANTS_INCORRECTS', 401, 'error.invalid_credentials'),
+ 
++  // ── Changement d'adresse email (F0.15) ─────────────────────────────────────
++
++  /** Aucune demande ouverte à ce pas (jamais commencée, expirée, remplacée). */
++  CHANGEMENT_ABSENT: () => new ErreurMetier('CHANGEMENT_ABSENT', 409, 'error.email_change_absent'),
++
++  /**
++   * RE-3 — la nouvelle adresse est prise. Ne dit PAS pourquoi : levée
++   * seulement après le code de la nouvelle adresse (spec F0.15).
++   */
++  EMAIL_INDISPONIBLE: () => new ErreurMetier('EMAIL_INDISPONIBLE', 409, 'error.email_unavailable'),
++
++  /** RE-5 — lien inconnu, déjà utilisé, ou plus de sept jours. Une seule réponse. */
++  CONTESTATION_INVALIDE: () =>
++    new ErreurMetier('CONTESTATION_INVALIDE', 400, 'error.contest_invalid'),
++
+   // ── Connexion Google (F0.13) — spec D4 : trois issues, pas plus ──────────
+ 
+   /** Signature, émetteur, audience, échéance, clé inconnue : le client relance le sélecteur. */
+diff --git a/apps/api/src/modules/notification/service.ts b/apps/api/src/modules/notification/service.ts
+index 8bc1cee..55bf533 100644
+--- a/apps/api/src/modules/notification/service.ts
++++ b/apps/api/src/modules/notification/service.ts
+@@ -4,5 +4,30 @@
+  * Transactions et invariants. Le service est le seul point d’entrée du
+  * module pour les autres modules.
+  */
++import type { Prisma } from '../../genere/prisma/client.js';
+ 
+-export const service = {} as const;
++/** Un avertissement de sécurité par courriel — F0.15 (spec D5). */
++export interface CourrielSecurite {
++  /** Le compte concerné (la ligne `notification` lui appartient). */
++  readonly destinataireId: string;
++  /**
++   * L'adresse où l'envoyer — PAS forcément celle du compte : l'avertissement
++   * d'un changement d'adresse part à l'ANCIENNE.
++   */
++  readonly adresse: string;
++  readonly type: string;
++  readonly titre: string;
++  readonly corps: string;
++  readonly donnees?: Readonly<Record<string, unknown>>;
++}
++
++export const service = {
++  /**
++   * Écrit un courriel de sécurité EN ATTENTE, dans la transaction de
++   * l'appelant. Ni plafond ni préférence : un avertissement de sécurité ne
++   * se désactive pas (R-U4 ne s'applique qu'aux notifications d'usage).
++   */
++  async courrielSecurite(_tx: Prisma.TransactionClient, _c: CourrielSecurite): Promise<void> {
++    throw new Error('F0.15 — à écrire à l’étape backend (#561)');
++  },
++} as const;
+diff --git a/apps/api/test/identite-erreurs.test.ts b/apps/api/test/identite-erreurs.test.ts
+index f758877..7f54a32 100644
+--- a/apps/api/test/identite-erreurs.test.ts
++++ b/apps/api/test/identite-erreurs.test.ts
+@@ -32,6 +32,9 @@ const TOUTES: readonly (readonly [string, ErreurMetier])[] = [
+   ['OTP_DEBIT_DEPASSE', ERREURS.OTP_DEBIT_DEPASSE('60s')],
+   ['EMAIL_DEJA_UTILISE', ERREURS.EMAIL_DEJA_UTILISE()],
+   ['IDENTIFIANTS_INCORRECTS', ERREURS.IDENTIFIANTS_INCORRECTS()],
++  ['CHANGEMENT_ABSENT', ERREURS.CHANGEMENT_ABSENT()],
++  ['EMAIL_INDISPONIBLE', ERREURS.EMAIL_INDISPONIBLE()],
++  ['CONTESTATION_INVALIDE', ERREURS.CONTESTATION_INVALIDE()],
+   ['GOOGLE_JETON_INVALIDE', ERREURS.GOOGLE_JETON_INVALIDE()],
+   ['EMAIL_NON_VERIFIE_PAR_FOURNISSEUR', ERREURS.EMAIL_NON_VERIFIE_PAR_FOURNISSEUR()],
+   ['GOOGLE_INDISPONIBLE', ERREURS.GOOGLE_INDISPONIBLE()],
+diff --git a/docs/specs/F0.15-changement-email.md b/docs/specs/F0.15-changement-email.md
+index 91597d1..c6c5c33 100644
+--- a/docs/specs/F0.15-changement-email.md
++++ b/docs/specs/F0.15-changement-email.md
+@@ -168,3 +168,13 @@ PATHS = { changement, ancienne, nouvelle, confirmer, contester }
+   `/moi/email/changement…` (D1) ; les états `ancienne_verifiee | terminee |
+   abandonnee` → D2 ; « refus si adresse déjà prise » au pas nouvelle →
+   après le code (RE-3).
++
++## 8. Livré
++
++**Squelette (#558).** Contrat `emailChange` (`packages/contracts/src/email-change.ts`) ;
++`apps/api/src/modules/identite/changementEmail.ts` (`cleCodeChangement`,
++`changementEmail.{lire, commencer, verifierAncienne, choisirNouvelle,
++confirmer, contester}`) et `codes.ts` (`emettreCode`, `verifierCode`) —
++signatures seules ; `notification.service.courrielSecurite`. Erreurs
++`CHANGEMENT_ABSENT`, `EMAIL_INDISPONIBLE`, `CONTESTATION_INVALIDE` et leurs
++messages FR / EN / MG.
+diff --git a/packages/contracts/src/email-change.ts b/packages/contracts/src/email-change.ts
+new file mode 100644
+index 0000000..f3bd77e
+--- /dev/null
++++ b/packages/contracts/src/email-change.ts
+@@ -0,0 +1,76 @@
++/**
++ * Contrat — le changement d'adresse email (F0.15)
++ *
++ * Spec : `docs/specs/F0.15-changement-email.md` §4. Tout est sous `/moi` (le
++ * compte connecté), sauf la contestation, qui arrive par un lien de courriel
++ * et n'a donc pas de session.
++ */
++import { z } from 'zod';
++
++import { otpCode } from './auth.js';
++import { emailSchema } from './common.js';
++
++/** RE-4 — une demande vit trente minutes, du premier code à la bascule. */
++export const EMAIL_CHANGE_TTL_MS = 30 * 60 * 1000;
++
++/** RE-5, RE-6 — sept jours pour contester, et le numéro mobile money gelé autant. */
++export const EMAIL_CHANGE_CONTEST_MS = 7 * 24 * 60 * 60 * 1000;
++
++/** Les pas encore ouverts. `completed`, `contested`, `abandoned` ne se lisent pas ici. */
++export const EmailChangeStepSchema = z.enum(['requested', 'old_verified']);
++export type EmailChangeStep = z.infer<typeof EmailChangeStepSchema>;
++
++/** Une demande ouverte. `newEmail` : `null` tant que le pas « nouvelle adresse » n'a pas eu lieu. */
++export const EmailChangeRequestSchema = z.object({
++  step: EmailChangeStepSchema,
++  newEmail: z.string().nullable(),
++  /** En millisecondes epoch. */
++  expiresAt: z.number(),
++});
++export type EmailChangeRequest = z.infer<typeof EmailChangeRequestSchema>;
++
++/**
++ * `GET /moi/email/changement` — de quoi reprendre au bon pas (RE-4) : l'adresse
++ * ACTUELLE du compte (celle du serveur, pas celle rangée sur l'appareil, qui a
++ * pu changer ailleurs), et la demande ouverte, ou `null`.
++ */
++export const EmailChangeStateSchema = z.object({
++  email: z.string(),
++  request: EmailChangeRequestSchema.nullable(),
++});
++export type EmailChangeState = z.infer<typeof EmailChangeStateSchema>;
++
++/** Les réponses d'un envoi de code : l'état, et la durée du code envoyé. */
++export const EmailChangeSentSchema = z.object({
++  step: EmailChangeStepSchema,
++  newEmail: z.string().nullable(),
++  expiresAt: z.number(),
++  expiresInS: z.number().int().positive(),
++});
++export type EmailChangeSent = z.infer<typeof EmailChangeSentSchema>;
++
++export const EmailChangeCodeSchema = z.object({ code: otpCode }).strict();
++export type EmailChangeCode = z.infer<typeof EmailChangeCodeSchema>;
++
++export const EmailChangeNewSchema = z.object({ newEmail: emailSchema }).strict();
++export type EmailChangeNew = z.infer<typeof EmailChangeNewSchema>;
++
++/** La bascule, ou la contestation : l'adresse du compte désormais. */
++export const EmailChangeDoneSchema = z.object({ email: z.string() });
++export type EmailChangeDone = z.infer<typeof EmailChangeDoneSchema>;
++
++/** D4 — 32 octets en base64url : 43 caractères. */
++export const contestToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/, {
++  message: 'Le lien de contestation est mal formé.',
++});
++
++export const EmailContestSchema = z.object({ token: contestToken }).strict();
++export type EmailContest = z.infer<typeof EmailContestSchema>;
++
++export const PATHS = {
++  changement: '/moi/email/changement',
++  ancienne: '/moi/email/changement/ancienne',
++  nouvelle: '/moi/email/changement/nouvelle',
++  confirmer: '/moi/email/changement/confirmer',
++  contester: '/identite/email/contester',
++} as const;
+diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
+index 76b5413..30f55b5 100644
+--- a/packages/contracts/src/index.ts
++++ b/packages/contracts/src/index.ts
+@@ -44,3 +44,4 @@ export * as guest from './guest.js';
+ export * as block from './block.js';
+ export * as recovery from './recovery.js';
+ export * as google from './google.js';
++export * as emailChange from './email-change.js';
+diff --git a/packages/i18n/src/messages.ts b/packages/i18n/src/messages.ts
+index f7a0cde..6833f17 100644
+--- a/packages/i18n/src/messages.ts
++++ b/packages/i18n/src/messages.ts
+@@ -53,6 +53,10 @@ const EN = {
+   'recovery.rejected':
+     'The information you gave does not match the history of this account closely enough.',
+   'error.invalid_credentials': 'Email or password is incorrect.',
++  // F0.15 — changement d'adresse email.
++  'error.email_change_absent': 'This request is no longer valid. Start again.',
++  'error.email_unavailable': 'This address cannot be used. Choose another one.',
++  'error.contest_invalid': 'This link is no longer valid. Recover your account instead.',
+   // F0.13 — connexion Google (spec D4).
+   'error.google_token_invalid': 'Google sign-in did not work. Please try again.',
+   'error.provider_email_unverified':
+@@ -121,6 +125,9 @@ const FR: Messages = {
+   'recovery.rejected':
+     'Les informations fournies ne correspondent pas assez à l’historique de ce compte.',
+   'error.invalid_credentials': 'E-mail ou mot de passe incorrect.',
++  'error.email_change_absent': 'Cette demande n’est plus valable. Recommencez.',
++  'error.email_unavailable': 'Adresse inutilisable. Choisissez-en une autre.',
++  'error.contest_invalid': 'Ce lien n’est plus valable. Récupérez plutôt votre compte.',
+   'error.google_token_invalid': 'La connexion Google n’a pas abouti. Réessayez.',
+   'error.provider_email_unverified':
+     'Google n’a pas vérifié cette adresse. Continuez avec un code par email.',
+@@ -193,6 +200,9 @@ const MG: Messages = {
+   'error.email_already_used': 'Efa ampiasaina io adiresy mailaka io.',
+   'recovery.rejected': 'Tsy mifanaraka tsara amin’ny tantaran’ity kaonty ity ny zavatra nomenao.',
+   'error.invalid_credentials': 'Diso ny mailaka na ny tenimiafina.',
++  'error.email_change_absent': 'Tsy manan-kery intsony ity fangatahana ity. Avereno.',
++  'error.email_unavailable': 'Tsy azo ampiasaina io adiresy io. Misafidiana hafa.',
++  'error.contest_invalid': 'Tsy manan-kery intsony ity rohy ity. Averenoy ny kaontinao.',
+   'error.google_token_invalid': 'Tsy nahomby ny fidirana amin’ny Google. Andramo indray.',
+   'error.provider_email_unverified':
+     'Tsy nohamarinin’ny Google io adiresy io. Tohizo amin’ny kaody alefa amin’ny mailaka.',
+-- 
+2.43.0
+

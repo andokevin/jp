@@ -1,0 +1,241 @@
+From 148714fcad5497212eb490db3c96cdb7ba701259 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 07:29:42 +0300
+Subject: [PATCH 3/6] =?UTF-8?q?feat(bdd):=20F0.14=20=E2=80=94=20les=20seui?=
+ =?UTF-8?q?ls=20OTP=20dans=20setting,=20index=20du=20dernier=20code=20acti?=
+ =?UTF-8?q?f=20(#31)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Construit :
+- six lignes otp_* dans setting (ttl, par minute, heure, jour, par IP
+  sur 10 min, tentatives), aux valeurs de auth.OTP_RATE_LIMITS ;
+- CHECK setting_otp_entier_positif ;
+- index partiel otp_code (email, created_at DESC) WHERE consumed_at IS
+  NULL ;
+- Prisma : Setting et ParametreModification @map sur les colonnes
+  renommées à l'étape 8.
+
+Pourquoi :
+- les seuils en base (R-O1), pas les compteurs : ceux-ci vivent dans
+  Redis, expirés par TTL ; une vague de demandes se règle sans
+  redéploiement ;
+- le CHECK : « 0 » fermerait la connexion à tous, « abc » ferait
+  retomber le serveur sur le défaut sans que personne le voie ;
+- l'index partiel : RD-4 écrit une ligne née consommée pour chaque
+  demande sans objet — elles n'ont rien à faire dans la recherche du
+  dernier code actif ;
+- les @map : toute lecture Prisma de setting échouait (colonnes key /
+  value en base, cle / valeur dans le modèle) ; aucune SQL à jouer.
+
+Closes #31
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/bdd-debit-otp.md                   |  8 +++
+ apps/api/test/parametres-otp-schema.test.ts   | 55 +++++++++++++++++++
+ docs/specs/F0.14-debit-otp.md                 | 18 ++++++
+ .../down.sql                                  | 11 ++++
+ .../migration.sql                             | 32 +++++++++++
+ prisma/schema.prisma                          | 14 +++--
+ 6 files changed, 132 insertions(+), 6 deletions(-)
+ create mode 100644 .changeset/bdd-debit-otp.md
+ create mode 100644 apps/api/test/parametres-otp-schema.test.ts
+ create mode 100644 prisma/migrations/20261003100000_f0_14_parametres_otp/down.sql
+ create mode 100644 prisma/migrations/20261003100000_f0_14_parametres_otp/migration.sql
+
+diff --git a/.changeset/bdd-debit-otp.md b/.changeset/bdd-debit-otp.md
+new file mode 100644
+index 0000000..5d4936a
+--- /dev/null
++++ b/.changeset/bdd-debit-otp.md
+@@ -0,0 +1,8 @@
++---
++'@jp/api': minor
++---
++
++# F0.14 — base de données : paramètres OTP
++
++Issue #31. Les six seuils `otp_*` dans `setting`, leur CHECK, l'index du dernier
++code actif ; `Setting` et `ParametreModification` lisibles par Prisma.
+diff --git a/apps/api/test/parametres-otp-schema.test.ts b/apps/api/test/parametres-otp-schema.test.ts
+new file mode 100644
+index 0000000..9d0af76
+--- /dev/null
++++ b/apps/api/test/parametres-otp-schema.test.ts
+@@ -0,0 +1,55 @@
++/** F0.14 — les plafonds OTP dans `setting`, et l'index du dernier code actif */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import { auth } from '@jp/contracts';
++import { CLES_PARAMETRES_OTP } from '../src/modules/identite/parametres-otp.js';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++
++let base: BaseDeTest;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++});
++
++afterAll(async () => {
++  await base?.arreter();
++});
++
++describe('F0.14 — setting', () => {
++  it('les six seuils existent, aux valeurs du contrat — lus par Prisma', async () => {
++    // Lire par Prisma éprouve aussi la correction du modèle (`@map("key")`,
++    // `@map("value")`) : avant F0.14, cette lecture échouait.
++    const lignes = await base.prisma.setting.findMany({
++      where: { cle: { in: Object.values(CLES_PARAMETRES_OTP) } },
++    });
++    const valeur = Object.fromEntries(lignes.map((l) => [l.cle, l.valeur]));
++    expect(valeur).toEqual({
++      otp_ttl_s: String(auth.OTP_TTL_SECONDS),
++      otp_max_par_minute: String(auth.OTP_RATE_LIMITS.perMinute),
++      otp_max_par_heure: String(auth.OTP_RATE_LIMITS.perHour),
++      otp_max_par_jour: String(auth.OTP_RATE_LIMITS.perDay),
++      otp_max_par_ip_10min: String(auth.OTP_RATE_LIMITS.perIp10Min),
++      otp_max_tentatives: String(auth.OTP_MAX_ATTEMPTS),
++    });
++  });
++
++  it.each(['0', '-1', 'abc', '1.5', '1234567'])('un seuil OTP « %s » est refusé', async (v) => {
++    await expect(
++      base.proprietaire.query(`UPDATE setting SET value = $1 WHERE key = 'otp_max_par_heure'`, [v]),
++    ).rejects.toMatchObject({ code: '23514' });
++  });
++
++  it('les autres paramètres ne sont pas contraints par la règle OTP', async () => {
++    await base.proprietaire.query(
++      `INSERT INTO setting (key, value, type, description) VALUES ('essai_texte', 'abc', 'text', 'essai')`,
++    );
++  });
++});
++
++describe('F0.14 — otp_code', () => {
++  it('l’index partiel du dernier code actif existe', async () => {
++    const { rows } = await base.appli.query<{ indexdef: string }>(
++      `SELECT indexdef FROM pg_indexes WHERE indexname = 'otp_code_dernier_actif_idx'`,
++    );
++    expect(rows[0]?.indexdef).toMatch(/\(email, created_at DESC\) WHERE \(consumed_at IS NULL\)/);
++  });
++});
+diff --git a/docs/specs/F0.14-debit-otp.md b/docs/specs/F0.14-debit-otp.md
+index fd94c2c..c0960f5 100644
+--- a/docs/specs/F0.14-debit-otp.md
++++ b/docs/specs/F0.14-debit-otp.md
+@@ -153,3 +153,21 @@ périmètre : l'événement `otp.debit_depasse` est émis avec la portée du ref
+ Pourquoi `parametres-otp.ts` dans `modules/identite` et non dans la plateforme :
+ les clés `otp_*` sont du domaine de l'identité ; la plateforme ne fournit que le
+ mécanisme (`RegleNommee`, `Limiteur`).
++
++## 8. Livré — base de données *(issue #31)*
++
++Migration `20261003100000_f0_14_parametres_otp` (+ `down.sql`) :
++
++- les six lignes `otp_*` de `setting`, aux valeurs du contrat
++  (`ON CONFLICT DO NOTHING`) ;
++- CHECK `setting_otp_entier_positif` : un seuil `otp_*` est un entier de 1 à
++  999 999 (« 0 » fermerait la connexion à tous, « abc » ferait retomber sur le
++  défaut en silence) ;
++- index partiel `otp_code_dernier_actif_idx (email, created_at DESC) WHERE
++  consumed_at IS NULL` : la recherche de `verifierCode`, sans les lignes nées
++  consommées de RD-4.
++
++**Corrigé en route** : les modèles Prisma `Setting` et `ParametreModification`
++pointaient vers des colonnes renommées à l'étape 8 (`cle` au lieu de `key`,
++etc.) ; toute lecture Prisma échouait. `@map` ajoutés, aucune migration SQL.
++Tests : `apps/api/test/parametres-otp-schema.test.ts`.
+diff --git a/prisma/migrations/20261003100000_f0_14_parametres_otp/down.sql b/prisma/migrations/20261003100000_f0_14_parametres_otp/down.sql
+new file mode 100644
+index 0000000..ba74701
+--- /dev/null
++++ b/prisma/migrations/20261003100000_f0_14_parametres_otp/down.sql
+@@ -0,0 +1,11 @@
++-- Inverse de 20261003100000_f0_14_parametres_otp/migration.sql.
++-- À jouer à la main (psql, propriétaire), puis :
++--   DELETE FROM _prisma_migrations WHERE migration_name = '20261003100000_f0_14_parametres_otp';
++BEGIN;
++DROP INDEX "otp_code_dernier_actif_idx";
++ALTER TABLE "setting" DROP CONSTRAINT "setting_otp_entier_positif";
++DELETE FROM "setting" WHERE "key" IN (
++  'otp_ttl_s', 'otp_max_par_minute', 'otp_max_par_heure',
++  'otp_max_par_jour', 'otp_max_par_ip_10min', 'otp_max_tentatives'
++);
++COMMIT;
+diff --git a/prisma/migrations/20261003100000_f0_14_parametres_otp/migration.sql b/prisma/migrations/20261003100000_f0_14_parametres_otp/migration.sql
+new file mode 100644
+index 0000000..11301dc
+--- /dev/null
++++ b/prisma/migrations/20261003100000_f0_14_parametres_otp/migration.sql
+@@ -0,0 +1,32 @@
++-- F0.14 — les plafonds OTP deviennent des paramètres (issue #31).
++-- Spec : docs/specs/F0.14-debit-otp.md RD-1, D4 ; mini-plan §3 ; R-O1.
++--
++-- « Aucune table nouvelle » (mini-plan) : les compteurs de débit vivent dans
++-- Redis, expirés par TTL ; le compteur de tentatives reste `otp_code.attempts`.
++-- Ce qui entre en base, ce sont les SEUILS — pour qu'un incident (une vague
++-- de demandes, un prestataire de courriel qui rationne) se règle sans
++-- redéploiement.
++
++-- Les valeurs sont celles du contrat (`auth.OTP_RATE_LIMITS`) : le serveur
++-- retombe sur elles si une ligne manque. `ON CONFLICT DO NOTHING` : une base
++-- où quelqu'un les a déjà posées garde ses valeurs.
++INSERT INTO "setting" ("key", "value", "type", "description") VALUES
++  ('otp_ttl_s',            '600', 'duration_s', 'Validité d’un code de connexion, en secondes (F0.14, R-C7).'),
++  ('otp_max_par_minute',   '1',   'integer',    'Codes envoyés à une même adresse par minute (F0.14, R-C7).'),
++  ('otp_max_par_heure',    '5',   'integer',    'Codes envoyés à une même adresse par heure (F0.14, R-C7).'),
++  ('otp_max_par_jour',     '10',  'integer',    'Codes envoyés à une même adresse par jour (F0.14, R-C7).'),
++  ('otp_max_par_ip_10min', '50',  'integer',    'Demandes de code depuis une même adresse IP en 10 minutes (F0.14, R-C7).'),
++  ('otp_max_tentatives',   '5',   'integer',    'Saisies permises pour un même code (F0.14, R-C7).')
++ON CONFLICT ("key") DO NOTHING;
++
++-- Un seuil OTP est un entier strictement positif, de six chiffres au plus.
++-- « 0 » fermerait la connexion à tout le monde ; « abc » ferait retomber le
++-- serveur sur le défaut sans que personne le voie. La base refuse les deux.
++ALTER TABLE "setting" ADD CONSTRAINT "setting_otp_entier_positif"
++  CHECK ("key" NOT LIKE 'otp\_%' OR "value" ~ '^[1-9][0-9]{0,5}$');
++
++-- La recherche de `verifierCode` : « le dernier code NON CONSOMMÉ de cette
++-- adresse ». Partiel : RD-4 écrit désormais une ligne née consommée pour
++-- chaque demande sans objet ; elles n'ont rien à faire dans cet index.
++CREATE INDEX "otp_code_dernier_actif_idx" ON "otp_code" ("email", "created_at" DESC)
++  WHERE "consumed_at" IS NULL;
+diff --git a/prisma/schema.prisma b/prisma/schema.prisma
+index 3993d3d..0fa66ff 100644
+--- a/prisma/schema.prisma
++++ b/prisma/schema.prisma
+@@ -880,8 +880,10 @@ model Shop {
+ /// délais, plafonds. Modifiables sans déploiement — sinon aucun essai n'a
+ /// lieu pendant le pilote.
+ model Setting {
+-  cle         String        @id
+-  valeur      String
++  /// `@map` : les colonnes ont été renommées à l'étape 8 (`key`, `value`)
++  /// sans que le modèle suive — toute lecture Prisma échouait (F0.14).
++  cle         String        @id @map("key")
++  valeur      String        @map("value")
+   type        SettingType
+   description String
+ 
+@@ -898,12 +900,12 @@ model Setting {
+ /// Personne ne change seul un taux de commission.
+ model ParametreModification {
+   id  String @id @default(uuid(7)) @db.Uuid
+-  cle String
++  cle String @map("setting_key")
+ 
+   parametre      Setting @relation(fields: [cle], references: [cle], onDelete: Cascade)
+-  ancienneValeur String    @map("ancienne_valeur")
+-  nouvelleValeur String    @map("nouvelle_valeur")
+-  motif          String
++  ancienneValeur String    @map("old_value")
++  nouvelleValeur String    @map("new_value")
++  motif          String    @map("reason")
+ 
+   proposePar   User     @relation("propose", fields: [proposeParId], references: [id])
+   proposeParId String   @map("proposed_by_id") @db.Uuid
+-- 
+2.43.0
+

@@ -1,0 +1,115 @@
+From 37249a9834fbcaa6786347b296c51533829f756b Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 11:09:04 +0300
+Subject: [PATCH 4/6] =?UTF-8?q?docs(design):=20F1.10=20=E2=80=94=20minuteu?=
+ =?UTF-8?q?r=20en=20quatre=20=C3=A9tats,=20carte=20de=20file,=20rupture=20?=
+ =?UTF-8?q?(#60)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Retenu :
+- suspendu : plus aucun chiffre — un chiffre immobile fait croire à une
+  panne, un chiffre qui court fait paniquer ;
+- orange sous 60 s, pas rouge : il reste du temps, ce n'est pas une erreur ;
+- le lecteur d'écran annonce le reste par minute (et à 30 s), pas à chaque
+  seconde ;
+- carte de file sans minuteur : le temps ne court pas pour elle.
+
+Closes #60
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/design-reservation.md |  6 ++++
+ docs/design/F1.10-reservation.md | 52 ++++++++++++++++++++++++++++++++
+ docs/specs/F1.10-reservation.md  |  4 +++
+ 3 files changed, 62 insertions(+)
+ create mode 100644 .changeset/design-reservation.md
+ create mode 100644 docs/design/F1.10-reservation.md
+
+diff --git a/.changeset/design-reservation.md b/.changeset/design-reservation.md
+new file mode 100644
+index 0000000..f09be6b
+--- /dev/null
++++ b/.changeset/design-reservation.md
+@@ -0,0 +1,6 @@
++---
++---
++
++# F1.10 — design de la réservation
++
++Issue #60. `docs/design/F1.10-reservation.md`.
+diff --git a/docs/design/F1.10-reservation.md b/docs/design/F1.10-reservation.md
+new file mode 100644
+index 0000000..b6ca355
+--- /dev/null
++++ b/docs/design/F1.10-reservation.md
+@@ -0,0 +1,52 @@
++# F1.10 — Réservation · design
++
++> Issue #60 · étape `design` de F1.10. **La spec fait foi** :
++> [docs/specs/F1.10-reservation.md](../specs/F1.10-reservation.md). Composants
++> de l'acheteuse (mobile, `features/achat`) : ils seront posés sur la fiche et
++> la feuille d'achat par F1.15 ; F1.10 les livre seuls.
++
++## 1. `MinuteurReservation` — quatre états
++
++| État | Rendu |
++|---|---|
++| Réservé | pastille arrondie, icône horloge, « Réservé 4:32 », fond `backgroundSecondary` |
++| Urgent (≤ 60 s) | même pastille, fond ambre `#F5B83D`, « Réservé 0:48 » |
++| Suspendu | pastille grise, icône pause, « En attente de votre paiement » — **aucun chiffre** |
++| Expiré | carte pleine largeur : « Votre réservation a expiré », « {article} est peut-être encore disponible », bouton principal « Reprendre » |
++
++Le décompte part du `remainingS` de la dernière réponse et se recale à
++chaque réponse ; il ne lit jamais l'heure du téléphone. Le lecteur d'écran
++annonce le reste à chaque minute et à 30 s, pas à chaque seconde.
++
++## 2. Carte « file d'attente »
++
++« Vous êtes 2ᵉ sur la liste — si la réservation expire, c'est pour vous. »
++Fond `backgroundSecondary`, texte `text`. Pas de minuteur : le temps ne
++court pas pour elle (RR-5). Un lien « Quitter la liste ».
++
++## 3. Rupture
++
++« Désolé, le dernier vient de partir. » (message du serveur,
++`STOCK_INSUFFISANT`), sous le bouton « Je prends » ; l'alerte de retour
++(F7.4) s'ajoutera ici.
++
++## 4. Microcopie (`LIBELLES_ACHAT`)
++
++| Clé | Français | Malagasy |
++|---|---|---|
++| `reserve` | Réservé {temps} | Voatokana {temps} |
++| `suspendu` | En attente de votre paiement | Miandry ny fandoavanao |
++| `expireTitre` | Votre réservation a expiré | Lany ny fotoana nitahirizana |
++| `expireCorps` | {article} est peut-être encore disponible. | Mety mbola misy {article}. |
++| `reprendre` | Reprendre | Haka indray |
++| `file` | Vous êtes {n}ᵉ sur la liste — si la réservation expire, c'est pour vous. | Faha-{n} ianao — raha lany ny fotoana dia anao izy. |
++| `quitterFile` | Quitter la liste | Hiala amin'ny lisitra |
++| `lecteurReste` | Plus que {minutes} min {secondes} s | {minutes} min {secondes} s sisa |
++
++## 5. Décisions — retenu / écarté / pourquoi
++
++| Retenu | Écarté | Pourquoi |
++|---|---|---|
++| Suspendu : plus aucun chiffre | un décompte figé | un chiffre immobile fait croire à une panne ; un chiffre qui court fait paniquer |
++| Annonce au lecteur d'écran par minute | à chaque seconde | 300 annonces empêchent de lire la page |
++| Orange sous 60 s | rouge | le rouge dit « erreur » ; il reste du temps |
+diff --git a/docs/specs/F1.10-reservation.md b/docs/specs/F1.10-reservation.md
+index 7497442..632220e 100644
+--- a/docs/specs/F1.10-reservation.md
++++ b/docs/specs/F1.10-reservation.md
+@@ -144,3 +144,7 @@ index partiel de la file `(variant_id, rank) WHERE status = 'queued'`.
+ rattachement d'une session invitée à un compte (F0.10) réunirait deux
+ réservations légitimes — le service tient RR-4 sous le verrou de la
+ variante. Tests : `test/reservation-schema.test.ts` (3).
++
++**Design (#60).** `docs/design/F1.10-reservation.md` : minuteur en quatre
++états (réservé, urgent, suspendu sans chiffres, expiré avec « Reprendre »),
++carte de file, message de rupture, annonces au lecteur d'écran par minute.
+-- 
+2.43.0
+

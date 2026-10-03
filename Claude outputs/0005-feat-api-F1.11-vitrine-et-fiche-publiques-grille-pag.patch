@@ -1,0 +1,1311 @@
+From 35b23db56ed6f8576248718d600e41b8f6633353 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 15:01:10 +0300
+Subject: [PATCH 5/6] =?UTF-8?q?feat(api):=20F1.11=20=E2=80=94=20vitrine=20?=
+ =?UTF-8?q?et=20fiche=20publiques,=20grille=20pagin=C3=A9e=20=C3=A0=20la?=
+ =?UTF-8?q?=20microseconde=20(#67)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- cinq routes publiques (sans compte), débit par adresse IP, cache
+  public de 30 s — assez court pour l'épuisé et le prix, assez long pour
+  un lien partagé ouvert par cent personnes à la fois ;
+- /boutiques/:ref : un uuid est l'identifiant, le reste le slug ; un nom
+  de boutique en forme d'uuid reçoit un slug préfixé ;
+- en-tête et première page en une réponse ; badge par resumeBoutique,
+  moyenne des avis calculée à la lecture, score nul remplacé par null
+  tant qu'aucune vente n'est honorée ;
+- grille dans l'ordre de l'index partiel, curseur portant la date écrite
+  par la base à la microseconde (écarté : la date JSON en millisecondes,
+  qui sauterait ou répéterait des articles publiés dans la même
+  milliseconde) ; curseur forgé : première page ;
+- fiche : en ligne ou masquée, variantes épuisées présentes (R-A3),
+  disponible sans le réservé ; projection champ par champ, rien de privé ;
+- PATCH /moi/boutique pour « À propos » ; ShopOwn porte la description.
+
+Revue : cache-control posé après la lecture (une 404 ou une 500 partait
+en cache public) ; curseur forgé au 31 février ou en l'an 0000 refusé
+(V8 l'accepte, Postgres non) ; débit par réseau /64 et non par adresse
+(reseauIp déplacée dans la plateforme) ; borne du curseur écrite seulement
+si elle existe (écarté : le OR sur un paramètre, qui prive un plan
+générique de l'index) ; URL https bien formée seulement.
+
+Closes #67
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/backend-vitrine.md                 |  10 +
+ apps/api/src/modules/catalogue/articles.ts    |  13 +-
+ apps/api/src/modules/catalogue/boutique.ts    |   9 +-
+ apps/api/src/modules/catalogue/routes.ts      |  92 +++-
+ apps/api/src/modules/catalogue/uuid.ts        |   8 +
+ apps/api/src/modules/catalogue/vitrine.ts     | 376 +++++++++++++++-
+ .../src/modules/identite/parametres-otp.ts    |  24 +-
+ apps/api/src/plateforme/debit.ts              |  21 +
+ apps/api/test/etats-article.test.ts           |  10 +-
+ apps/api/test/vitrine.test.ts                 | 413 ++++++++++++++++++
+ docs/specs/F1.11-vitrine.md                   |  19 +
+ packages/contracts/src/article.ts             |   2 +
+ 12 files changed, 945 insertions(+), 52 deletions(-)
+ create mode 100644 .changeset/backend-vitrine.md
+ create mode 100644 apps/api/src/modules/catalogue/uuid.ts
+ create mode 100644 apps/api/test/vitrine.test.ts
+
+diff --git a/.changeset/backend-vitrine.md b/.changeset/backend-vitrine.md
+new file mode 100644
+index 0000000..61e5cb3
+--- /dev/null
++++ b/.changeset/backend-vitrine.md
+@@ -0,0 +1,10 @@
++---
++'@jp/api': minor
++'@jp/contracts': minor
++---
++
++# F1.11 — la vitrine publique
++
++Issue #67. `GET /boutiques/:ref/vitrine|articles|avis|directs` et
++`GET /articles/:id`, publics et en cache 30 s ; `PATCH /moi/boutique`
++(présentation) ; `ShopOwn.description`.
+diff --git a/apps/api/src/modules/catalogue/articles.ts b/apps/api/src/modules/catalogue/articles.ts
+index a3e6092..7b6e30e 100644
+--- a/apps/api/src/modules/catalogue/articles.ts
++++ b/apps/api/src/modules/catalogue/articles.ts
+@@ -13,6 +13,7 @@ import { enPage } from '../../plateforme/pagination.js';
+ import type { Stockage } from '../../plateforme/stockage.js';
+ import { ERREURS } from './erreurs.js';
+ import { urlsPhoto } from './photos.js';
++import { estUuid } from './uuid.js';
+ import { fixerGrille } from './variantes.js';
+ 
+ /** Ce que la fiche lit en base — une seule forme, pour `lire` et `lister`. */
+@@ -187,8 +188,6 @@ export function nomProvisoire(maintenant: Date, langue: Language): string {
+   });
+ }
+ 
+-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+-
+ export const articles = {
+   /**
+    * RA-2, RA-4 — dans une transaction :
+@@ -263,7 +262,7 @@ export const articles = {
+     shopId: string,
+     articleId: string,
+   ): Promise<contrat.ArticleOwn> {
+-    if (!UUID.test(articleId)) throw erreurs.introuvable();
++    if (!estUuid(articleId)) throw erreurs.introuvable();
+     return versFiche(stockage, await lireLigne(db, shopId, articleId));
+   },
+ 
+@@ -283,7 +282,7 @@ export const articles = {
+   ): Promise<Page<contrat.ArticleListItem>> {
+     const position = curseur ? decodeCursor(curseur) : null;
+     const apres =
+-      position && typeof position['i'] === 'string' && UUID.test(position['i'])
++      position && typeof position['i'] === 'string' && estUuid(position['i'])
+         ? position['i']
+         : null;
+     const lot = await db.article.findMany({
+@@ -312,7 +311,7 @@ export const articles = {
+     articleId: string,
+     grille: contrat.VariantGrid,
+   ): Promise<contrat.ArticleOwn> {
+-    if (!UUID.test(articleId)) throw erreurs.introuvable();
++    if (!estUuid(articleId)) throw erreurs.introuvable();
+     const ligne = await db.$transaction(async (tx) => {
+       const trouve = await tx.$queryRaw<{ id: string }[]>`
+         SELECT id FROM article
+@@ -341,7 +340,7 @@ export const articles = {
+     articleId: string,
+     vers: contrat.ArticleStatusChange['status'],
+   ): Promise<{ readonly fiche: contrat.ArticleOwn; readonly premiere: boolean }> {
+-    if (!UUID.test(articleId)) throw erreurs.introuvable();
++    if (!estUuid(articleId)) throw erreurs.introuvable();
+     let premiere = false;
+     const ligne = await db.$transaction(async (tx) => {
+       const trouve = await tx.$queryRaw<{ status: contrat.ArticleStatus }[]>`
+@@ -389,7 +388,7 @@ export const articles = {
+     articleId: string,
+     patch: contrat.ArticlePatch,
+   ): Promise<contrat.ArticleOwn> {
+-    if (!UUID.test(articleId)) throw erreurs.introuvable();
++    if (!estUuid(articleId)) throw erreurs.introuvable();
+     const ligne = await db.$transaction(async (tx) => {
+       const trouve = await tx.$queryRaw<
+         { universe_key: string; status: string; category_id: string | null }[]
+diff --git a/apps/api/src/modules/catalogue/boutique.ts b/apps/api/src/modules/catalogue/boutique.ts
+index 5d87b75..01b0278 100644
+--- a/apps/api/src/modules/catalogue/boutique.ts
++++ b/apps/api/src/modules/catalogue/boutique.ts
+@@ -8,6 +8,7 @@ import { randomBytes } from 'node:crypto';
+ import { article as contrat } from '@jp/contracts';
+ import type { PrismaClient } from '../../genere/prisma/client.js';
+ import { ERREURS } from './erreurs.js';
++import { estUuid } from './uuid.js';
+ 
+ /** D1 — écrite dans le contrat : l'écran d'ouverture montre le même lien. */
+ export const slugDe = contrat.slugDe;
+@@ -29,7 +30,8 @@ function champEnConflit(e: unknown): string | null {
+   return 'autre';
+ }
+ 
+-const VUE = { id: true, name: true, slug: true } as const;
++/** F1.11 (D3) — la description rejoint la vue de la propriétaire. */
++const VUE = { id: true, name: true, slug: true, description: true } as const;
+ 
+ export const boutique = {
+   /**
+@@ -55,7 +57,10 @@ export const boutique = {
+     if (achat) {
+       throw ERREURS.COMPTE_ACHETEUR();
+     }
+-    const racine = slugDe(nom) || 'boutique';
++    // F1.11 (RV-3) — un slug en forme d'uuid serait lu comme un identifiant
++    // (la base le refuse, `shop_slug_pas_uuid`) : préfixé.
++    const brut = slugDe(nom) || 'boutique';
++    const racine = estUuid(brut) ? `b-${brut}` : brut;
+     for (let essai = 0; essai < 4; essai += 1) {
+       const slug = essai === 0 ? racine : `${racine}-${suffixe()}`;
+       try {
+diff --git a/apps/api/src/modules/catalogue/routes.ts b/apps/api/src/modules/catalogue/routes.ts
+index 92182c8..04e577e 100644
+--- a/apps/api/src/modules/catalogue/routes.ts
++++ b/apps/api/src/modules/catalogue/routes.ts
+@@ -10,7 +10,7 @@
+  * boutique (DP-01, seule la propriétaire touche au catalogue).
+  */
+ import { createHash } from 'node:crypto';
+-import type { FastifyInstance, FastifyRequest } from 'fastify';
++import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+ import { z } from 'zod';
+ import {
+   article as contrat,
+@@ -19,11 +19,12 @@ import {
+   paginationSchema,
+   category as contratCategorie,
+   stock as contratStock,
++  storefront as contratVitrine,
+ } from '@jp/contracts';
+ import type { PrismaClient } from '../../genere/prisma/client.js';
+ import { PUBLIQUE } from '../../plateforme/acces.js';
+ import { exigerIdentite } from '../../plateforme/auth.js';
+-import { Limiteur, REGLES } from '../../plateforme/debit.js';
++import { Limiteur, REGLES, reseauIp } from '../../plateforme/debit.js';
+ import { champsFautifs, erreurs, type ErreurMetier } from '../../plateforme/erreurs.js';
+ import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
+ import type { Stockage } from '../../plateforme/stockage.js';
+@@ -33,10 +34,17 @@ import { boutique } from './boutique.js';
+ import { ERREURS } from './erreurs.js';
+ import { photos } from './photos.js';
+ import { vueStock } from './stock-vue.js';
++import * as vitrine from './vitrine.js';
+ 
+ export const routes = [
+   { methode: 'GET', chemin: '/moi/boutique', quoi: 'Ma boutique, ou 403 BOUTIQUE_ABSENTE (F1.1)' },
+   { methode: 'POST', chemin: '/moi/boutique', quoi: 'Ouvrir ma boutique, une fois (F1.1)' },
++  { methode: 'PATCH', chemin: '/moi/boutique', quoi: 'Présentation « À propos » (F1.11)' },
++  { methode: 'GET', chemin: '/boutiques/:ref/vitrine', quoi: 'Vitrine publique (F1.11)' },
++  { methode: 'GET', chemin: '/boutiques/:ref/articles', quoi: 'Grille publique (F1.11)' },
++  { methode: 'GET', chemin: '/boutiques/:ref/avis', quoi: 'Avis publics (F1.11)' },
++  { methode: 'GET', chemin: '/boutiques/:ref/directs', quoi: 'Directs publics (F1.11)' },
++  { methode: 'GET', chemin: '/articles/:id', quoi: 'Fiche publique (F1.11)' },
+   { methode: 'POST', chemin: '/boutique/photos', quoi: 'Téléverser une photo (F1.1)' },
+   { methode: 'POST', chemin: '/boutique/articles', quoi: 'Créer un article (F1.1)' },
+   { methode: 'POST', chemin: '/boutique/articles/express', quoi: 'Création express (F1.1)' },
+@@ -68,6 +76,13 @@ export const routes = [
+   },
+ ] as const;
+ 
++/**
++ * F1.11 (D7) — une vitrine partagée est ouverte par cent personnes à la
++ * fois : trente secondes de cache suffisent à absorber la vague, et l'épuisé
++ * comme le prix suivent vite.
++ */
++export const CACHE_VITRINE = 'public, max-age=30';
++
+ /** F1.1 — une vendeuse ajoute huit photos d'un coup, plusieurs articles de suite. */
+ export const PLAFOND_PHOTOS = { max: 60, fenetreMs: 600_000 } as const;
+ 
+@@ -423,4 +438,77 @@ export function enregistrerRoutesCatalogue(
+       .header('cache-control', 'public, max-age=86400')
+       .send({ categories: contratCategorie.categoriesDe(univers) });
+   });
++
++  // ── Vitrine publique (F1.11) ───────────────────────────────────────────
++
++  /**
++   * RV-1 — sans compte. Débit par adresse IP : une lecture publique n'a
++   * pas d'autre porteur. La réponse ne dépend ni du jeton ni de la session
++   * (rien de personnel) : elle peut aller dans un cache partagé.
++   */
++  const lirePublic = async (req: FastifyRequest) => {
++    // Revue — le réseau (/64 en IPv6), pas l'adresse : un abonné en tire
++    // des milliards. Même règle que l'identité.
++    const verdict = await limiteur.verifier(
++      `vitrine:${reseauIp(req.ip || 'inconnue')}`,
++      REGLES.lecture,
++    );
++    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
++    return valider(paginationSchema, req.query, 'pagination');
++  };
++  const ref = (req: FastifyRequest) => (req.params as { ref: string }).ref;
++  /**
++   * Revue — l'en-tête de cache posé APRÈS la lecture : écrit avant (dans la
++   * chaîne `reply.header(...).send(await …)`, évaluée avant l'argument), il
++   * restait sur une 404 ou une 500, et un cache partagé resservait la panne.
++   */
++  const publique = (reply: FastifyReply, corps: unknown) =>
++    reply.code(200).header('cache-control', CACHE_VITRINE).send(corps);
++
++  app.get('/boutiques/:ref/vitrine', PUBLIQUE, async (req, reply) => {
++    const { taille } = await lirePublic(req);
++    return publique(reply, await vitrine.lire(db, stockage, ref(req), taille));
++  });
++
++  app.get('/boutiques/:ref/articles', PUBLIQUE, async (req, reply) => {
++    const { curseur, taille } = await lirePublic(req);
++    return publique(reply, await vitrine.articles(db, stockage, ref(req), curseur, taille));
++  });
++
++  app.get('/boutiques/:ref/avis', PUBLIQUE, async (req, reply) => {
++    const { curseur, taille } = await lirePublic(req);
++    return publique(reply, await vitrine.avis(db, ref(req), curseur, taille));
++  });
++
++  app.get('/boutiques/:ref/directs', PUBLIQUE, async (req, reply) => {
++    const { curseur, taille } = await lirePublic(req);
++    return publique(reply, await vitrine.directs(db, ref(req), curseur, taille));
++  });
++
++  app.get('/articles/:id', PUBLIQUE, async (req, reply) => {
++    await lirePublic(req);
++    const { id } = req.params as { id: string };
++    return publique(reply, await vitrine.fiche(db, stockage, id));
++  });
++
++  /** D3 — « À propos », par la propriétaire ; rend sa boutique. */
++  app.patch(contratVitrine.PATHS.description, async (req, reply) => {
++    const identite = await ecrire(req, 'boutique');
++    const r = await executerUneSeuleFois(
++      db,
++      {
++        cle: lireCle(req),
++        methode: 'PATCH',
++        chemin: contratVitrine.PATHS.description,
++        corps: req.body,
++        utilisateurId: identite.userId,
++      },
++      async () => {
++        const saisie = valider(contratVitrine.ShopDescriptionSchema, req.body, 'boutique');
++        await vitrine.fixerDescription(db, identite.userId, saisie);
++        return { status: 200, corps: await boutique.lire(db, identite.userId) };
++      },
++    );
++    return reply.code(r.status).send(r.corps);
++  });
+ }
+diff --git a/apps/api/src/modules/catalogue/uuid.ts b/apps/api/src/modules/catalogue/uuid.ts
+new file mode 100644
+index 0000000..51a8f22
+--- /dev/null
++++ b/apps/api/src/modules/catalogue/uuid.ts
+@@ -0,0 +1,8 @@
++/**
++ * Catalogue — la forme d'un uuid, écrite une fois (revue F1.11). Insensible à
++ * la casse, comme le `CHECK shop_slug_pas_uuid` : un identifiant en
++ * majuscules reste un identifiant, et un slug ne peut pas en avoir la forme.
++ */
++const FORME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
++
++export const estUuid = (s: string): boolean => FORME.test(s);
+diff --git a/apps/api/src/modules/catalogue/vitrine.ts b/apps/api/src/modules/catalogue/vitrine.ts
+index ce1cee3..4712343 100644
+--- a/apps/api/src/modules/catalogue/vitrine.ts
++++ b/apps/api/src/modules/catalogue/vitrine.ts
+@@ -5,16 +5,174 @@
+  * projection écrit ses champs un à un : rien de privé ne sort par un
+  * `select` trop large (le réservé, le statut de vérification, le msisdn).
+  */
+-import type { Page, storefront as contrat } from '@jp/contracts';
+-import type { PrismaClient } from '../../genere/prisma/client.js';
++import { article, storefront as contrat, type Page } from '@jp/contracts';
++import { Prisma, type PrismaClient } from '../../genere/prisma/client.js';
++import { erreurs } from '../../plateforme/erreurs.js';
++import { depuisCurseur, enPage } from '../../plateforme/pagination.js';
+ import type { Stockage } from '../../plateforme/stockage.js';
++import { resumeBoutique, SELECT_RESUME_BOUTIQUE } from '../identite/index.js';
++import { ERREURS } from './erreurs.js';
++import { urlsPhoto } from './photos.js';
++import { estUuid } from './uuid.js';
+ 
+-const AFAIRE = () => new Error('F1.11 — à écrire (#67)');
++/**
++ * Une URL affichable : `https` seulement (une valeur saisie ne devient pas
++ * `javascript:`), et bien formée — revue : le client la valide (`z.url()`),
++ * une URL mal formée ferait échouer tout l'écran.
++ */
++const https = (u: string | null) =>
++  u && u.startsWith('https://') && contrat.StorefrontLiveSchema.shape.posterUrl.safeParse(u).success
++    ? u
++    : null;
++
++// ── La boutique (RV-2, RV-3) ────────────────────────────────────────────────
++
++const SELECT_ENTETE = {
++  ...SELECT_RESUME_BOUTIQUE,
++  description: true,
++  createdAt: true,
++  salesFrozen: true,
++  followersCount: true,
++  averageShippingDelay: true,
++  score: { select: { score: true, honoredSalesCount: true } },
++} as const satisfies Prisma.ShopSelect;
++
++type LigneEntete = Prisma.ShopGetPayload<{ select: typeof SELECT_ENTETE }>;
++
++async function trouver<S extends Prisma.ShopSelect>(
++  db: PrismaClient,
++  ref: string,
++  select: S,
++): Promise<Prisma.ShopGetPayload<{ select: S }>> {
++  // RV-3 — un uuid est un identifiant ; tout le reste, un slug. La base
++  // refuse un slug en forme d'uuid (`shop_slug_pas_uuid`) : pas d'ambiguïté.
++  const ou = estUuid(ref) ? { id: ref.toLowerCase() } : { slug: ref };
++  const s = await db.shop.findFirst({ where: { ...ou, deletedAt: null }, select });
++  if (!s) throw erreurs.introuvable();
++  return s;
++}
+ 
+ /** RV-2, RV-3 — la boutique vivante désignée par son identifiant ou son slug ; 404 sinon. */
+ export async function resoudre(db: PrismaClient, ref: string): Promise<{ readonly id: string }> {
+-  void [db, ref];
+-  throw AFAIRE();
++  return trouver(db, ref, { id: true });
++}
++
++async function entete(db: PrismaClient, s: LigneEntete): Promise<contrat.StorefrontHeader> {
++  const notes = await db.review.aggregate({
++    where: { shopId: s.id },
++    _avg: { note: true },
++    _count: { _all: true },
++  });
++  const ventes = s.score?.honoredSalesCount ?? 0;
++  const moyenne = notes._avg.note;
++  return {
++    boutique: resumeBoutique(s),
++    description: s.description,
++    createdAt: s.createdAt.toISOString(),
++    salesOpen: !s.salesFrozen,
++    // RV-7 — sans vente honorée, pas de score : « Nouvelle boutique ».
++    trustScore: ventes > 0 && s.score ? Number(s.score.score) : null,
++    salesCount: ventes,
++    rating: {
++      average: moyenne === null ? null : Math.round(moyenne * 10) / 10,
++      count: notes._count._all,
++    },
++    followersCount: s.followersCount,
++    averageShippingDelayH: s.averageShippingDelay,
++  };
++}
++
++// ── La grille (RV-4, D2) ────────────────────────────────────────────────────
++
++/**
++ * D2 — la date du curseur, écrite par la base en UTC à la microseconde :
++ * `2026-09-30T08:12:45.123456Z`. Relue `::timestamptz`, exacte.
++ */
++const DATE_CURSEUR = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
++/** Aucun article n'a été publié avant JP. */
++const ANNEE_MIN_MS = Date.UTC(2020, 0, 1);
++
++function positionGrille(curseur: string | undefined): { p: string; i: string } | null {
++  const c = depuisCurseur(curseur);
++  const p = c?.['p'];
++  const i = c?.['i'];
++  if (typeof p !== 'string' || typeof i !== 'string') return null;
++  // Forgé : la première page, jamais une 500. Revue — V8 accepte le 31
++  // février (il le glisse au 3 mars), Postgres le refuse : on exige
++  // l'aller-retour exact, et une année plausible (0000 est refusée aussi).
++  if (!DATE_CURSEUR.test(p) || !estUuid(i)) return null;
++  const ms = Date.parse(`${p.slice(0, 23)}Z`);
++  if (
++    Number.isNaN(ms) ||
++    ms < ANNEE_MIN_MS ||
++    new Date(ms).toISOString().slice(0, 23) !== p.slice(0, 23)
++  ) {
++    return null;
++  }
++  return { p, i };
++}
++
++async function grille(
++  db: PrismaClient,
++  stockage: Stockage,
++  shopId: string,
++  curseur: string | undefined,
++  taille: number,
++): Promise<contrat.Storefront['articles']> {
++  const apres = positionGrille(curseur);
++  // L'ordre de l'index partiel `article_vitrine_idx` : il sert la requête
++  // sans trier. La comparaison de tuples reprend exactement après le dernier.
++  const lot = await db.$queryRaw<{ id: string; p: string }[]>`
++    SELECT a.id,
++           to_char(a.published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS p
++      FROM article a
++     WHERE a.shop_id = ${shopId}::uuid AND a.status = 'online' AND a.deleted_at IS NULL
++       ${
++         // Revue — la borne écrite seulement quand il y en a une : avec un
++         // `OR` sur un paramètre, un plan générique (requête préparée)
++         // n'utiliserait plus le tuple comme borne de l'index.
++         apres
++           ? Prisma.sql`AND (a.published_at, a.id) < (${apres.p}::timestamptz, ${apres.i}::uuid)`
++           : Prisma.empty
++       }
++     ORDER BY a.published_at DESC, a.id DESC
++     LIMIT ${taille + 1}`;
++  const page = enPage(lot, taille, (l) => ({ p: l.p, i: l.id }));
++  const ids = page.elements.map((l) => l.id);
++  const lignes = await db.article.findMany({
++    where: { id: { in: ids } },
++    select: {
++      id: true,
++      shopId: true,
++      name: true,
++      priceAriary: true,
++      photos: { select: { id: true }, orderBy: { position: 'asc' }, take: 1 },
++      variantes: {
++        where: { archivedAt: null },
++        select: { stockQuantity: true, reservedQuantity: true },
++      },
++    },
++  });
++  const parId = new Map(lignes.map((l) => [l.id, l]));
++  return {
++    elements: ids.flatMap((id) => {
++      const l = parId.get(id);
++      if (!l) return [];
++      const photo = l.photos[0];
++      const urls = photo ? urlsPhoto(stockage, l.shopId, photo.id) : null;
++      return [
++        {
++          id: l.id,
++          name: l.name,
++          priceAriary: l.priceAriary,
++          // RV-8 — jamais `detail` dans une vignette.
++          cover: urls ? { thumb: urls.thumb, list: urls.list } : null,
++          soldOut: l.variantes.reduce((s, v) => s + v.stockQuantity - v.reservedQuantity, 0) <= 0,
++        },
++      ];
++    }),
++    curseurSuivant: page.curseurSuivant,
++  };
+ }
+ 
+ /** D1 — l'en-tête et la première page d'articles. */
+@@ -24,8 +182,12 @@ export async function lire(
+   ref: string,
+   taille: number,
+ ): Promise<contrat.Storefront> {
+-  void [db, stockage, ref, taille];
+-  throw AFAIRE();
++  const s = await trouver(db, ref, SELECT_ENTETE);
++  const [header, premiere] = await Promise.all([
++    entete(db, s),
++    grille(db, stockage, s.id, undefined, taille),
++  ]);
++  return { header, articles: premiere };
+ }
+ 
+ /** RV-4, D2 — la grille : en ligne seulement, par date de publication. */
+@@ -36,48 +198,220 @@ export async function articles(
+   curseur: string | undefined,
+   taille: number,
+ ): Promise<Page<contrat.StorefrontTile>> {
+-  void [db, stockage, ref, curseur, taille];
+-  throw AFAIRE();
++  const { id } = await resoudre(db, ref);
++  return grille(db, stockage, id, curseur, taille);
+ }
+ 
+-/** RV-7, D5 — les avis, les plus récents d'abord. */
++// ── Les avis (RV-7, D5) ─────────────────────────────────────────────────────
++
++/** D5 — « Hanta R. » : le prénom et l'initiale du nom ; rien sans prénom. */
++export function nomAuteur(prenom: string | null, nom: string | null): string | null {
++  const p = prenom?.trim();
++  if (!p) return null;
++  const initiale = nom?.trim().charAt(0).toUpperCase();
++  return initiale ? `${p} ${initiale}.` : p;
++}
++
++const idApres = (curseur: string | undefined) => {
++  const i = depuisCurseur(curseur)?.['i'];
++  return typeof i === 'string' && estUuid(i) ? i : null;
++};
++
++/** Les plus récents d'abord ; curseur sur l'identifiant (uuid v7, trié comme sa date). */
+ export async function avis(
+   db: PrismaClient,
+   ref: string,
+   curseur: string | undefined,
+   taille: number,
+ ): Promise<Page<contrat.StorefrontReview>> {
+-  void [db, ref, curseur, taille];
+-  throw AFAIRE();
++  const { id: shopId } = await resoudre(db, ref);
++  const apres = idApres(curseur);
++  const lot = await db.review.findMany({
++    where: { shopId, ...(apres ? { id: { lt: apres } } : {}) },
++    orderBy: { id: 'desc' },
++    take: taille + 1,
++    select: {
++      id: true,
++      note: true,
++      text: true,
++      replyText: true,
++      createdAt: true,
++      author: { select: { firstName: true, lastName: true } },
++    },
++  });
++  const page = enPage(lot, taille, (l) => ({ i: l.id }));
++  return {
++    elements: page.elements.map((l) => ({
++      id: l.id,
++      note: l.note,
++      text: l.text,
++      authorName: nomAuteur(l.author.firstName, l.author.lastName),
++      reply: l.replyText,
++      createdAt: l.createdAt.toISOString(),
++    })),
++    curseurSuivant: page.curseurSuivant,
++  };
+ }
+ 
+-/** Les directs à venir ou en cours, puis les passés avec replay. */
++// ── Les directs ─────────────────────────────────────────────────────────────
++
++const SELECT_DIRECT = {
++  id: true,
++  title: true,
++  posterUrl: true,
++  status: true,
++  scheduledStartAt: true,
++  recordingUrl: true,
++} as const satisfies Prisma.LiveStreamSelect;
++
++type LigneDirect = Prisma.LiveStreamGetPayload<{ select: typeof SELECT_DIRECT }>;
++
++const versDirect = (l: LigneDirect): contrat.StorefrontLive => ({
++  id: l.id,
++  title: l.title,
++  posterUrl: https(l.posterUrl),
++  status: l.status,
++  scheduledStartAt: l.scheduledStartAt.toISOString(),
++  hasReplay: https(l.recordingUrl) !== null,
++});
++
++/**
++ * Un direct prévu dont l'heure est passée depuis plus d'une heure sans avoir
++ * commencé n'est plus « à venir » : la vendeuse l'a oublié, on ne l'annonce pas.
++ */
++export const RETARD_TOLERE_MS = 60 * 60 * 1000;
++
++/** En cours d'abord, puis les prévus dans l'ordre ; les passés avec replay, paginés. */
+ export async function directs(
+   db: PrismaClient,
+   ref: string,
+   curseur: string | undefined,
+   taille: number,
++  maintenant: Date = new Date(),
+ ): Promise<contrat.StorefrontLives> {
+-  void [db, ref, curseur, taille];
+-  throw AFAIRE();
++  const { id: shopId } = await resoudre(db, ref);
++  const apres = idApres(curseur);
++  const [enCours, prevus, passes] = await Promise.all([
++    db.liveStream.findMany({
++      where: { shopId, status: { in: ['ongoing', 'paused'] } },
++      orderBy: { scheduledStartAt: 'asc' },
++      take: contrat.UPCOMING_LIVES_MAX,
++      select: SELECT_DIRECT,
++    }),
++    db.liveStream.findMany({
++      where: {
++        shopId,
++        status: 'scheduled',
++        scheduledStartAt: { gte: new Date(maintenant.getTime() - RETARD_TOLERE_MS) },
++      },
++      orderBy: { scheduledStartAt: 'asc' },
++      take: contrat.UPCOMING_LIVES_MAX,
++      select: SELECT_DIRECT,
++    }),
++    db.liveStream.findMany({
++      where: {
++        shopId,
++        status: 'ended',
++        recordingUrl: { startsWith: 'https://' },
++        ...(apres ? { id: { lt: apres } } : {}),
++      },
++      orderBy: { id: 'desc' },
++      take: taille + 1,
++      select: SELECT_DIRECT,
++    }),
++  ]);
++  const page = enPage(passes, taille, (l) => ({ i: l.id }));
++  return {
++    upcoming: [...enCours, ...prevus].slice(0, contrat.UPCOMING_LIVES_MAX).map(versDirect),
++    past: { elements: page.elements.map(versDirect), curseurSuivant: page.curseurSuivant },
++  };
+ }
+ 
++// ── La fiche publique (RV-5, RV-6) ──────────────────────────────────────────
++
+ /** RV-5, RV-6 — la fiche publique : en ligne ou masquée, d'une boutique vivante. */
+ export async function fiche(
+   db: PrismaClient,
+   stockage: Stockage,
+   articleId: string,
+ ): Promise<contrat.ArticlePublic> {
+-  void [db, stockage, articleId];
+-  throw AFAIRE();
++  if (!estUuid(articleId)) throw erreurs.introuvable();
++  const l = await db.article.findFirst({
++    where: {
++      id: articleId.toLowerCase(),
++      deletedAt: null,
++      status: { in: ['online', 'hidden'] },
++      shop: { deletedAt: null },
++    },
++    select: {
++      id: true,
++      shopId: true,
++      name: true,
++      description: true,
++      priceAriary: true,
++      universeKey: true,
++      categoryId: true,
++      brand: true,
++      material: true,
++      status: true,
++      shop: { select: { ...SELECT_RESUME_BOUTIQUE, salesFrozen: true } },
++      photos: { select: { id: true }, orderBy: { position: 'asc' } },
++      variantes: {
++        where: { archivedAt: null },
++        select: {
++          id: true,
++          taille: true,
++          couleur: true,
++          stockQuantity: true,
++          reservedQuantity: true,
++        },
++      },
++    },
++  });
++  if (!l) throw erreurs.introuvable();
++  const variants = [...l.variantes]
++    .sort(
++      (a, b) =>
++        // L'ordre de la grille de la vendeuse : taille, puis couleur.
++        article.comparerTailles(a.taille, b.taille) || a.couleur.localeCompare(b.couleur, 'fr'),
++    )
++    .map((v) => {
++      const available = Math.max(0, v.stockQuantity - v.reservedQuantity);
++      return { id: v.id, size: v.taille, color: v.couleur, available, soldOut: available === 0 };
++    });
++  const soldOut = variants.every((v) => v.soldOut);
++  const listed = l.status === 'online';
++  return {
++    id: l.id,
++    boutique: resumeBoutique(l.shop),
++    name: l.name,
++    description: l.description,
++    priceAriary: l.priceAriary,
++    universeKey: l.universeKey as contrat.ArticlePublic['universeKey'],
++    categoryId: l.categoryId,
++    brand: l.brand,
++    material: l.material,
++    photos: l.photos.map((p) => ({ id: p.id, urls: urlsPhoto(stockage, l.shopId, p.id) })),
++    variants,
++    soldOut,
++    buyable: listed && !soldOut && !l.shop.salesFrozen,
++    listed,
++  };
+ }
+ 
+-/** D3 — « À propos », par la propriétaire. */
++// ── La propriétaire (D3) ────────────────────────────────────────────────────
++
++/** D3 — « À propos » : une chaîne vide efface. Renvoie la description écrite. */
+ export async function fixerDescription(
+   db: PrismaClient,
+   userId: string,
+   saisie: contrat.ShopDescription,
+-): Promise<void> {
+-  void [db, userId, saisie];
+-  throw AFAIRE();
++): Promise<string | null> {
++  const description = saisie.description ? saisie.description : null;
++  const { count } = await db.shop.updateMany({
++    where: { userId, deletedAt: null },
++    data: { description },
++  });
++  if (count === 0) throw ERREURS.BOUTIQUE_ABSENTE();
++  return description;
+ }
+diff --git a/apps/api/src/modules/identite/parametres-otp.ts b/apps/api/src/modules/identite/parametres-otp.ts
+index 82b0675..689a5a7 100644
+--- a/apps/api/src/modules/identite/parametres-otp.ts
++++ b/apps/api/src/modules/identite/parametres-otp.ts
+@@ -5,7 +5,7 @@
+ import { createHash } from 'node:crypto';
+ import { auth } from '@jp/contracts';
+ import type { PrismaClient } from '../../genere/prisma/client.js';
+-import type { RegleNommee } from '../../plateforme/debit.js';
++import { reseauIp, type RegleNommee } from '../../plateforme/debit.js';
+ 
+ export interface ParametresOtp {
+   readonly ttlS: number;
+@@ -97,25 +97,11 @@ export function reglesOtp(p: ParametresOtp, email: string, ip: string): readonly
+ }
+ 
+ /**
+- * La portée d'une adresse IP pour le plafond : l'adresse IPv4 entière, le
+- * préfixe /64 en IPv6 — un opérateur attribue un /64 à UN abonné, qui peut en
+- * tirer des milliards d'adresses ; compter par adresse ne bornerait rien.
++ * La portée d'une adresse IP pour le plafond — déplacée dans la plateforme
++ * (revue F1.11 : la vitrine publique en a besoin aussi), réexportée ici pour
++ * les appelants existants.
+  */
+-export function reseauIp(ip: string): string {
+-  const v4 = /^(?:::ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(ip);
+-  if (v4) return v4[1]!;
+-  if (!ip.includes(':')) return ip;
+-  const [tete = '', queue = ''] = ip.toLowerCase().split('::');
+-  const debut = tete ? tete.split(':') : [];
+-  const fin = queue ? queue.split(':') : [];
+-  const groupes = ip.includes('::')
+-    ? [...debut, ...Array<string>(Math.max(0, 8 - debut.length - fin.length)).fill('0'), ...fin]
+-    : debut;
+-  return `${groupes
+-    .slice(0, 4)
+-    .map((g) => g.replace(/^0+(?=.)/, ''))
+-    .join(':')}::/64`;
+-}
++export { reseauIp };
+ 
+ /** RD-5 — SHA-256 de l'adresse normalisée : la même personne, sans son adresse. */
+ export function empreinteAdresse(email: string): string {
+diff --git a/apps/api/src/plateforme/debit.ts b/apps/api/src/plateforme/debit.ts
+index 422be14..ef23620 100644
+--- a/apps/api/src/plateforme/debit.ts
++++ b/apps/api/src/plateforme/debit.ts
+@@ -204,3 +204,24 @@ export const REGLES = {
+   /** Défaut sur toute route de lecture. */
+   lecture: { max: 300, fenetreMs: 60_000 },
+ } as const satisfies Record<string, RegleDebit>;
++
++/**
++ * La portée d'une adresse IP pour le plafond : l'adresse IPv4 entière, le
++ * préfixe /64 en IPv6 — un opérateur attribue un /64 à UN abonné, qui peut en
++ * tirer des milliards d'adresses ; compter par adresse ne bornerait rien.
++ */
++export function reseauIp(ip: string): string {
++  const v4 = /^(?:::ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(ip);
++  if (v4) return v4[1]!;
++  if (!ip.includes(':')) return ip;
++  const [tete = '', queue = ''] = ip.toLowerCase().split('::');
++  const debut = tete ? tete.split(':') : [];
++  const fin = queue ? queue.split(':') : [];
++  const groupes = ip.includes('::')
++    ? [...debut, ...Array<string>(Math.max(0, 8 - debut.length - fin.length)).fill('0'), ...fin]
++    : debut;
++  return `${groupes
++    .slice(0, 4)
++    .map((g) => g.replace(/^0+(?=.)/, ''))
++    .join(':')}::/64`;
++}
+diff --git a/apps/api/test/etats-article.test.ts b/apps/api/test/etats-article.test.ts
+index c503c37..7bee7f1 100644
+--- a/apps/api/test/etats-article.test.ts
++++ b/apps/api/test/etats-article.test.ts
+@@ -199,7 +199,15 @@ describe('F1.7 — catégories (D4)', () => {
+ 
+   it('les routes ouvertes du catalogue sont exactement celles-ci', () => {
+     // Même garde que F0.10 : une ouverture est une décision relue.
+-    expect(app.routesOuvertes()).toEqual(['GET /categories (public)', 'GET /sante (public)']);
++    expect(app.routesOuvertes()).toEqual([
++      'GET /articles/:id (public)',
++      'GET /boutiques/:ref/articles (public)',
++      'GET /boutiques/:ref/avis (public)',
++      'GET /boutiques/:ref/directs (public)',
++      'GET /boutiques/:ref/vitrine (public)',
++      'GET /categories (public)',
++      'GET /sante (public)',
++    ]);
+   });
+ });
+ 
+diff --git a/apps/api/test/vitrine.test.ts b/apps/api/test/vitrine.test.ts
+new file mode 100644
+index 0000000..639124a
+--- /dev/null
++++ b/apps/api/test/vitrine.test.ts
+@@ -0,0 +1,413 @@
++/** F1.11 — la vitrine publique. Spec : docs/specs/F1.11-vitrine.md */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import type { FastifyInstance } from 'fastify';
++import { article as contratArticle, encodeCursor, storefront as contrat } from '@jp/contracts';
++import { creerServeur } from '../src/plateforme/serveur.js';
++import { Limiteur } from '../src/plateforme/debit.js';
++import { stockageMemoire } from '../src/plateforme/stockage.js';
++import { enregistrerRoutesCatalogue } from '../src/modules/catalogue/routes.js';
++import { nomAuteur } from '../src/modules/catalogue/vitrine.js';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++import { enTeteBearer, ouvrirUneSession, unEmailNeuf } from './fixtures.js';
++
++let base: BaseDeTest;
++let app: FastifyInstance;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++  app = await creerServeur({
++    db: base.prisma,
++    journaux: false,
++    modules: (f, db) => enregistrerRoutesCatalogue(f, db, stockageMemoire(), new Limiteur()),
++  });
++  await app.ready();
++});
++
++afterAll(async () => {
++  await app?.close();
++  await base?.arreter();
++});
++
++const cle = () => ({ 'idempotency-key': crypto.randomUUID() });
++const lire = (url: string) => app.inject({ method: 'GET', url });
++
++async function uneBoutique(extra: Record<string, unknown> = {}) {
++  const u = await base.prisma.user.create({ data: { email: unEmailNeuf('vit') } });
++  const s = await base.prisma.shop.create({
++    data: { userId: u.id, name: 'Miora', slug: `miora-${crypto.randomUUID()}`, ...extra },
++  });
++  return { u, s };
++}
++
++async function unArticle(
++  shopId: string,
++  o: {
++    status?: 'online' | 'hidden' | 'draft';
++    stock?: number;
++    reserve?: number;
++    publie?: string;
++    deleted?: boolean;
++  } = {},
++) {
++  const status = o.status ?? 'online';
++  // Créé brouillon puis publié en un UPDATE à la date voulue (microsecondes
++  // comprises) : `published_at` ne se réécrit plus une fois posée (F1.7).
++  const a = await base.prisma.article.create({
++    data: {
++      shopId,
++      universeKey: 'mode',
++      name: 'Robe wax',
++      priceAriary: 50_000,
++      ...(o.deleted ? { deletedAt: new Date() } : {}),
++    },
++  });
++  if (status !== 'draft') {
++    await base.proprietaire.query(
++      `UPDATE article SET status = $2::article_status,
++              published_at = COALESCE($3::timestamptz, now()) WHERE id = $1`,
++      [a.id, status, o.publie ?? null],
++    );
++  }
++  await base.prisma.variant.create({
++    data: { articleId: a.id, stockQuantity: o.stock ?? 2, reservedQuantity: o.reserve ?? 0 },
++  });
++  await base.prisma.articlePhoto.create({
++    data: { shopId, articleId: a.id, position: 0, width: 100, height: 100 },
++  });
++  return a;
++}
++
++describe('F1.11 — l’en-tête (RV-1, RV-2, RV-3, RV-7)', () => {
++  it('sans compte, par slug et par identifiant : la même vitrine, en cache 30 s', async () => {
++    const { s } = await uneBoutique({ description: 'Robes de Tana', averageShippingDelay: 30 });
++    await unArticle(s.id);
++    const parSlug = await lire(contrat.PATHS.storefront(s.slug));
++    const parId = await lire(contrat.PATHS.storefront(s.id));
++    expect(parSlug.statusCode).toBe(200);
++    expect(parSlug.headers['cache-control']).toBe('public, max-age=30');
++    expect(parId.json()).toEqual(parSlug.json());
++    const v = contrat.StorefrontSchema.parse(parSlug.json());
++    expect(v.header).toMatchObject({
++      boutique: { id: s.id, slug: s.slug, verifiee: false },
++      description: 'Robes de Tana',
++      salesOpen: true,
++      trustScore: null,
++      salesCount: 0,
++      rating: { average: null, count: 0 },
++      averageShippingDelayH: 30,
++    });
++    expect(v.articles.elements).toHaveLength(1);
++  });
++
++  it('boutique supprimée, inconnue : 404, jamais en cache public (revue)', async () => {
++    const { s } = await uneBoutique({ deletedAt: new Date() });
++    const r = await lire(contrat.PATHS.storefront(s.slug));
++    expect(r.statusCode).toBe(404);
++    expect(String(r.headers['cache-control'] ?? '')).not.toContain('public');
++    for (const url of [contrat.PATHS.reviews('personne'), contrat.PATHS.lives('personne')]) {
++      expect((await lire(url)).statusCode).toBe(404);
++    }
++    expect((await lire(contrat.PATHS.storefront(crypto.randomUUID()))).statusCode).toBe(404);
++    expect((await lire(contrat.PATHS.storefront('personne'))).statusCode).toBe(404);
++  });
++
++  it('boutique gelée : visible, rien d’achetable', async () => {
++    const { s } = await uneBoutique({ salesFrozen: true });
++    const a = await unArticle(s.id);
++    expect((await lire(contrat.PATHS.storefront(s.slug))).json().header.salesOpen).toBe(false);
++    expect((await lire(contrat.PATHS.article(a.id))).json()).toMatchObject({
++      buyable: false,
++      listed: true,
++    });
++  });
++
++  it('RV-7 — ventes honorées : score et nombre ; avis : moyenne et nombre', async () => {
++    const { s } = await uneBoutique();
++    await base.prisma.trustScore.create({
++      data: { shopId: s.id, score: 4.25, honoredSalesCount: 3 },
++    });
++    for (const note of [5, 4, 4]) {
++      const acheteuse = await base.prisma.user.create({
++        data: { email: unEmailNeuf('avis'), firstName: 'Hanta', lastName: 'rakoto' },
++      });
++      const o = await base.prisma.salesOrder.create({
++        data: {
++          numero: `JP-${crypto.randomUUID()}`,
++          buyerId: acheteuse.id,
++          universeKey: 'mode',
++          status: 'confirmed',
++          subtotal: 1000,
++          total: 1000,
++        },
++      });
++      await base.prisma.review.create({
++        data: { orderId: o.id, authorId: acheteuse.id, shopId: s.id, note, text: 'Belle robe' },
++      });
++    }
++    const h = (await lire(contrat.PATHS.storefront(s.slug))).json().header;
++    expect(h).toMatchObject({
++      trustScore: 4.25,
++      salesCount: 3,
++      rating: { average: 4.3, count: 3 },
++    });
++    const page = contrat.StorefrontReviewPageSchema.parse(
++      (await lire(`${contrat.PATHS.reviews(s.slug)}?taille=2`)).json(),
++    );
++    expect(page.elements).toHaveLength(2);
++    expect(page.elements[0]).toMatchObject({ authorName: 'Hanta R.', note: 4 });
++    const suite = (
++      await lire(`${contrat.PATHS.reviews(s.slug)}?taille=2&curseur=${page.curseurSuivant}`)
++    ).json();
++    expect(suite.elements).toHaveLength(1);
++    expect(suite.curseurSuivant).toBeNull();
++  });
++
++  it('D5 — l’auteur : prénom et initiale, rien sans prénom', () => {
++    expect(nomAuteur('Hanta', 'rakoto')).toBe('Hanta R.');
++    expect(nomAuteur(' Hanta ', null)).toBe('Hanta');
++    expect(nomAuteur(null, 'Rakoto')).toBeNull();
++    expect(nomAuteur('  ', 'Rakoto')).toBeNull();
++  });
++});
++
++describe('F1.11 — la grille (RV-4, D2)', () => {
++  it('en ligne seulement, les plus récemment publiés d’abord', async () => {
++    const { s } = await uneBoutique();
++    const ancien = await unArticle(s.id, { publie: '2026-01-01T10:00:00Z' });
++    const recent = await unArticle(s.id, { publie: '2026-03-01T10:00:00Z' });
++    await unArticle(s.id, { status: 'hidden' });
++    await unArticle(s.id, { status: 'draft' });
++    await unArticle(s.id, { deleted: true });
++    const epuise = await unArticle(s.id, { publie: '2026-02-01T10:00:00Z', stock: 1, reserve: 1 });
++    const els = (await lire(contrat.PATHS.articles(s.slug))).json().elements;
++    expect(els.map((e: { id: string }) => e.id)).toEqual([recent.id, epuise.id, ancien.id]);
++    expect(els[1].soldOut).toBe(true);
++    // RV-8 — la vignette n'a pas de taille « detail ».
++    expect(Object.keys(els[0].cover).sort()).toEqual(['list', 'thumb']);
++  });
++
++  it('pagination : ni doublon ni trou, même à la microseconde près', async () => {
++    const { s } = await uneBoutique();
++    const ids: string[] = [];
++    for (let n = 1; n <= 5; n += 1) {
++      // Cinq dates dans la même milliseconde : un curseur en millisecondes
++      // (JSON) sauterait ou répéterait.
++      ids.push((await unArticle(s.id, { publie: `2026-05-01T10:00:00.00000${n}Z` })).id);
++    }
++    // Deux à la même microseconde : départagés par l'identifiant.
++    const a = await unArticle(s.id, { publie: '2026-05-01T09:00:00Z' });
++    const b = await unArticle(s.id, { publie: '2026-05-01T09:00:00Z' });
++    const vus: string[] = [];
++    let curseur: string | null = null;
++    do {
++      const q: string = `?taille=2${curseur ? `&curseur=${curseur}` : ''}`;
++      const p = contrat.StorefrontTilePageSchema.parse(
++        (await lire(`${contrat.PATHS.articles(s.id)}${q}`)).json(),
++      );
++      vus.push(...p.elements.map((e) => e.id));
++      curseur = p.curseurSuivant;
++    } while (curseur);
++    expect(vus).toEqual([...ids.reverse(), ...[a.id, b.id].sort().reverse()]);
++  });
++
++  it('un curseur forgé rend la première page, jamais une erreur', async () => {
++    const { s } = await uneBoutique();
++    await unArticle(s.id);
++    for (const c of [
++      'nimportequoi',
++      encodeCursor({ p: '2026-13-45T99:00:00.000000Z', i: crypto.randomUUID() }),
++      encodeCursor({ p: "'; DROP TABLE article; --", i: 'x' }),
++      // Revue — V8 accepte le 31 février, Postgres non ; l'an 0000 non plus.
++      encodeCursor({ p: '2026-02-31T00:00:00.000000Z', i: crypto.randomUUID() }),
++      encodeCursor({ p: '0000-01-01T00:00:00.000000Z', i: crypto.randomUUID() }),
++    ]) {
++      const r = await lire(`${contrat.PATHS.articles(s.slug)}?curseur=${encodeURIComponent(c)}`);
++      expect([r.statusCode, r.json().elements.length]).toEqual([200, 1]);
++    }
++  });
++});
++
++describe('F1.11 — la fiche publique (RV-5, RV-6)', () => {
++  it('en ligne : 200 ; masquée : 200 hors liste ; brouillon, supprimée : 404', async () => {
++    const { s } = await uneBoutique();
++    const enLigne = await unArticle(s.id);
++    const masque = await unArticle(s.id, { status: 'hidden' });
++    const brouillon = await unArticle(s.id, { status: 'draft' });
++    const supprime = await unArticle(s.id, { deleted: true });
++    const f = contrat.ArticlePublicSchema.parse(
++      (await lire(contrat.PATHS.article(enLigne.id))).json(),
++    );
++    expect(f).toMatchObject({ listed: true, buyable: true, boutique: { slug: s.slug } });
++    expect(f.photos[0]?.urls.detail).toBeDefined();
++    expect((await lire(contrat.PATHS.article(masque.id))).json()).toMatchObject({
++      listed: false,
++      buyable: false,
++    });
++    expect((await lire(contrat.PATHS.article(brouillon.id))).statusCode).toBe(404);
++    expect((await lire(contrat.PATHS.article(supprime.id))).statusCode).toBe(404);
++    expect((await lire(contrat.PATHS.article('pas-un-uuid'))).statusCode).toBe(404);
++  });
++
++  it('R-A3 — une variante tout réservée est présente, disponible 0, épuisée', async () => {
++    const { s } = await uneBoutique();
++    const a = await unArticle(s.id, { stock: 2, reserve: 0 });
++    await base.prisma.variant.create({
++      data: { articleId: a.id, taille: 'M', stockQuantity: 1, reservedQuantity: 1 },
++    });
++    const f = (await lire(contrat.PATHS.article(a.id))).json();
++    expect(f.variants).toHaveLength(2);
++    expect(f.variants.find((v: { size: string }) => v.size === 'M')).toMatchObject({
++      available: 0,
++      soldOut: true,
++    });
++    expect(f.soldOut).toBe(false);
++  });
++
++  it('RV-1 — rien de privé ne sort', async () => {
++    const { s } = await uneBoutique({
++      mobileMoneyMsisdn: '+261340000000',
++      verificationStatus: 'pending',
++    });
++    const a = await unArticle(s.id, { reserve: 1 });
++    for (const url of [
++      contrat.PATHS.storefront(s.slug),
++      contrat.PATHS.article(a.id),
++      contrat.PATHS.articles(s.slug),
++    ]) {
++      const texte = (await lire(url)).body;
++      for (const interdit of [
++        'reserved',
++        'verificationStatus',
++        'pending',
++        '261340000000',
++        'userId',
++      ]) {
++        expect(texte).not.toContain(interdit);
++      }
++    }
++  });
++});
++
++describe('F1.11 — les directs', () => {
++  it('en cours puis prévus ; passés avec replay seulement ; prévu oublié : absent', async () => {
++    const { s } = await uneBoutique();
++    const heure = (h: number) => new Date(Date.now() + h * 3_600_000);
++    const mk = (status: 'scheduled' | 'ongoing' | 'ended', debut: Date, recordingUrl?: string) =>
++      base.prisma.liveStream.create({
++        data: {
++          shopId: s.id,
++          title: status,
++          status,
++          scheduledStartAt: debut,
++          recordingUrl: recordingUrl ?? null,
++        },
++      });
++    const demain = await mk('scheduled', heure(24));
++    const enCours = await mk('ongoing', heure(-1));
++    await mk('scheduled', heure(-5));
++    const replay = await mk('ended', heure(-48), 'https://m.jp.mg/r.m3u8');
++    await mk('ended', heure(-72));
++    const d = contrat.StorefrontLivesSchema.parse((await lire(contrat.PATHS.lives(s.slug))).json());
++    expect(d.upcoming.map((x) => x.id)).toEqual([enCours.id, demain.id]);
++    expect(d.past.elements.map((x) => x.id)).toEqual([replay.id]);
++    expect(d.past.elements[0]?.hasReplay).toBe(true);
++  });
++
++  it('les replays se paginent ; « à venir » revient sur chaque page', async () => {
++    const { s } = await uneBoutique();
++    const debut = new Date(Date.now() - 86_400_000);
++    for (let n = 0; n < 3; n += 1) {
++      await base.prisma.liveStream.create({
++        data: {
++          shopId: s.id,
++          title: `r${n}`,
++          status: 'ended',
++          scheduledStartAt: debut,
++          recordingUrl: 'https://m.jp.mg/r.m3u8',
++        },
++      });
++    }
++    const p1 = (await lire(`${contrat.PATHS.lives(s.slug)}?taille=2`)).json();
++    expect(p1.past.elements).toHaveLength(2);
++    const p2 = (
++      await lire(`${contrat.PATHS.lives(s.slug)}?taille=2&curseur=${p1.past.curseurSuivant}`)
++    ).json();
++    expect(p2.past.elements).toHaveLength(1);
++    expect(p2.past.curseurSuivant).toBeNull();
++  });
++});
++
++describe('F1.11 — l’accès public (revue)', () => {
++  it('un jeton invalide n’empêche pas de lire une vitrine publique', async () => {
++    const { s } = await uneBoutique();
++    const r = await app.inject({
++      method: 'GET',
++      url: contrat.PATHS.storefront(s.slug),
++      headers: { authorization: 'Bearer invalide' },
++    });
++    expect(r.statusCode).toBe(200);
++  });
++
++  it('au-delà du plafond de lecture par réseau : 429', async () => {
++    const autre = await creerServeur({
++      db: base.prisma,
++      journaux: false,
++      modules: (f, db) => enregistrerRoutesCatalogue(f, db, stockageMemoire(), new Limiteur()),
++    });
++    await autre.ready();
++    try {
++      let dernier = 0;
++      for (let n = 0; n <= 300; n += 1) {
++        dernier = (await autre.inject({ method: 'GET', url: contrat.PATHS.storefront('rien') }))
++          .statusCode;
++      }
++      expect(dernier).toBe(429);
++    } finally {
++      await autre.close();
++    }
++  }, 60_000);
++});
++
++describe('F1.11 — la propriétaire (D3)', () => {
++  async function vendeuse() {
++    const u = await base.prisma.user.create({ data: { email: unEmailNeuf('vitv') } });
++    const s = await ouvrirUneSession(base.prisma, u.id);
++    return { u, entetes: enTeteBearer(s.jetonAcces) };
++  }
++  const patch = (entetes: Record<string, string>, description: unknown) =>
++    app.inject({
++      method: 'PATCH',
++      url: contrat.PATHS.description,
++      headers: { ...entetes, ...cle() },
++      payload: { description },
++    });
++
++  it('pose, efface ; 501 caractères refusés ; sans boutique : BOUTIQUE_ABSENTE', async () => {
++    const v = await vendeuse();
++    expect((await patch(v.entetes, 'x')).json().code).toBe('BOUTIQUE_ABSENTE');
++    await app.inject({
++      method: 'POST',
++      url: contratArticle.PATHS.shop,
++      headers: { ...v.entetes, ...cle() },
++      payload: { name: 'Ma boutique' },
++    });
++    const r = await patch(v.entetes, '  Robes de Tana  ');
++    expect([r.statusCode, r.json().description]).toEqual([200, 'Robes de Tana']);
++    expect((await patch(v.entetes, 'a'.repeat(501))).statusCode).toBe(400);
++    expect((await patch(v.entetes, '')).json().description).toBeNull();
++    expect((await patch(v.entetes, null)).json().description).toBeNull();
++  });
++
++  it('RV-3 — une boutique nommée comme un uuid reçoit un slug qui n’en est pas un', async () => {
++    const v = await vendeuse();
++    const r = await app.inject({
++      method: 'POST',
++      url: contratArticle.PATHS.shop,
++      headers: { ...v.entetes, ...cle() },
++      payload: { name: crypto.randomUUID() },
++    });
++    expect(r.statusCode).toBe(201);
++    expect(r.json().slug).toMatch(/^b-/);
++    expect((await lire(contrat.PATHS.storefront(r.json().slug))).statusCode).toBe(200);
++  });
++});
+diff --git a/docs/specs/F1.11-vitrine.md b/docs/specs/F1.11-vitrine.md
+index 2d8240c..d2e2f96 100644
+--- a/docs/specs/F1.11-vitrine.md
++++ b/docs/specs/F1.11-vitrine.md
+@@ -175,3 +175,22 @@ n'ont pas été créées par `slugDe`. Tests : `test/vitrine-schema.test.ts` (3)
+ au premier appui, vignette épuisée atténuée mais présente, fiche publique
+ aux variantes barrées, quatre états (dont hors ligne sur la dernière
+ visite), « Voir ma vitrine » et « Partager le lien » côté vendeuse.
++
++**Backend (#67).**
++- `catalogue/vitrine.ts` : `trouver` (uuid → identifiant, sinon slug ;
++  boutique vivante, 404), `entete` (badge par `resumeBoutique`, note moyenne
++  et nombre d'avis agrégés, score `null` sans vente honorée), `grille`
++  (requête dans l'ordre de `article_vitrine_idx`, curseur `(p, i)` où `p` est
++  la date écrite par la base en UTC à la microseconde ; forgé : première
++  page), `avis` (auteur par `nomAuteur`), `directs` (en cours, puis prévus
++  à partir d'une heure de retard au plus ; passés avec replay `https`),
++  `fiche` (en ligne ou masquée ; variantes triées comme la grille de la
++  vendeuse, disponible jamais négatif), `fixerDescription`.
++- Routes publiques (`PUBLIQUE`, débit `REGLES.lecture` par adresse IP,
++  `cache-control: public, max-age=30`) : `GET /boutiques/:ref/vitrine`,
++  `…/articles`, `…/avis`, `…/directs`, `GET /articles/:id`. `PATCH
++  /moi/boutique { description }` (idempotente) rend la boutique, qui porte
++  désormais `description` (`ShopOwn`, défaut `null`).
++- `boutique.ouvrir` : un nom en forme d'uuid reçoit un slug préfixé `b-`.
++- Tests : `test/vitrine.test.ts` (14) ; la liste des routes ouvertes du
++  catalogue (`etats-article.test.ts`) s'allonge des cinq routes publiques.
+diff --git a/packages/contracts/src/article.ts b/packages/contracts/src/article.ts
+index 2855275..84cf836 100644
+--- a/packages/contracts/src/article.ts
++++ b/packages/contracts/src/article.ts
+@@ -182,6 +182,8 @@ export const ShopOwnSchema = z.object({
+   id: z.string().min(1),
+   name: z.string().min(1),
+   slug: z.string().min(1),
++  /** F1.11 (D3) — « À propos ». Défaut `null` : un serveur plus ancien ne l'envoie pas. */
++  description: z.string().nullable().default(null),
+ });
+ export type ShopOwn = z.infer<typeof ShopOwnSchema>;
+ 
+-- 
+2.43.0
+

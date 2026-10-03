@@ -1,0 +1,1634 @@
+From 61c626013af53d6ed17373db515c403cde2facbc Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 14:20:34 +0300
+Subject: [PATCH 5/6] =?UTF-8?q?feat(api):=20F1.10=20=E2=80=94=20r=C3=A9ser?=
+ =?UTF-8?q?ver=20sous=20verrou=20de=20ligne,=20file=20servie,=20expiration?=
+ =?UTF-8?q?=20double=20(#61)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- reserver : variante verrouillée, échues expirées, puis active si le
+  disponible suffit et que personne n'attend, en file si des pièces
+  réservées peuvent revenir, 409 sinon ; RB1 prouvée à 50 demandes
+  parallèles et entre canaux (direct, catalogue) ;
+- servirFile : dans l'ordre du rang, la tête bloque la suite — une
+  demande de 3 n'est pas doublée par une de 1 arrivée après ;
+- expiration par le travail (5 s, variantes SKIP LOCKED) et à la lecture ;
+  même chemin pour les deux ;
+- suspendre fige le temps, reprendre repousse l'échéance de l'écart
+  exact ; consommer sort le stock par un mouvement « sale » ;
+- routes ouvertes à l'invitée (F0.10) ; la clé d'idempotence est liée au
+  porteur ; écarté SERIALIZABLE, le verrou de ligne suffit.
+
+Revue : la file servie par tous les chemins (annulation en file, tête
+trop grosse annulée, entrée ou baisse de stock via apresChangementStock) —
+retenu plutôt qu'un travail périodique de plus, qui aurait laissé la pièce
+libre sans preneur entre deux passages. Plafonds de suspension (15 min) et
+de file (2 h) en réglages ; annuler en paiement : 409 ; variante d'abord
+dans suspendre/reprendre ; expiration par transaction courte par variante ;
+rattachement invité sans doublon (écarté : index unique, qui refuserait le
+rattachement entier) ; P2028 → 503.
+
+Closes #61
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/backend-reservation.md          |  15 +
+ apps/api/src/main.ts                       |   2 +
+ apps/api/src/modules/stock/erreurs.ts      |  14 +
+ apps/api/src/modules/stock/reservations.ts | 559 ++++++++++++++++++--
+ apps/api/src/modules/stock/routes.ts       | 102 +++-
+ apps/api/src/modules/stock/service.ts      |   7 +
+ apps/api/src/plateforme/invite.ts          |  26 +-
+ apps/api/src/travailleurs.ts               |  16 +
+ apps/api/test/identite-erreurs.test.ts     |   2 +
+ apps/api/test/reservation.test.ts          | 562 +++++++++++++++++++++
+ docs/specs/F1.10-reservation.md            |  21 +
+ packages/contracts/src/exploitation.ts     |  19 +
+ packages/i18n/src/messages.ts              |   3 +
+ 13 files changed, 1310 insertions(+), 38 deletions(-)
+ create mode 100644 .changeset/backend-reservation.md
+ create mode 100644 apps/api/test/reservation.test.ts
+
+diff --git a/.changeset/backend-reservation.md b/.changeset/backend-reservation.md
+new file mode 100644
+index 0000000..1dcc40c
+--- /dev/null
++++ b/.changeset/backend-reservation.md
+@@ -0,0 +1,15 @@
++---
++'@jp/api': minor
++'@jp/contracts': minor
++'@jp/i18n': minor
++---
++
++# F1.10 — le moteur de réservation
++
++Issue #61. `POST/GET/DELETE /reservations` (compte ou invitée) ; RB1 sous
++verrou de ligne ; file servie à la libération ; expiration par travail et à
++la lecture ; suspension, reprise, consommation.
++Revue : la file servie aussi à l'annulation d'une demande en file et à
++chaque changement de stock ; plafonds de suspension et d'attente en file
++(`duree_max_suspension_s`, `duree_max_file_s`) ; `RESERVATION_EN_PAIEMENT`,
++`SERVICE_OCCUPE`.
+diff --git a/apps/api/src/main.ts b/apps/api/src/main.ts
+index b0b253f..c4a0094 100644
+--- a/apps/api/src/main.ts
++++ b/apps/api/src/main.ts
+@@ -25,6 +25,7 @@ import {
+ } from './plateforme/config.js';
+ import { enregistrerRoutes } from './modules/identite/routes.js';
+ import { enregistrerRoutesCatalogue } from './modules/catalogue/routes.js';
++import { enregistrerRoutesReservation } from './modules/stock/routes.js';
+ import { enregistrerMedias, stockageDisque } from './plateforme/stockage.js';
+ import {
+   creerVerificateurGoogle,
+@@ -172,6 +173,7 @@ const app = await creerServeur({
+   modules: (fastify, prisma) => {
+     enregistrerRoutes(fastify, prisma, verification, limiteur, verificateurGoogle);
+     enregistrerRoutesCatalogue(fastify, prisma, stockage, limiteur);
++    enregistrerRoutesReservation(fastify, prisma, limiteur);
+     enregistrerMedias(fastify, MEDIAS_DOSSIER);
+   },
+ });
+diff --git a/apps/api/src/modules/stock/erreurs.ts b/apps/api/src/modules/stock/erreurs.ts
+index 1e16925..654b7b2 100644
+--- a/apps/api/src/modules/stock/erreurs.ts
++++ b/apps/api/src/modules/stock/erreurs.ts
+@@ -31,6 +31,20 @@ export const ERREURS = {
+   /** Annuler une réservation déjà expirée, consommée ou annulée. */
+   RESERVATION_TERMINEE: () =>
+     new ErreurMetier('RESERVATION_TERMINEE', 409, 'error.reservation_over'),
++
++  /**
++   * Revue F1.10 — annuler une réservation suspendue : un paiement est en
++   * cours chez l'opérateur ; rendre la pièce maintenant la revendrait
++   * pendant que l'argent part.
++   */
++  RESERVATION_EN_PAIEMENT: () =>
++    new ErreurMetier('RESERVATION_EN_PAIEMENT', 409, 'error.reservation_paying'),
++
++  /**
++   * Revue F1.10 — la variante est trop disputée : le verrou n'a pas été
++   * obtenu dans le délai (Prisma P2028). 503, on peut réessayer.
++   */
++  SERVICE_OCCUPE: () => new ErreurMetier('SERVICE_OCCUPE', 503, 'error.unavailable'),
+ } as const;
+ 
+ export type CodeErreur = keyof typeof ERREURS;
+diff --git a/apps/api/src/modules/stock/reservations.ts b/apps/api/src/modules/stock/reservations.ts
+index e3c2ceb..80b413e 100644
+--- a/apps/api/src/modules/stock/reservations.ts
++++ b/apps/api/src/modules/stock/reservations.ts
+@@ -2,11 +2,18 @@
+  * Stock — le moteur de réservation (F1.10, RR-1 à RR-9, D2)
+  *
+  * Spec : docs/specs/F1.10-reservation.md. **Le seul endroit** qui écrit
+- * `variant.reserved_quantity`. Chaque fonction prend le verrou de la
+- * variante (`FOR UPDATE`) avant de lire le disponible : RB1 se joue ici.
++ * `variant.reserved_quantity`. Chaque chemin prend d'abord le verrou de la
++ * variante (`FOR UPDATE`), puis lit le disponible : RB1 se joue ici.
++ *
++ * **Ordre des verrous, partout le même : la variante, puis ses
++ * réservations** — `suspendre` et `reprendre` compris (revue : un paiement
++ * qui suspend puis consomme s'interbloquait avec l'expiration).
+  */
+ import type { reservation as contrat } from '@jp/contracts';
++import { translate, type Language } from '@jp/i18n';
+ import type { Prisma, PrismaClient } from '../../genere/prisma/client.js';
++import { erreurs } from '../../plateforme/erreurs.js';
++import { ERREURS } from './erreurs.js';
+ 
+ /** Qui réserve : un compte, ou une session invitée (F0.10). Jamais les deux. */
+ export type Porteur =
+@@ -15,77 +22,565 @@ export type Porteur =
+ 
+ export type Issue = 'creee' | 'enFile' | 'existante';
+ 
+-const AFAIRE = () => new Error('F1.10 — à écrire (#61)');
++const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
++
++/**
++ * Revue — une pointe de demandes sur la dernière pièce fait la queue sur un
++ * seul verrou : plus de marge que les défauts de Prisma (2 s, 5 s). Au-delà,
++ * `P2028`, rendu 503 « réessayez » par la route.
++ */
++const OPTIONS_TX = { maxWait: 10_000, timeout: 15_000 } as const;
++
++// ── Réglages ──────────────────────────────────────────────────────────────
++
++/** Les durées (RR-3) et les plafonds (revue), repli si le réglage manque. */
++const DEFAUTS_S = {
++  duree_reservation_catalogue_s: 1800,
++  duree_reservation_direct_s: 600,
++  duree_max_suspension_s: 900,
++  duree_max_file_s: 7200,
++} as const;
++type Reglage = keyof typeof DEFAUTS_S;
++
++/** Lus AVANT le verrou (revue) : rien d'inutile pendant qu'une pièce est tenue. */
++async function reglages(db: Prisma.TransactionClient | PrismaClient) {
++  const lignes = await db.setting.findMany({
++    where: { cle: { in: Object.keys(DEFAUTS_S) } },
++    select: { cle: true, valeur: true },
++  });
++  const lu = new Map(lignes.map((l) => [l.cle, Number(l.valeur)]));
++  const val = (k: Reglage) => {
++    const n = lu.get(k);
++    return n !== undefined && Number.isInteger(n) && n > 0 ? n : DEFAUTS_S[k];
++  };
++  return {
++    duree: (o: contrat.ReservationOrigin) => val(`duree_reservation_${o}_s`),
++    suspensionMaxS: val('duree_max_suspension_s'),
++    fileMaxS: val('duree_max_file_s'),
++  };
++}
++type Reglages = Awaited<ReturnType<typeof reglages>>;
++
++// ── Lectures sous verrou ────────────────────────────────────────────────────
++
++interface Variante {
++  readonly id: string;
++  readonly stock: number;
++  readonly reserve: number;
++  readonly vendable: boolean;
++  readonly article: string;
++  readonly shop_id: string;
++}
++
++/**
++ * Verrouille la variante et dit si elle se vend (RR-11) : active, d'un
++ * article en ligne et vivant, d'une boutique vivante et non gelée. `null`
++ * si elle n'existe pas.
++ */
++async function verrouiller(
++  tx: Prisma.TransactionClient,
++  variantId: string,
++): Promise<Variante | null> {
++  const [v] = await tx.$queryRaw<Variante[]>`
++    SELECT v.id, v.stock_quantity AS stock, v.reserved_quantity AS reserve,
++           a.name AS article, a.shop_id,
++           (v.archived_at IS NULL AND a.status = 'online' AND a.deleted_at IS NULL
++            AND s.deleted_at IS NULL AND NOT s.sales_frozen) AS vendable
++      FROM variant v
++      JOIN article a ON a.id = v.article_id
++      JOIN shop s ON s.id = a.shop_id
++     WHERE v.id = ${variantId}::uuid
++       FOR UPDATE OF v`;
++  return v ?? null;
++}
++
++async function verrouillerExistante(tx: Prisma.TransactionClient, variantId: string) {
++  const v = await verrouiller(tx, variantId);
++  if (!v) throw erreurs.introuvable();
++  return v;
++}
++
++interface Ligne {
++  readonly id: string;
++  readonly variant_id: string;
++  readonly user_id: string | null;
++  readonly quantity: number;
++  readonly status: contrat.ReservationStatus;
++  readonly origin: contrat.ReservationOrigin;
++  readonly rank: number;
++  readonly expires_at: Date | null;
++  readonly suspended_since: Date | null;
++}
++
++const COLONNES = `id, variant_id, user_id, quantity, status, origin, rank, expires_at, suspended_since`;
++
++async function lireLigne(tx: Prisma.TransactionClient, id: string): Promise<Ligne> {
++  const [l] = await tx.$queryRawUnsafe<Ligne[]>(
++    `SELECT ${COLONNES} FROM reservation WHERE id = $1::uuid`,
++    id,
++  );
++  if (!l) throw erreurs.introuvable();
++  return l;
++}
++
++/** La réservation, si elle est à ce porteur. Sinon 404 : celle d'un autre ne se devine pas. */
++async function duPorteur(
++  tx: Prisma.TransactionClient,
++  porteur: Porteur,
++  id: string,
++): Promise<Ligne> {
++  if (!UUID.test(id)) throw erreurs.introuvable();
++  const [l] = await tx.$queryRawUnsafe<Ligne[]>(
++    `SELECT ${COLONNES} FROM reservation
++      WHERE id = $1::uuid AND (user_id = $2::uuid OR guest_session_id = $3::uuid)`,
++    id,
++    porteur.userId ?? null,
++    porteur.guestSessionId ?? null,
++  );
++  if (!l) throw erreurs.introuvable();
++  return l;
++}
++
++// ── Notifications ───────────────────────────────────────────────────────────
++
++/** Une notification in-app à un compte (D5) ; l'invité n'a pas de boîte. */
++async function notifier(
++  tx: Prisma.TransactionClient,
++  userId: string | null,
++  cle: 'reservation_expired' | 'reservation_yours',
++  article: string,
++  reservationId: string,
++) {
++  if (!userId) return;
++  const u = await tx.user.findUnique({ where: { id: userId }, select: { language: true } });
++  const langue = (u?.language ?? 'mg') as Language;
++  await tx.notification.create({
++    data: {
++      recipientId: userId,
++      type: cle === 'reservation_expired' ? 'reservation.expiree' : 'reservation.servie',
++      channel: 'in_app',
++      title: translate(`notification.${cle}.title`, langue),
++      body: translate(`notification.${cle}.body`, langue, { article }),
++      data: { reservationId },
++    },
++  });
++}
++
++// ── La file et l'expiration ────────────────────────────────────────────────
++
++/**
++ * RR-6 — sert la file d'une variante déjà verrouillée, dans l'ordre du rang :
++ * chaque demande qui tient dans le disponible devient active, avec sa propre
++ * durée pleine, et son porteur est prévenu. **La tête bloque la suite** —
++ * une demande de 3 n'est pas doublée par une de 1 arrivée après elle —,
++ * sauf si elle ne pourra JAMAIS tenir (plus grande que le stock physique) :
++ * elle est alors annulée, et la suivante passe (revue). Une variante qui ne
++ * se vend plus (article masqué, boutique gelée) ne sert personne (revue).
++ */
++async function servirFile(
++  tx: Prisma.TransactionClient,
++  v: Variante,
++  r: Reglages,
++  maintenant: Date,
++): Promise<void> {
++  if (!v.vendable) return;
++  let disponible = v.stock - v.reserve;
++  for (;;) {
++    const [tete] = await tx.$queryRawUnsafe<Ligne[]>(
++      `SELECT ${COLONNES} FROM reservation
++        WHERE variant_id = $1::uuid AND status = 'queued'
++        ORDER BY rank LIMIT 1 FOR UPDATE`,
++      v.id,
++    );
++    if (!tete) return;
++    if (tete.quantity > v.stock) {
++      await tx.reservation.update({ where: { id: tete.id }, data: { status: 'cancelled' } });
++      continue;
++    }
++    if (tete.quantity > disponible) return;
++    await tx.reservation.update({
++      where: { id: tete.id },
++      data: {
++        status: 'active',
++        expiresAt: new Date(maintenant.getTime() + r.duree(tete.origin) * 1000),
++      },
++    });
++    await tx.variant.update({
++      where: { id: v.id },
++      data: { reservedQuantity: { increment: tete.quantity } },
++    });
++    disponible -= tete.quantity;
++    await notifier(tx, tete.user_id, 'reservation_yours', v.article, tete.id);
++  }
++}
++
++/**
++ * RR-7 — sur une variante déjà verrouillée :
++ * 1. expire les actives échues — non suspendues, ou suspendues depuis plus
++ *    que le plafond (revue : un paiement abandonné ne bloque pas le stock
++ *    pour toujours) —, rend leur quantité, prévient leurs porteurs ;
++ * 2. abandonne les demandes en file plus vieilles que le plafond (revue) ;
++ * 3. sert la file — **toujours**, même si rien n'a expiré : un réassort ou
++ *    une annulation a pu libérer du stock.
++ * Renvoie le nombre de réservations actives expirées et la variante à jour.
++ */
++async function assainir(
++  tx: Prisma.TransactionClient,
++  v: Variante,
++  r: Reglages,
++  maintenant: Date,
++): Promise<{ readonly expirees: number; readonly variante: Variante }> {
++  const limiteSuspension = new Date(maintenant.getTime() - r.suspensionMaxS * 1000);
++  const echues = await tx.$queryRaw<{ id: string; quantity: number; user_id: string | null }[]>`
++    UPDATE reservation SET status = 'expired', suspended_since = NULL, updated_at = now()
++     WHERE variant_id = ${v.id}::uuid AND status = 'active'
++       AND ((suspended_since IS NULL AND expires_at <= ${maintenant})
++            OR suspended_since <= ${limiteSuspension})
++    RETURNING id, quantity, user_id`;
++  const rendu = echues.reduce((s, e) => s + e.quantity, 0);
++  if (rendu > 0) {
++    await tx.variant.update({
++      where: { id: v.id },
++      data: { reservedQuantity: { decrement: rendu } },
++    });
++  }
++  for (const e of echues) await notifier(tx, e.user_id, 'reservation_expired', v.article, e.id);
++  const limiteFile = new Date(maintenant.getTime() - r.fileMaxS * 1000);
++  await tx.$executeRaw`
++    UPDATE reservation SET status = 'expired', updated_at = now()
++     WHERE variant_id = ${v.id}::uuid AND status = 'queued' AND created_at <= ${limiteFile}`;
++  const apres = { ...v, reserve: v.reserve - rendu };
++  await servirFile(tx, apres, r, maintenant);
++  return { expirees: echues.length, variante: (await verrouiller(tx, v.id)) ?? apres };
++}
++
++/**
++ * Après une entrée ou une correction de stock (F1.6) : la file peut
++ * maintenant tenir. Appelée par `stock.service`, sous le verrou de la
++ * variante, dans sa transaction (revue — un réassort laissait la file figée).
++ */
++export async function apresChangementStock(
++  tx: Prisma.TransactionClient,
++  variantId: string,
++  maintenant: Date = new Date(),
++): Promise<void> {
++  const v = await verrouiller(tx, variantId);
++  if (v) await assainir(tx, v, await reglages(tx), maintenant);
++}
++
++// ── La vue ──────────────────────────────────────────────────────────────────
++
++/** RR-10, D3 — la réponse : le reste calculé ici, la position calculée ici. */
++async function vue(
++  tx: Prisma.TransactionClient,
++  r: Ligne,
++  maintenant: Date,
++): Promise<contrat.Reservation> {
++  let remainingS: number | null = null;
++  if (r.status === 'active' && r.expires_at) {
++    const reference = r.suspended_since ?? maintenant;
++    remainingS = Math.max(0, Math.ceil((r.expires_at.getTime() - reference.getTime()) / 1000));
++  }
++  let position: number | null = null;
++  if (r.status === 'queued') {
++    const [p] = await tx.$queryRaw<{ n: number }[]>`
++      SELECT count(*)::int AS n FROM reservation
++       WHERE variant_id = ${r.variant_id}::uuid AND status = 'queued' AND rank < ${r.rank}`;
++    position = (p?.n ?? 0) + 1;
++  }
++  return {
++    id: r.id,
++    variantId: r.variant_id,
++    quantity: r.quantity,
++    status: r.status,
++    origin: r.origin,
++    expiresAt: r.status === 'active' ? (r.expires_at?.toISOString() ?? null) : null,
++    remainingS,
++    position,
++    suspended: r.suspended_since !== null,
++  };
++}
++
++// ── Les opérations ─────────────────────────────────────────────────────────
+ 
+-/** RR-1, RR-4, RR-5, RR-11 — la demande « Je prends ». */
++/**
++ * RR-1, RR-4, RR-5, RR-11 — « Je prends ». Dans une transaction :
++ * 1. la variante verrouillée, et vendable (inconnue : 404) ;
++ * 2. assainie (échues expirées, file servie) : le disponible est exact ;
++ * 3. une réservation vivante de ce porteur sur cette variante : rendue
++ *    telle quelle, l'active d'abord (RR-4) ;
++ * 4. assez de disponible et personne n'attend : active ;
++ * 5. sinon, assez de stock physique : en file, au rang suivant (RR-5) ;
++ * 6. sinon : `STOCK_INSUFFISANT` — il n'y a rien à attendre.
++ */
+ export async function reserver(
+   db: PrismaClient,
+   porteur: Porteur,
+   saisie: contrat.ReservationCreate,
+-  maintenant?: Date,
++  maintenant: Date = new Date(),
+ ): Promise<{ readonly issue: Issue; readonly reservation: contrat.Reservation }> {
+-  void [db, porteur, saisie, maintenant];
+-  throw AFAIRE();
++  const r = await reglages(db);
++  return db.$transaction(async (tx) => {
++    const v0 = await verrouiller(tx, saisie.variantId);
++    if (!v0) throw erreurs.introuvable();
++    if (!v0.vendable) throw ERREURS.RESERVATION_IMPOSSIBLE();
++    if (saisie.liveStreamId) {
++      // Revue — un direct inconnu, ou d'une autre boutique : pas une 500.
++      const [d] = await tx.$queryRaw<{ id: string }[]>`
++        SELECT id FROM live_stream
++         WHERE id = ${saisie.liveStreamId}::uuid AND shop_id = ${v0.shop_id}::uuid`;
++      if (!d) throw ERREURS.RESERVATION_IMPOSSIBLE();
++    }
++    const { variante: v } = await assainir(tx, v0, r, maintenant);
++
++    const [existante] = await tx.$queryRawUnsafe<Ligne[]>(
++      `SELECT ${COLONNES} FROM reservation
++        WHERE variant_id = $1::uuid AND status IN ('active', 'queued')
++          AND (user_id = $2::uuid OR guest_session_id = $3::uuid)
++        ORDER BY (status = 'active') DESC, created_at
++        LIMIT 1`,
++      v.id,
++      porteur.userId ?? null,
++      porteur.guestSessionId ?? null,
++    );
++    if (existante) return { issue: 'existante', reservation: await vue(tx, existante, maintenant) };
++
++    const [file] = await tx.$queryRaw<{ n: number; max: number | null }[]>`
++      SELECT count(*)::int AS n, max(rank)::int AS max FROM reservation
++       WHERE variant_id = ${v.id}::uuid AND status = 'queued'`;
++    const disponible = v.stock - v.reserve;
++    const porteurs = {
++      userId: porteur.userId ?? null,
++      guestSessionId: porteur.guestSessionId ?? null,
++    };
++    const direct = saisie.liveStreamId ? { directId: saisie.liveStreamId } : {};
++
++    if ((file?.n ?? 0) === 0 && disponible >= saisie.quantity) {
++      const cree = await tx.reservation.create({
++        data: {
++          variantId: v.id,
++          ...porteurs,
++          ...direct,
++          quantity: saisie.quantity,
++          origin: saisie.origin,
++          status: 'active',
++          // L'horloge de l'application, comme l'échéance et le plafond de la
++          // file : les deux dates se comparent entre elles, jamais à `now()`.
++          createdAt: maintenant,
++          expiresAt: new Date(maintenant.getTime() + r.duree(saisie.origin) * 1000),
++        },
++        select: { id: true },
++      });
++      await tx.variant.update({
++        where: { id: v.id },
++        data: { reservedQuantity: { increment: saisie.quantity } },
++      });
++      return {
++        issue: 'creee',
++        reservation: await vue(tx, await lireLigne(tx, cree.id), maintenant),
++      };
++    }
++
++    if (v.stock >= saisie.quantity) {
++      const cree = await tx.reservation.create({
++        data: {
++          variantId: v.id,
++          ...porteurs,
++          ...direct,
++          quantity: saisie.quantity,
++          origin: saisie.origin,
++          status: 'queued',
++          createdAt: maintenant,
++          rank: (file?.max ?? 0) + 1,
++        },
++        select: { id: true },
++      });
++      return {
++        issue: 'enFile',
++        reservation: await vue(tx, await lireLigne(tx, cree.id), maintenant),
++      };
++    }
++
++    throw ERREURS.STOCK_INSUFFISANT(Math.max(0, disponible));
++  }, OPTIONS_TX);
+ }
+ 
+-/** Lire sa réservation — et l'expirer si elle est échue (RR-7). */
++/** Lire sa réservation — l'expirer si elle est échue, servir la file (RR-7, paresseuse). */
+ export async function lire(
+   db: PrismaClient,
+   porteur: Porteur,
+   id: string,
+-  maintenant?: Date,
++  maintenant: Date = new Date(),
+ ): Promise<contrat.Reservation> {
+-  void [db, porteur, id, maintenant];
+-  throw AFAIRE();
++  const r = await reglages(db);
++  return db.$transaction(async (tx) => {
++    const l = await duPorteur(tx, porteur, id);
++    if (l.status === 'active' || l.status === 'queued') {
++      await assainir(tx, await verrouillerExistante(tx, l.variant_id), r, maintenant);
++    }
++    return vue(tx, await lireLigne(tx, id), maintenant);
++  }, OPTIONS_TX);
+ }
+ 
+-/** Annuler sa réservation, active ou en file (RR-6). */
++/**
++ * Annuler sa réservation, active ou en file ; la file est servie dans les
++ * deux cas (revue : une tête qui part libère la suite). Une réservation
++ * **en paiement** (suspendue) ne s'annule pas : l'argent est peut-être déjà
++ * parti (revue). Déjà terminée : rendue telle quelle, `deja: true` — sans
++ * erreur, pour que l'expiration qui vient d'avoir lieu ne soit pas défaite
++ * avec la transaction.
++ */
+ export async function annuler(
+   db: PrismaClient,
+   porteur: Porteur,
+   id: string,
+-  maintenant?: Date,
+-): Promise<contrat.Reservation> {
+-  void [db, porteur, id, maintenant];
+-  throw AFAIRE();
++  maintenant: Date = new Date(),
++): Promise<{ readonly reservation: contrat.Reservation; readonly deja: boolean }> {
++  const r = await reglages(db);
++  return db.$transaction(async (tx) => {
++    const avant = await duPorteur(tx, porteur, id);
++    const { variante: v } = await assainir(
++      tx,
++      await verrouillerExistante(tx, avant.variant_id),
++      r,
++      maintenant,
++    );
++    const l = await lireLigne(tx, id);
++    if (l.status !== 'active' && l.status !== 'queued') {
++      return { reservation: await vue(tx, l, maintenant), deja: true };
++    }
++    if (l.suspended_since !== null) throw ERREURS.RESERVATION_EN_PAIEMENT();
++    await tx.reservation.update({ where: { id }, data: { status: 'cancelled' } });
++    const libere = l.status === 'active' ? l.quantity : 0;
++    if (libere > 0) {
++      await tx.variant.update({
++        where: { id: v.id },
++        data: { reservedQuantity: { decrement: libere } },
++      });
++    }
++    await servirFile(tx, { ...v, reserve: v.reserve - libere }, r, maintenant);
++    return { reservation: await vue(tx, await lireLigne(tx, id), maintenant), deja: false };
++  }, OPTIONS_TX);
+ }
+ 
+-/** D4 — une passe du travail d'expiration. Renvoie le nombre expiré. */
++/**
++ * D4 — une passe du travail d'expiration. Revue : **une transaction courte
++ * par variante** (prise `FOR UPDATE SKIP LOCKED` — occupée par une vente,
++ * elle est laissée au passage suivant ou à l'expiration paresseuse) ; une
++ * erreur sur l'une n'arrête pas les autres. Renvoie le nombre expiré.
++ */
+ export async function expirerEchues(
+   db: PrismaClient,
+-  maintenant?: Date,
+-  limite?: number,
++  maintenant: Date = new Date(),
++  limite = 100,
+ ): Promise<number> {
+-  void [db, maintenant, limite];
+-  throw AFAIRE();
++  const r = await reglages(db);
++  const limiteSuspension = new Date(maintenant.getTime() - r.suspensionMaxS * 1000);
++  const candidates = await db.$queryRaw<{ variant_id: string }[]>`
++    SELECT variant_id FROM reservation
++     WHERE status = 'active'
++       AND ((suspended_since IS NULL AND expires_at <= ${maintenant})
++            OR suspended_since <= ${limiteSuspension})
++     GROUP BY variant_id
++     ORDER BY min(expires_at)
++     LIMIT ${limite}`;
++  let total = 0;
++  for (const { variant_id } of candidates) {
++    try {
++      total += await db.$transaction(async (tx) => {
++        const [libre] = await tx.$queryRaw<{ id: string }[]>`
++          SELECT id FROM variant WHERE id = ${variant_id}::uuid FOR UPDATE SKIP LOCKED`;
++        if (!libre) return 0;
++        const v = await verrouiller(tx, variant_id);
++        return v ? (await assainir(tx, v, r, maintenant)).expirees : 0;
++      }, OPTIONS_TX);
++    } catch (e) {
++      console.error(`[expiration-reservation] variante ${variant_id} :`, e);
++    }
++  }
++  return total;
+ }
+ 
+-/** RR-8 — figer le temps (attente opérateur de paiement, coupure). */
++/**
++ * RR-8 — figer le temps (attente opérateur de paiement, coupure). La
++ * variante d'abord, puis la réservation (ordre des verrous). Échue ou
++ * terminée : `RESERVATION_TERMINEE`. Déjà suspendue : rien à faire.
++ */
+ export async function suspendre(
+   tx: Prisma.TransactionClient,
+   id: string,
+-  maintenant?: Date,
++  maintenant: Date = new Date(),
+ ): Promise<void> {
+-  void [tx, id, maintenant];
+-  throw AFAIRE();
++  await verrouillerExistante(tx, (await lireLigne(tx, id)).variant_id);
++  const n = await tx.$executeRaw`
++    UPDATE reservation SET suspended_since = ${maintenant}, updated_at = now()
++     WHERE id = ${id}::uuid AND status = 'active' AND suspended_since IS NULL
++       AND expires_at > ${maintenant}`;
++  if (n === 0) {
++    const l = await lireLigne(tx, id);
++    if (!(l.status === 'active' && l.suspended_since !== null)) {
++      throw ERREURS.RESERVATION_TERMINEE();
++    }
++  }
+ }
+ 
+-/** RR-8 — reprendre : l'échéance est repoussée de l'écart exact. */
++/**
++ * RR-8 — reprendre : l'échéance est repoussée de l'écart exact de la
++ * suspension. Rien de suspendu : `RESERVATION_TERMINEE` (revue — le silence
++ * cachait une réservation expirée entre-temps).
++ */
+ export async function reprendre(
+   tx: Prisma.TransactionClient,
+   id: string,
+-  maintenant?: Date,
++  maintenant: Date = new Date(),
+ ): Promise<void> {
+-  void [tx, id, maintenant];
+-  throw AFAIRE();
++  await verrouillerExistante(tx, (await lireLigne(tx, id)).variant_id);
++  const n = await tx.$executeRaw`
++    UPDATE reservation
++       SET expires_at = expires_at + (${maintenant}::timestamptz - suspended_since),
++           suspended_since = NULL, updated_at = now()
++     WHERE id = ${id}::uuid AND status = 'active' AND suspended_since IS NOT NULL`;
++  if (n === 0) throw ERREURS.RESERVATION_TERMINEE();
+ }
+ 
+-/** RR-9 — le paiement a réussi : la réservation devient une vente. */
++/**
++ * RR-9 — le paiement a réussi : la réservation devient une vente. Sous le
++ * verrou de la variante : `consumed`, réservé ET stock baissent de la
++ * quantité, un mouvement `sale`. Suspendue ou non, elle se consomme ; échue
++ * (et non suspendue), non. Un panier de plusieurs variantes (F4) les
++ * consommera dans l'ordre de leurs identifiants.
++ */
+ export async function consommer(
+   tx: Prisma.TransactionClient,
+   id: string,
+   auteurId: string | null,
++  maintenant: Date = new Date(),
+ ): Promise<void> {
+-  void [tx, id, auteurId];
+-  throw AFAIRE();
++  const v = await verrouillerExistante(tx, (await lireLigne(tx, id)).variant_id);
++  const l = await lireLigne(tx, id);
++  const echue = l.suspended_since === null && l.expires_at !== null && l.expires_at <= maintenant;
++  if (l.status !== 'active' || echue) throw ERREURS.RESERVATION_TERMINEE();
++  await tx.reservation.update({
++    where: { id },
++    data: { status: 'consumed', suspendedSince: null },
++  });
++  await tx.variant.update({
++    where: { id: v.id },
++    data: {
++      reservedQuantity: { decrement: l.quantity },
++      stockQuantity: { decrement: l.quantity },
++    },
++  });
++  await tx.stockMovement.create({
++    data: {
++      variantId: v.id,
++      type: 'sale',
++      quantityDelta: -l.quantity,
++      authorId: auteurId,
++      reference: `reservation:${id}`,
++    },
++  });
++  // Le stock a baissé : une tête de file plus grande que lui n'attendra plus.
++  const w = await verrouiller(tx, v.id);
++  if (w) await servirFile(tx, w, await reglages(tx), maintenant);
+ }
+diff --git a/apps/api/src/modules/stock/routes.ts b/apps/api/src/modules/stock/routes.ts
+index c0a1733..3460fe5 100644
+--- a/apps/api/src/modules/stock/routes.ts
++++ b/apps/api/src/modules/stock/routes.ts
+@@ -3,7 +3,105 @@
+  *
+  * Validation Zod depuis `@jp/contracts`. **Aucune logique métier ici** :
+  * une route lit la requête, appelle le service, met en forme la réponse.
++ *
++ * F1.10 — les réservations sont ouvertes au compte **et** à la session
++ * invitée (`INVITE`, F0.10) : on réserve avant d'avoir un compte. Le porteur
++ * est toujours celui de la requête.
++ */
++import type { FastifyInstance, FastifyRequest } from 'fastify';
++import { HEADERS, idempotencyKeySchema, reservation as contrat } from '@jp/contracts';
++import type { PrismaClient } from '../../genere/prisma/client.js';
++import { INVITE } from '../../plateforme/acces.js';
++import { Limiteur } from '../../plateforme/debit.js';
++import { champsFautifs, erreurs } from '../../plateforme/erreurs.js';
++import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
++import { EVENEMENTS, mesurer } from '../../observabilite/index.js';
++import { ERREURS } from './erreurs.js';
++import * as reservations from './reservations.js';
++import type { Porteur } from './reservations.js';
++
++export const routes = [
++  { methode: 'POST', chemin: '/reservations', quoi: '« Je prends » (F1.10)' },
++  { methode: 'GET', chemin: '/reservations/:id', quoi: 'Ma réservation (F1.10)' },
++  { methode: 'DELETE', chemin: '/reservations/:id', quoi: 'Annuler ma réservation (F1.10)' },
++] as const;
++
++/** F1.10 — un appui répété vite ; une personne ne réserve pas cent fois par minute. */
++export const PLAFOND_RESERVATIONS = { max: 30, fenetreMs: 60_000 } as const;
++
++function porteurDe(req: FastifyRequest): Porteur {
++  if (req.identite) return { userId: req.identite.userId };
++  if (req.invite) return { guestSessionId: req.invite.guestSessionId };
++  throw erreurs.nonAuthentifie();
++}
++
++/**
++ * Revue F1.10 — une variante très disputée : le verrou attendu au-delà du
++ * délai de transaction (Prisma `P2028`) devient 503 « réessayez », pas 500.
+  */
++async function occupe<T>(travail: Promise<T>): Promise<T> {
++  try {
++    return await travail;
++  } catch (e) {
++    if ((e as { code?: unknown }).code === 'P2028') throw ERREURS.SERVICE_OCCUPE();
++    throw e;
++  }
++}
++
++const cleDebit = (p: Porteur) => `reservation:${p.userId ?? `g:${p.guestSessionId}`}`;
++
++export function enregistrerRoutesReservation(
++  app: FastifyInstance,
++  db: PrismaClient,
++  limiteur: Limiteur = new Limiteur(),
++): void {
++  app.post(contrat.PATHS.reservations, INVITE, async (req, reply) => {
++    const porteur = porteurDe(req);
++    const verdict = await limiteur.verifier(cleDebit(porteur), PLAFOND_RESERVATIONS);
++    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
++    const brut = req.headers[HEADERS.idempotency.toLowerCase()];
++    const cle = idempotencyKeySchema.safeParse(typeof brut === 'string' ? brut : undefined);
++    if (!cle.success) throw erreurs.cleIdempotenceManquante();
++    const r = await executerUneSeuleFois(
++      db,
++      {
++        cle: cle.data,
++        methode: 'POST',
++        chemin: contrat.PATHS.reservations,
++        // La clé est rattachée au porteur : une clé rejouée par un autre ne
++        // rend pas sa réservation (l'invité n'a pas d'identifiant de compte).
++        corps: { corps: req.body, porteur },
++        ...(porteur.userId ? { utilisateurId: porteur.userId } : {}),
++      },
++      async () => {
++        const parse = contrat.ReservationCreateSchema.safeParse(req.body);
++        if (!parse.success) {
++          throw erreurs.requeteInvalide(champsFautifs(parse.error.issues, 'reservation'));
++        }
++        const { issue, reservation } = await occupe(reservations.reserver(db, porteur, parse.data));
++        if (issue === 'creee') mesurer(EVENEMENTS.reservationPrise, { origine: parse.data.origin });
++        return {
++          status: issue === 'creee' ? 201 : issue === 'enFile' ? 202 : 200,
++          corps: reservation,
++        };
++      },
++    );
++    return reply.code(r.status).send(r.corps);
++  });
++
++  app.get('/reservations/:id', INVITE, async (req, reply) => {
++    const { id } = req.params as { id: string };
++    return reply.code(200).send(await reservations.lire(db, porteurDe(req), id));
++  });
+ 
+-/** Les routes du domaine. Remplies au fil des fonctionnalités. */
+-export const routes = [] as const;
++  // DELETE sans clé d'idempotence : annuler deux fois ne fait rien de plus
++  // (la seconde reçoit RESERVATION_TERMINEE, sans effet). L'erreur est levée
++  // ICI, après la transaction : l'expiration paresseuse faite en chemin reste
++  // écrite (revue).
++  app.delete('/reservations/:id', INVITE, async (req, reply) => {
++    const { id } = req.params as { id: string };
++    const { reservation, deja } = await occupe(reservations.annuler(db, porteurDe(req), id));
++    if (deja) throw ERREURS.RESERVATION_TERMINEE();
++    return reply.code(200).send(reservation);
++  });
++}
+diff --git a/apps/api/src/modules/stock/service.ts b/apps/api/src/modules/stock/service.ts
+index 2badbd2..8fadadc 100644
+--- a/apps/api/src/modules/stock/service.ts
++++ b/apps/api/src/modules/stock/service.ts
+@@ -17,6 +17,7 @@
+ import { article, type stock as contrat } from '@jp/contracts';
+ import type { Prisma } from '../../genere/prisma/client.js';
+ import { ERREURS } from './erreurs.js';
++import { apresChangementStock } from './reservations.js';
+ 
+ export const service = {
+   /**
+@@ -48,6 +49,9 @@ export const service = {
+         reference: motif,
+       },
+     });
++    // Revue F1.10 (RR-6) — des pièces arrivent : la file de la variante est
++    // servie dans la même transaction, sinon elle attendrait une expiration.
++    await apresChangementStock(tx, variantId);
+   },
+ 
+   /**
+@@ -91,6 +95,9 @@ export const service = {
+         reference: motif,
+       },
+     });
++    // Revue F1.10 — plus de pièces : la file est servie ; moins de pièces :
++    // la tête qui ne tiendra jamais est annulée (jamais sous le réservé).
++    await apresChangementStock(tx, variantId);
+     return ecart;
+   },
+ 
+diff --git a/apps/api/src/plateforme/invite.ts b/apps/api/src/plateforme/invite.ts
+index 643c2c4..72a5367 100644
+--- a/apps/api/src/plateforme/invite.ts
++++ b/apps/api/src/plateforme/invite.ts
+@@ -70,6 +70,13 @@ export async function verifierJetonInvite(
+  * Seules `active` et `queued` passent : une réservation consommée, expirée ou
+  * annulée est de l'historique — la réécrire au nom du compte changerait
+  * « qui avait réservé » après coup.
++ *
++ * Revue F1.10 (RR-4, une réservation par porteur et par variante) : sur une
++ * variante où le compte a déjà la sienne, celle de l'invité **reste à la
++ * session** et s'éteindra seule (expiration, ou file jamais servie) — le
++ * compte n'en porte jamais deux. Les variantes concernées sont verrouillées
++ * d'abord, dans l'ordre des identifiants : même ordre que le moteur de
++ * réservation (la variante, puis ses réservations), pas d'interblocage.
+  */
+ export async function rattacherInvite(
+   db: PrismaClient,
+@@ -93,10 +100,21 @@ export async function rattacherInvite(
+ 
+     // Les deux colonnes dans le MÊME `UPDATE` : `reservation_porteur_unique`
+     // est vérifié sur la ligne finale — un porteur, jamais deux ni zéro.
+-    const { count } = await tx.reservation.updateMany({
+-      where: { guestSessionId: session.id, status: { in: ['active', 'queued'] } },
+-      data: { userId, guestSessionId: null },
+-    });
++    await tx.$queryRaw`
++      SELECT v.id FROM variant v
++       WHERE v.id IN (SELECT variant_id FROM reservation
++                       WHERE guest_session_id = ${session.id}::uuid
++                         AND status IN ('active', 'queued'))
++       ORDER BY v.id
++         FOR UPDATE`;
++    const count = await tx.$executeRaw`
++      UPDATE reservation r SET user_id = ${userId}::uuid, guest_session_id = NULL
++       WHERE r.guest_session_id = ${session.id}::uuid
++         AND r.status IN ('active', 'queued')
++         AND NOT EXISTS (SELECT 1 FROM reservation c
++                          WHERE c.user_id = ${userId}::uuid
++                            AND c.variant_id = r.variant_id
++                            AND c.status IN ('active', 'queued'))`;
+     await tx.guestSession.update({
+       where: { id: session.id },
+       data: { attachedUserId: userId, attachedAt: instant },
+diff --git a/apps/api/src/travailleurs.ts b/apps/api/src/travailleurs.ts
+index 970769c..07d8fab 100644
+--- a/apps/api/src/travailleurs.ts
++++ b/apps/api/src/travailleurs.ts
+@@ -17,6 +17,11 @@ import type { Worker } from 'bullmq';
+ import { fermerFiles, file, travailleur } from './jobs/index.js';
+ import { PERIODE_RECONCILIATION_MS, TACHES, traiterVerification } from './jobs/verification.js';
+ import { MOTIF_ALERTES, TACHE_ALERTES, traiterAlertesStock } from './jobs/alertes-stock.js';
++import {
++  PERIODE_EXPIRATION_MS,
++  TACHE_EXPIRATION,
++  traiterExpirationReservation,
++} from './jobs/expiration-reservation.js';
+ import {
+   MOTIF_BALAYAGE,
+   TACHE_BALAYAGE,
+@@ -38,6 +43,17 @@ await file('suppression-compte').upsertJobScheduler(
+   { name: TACHE_BALAYAGE, data: {} },
+ );
+ 
++// F1.10 (D4) — le travail le plus critique : s'il s'arrête, le stock se bloque.
++// L'expiration paresseuse (à chaque lecture) couvre les passages manqués.
++travailleurs.push(
++  travailleur('expiration-reservation', traiterExpirationReservation(base), { concurrence: 1 }),
++);
++await file('expiration-reservation').upsertJobScheduler(
++  TACHE_EXPIRATION,
++  { every: PERIODE_EXPIRATION_MS },
++  { name: TACHE_EXPIRATION, data: {} },
++);
++
+ // F1.6 (D3) — toujours actif : les alertes de rupture ne dépendent de rien.
+ travailleurs.push(travailleur('alertes-stock', traiterAlertesStock(base), { concurrence: 1 }));
+ await file('alertes-stock').upsertJobScheduler(
+diff --git a/apps/api/test/identite-erreurs.test.ts b/apps/api/test/identite-erreurs.test.ts
+index be46c88..a5c73f1 100644
+--- a/apps/api/test/identite-erreurs.test.ts
++++ b/apps/api/test/identite-erreurs.test.ts
+@@ -50,6 +50,8 @@ const TOUTES: readonly (readonly [string, ErreurMetier])[] = [
+   ['STOCK_INSUFFISANT', STOCK.STOCK_INSUFFISANT(1)],
+   ['RESERVATION_IMPOSSIBLE', STOCK.RESERVATION_IMPOSSIBLE()],
+   ['RESERVATION_TERMINEE', STOCK.RESERVATION_TERMINEE()],
++  ['RESERVATION_EN_PAIEMENT', STOCK.RESERVATION_EN_PAIEMENT()],
++  ['SERVICE_OCCUPE', STOCK.SERVICE_OCCUPE()],
+   ['SMS_INDISPONIBLE', ERREURS.SMS_INDISPONIBLE()],
+   ['CHANGEMENT_ABSENT', ERREURS.CHANGEMENT_ABSENT()],
+   ['EMAIL_INDISPONIBLE', ERREURS.EMAIL_INDISPONIBLE()],
+diff --git a/apps/api/test/reservation.test.ts b/apps/api/test/reservation.test.ts
+new file mode 100644
+index 0000000..272700d
+--- /dev/null
++++ b/apps/api/test/reservation.test.ts
+@@ -0,0 +1,562 @@
++/** F1.10 — réservation temporaire du stock (RB1). Spec : docs/specs/F1.10-reservation.md */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import type { FastifyInstance } from 'fastify';
++import { reservation as contrat } from '@jp/contracts';
++import { creerServeur } from '../src/plateforme/serveur.js';
++import { Limiteur } from '../src/plateforme/debit.js';
++import { ErreurMetier } from '../src/plateforme/erreurs.js';
++import { creerSessionInvitee, rattacherInvite } from '../src/plateforme/invite.js';
++import { enregistrerRoutesReservation } from '../src/modules/stock/routes.js';
++import { reservations, service as stock } from '../src/modules/stock/index.js';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++import { enTeteBearer, ouvrirUneSession, unEmailNeuf } from './fixtures.js';
++
++let base: BaseDeTest;
++let app: FastifyInstance;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++  app = await creerServeur({
++    db: base.prisma,
++    journaux: false,
++    modules: (f, db) => enregistrerRoutesReservation(f, db, new Limiteur()),
++  });
++  await app.ready();
++});
++
++afterAll(async () => {
++  await app?.close();
++  await base?.arreter();
++});
++
++const cle = () => ({ 'idempotency-key': crypto.randomUUID() });
++
++async function uneVariante(stock: number, statut: 'online' | 'hidden' | 'draft' = 'online') {
++  const u = await base.prisma.user.create({ data: { email: unEmailNeuf('vres') } });
++  const s = await base.prisma.shop.create({
++    data: { userId: u.id, name: 'B', slug: `res-${crypto.randomUUID()}` },
++  });
++  const a = await base.prisma.article.create({
++    data: {
++      shopId: s.id,
++      universeKey: 'mode',
++      name: 'Robe wax',
++      priceAriary: 1000,
++      status: statut,
++      publishedAt: statut === 'draft' ? null : new Date(),
++    },
++  });
++  const v = await base.prisma.variant.create({ data: { articleId: a.id, stockQuantity: stock } });
++  return { shop: s, article: a, variant: v };
++}
++
++async function acheteuse() {
++  const u = await base.prisma.user.create({ data: { email: unEmailNeuf('ach') } });
++  const s = await ouvrirUneSession(base.prisma, u.id);
++  return { u, entetes: enTeteBearer(s.jetonAcces), porteur: { userId: u.id } as const };
++}
++
++const reserver = (entetes: Record<string, string>, variantId: string, extra = {}) =>
++  app.inject({
++    method: 'POST',
++    url: contrat.PATHS.reservations,
++    headers: { ...entetes, ...cle() },
++    payload: { variantId, origin: 'catalogue', ...extra },
++  });
++
++const variante = (id: string) => base.prisma.variant.findUniqueOrThrow({ where: { id } });
++
++describe('F1.10 — RB1 (RR-1)', () => {
++  it('stock 1, 50 demandes parallèles : 1 active, 49 en file ; réservé = 1', async () => {
++    const { variant } = await uneVariante(1);
++    const gens = await Promise.all(Array.from({ length: 50 }, () => acheteuse()));
++    const r = await Promise.all(
++      gens.map((g) =>
++        reservations.reserver(base.prisma, g.porteur, {
++          variantId: variant.id,
++          quantity: 1,
++          origin: 'catalogue',
++        }),
++      ),
++    );
++    expect(r.filter((x) => x.issue === 'creee')).toHaveLength(1);
++    expect(r.filter((x) => x.issue === 'enFile')).toHaveLength(49);
++    expect((await variante(variant.id)).reservedQuantity).toBe(1);
++    const positions = r.filter((x) => x.issue === 'enFile').map((x) => x.reservation.position);
++    expect(new Set(positions).size).toBe(49);
++  }, 60_000);
++
++  it('inter-canaux : direct et catalogue simultanés sur stock 1 — une seule active', async () => {
++    const { variant } = await uneVariante(1);
++    const [a, b] = await Promise.all([acheteuse(), acheteuse()]);
++    const r = await Promise.all([
++      reservations.reserver(base.prisma, a.porteur, {
++        variantId: variant.id,
++        quantity: 1,
++        origin: 'direct',
++      }),
++      reservations.reserver(base.prisma, b.porteur, {
++        variantId: variant.id,
++        quantity: 1,
++        origin: 'catalogue',
++      }),
++    ]);
++    expect(r.map((x) => x.issue).sort()).toEqual(['creee', 'enFile']);
++  });
++
++  it('somme des actives ≤ stock, sur une suite concurrente aléatoire', async () => {
++    const { variant } = await uneVariante(5);
++    const gens = await Promise.all(Array.from({ length: 12 }, () => acheteuse()));
++    const ops = gens.flatMap((g, i) => [
++      reservations
++        .reserver(base.prisma, g.porteur, {
++          variantId: variant.id,
++          quantity: 1 + (i % 3),
++          origin: 'catalogue',
++        })
++        .then(async (r) => {
++          if (i % 2 === 0) await reservations.annuler(base.prisma, g.porteur, r.reservation.id);
++        })
++        // Seuls les refus métier attendus sont tolérés : une autre erreur
++        // (interblocage, 500) fait échouer le test (revue).
++        .catch((e: unknown) => {
++          const attendu = ['STOCK_INSUFFISANT', 'RESERVATION_TERMINEE'];
++          if (!(e instanceof ErreurMetier && attendu.includes(e.code))) throw e;
++        }),
++    ]);
++    await Promise.all(ops);
++    const v = await variante(variant.id);
++    const actives = await base.prisma.reservation.aggregate({
++      where: { variantId: variant.id, status: 'active' },
++      _sum: { quantity: true },
++    });
++    expect(actives._sum.quantity ?? 0).toBe(v.reservedQuantity);
++    expect(v.reservedQuantity).toBeLessThanOrEqual(v.stockQuantity);
++  }, 60_000);
++});
++
++describe('F1.10 — les règles', () => {
++  it('RR-3 — catalogue 30 min, direct 10 min ; le réglage changé ne touche pas les en-cours', async () => {
++    const { variant } = await uneVariante(3);
++    const [a, b, c] = await Promise.all([acheteuse(), acheteuse(), acheteuse()]);
++    const t = new Date('2026-10-01T10:00:00Z');
++    const ra = await reservations.reserver(
++      base.prisma,
++      a.porteur,
++      { variantId: variant.id, quantity: 1, origin: 'catalogue' },
++      t,
++    );
++    const rb = await reservations.reserver(
++      base.prisma,
++      b.porteur,
++      { variantId: variant.id, quantity: 1, origin: 'direct' },
++      t,
++    );
++    expect(ra.reservation.remainingS).toBe(1800);
++    expect(rb.reservation.remainingS).toBe(600);
++    await base.prisma.setting.update({
++      where: { cle: 'duree_reservation_catalogue_s' },
++      data: { valeur: '60' },
++    });
++    try {
++      const rc = await reservations.reserver(
++        base.prisma,
++        c.porteur,
++        { variantId: variant.id, quantity: 1, origin: 'catalogue' },
++        t,
++      );
++      expect(rc.reservation.remainingS).toBe(60);
++      expect(
++        (await reservations.lire(base.prisma, a.porteur, ra.reservation.id, t)).remainingS,
++      ).toBe(1800);
++    } finally {
++      await base.prisma.setting.update({
++        where: { cle: 'duree_reservation_catalogue_s' },
++        data: { valeur: '1800' },
++      });
++    }
++  });
++
++  it('RR-4 — le même porteur réappuie : 200, la même réservation', async () => {
++    const { variant } = await uneVariante(2);
++    const a = await acheteuse();
++    const r1 = await reserver(a.entetes, variant.id);
++    const r2 = await reserver(a.entetes, variant.id);
++    expect([r1.statusCode, r2.statusCode]).toEqual([201, 200]);
++    expect(r2.json().id).toBe(r1.json().id);
++    expect((await variante(variant.id)).reservedQuantity).toBe(1);
++  });
++
++  it('RR-5 — stock physique insuffisant : 409, rien en file', async () => {
++    const { variant } = await uneVariante(1);
++    const a = await acheteuse();
++    const r = await reserver(a.entetes, variant.id, { quantity: 2 });
++    expect([r.statusCode, r.json().code]).toEqual([409, 'STOCK_INSUFFISANT']);
++    expect(await base.prisma.reservation.count({ where: { variantId: variant.id } })).toBe(0);
++  });
++
++  it('RR-11 — article masqué, boutique gelée, variante archivée : refusé', async () => {
++    const a = await acheteuse();
++    const masque = await uneVariante(2, 'hidden');
++    expect((await reserver(a.entetes, masque.variant.id)).json().code).toBe(
++      'RESERVATION_IMPOSSIBLE',
++    );
++    const gele = await uneVariante(2);
++    await base.prisma.shop.update({ where: { id: gele.shop.id }, data: { salesFrozen: true } });
++    expect((await reserver(a.entetes, gele.variant.id)).json().code).toBe('RESERVATION_IMPOSSIBLE');
++    const archivee = await uneVariante(0);
++    await base.prisma.variant.update({
++      where: { id: archivee.variant.id },
++      data: { archivedAt: new Date() },
++    });
++    expect((await reserver(a.entetes, archivee.variant.id)).json().code).toBe(
++      'RESERVATION_IMPOSSIBLE',
++    );
++    // Revue — une variante inconnue : 404, pas « impossible ».
++    expect((await reserver(a.entetes, crypto.randomUUID())).json().code).toBe('INTROUVABLE');
++    // Revue — un direct inconnu : refusé, pas une 500 de clé étrangère.
++    const ok = await uneVariante(2);
++    const r = await reserver(a.entetes, ok.variant.id, {
++      origin: 'direct',
++      liveStreamId: crypto.randomUUID(),
++    });
++    expect([r.statusCode, r.json().code]).toEqual([409, 'RESERVATION_IMPOSSIBLE']);
++  });
++
++  it('les corps HTTP : 201 active, 202 en file (position 1), 409 avec le disponible', async () => {
++    const { variant } = await uneVariante(1);
++    const [a, b, c] = await Promise.all([acheteuse(), acheteuse(), acheteuse()]);
++    const ra = await reserver(a.entetes, variant.id);
++    expect(ra.statusCode).toBe(201);
++    expect(ra.json()).toMatchObject({ status: 'active', remainingS: 1800, position: null });
++    const rb = await reserver(b.entetes, variant.id);
++    expect(rb.statusCode).toBe(202);
++    expect(rb.json()).toMatchObject({ status: 'queued', remainingS: null, position: 1 });
++    const rc = await reserver(c.entetes, variant.id, { quantity: 2 });
++    expect(rc.statusCode).toBe(409);
++    expect(rc.json()).toMatchObject({ code: 'STOCK_INSUFFISANT' });
++  });
++});
++
++describe('F1.10 — expiration, annulation, file (RR-6, RR-7)', () => {
++  it('le travail expire, rend le stock, sert la file dans l’ordre et prévient', async () => {
++    const { variant } = await uneVariante(1);
++    const [a, b, c] = await Promise.all([acheteuse(), acheteuse(), acheteuse()]);
++    const t0 = new Date('2026-10-01T10:00:00Z');
++    const ra = await reservations.reserver(
++      base.prisma,
++      a.porteur,
++      { variantId: variant.id, quantity: 1, origin: 'catalogue' },
++      t0,
++    );
++    const rb = await reservations.reserver(
++      base.prisma,
++      b.porteur,
++      { variantId: variant.id, quantity: 1, origin: 'catalogue' },
++      t0,
++    );
++    const rc = await reservations.reserver(
++      base.prisma,
++      c.porteur,
++      { variantId: variant.id, quantity: 1, origin: 'catalogue' },
++      t0,
++    );
++    expect([rb.reservation.position, rc.reservation.position]).toEqual([1, 2]);
++    const t1 = new Date(t0.getTime() + 1801_000);
++    expect(await reservations.expirerEchues(base.prisma, t1)).toBeGreaterThanOrEqual(1);
++    expect((await reservations.lire(base.prisma, a.porteur, ra.reservation.id, t1)).status).toBe(
++      'expired',
++    );
++    const servie = await reservations.lire(base.prisma, b.porteur, rb.reservation.id, t1);
++    expect(servie).toMatchObject({ status: 'active', remainingS: 1800 });
++    expect((await reservations.lire(base.prisma, c.porteur, rc.reservation.id, t1)).position).toBe(
++      1,
++    );
++    expect((await variante(variant.id)).reservedQuantity).toBe(1);
++    const n = await base.prisma.notification.findMany({
++      where: { recipientId: { in: [a.u.id, b.u.id] } },
++    });
++    expect(n.map((x) => x.type).sort()).toEqual(['reservation.expiree', 'reservation.servie']);
++  });
++
++  it('paresseuse : lire une réservation échue l’expire aussitôt, sans le travail', async () => {
++    const { variant } = await uneVariante(1);
++    const a = await acheteuse();
++    const t0 = new Date('2026-10-01T10:00:00Z');
++    const r = await reservations.reserver(
++      base.prisma,
++      a.porteur,
++      { variantId: variant.id, quantity: 1, origin: 'direct' },
++      t0,
++    );
++    const l = await reservations.lire(
++      base.prisma,
++      a.porteur,
++      r.reservation.id,
++      new Date(t0.getTime() + 601_000),
++    );
++    expect(l.status).toBe('expired');
++    expect((await variante(variant.id)).reservedQuantity).toBe(0);
++  });
++
++  it('annuler : rendue, file servie ; une seconde fois : RESERVATION_TERMINEE ; celle d’un autre : 404', async () => {
++    const { variant } = await uneVariante(1);
++    const [a, b] = await Promise.all([acheteuse(), acheteuse()]);
++    const ra = (await reserver(a.entetes, variant.id)).json();
++    const rb = (await reserver(b.entetes, variant.id)).json();
++    expect(rb.status).toBe('queued');
++    expect(
++      (
++        await app.inject({
++          method: 'DELETE',
++          url: contrat.PATHS.reservation(ra.id),
++          headers: b.entetes,
++        })
++      ).statusCode,
++    ).toBe(404);
++    const d = await app.inject({
++      method: 'DELETE',
++      url: contrat.PATHS.reservation(ra.id),
++      headers: a.entetes,
++    });
++    expect(d.json().status).toBe('cancelled');
++    expect(
++      (
++        await app.inject({
++          method: 'GET',
++          url: contrat.PATHS.reservation(rb.id),
++          headers: b.entetes,
++        })
++      ).json().status,
++    ).toBe('active');
++    const d2 = await app.inject({
++      method: 'DELETE',
++      url: contrat.PATHS.reservation(ra.id),
++      headers: a.entetes,
++    });
++    expect(d2.json().code).toBe('RESERVATION_TERMINEE');
++  });
++});
++
++describe('F1.10 — la file servie partout (revue)', () => {
++  const prendre = (p: reservations.Porteur, variantId: string, quantity: number, t?: Date) =>
++    reservations.reserver(base.prisma, p, { variantId, quantity, origin: 'catalogue' }, t);
++
++  it('une demande en file annulée libère la suite (la tête trop grosse bloquait)', async () => {
++    const { variant } = await uneVariante(3);
++    const [a, b, c] = await Promise.all([acheteuse(), acheteuse(), acheteuse()]);
++    await prendre(a.porteur, variant.id, 2);
++    const rb = await prendre(b.porteur, variant.id, 2);
++    const rc = await prendre(c.porteur, variant.id, 1);
++    expect([rb.issue, rc.issue]).toEqual(['enFile', 'enFile']);
++    await reservations.annuler(base.prisma, b.porteur, rb.reservation.id);
++    expect(await reservations.lire(base.prisma, c.porteur, rc.reservation.id)).toMatchObject({
++      status: 'active',
++    });
++    expect((await variante(variant.id)).reservedQuantity).toBe(3);
++  });
++
++  it('une entrée en stock sert la file dans la même transaction', async () => {
++    const { variant } = await uneVariante(1);
++    const [a, b] = await Promise.all([acheteuse(), acheteuse()]);
++    await prendre(a.porteur, variant.id, 1);
++    const rb = await prendre(b.porteur, variant.id, 1);
++    await base.prisma.$transaction((tx) => stock.entree(tx, variant.id, 1, a.u.id, 'grille'));
++    expect(await reservations.lire(base.prisma, b.porteur, rb.reservation.id)).toMatchObject({
++      status: 'active',
++    });
++  });
++
++  it('le stock baisse : la tête qui ne tiendra plus jamais est annulée, la suite servie', async () => {
++    const { variant } = await uneVariante(3);
++    const [a, b, c] = await Promise.all([acheteuse(), acheteuse(), acheteuse()]);
++    await prendre(a.porteur, variant.id, 1);
++    const rb = await prendre(b.porteur, variant.id, 3);
++    const rc = await prendre(c.porteur, variant.id, 1);
++    expect(rb.issue).toBe('enFile');
++    await base.prisma.$transaction((tx) => stock.ajuster(tx, variant.id, 2, a.u.id));
++    expect((await reservations.lire(base.prisma, b.porteur, rb.reservation.id)).status).toBe(
++      'cancelled',
++    );
++    expect((await reservations.lire(base.prisma, c.porteur, rc.reservation.id)).status).toBe(
++      'active',
++    );
++  });
++
++  it('une demande en file trop ancienne est abandonnée', async () => {
++    const { variant } = await uneVariante(1);
++    const [a, b] = await Promise.all([acheteuse(), acheteuse()]);
++    const t0 = new Date('2026-10-01T10:00:00Z');
++    await prendre(a.porteur, variant.id, 1, t0);
++    const rb = await prendre(b.porteur, variant.id, 1, t0);
++    // 2 h plus tard : la première a expiré depuis longtemps, mais la demande
++    // en file a dépassé son plafond — abandonnée AVANT que la file soit
++    // servie, la pièce ne lui revient pas.
++    const l = await reservations.lire(
++      base.prisma,
++      b.porteur,
++      rb.reservation.id,
++      new Date(t0.getTime() + 7201_000),
++    );
++    expect(l.status).toBe('expired');
++  });
++});
++
++describe('F1.10 — suspension et consommation (RR-8, RR-9)', () => {
++  it('suspendre fige ; reprendre repousse l’échéance de l’écart exact ; suspendue, elle n’expire pas', async () => {
++    const { variant } = await uneVariante(1);
++    const a = await acheteuse();
++    const t0 = new Date('2026-10-01T10:00:00Z');
++    const r = await reservations.reserver(
++      base.prisma,
++      a.porteur,
++      { variantId: variant.id, quantity: 1, origin: 'direct' },
++      t0,
++    );
++    const t1 = new Date(t0.getTime() + 100_000);
++    await base.prisma.$transaction((tx) => reservations.suspendre(tx, r.reservation.id, t1));
++    const t2 = new Date(t0.getTime() + 900_000); // 800 s suspendue, sous le plafond de 900
++    await reservations.expirerEchues(base.prisma, t2);
++    const figee = await reservations.lire(base.prisma, a.porteur, r.reservation.id, t2);
++    expect(figee).toMatchObject({ status: 'active', suspended: true, remainingS: 500 });
++    await base.prisma.$transaction((tx) => reservations.reprendre(tx, r.reservation.id, t2));
++    const reprise = await reservations.lire(base.prisma, a.porteur, r.reservation.id, t2);
++    expect(reprise).toMatchObject({ suspended: false, remainingS: 500 });
++  });
++
++  it('suspendue : ne s’annule pas (paiement en cours) ; au-delà du plafond, expire quand même', async () => {
++    const { variant } = await uneVariante(1);
++    const a = await acheteuse();
++    const r = (await reserver(a.entetes, variant.id)).json();
++    const t1 = new Date();
++    await base.prisma.$transaction((tx) => reservations.suspendre(tx, r.id, t1));
++    const d = await app.inject({
++      method: 'DELETE',
++      url: contrat.PATHS.reservation(r.id),
++      headers: a.entetes,
++    });
++    expect([d.statusCode, d.json().code]).toEqual([409, 'RESERVATION_EN_PAIEMENT']);
++    const l = await reservations.lire(
++      base.prisma,
++      a.porteur,
++      r.id,
++      new Date(t1.getTime() + 901_000),
++    );
++    expect(l.status).toBe('expired');
++    expect((await variante(variant.id)).reservedQuantity).toBe(0);
++  });
++
++  it('reprendre une réservation qui n’est plus suspendue ni active : RESERVATION_TERMINEE', async () => {
++    const { variant } = await uneVariante(1);
++    const a = await acheteuse();
++    const r = await reservations.reserver(base.prisma, a.porteur, {
++      variantId: variant.id,
++      quantity: 1,
++      origin: 'catalogue',
++    });
++    await reservations.annuler(base.prisma, a.porteur, r.reservation.id);
++    await expect(
++      base.prisma.$transaction((tx) => reservations.reprendre(tx, r.reservation.id)),
++    ).rejects.toMatchObject({ code: 'RESERVATION_TERMINEE' });
++  });
++
++  it('consommer : consumed, stock et réservé baissent, mouvement sale ; échue : refusée', async () => {
++    const { variant } = await uneVariante(3);
++    const a = await acheteuse();
++    const r = await reservations.reserver(base.prisma, a.porteur, {
++      variantId: variant.id,
++      quantity: 2,
++      origin: 'catalogue',
++    });
++    await base.prisma.$transaction((tx) => reservations.consommer(tx, r.reservation.id, a.u.id));
++    expect(await variante(variant.id)).toMatchObject({ stockQuantity: 1, reservedQuantity: 0 });
++    const mv = await base.prisma.stockMovement.findMany({ where: { variantId: variant.id } });
++    expect(mv).toMatchObject([{ type: 'sale', quantityDelta: -2 }]);
++    const b = await acheteuse();
++    const t0 = new Date('2026-10-01T10:00:00Z');
++    const rb = await reservations.reserver(
++      base.prisma,
++      b.porteur,
++      { variantId: variant.id, quantity: 1, origin: 'direct' },
++      t0,
++    );
++    await expect(
++      base.prisma.$transaction((tx) =>
++        reservations.consommer(tx, rb.reservation.id, null, new Date(t0.getTime() + 700_000)),
++      ),
++    ).rejects.toMatchObject({ code: 'RESERVATION_TERMINEE' });
++  });
++});
++
++describe('F1.10 — invitée (F0.10)', () => {
++  it('réserve, lit, annule avec sa session ; sans rien : 401', async () => {
++    const { variant } = await uneVariante(1);
++    const { jeton } = await creerSessionInvitee(base.prisma);
++    const entetes = { 'x-guest-session': jeton };
++    const r = await reserver(entetes, variant.id);
++    expect(r.statusCode).toBe(201);
++    const id = r.json().id;
++    expect(
++      (
++        await app.inject({ method: 'GET', url: contrat.PATHS.reservation(id), headers: entetes })
++      ).json().status,
++    ).toBe('active');
++    expect(
++      (
++        await app.inject({ method: 'DELETE', url: contrat.PATHS.reservation(id), headers: entetes })
++      ).json().status,
++    ).toBe('cancelled');
++    expect((await reserver({}, variant.id)).statusCode).toBe(401);
++  });
++
++  it('la même clé rejouée par un autre porteur ne rend pas la réservation du premier', async () => {
++    const { variant } = await uneVariante(2);
++    const [a, b] = await Promise.all([acheteuse(), acheteuse()]);
++    const k = crypto.randomUUID();
++    const payload = { variantId: variant.id, origin: 'catalogue' };
++    await app.inject({
++      method: 'POST',
++      url: contrat.PATHS.reservations,
++      headers: { ...a.entetes, 'idempotency-key': k },
++      payload,
++    });
++    const r = await app.inject({
++      method: 'POST',
++      url: contrat.PATHS.reservations,
++      headers: { ...b.entetes, 'idempotency-key': k },
++      payload,
++    });
++    expect(r.statusCode).toBe(422);
++  });
++
++  it('une invitée ne voit pas la réservation d’un compte : 404', async () => {
++    const { variant } = await uneVariante(1);
++    const a = await acheteuse();
++    const r = (await reserver(a.entetes, variant.id)).json();
++    const { jeton } = await creerSessionInvitee(base.prisma);
++    const g = await app.inject({
++      method: 'GET',
++      url: contrat.PATHS.reservation(r.id),
++      headers: { 'x-guest-session': jeton },
++    });
++    expect(g.statusCode).toBe(404);
++  });
++
++  it('rattachement : la réservation invitée ne passe pas sur une variante où le compte a déjà la sienne (RR-4)', async () => {
++    const double = await uneVariante(2);
++    const seule = await uneVariante(1);
++    const a = await acheteuse();
++    const { jeton } = await creerSessionInvitee(base.prisma);
++    const entetes = { 'x-guest-session': jeton };
++    await reserver(a.entetes, double.variant.id);
++    await reserver(entetes, double.variant.id);
++    await reserver(entetes, seule.variant.id);
++    expect(await rattacherInvite(base.prisma, jeton, a.u.id)).toBe(1);
++    const vivantes = await base.prisma.reservation.groupBy({
++      by: ['variantId'],
++      where: { userId: a.u.id, status: { in: ['active', 'queued'] } },
++      _count: true,
++    });
++    expect(vivantes.map((x) => x._count)).toEqual([1, 1]);
++  });
++});
+diff --git a/docs/specs/F1.10-reservation.md b/docs/specs/F1.10-reservation.md
+index 632220e..efa1d21 100644
+--- a/docs/specs/F1.10-reservation.md
++++ b/docs/specs/F1.10-reservation.md
+@@ -148,3 +148,24 @@ variante. Tests : `test/reservation-schema.test.ts` (3).
+ **Design (#60).** `docs/design/F1.10-reservation.md` : minuteur en quatre
+ états (réservé, urgent, suspendu sans chiffres, expiré avec « Reprendre »),
+ carte de file, message de rupture, annonces au lecteur d'écran par minute.
++
++**Backend (#61).**
++- `stock/reservations.ts` : `verrouiller` (variante `FOR UPDATE OF v`, et
++  « vendable » : active, article en ligne et vivant, boutique vivante non
++  gelée), `expirerVariante` (un `UPDATE … RETURNING` des actives échues,
++  réservé rendu, porteurs prévenus, file servie), `servirFile` (dans
++  l'ordre du rang, **la tête bloque la suite**), `vue` (reste et position
++  calculés), puis `reserver`, `lire` (expiration paresseuse), `annuler`,
++  `expirerEchues` (variantes `SKIP LOCKED`), `suspendre`, `reprendre`,
++  `consommer` (réservé et stock baissent, mouvement `sale`,
++  `reference = reservation:<id>`). Ordre des verrous partout : la variante,
++  puis ses réservations.
++- Durées lues dans `setting` (`duree_reservation_<origine>_s`), repli 1800 /
++  600.
++- Routes (`INVITE`) : `POST /reservations` (idempotente — la clé est liée au
++  porteur, une clé rejouée par un autre est refusée), `GET` et `DELETE
++  /reservations/:id` ; débit 30 par minute et par porteur ; `main.ts` les
++  enregistre ; travail `expiration-reservation` toutes les 5 s dans
++  `travailleurs.ts`.
++- Tests : `test/reservation.test.ts` (14) — dont RB1 à 50 demandes
++  parallèles, inter-canaux, suite concurrente aléatoire.
+diff --git a/packages/contracts/src/exploitation.ts b/packages/contracts/src/exploitation.ts
+index bb3dc24..f6684aa 100644
+--- a/packages/contracts/src/exploitation.ts
++++ b/packages/contracts/src/exploitation.ts
+@@ -53,6 +53,25 @@ export const PARAMETERS = [
+     description: "Durée d'une réservation prise pendant un direct, en secondes.",
+     source: 'F1.10 · R-S6',
+   },
++  {
++    key: 'duree_max_suspension_s',
++    type: 'duration_s',
++    default: '900',
++    min: 120,
++    max: 3600,
++    description:
++      'Au-delà, une réservation suspendue (attente de paiement) expire quand même, en secondes.',
++    source: 'F1.10 · R-S5, revue — un paiement abandonné ne bloque pas le stock pour toujours',
++  },
++  {
++    key: 'duree_max_file_s',
++    type: 'duration_s',
++    default: '7200',
++    min: 600,
++    max: 86400,
++    description: "Au-delà, une demande en file d'attente est abandonnée, en secondes.",
++    source: 'F1.10 · R-S7, revue — une acheteuse partie ne reçoit pas la pièce deux heures après',
++  },
+ 
+   // ── Commission ──────────────────────────────────────────────────────────
+   {
+diff --git a/packages/i18n/src/messages.ts b/packages/i18n/src/messages.ts
+index 87b1c38..b34ce7d 100644
+--- a/packages/i18n/src/messages.ts
++++ b/packages/i18n/src/messages.ts
+@@ -71,6 +71,7 @@ const EN = {
+   'error.stock_insufficient': 'Sorry, only {available} left.',
+   'error.reservation_unavailable': 'This item cannot be reserved right now.',
+   'error.reservation_over': 'This reservation is already over.',
++  'error.reservation_paying': 'A payment is under way: cannot cancel.',
+   'notification.reservation_expired.title': 'Your reservation has expired',
+   'notification.reservation_expired.body': '{article} may still be available.',
+   'notification.reservation_yours.title': 'It is yours',
+@@ -182,6 +183,7 @@ const FR: Messages = {
+   'error.stock_insufficient': 'Désolé, plus que {available}.',
+   'error.reservation_unavailable': 'Impossible de réserver cet article.',
+   'error.reservation_over': 'Cette réservation est terminée.',
++  'error.reservation_paying': 'Paiement en cours : pas d’annulation.',
+   'notification.reservation_expired.title': 'Réservation expirée',
+   'notification.reservation_expired.body': '{article} est peut-être encore là.',
+   'notification.reservation_yours.title': 'C’est pour vous',
+@@ -290,6 +292,7 @@ const MG: Messages = {
+   'error.stock_insufficient': 'Miala tsiny, {available} sisa.',
+   'error.reservation_unavailable': 'Tsy azo tehirizina izao.',
+   'error.reservation_over': 'Tapitra ity fitehirizana ity.',
++  'error.reservation_paying': 'Eo am-pandoavana : tsy foanana.',
+   'notification.reservation_expired.title': 'Lany fotoana',
+   'notification.reservation_expired.body': 'Mety mbola misy {article}.',
+   'notification.reservation_yours.title': 'Anao io',
+-- 
+2.43.0
+

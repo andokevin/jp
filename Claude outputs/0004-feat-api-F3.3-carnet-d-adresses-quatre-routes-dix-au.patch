@@ -1,0 +1,1006 @@
+From a2641219291c250fcbd5d5728950232e1355c11d Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 21:15:02 +0300
+Subject: [PATCH 4/5] =?UTF-8?q?feat(api):=20F3.3=20=E2=80=94=20carnet=20d'?=
+ =?UTF-8?q?adresses=20:=20quatre=20routes,=20dix=20au=20plus=20sous=20verr?=
+ =?UTF-8?q?ou,=20priv=C3=A9=20(#146)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Retenu :
+- contrat `address` : bornes écrites une fois (celles des CHECK), schéma
+  d'entrée strict (un code postal est un 400), numéro normalisé à la
+  réception, repères vides rendus à null, patch où null efface ;
+  `champsFautifsAdresse` pour que le formulaire refuse à la frappe ce que
+  le serveur refuserait ;
+- le plafond de dix sous `FOR UPDATE` sur app_user : compter puis insérer
+  dans la même transaction, dix ajouts simultanés à neuf n'en laissent
+  passer qu'un ;
+- modification par `updateMany` conditionnée au titulaire et à
+  `deleted_at IS NULL` : une suppression concurrente ne ressuscite rien ;
+- suppression douce et rejouable (204 deux fois) ; l'adresse d'un autre,
+  une supprimée, un identifiant mal formé : 404 ;
+- `estUuid` déplacé en plateforme, puisque livraison s'en sert aussi.
+
+Écarté :
+- un verrou consultatif (pg_advisory_xact_lock) : la ligne du compte existe
+  déjà et se verrouille sans clé à inventer ;
+- 403 pour l'adresse d'un autre : il dirait qu'elle existe (RD-5) ;
+- une clé d'idempotence sur DELETE : le rejeu est déjà sans effet.
+
+Revue : longueurs comptées en caractères comme char_length (un « 🏠 »
+faisait 500) ; la clé d'idempotence liée à son compte (rejouée par un
+autre, elle rendait l'adresse du premier) ; modifier en une seule
+écriture conditionnée.
+
+Closes #146
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/api-adresses.md                    |  10 +
+ apps/api/src/main.ts                          |   2 +
+ apps/api/src/modules/catalogue/articles.ts    |   2 +-
+ apps/api/src/modules/catalogue/boutique.ts    |   2 +-
+ apps/api/src/modules/catalogue/vitrine.ts     |   2 +-
+ apps/api/src/modules/livraison/adresses.ts    | 126 +++++++++++
+ apps/api/src/modules/livraison/erreurs.ts     |   9 +-
+ apps/api/src/modules/livraison/routes.ts      |  98 +++++++-
+ apps/api/src/plateforme/idempotence.ts        |   6 +
+ .../{modules/catalogue => plateforme}/uuid.ts |   2 +-
+ apps/api/test/adresses.test.ts                | 214 ++++++++++++++++++
+ apps/api/test/identite-erreurs.test.ts        |   3 +
+ apps/api/test/plateforme.test.ts              |  17 ++
+ docs/specs/F3.3-adresses.md                   |  19 ++
+ packages/contracts/src/address.test.ts        |  86 +++++++
+ packages/contracts/src/address.ts             | 138 +++++++++++
+ packages/contracts/src/index.ts               |   1 +
+ packages/i18n/src/messages.ts                 |   3 +
+ 18 files changed, 734 insertions(+), 6 deletions(-)
+ create mode 100644 .changeset/api-adresses.md
+ create mode 100644 apps/api/src/modules/livraison/adresses.ts
+ rename apps/api/src/{modules/catalogue => plateforme}/uuid.ts (76%)
+ create mode 100644 apps/api/test/adresses.test.ts
+ create mode 100644 packages/contracts/src/address.test.ts
+ create mode 100644 packages/contracts/src/address.ts
+
+diff --git a/.changeset/api-adresses.md b/.changeset/api-adresses.md
+new file mode 100644
+index 0000000..6b96bda
+--- /dev/null
++++ b/.changeset/api-adresses.md
+@@ -0,0 +1,10 @@
++---
++'@jp/contracts': minor
++'@jp/i18n': minor
++'@jp/api': minor
++---
++
++# F3.3 — carnet d'adresses (API)
++
++Issue #146. Contrat `address`, routes `/moi/adresses`, dix adresses au plus
++sous verrou du compte, suppression douce, 404 pour l'adresse d'un autre.
+diff --git a/apps/api/src/main.ts b/apps/api/src/main.ts
+index c4a0094..4d493f6 100644
+--- a/apps/api/src/main.ts
++++ b/apps/api/src/main.ts
+@@ -26,6 +26,7 @@ import {
+ import { enregistrerRoutes } from './modules/identite/routes.js';
+ import { enregistrerRoutesCatalogue } from './modules/catalogue/routes.js';
+ import { enregistrerRoutesReservation } from './modules/stock/routes.js';
++import { enregistrerRoutesLivraison } from './modules/livraison/routes.js';
+ import { enregistrerMedias, stockageDisque } from './plateforme/stockage.js';
+ import {
+   creerVerificateurGoogle,
+@@ -174,6 +175,7 @@ const app = await creerServeur({
+     enregistrerRoutes(fastify, prisma, verification, limiteur, verificateurGoogle);
+     enregistrerRoutesCatalogue(fastify, prisma, stockage, limiteur);
+     enregistrerRoutesReservation(fastify, prisma, limiteur);
++    enregistrerRoutesLivraison(fastify, prisma, limiteur);
+     enregistrerMedias(fastify, MEDIAS_DOSSIER);
+   },
+ });
+diff --git a/apps/api/src/modules/catalogue/articles.ts b/apps/api/src/modules/catalogue/articles.ts
+index a4591ff..2f77fb3 100644
+--- a/apps/api/src/modules/catalogue/articles.ts
++++ b/apps/api/src/modules/catalogue/articles.ts
+@@ -13,7 +13,7 @@ import { enPage } from '../../plateforme/pagination.js';
+ import type { Stockage } from '../../plateforme/stockage.js';
+ import { ERREURS } from './erreurs.js';
+ import { urlsPhoto } from './photos.js';
+-import { estUuid } from './uuid.js';
++import { estUuid } from '../../plateforme/uuid.js';
+ import { fixerGrille } from './variantes.js';
+ 
+ /** Ce que la fiche lit en base — une seule forme, pour `lire` et `lister`. */
+diff --git a/apps/api/src/modules/catalogue/boutique.ts b/apps/api/src/modules/catalogue/boutique.ts
+index 01b0278..c40e857 100644
+--- a/apps/api/src/modules/catalogue/boutique.ts
++++ b/apps/api/src/modules/catalogue/boutique.ts
+@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
+ import { article as contrat } from '@jp/contracts';
+ import type { PrismaClient } from '../../genere/prisma/client.js';
+ import { ERREURS } from './erreurs.js';
+-import { estUuid } from './uuid.js';
++import { estUuid } from '../../plateforme/uuid.js';
+ 
+ /** D1 — écrite dans le contrat : l'écran d'ouverture montre le même lien. */
+ export const slugDe = contrat.slugDe;
+diff --git a/apps/api/src/modules/catalogue/vitrine.ts b/apps/api/src/modules/catalogue/vitrine.ts
+index 33271a7..c51c364 100644
+--- a/apps/api/src/modules/catalogue/vitrine.ts
++++ b/apps/api/src/modules/catalogue/vitrine.ts
+@@ -14,7 +14,7 @@ import { resumeBoutique, SELECT_RESUME_BOUTIQUE } from '../identite/index.js';
+ import { mesuresDe } from './articles.js';
+ import { ERREURS } from './erreurs.js';
+ import { urlsPhoto } from './photos.js';
+-import { estUuid } from './uuid.js';
++import { estUuid } from '../../plateforme/uuid.js';
+ 
+ /**
+  * Une URL affichable : `https` seulement (une valeur saisie ne devient pas
+diff --git a/apps/api/src/modules/livraison/adresses.ts b/apps/api/src/modules/livraison/adresses.ts
+new file mode 100644
+index 0000000..af0d80d
+--- /dev/null
++++ b/apps/api/src/modules/livraison/adresses.ts
+@@ -0,0 +1,126 @@
++/**
++ * Livraison — le carnet d'adresses (F3.3)
++ *
++ * Spec : docs/specs/F3.3-adresses.md. Chaque fonction prend le compte de la
++ * requête : **une adresse n'est lue, modifiée ou supprimée que par son
++ * titulaire** (RD-5). Celle d'un autre compte, comme une adresse supprimée,
++ * répond 404 — on ne dit pas qu'elle existe.
++ */
++import { address as contrat } from '@jp/contracts';
++import type { Prisma, PrismaClient } from '../../genere/prisma/client.js';
++import { erreurs } from '../../plateforme/erreurs.js';
++import { estUuid } from '../../plateforme/uuid.js';
++import { ERREURS } from './erreurs.js';
++
++type Ligne = {
++  id: string;
++  libelle: string;
++  quartier: string;
++  reperes: string | null;
++  telephoneDestinataire: string | null;
++  creeLe: Date;
++};
++
++const CHAMPS = {
++  id: true,
++  libelle: true,
++  quartier: true,
++  reperes: true,
++  telephoneDestinataire: true,
++  creeLe: true,
++} as const;
++
++const vue = (l: Ligne): contrat.Address => ({
++  id: l.id,
++  label: l.libelle,
++  neighborhood: l.quartier,
++  landmarks: l.reperes,
++  recipientPhone: l.telephoneDestinataire,
++  createdAt: l.creeLe.toISOString(),
++});
++
++/** Le verrou tenu le temps de compter et d'insérer (D3). */
++const OPTIONS_TX = { maxWait: 5_000, timeout: 10_000 } as const;
++
++/** D1 — les vivantes, les plus récentes d'abord (index `address_carnet_idx`). */
++export async function lister(db: PrismaClient, userId: string): Promise<contrat.AddressBook> {
++  const lignes = await db.address.findMany({
++    where: { userId, supprimeeLe: null },
++    orderBy: [{ creeLe: 'desc' }, { id: 'desc' }],
++    select: CHAMPS,
++  });
++  return { items: lignes.map(vue), max: contrat.ADDRESS_MAX };
++}
++
++/**
++ * RD-2, D3 — le compte est verrouillé (`FOR UPDATE` sur `app_user`) avant de
++ * compter : deux ajouts simultanés à neuf attendent l'un l'autre, le second
++ * compte dix et reçoit 409.
++ */
++export async function creer(
++  db: PrismaClient,
++  userId: string,
++  saisie: contrat.AddressInputParsed,
++): Promise<contrat.Address> {
++  return db.$transaction(async (tx) => {
++    await verrouillerCompte(tx, userId);
++    const n = await tx.address.count({ where: { userId, supprimeeLe: null } });
++    if (n >= contrat.ADDRESS_MAX) throw ERREURS.ADRESSES_TROP_NOMBREUSES(contrat.ADDRESS_MAX);
++    const l = await tx.address.create({
++      data: {
++        userId,
++        libelle: saisie.label,
++        quartier: saisie.neighborhood,
++        reperes: saisie.landmarks ?? null,
++        telephoneDestinataire: saisie.recipientPhone ?? null,
++      },
++      select: CHAMPS,
++    });
++    return vue(l);
++  }, OPTIONS_TX);
++}
++
++/** RD-4 — modifie l'adresse du carnet ; une commande passée l'aura figée (F3.7). */
++export async function modifier(
++  db: PrismaClient,
++  userId: string,
++  id: string,
++  patch: contrat.AddressPatchParsed,
++): Promise<contrat.Address> {
++  if (!estUuid(id)) throw erreurs.introuvable();
++  const data: Prisma.AddressUpdateManyMutationInput = {};
++  if (patch.label !== undefined) data.libelle = patch.label;
++  if (patch.neighborhood !== undefined) data.quartier = patch.neighborhood;
++  if (patch.landmarks !== undefined) data.reperes = patch.landmarks;
++  if (patch.recipientPhone !== undefined) data.telephoneDestinataire = patch.recipientPhone;
++  // `updateMany` garde les conditions du titulaire et de la vie de la ligne
++  // DANS l'écriture : l'adresse d'un autre, une supprimée — même entre-temps —
++  // laissent 0 ligne touchée, donc 404 ; rien n'est ressuscité.
++  const r = await db.address.updateMany({
++    where: { id, userId, supprimeeLe: null },
++    data,
++  });
++  if (r.count === 0) throw erreurs.introuvable();
++  const l = await db.address.findUniqueOrThrow({ where: { id }, select: CHAMPS });
++  return vue(l);
++}
++
++/**
++ * RD-3 — masquer, pas effacer : une commande qui la cite la garde lisible.
++ * Rejouable : une adresse du compte déjà supprimée répond comme la première
++ * fois (204), sans rien réécrire.
++ */
++export async function supprimer(db: PrismaClient, userId: string, id: string): Promise<void> {
++  if (!estUuid(id)) throw erreurs.introuvable();
++  const l = await db.address.findFirst({ where: { id, userId }, select: { supprimeeLe: true } });
++  if (!l) throw erreurs.introuvable();
++  if (l.supprimeeLe) return;
++  await db.address.updateMany({
++    where: { id, userId, supprimeeLe: null },
++    data: { supprimeeLe: new Date() },
++  });
++}
++
++async function verrouillerCompte(tx: Prisma.TransactionClient, userId: string): Promise<void> {
++  await tx.$queryRaw`SELECT 1 FROM app_user WHERE id = ${userId}::uuid FOR UPDATE`;
++}
+diff --git a/apps/api/src/modules/livraison/erreurs.ts b/apps/api/src/modules/livraison/erreurs.ts
+index 6bc062b..1b26375 100644
+--- a/apps/api/src/modules/livraison/erreurs.ts
++++ b/apps/api/src/modules/livraison/erreurs.ts
+@@ -5,7 +5,14 @@
+  * Jamais de message générique : « code invalide » sans motif est un défaut,
+  * pas une simplification.
+  */
++import { ErreurMetier } from '../../plateforme/erreurs.js';
+ 
+-export const ERREURS = {} as const satisfies Record<string, string>;
++export const ERREURS = {
++  /** F3.3 (RD-2) — le carnet est plein : en supprimer une pour en ajouter. */
++  ADRESSES_TROP_NOMBREUSES: (max: number) =>
++    new ErreurMetier('ADRESSES_TROP_NOMBREUSES', 409, 'error.addresses_too_many', {
++      variables: { max },
++    }),
++} as const;
+ 
+ export type CodeErreur = keyof typeof ERREURS;
+diff --git a/apps/api/src/modules/livraison/routes.ts b/apps/api/src/modules/livraison/routes.ts
+index 50f1bbe..bc68dfb 100644
+--- a/apps/api/src/modules/livraison/routes.ts
++++ b/apps/api/src/modules/livraison/routes.ts
+@@ -3,7 +3,103 @@
+  *
+  * Validation Zod depuis `@jp/contracts`. **Aucune logique métier ici** :
+  * une route lit la requête, appelle le service, met en forme la réponse.
++ *
++ * F3.3 — le carnet d'adresses : compte requis (défaut de la liste blanche,
++ * `plateforme/acces.ts`) ; le titulaire est toujours celui de la requête.
+  */
++import type { FastifyInstance, FastifyRequest } from 'fastify';
++import type { z } from 'zod';
++import { HEADERS, idempotencyKeySchema, address as contrat } from '@jp/contracts';
++import type { PrismaClient } from '../../genere/prisma/client.js';
++import { exigerIdentite } from '../../plateforme/auth.js';
++import { Limiteur, REGLES } from '../../plateforme/debit.js';
++import { champsFautifs, erreurs } from '../../plateforme/erreurs.js';
++import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
++import * as adresses from './adresses.js';
+ 
+ /** Les routes du domaine. Remplies au fil des fonctionnalités. */
+-export const routes = [] as const;
++export const routes = [
++  { methode: 'GET', chemin: '/moi/adresses', quoi: 'Mon carnet d’adresses (F3.3)' },
++  { methode: 'POST', chemin: '/moi/adresses', quoi: 'Ajouter une adresse (F3.3)' },
++  { methode: 'PATCH', chemin: '/moi/adresses/:id', quoi: 'Modifier une adresse (F3.3)' },
++  { methode: 'DELETE', chemin: '/moi/adresses/:id', quoi: 'Supprimer une adresse (F3.3)' },
++] as const;
++
++function lireCle(req: FastifyRequest): string {
++  const brut = req.headers[HEADERS.idempotency.toLowerCase()];
++  const parse = idempotencyKeySchema.safeParse(typeof brut === 'string' ? brut : undefined);
++  if (!parse.success) throw erreurs.cleIdempotenceManquante();
++  return parse.data;
++}
++
++function valider<S extends z.ZodType>(schema: S, corps: unknown): z.output<S> {
++  const r = schema.safeParse(corps);
++  if (!r.success) throw erreurs.requeteInvalide(champsFautifs(r.error.issues, 'address'));
++  return r.data;
++}
++
++export function enregistrerRoutesLivraison(
++  app: FastifyInstance,
++  db: PrismaClient,
++  limiteur: Limiteur = new Limiteur(),
++): void {
++  const ecrire = async (req: FastifyRequest) => {
++    const identite = exigerIdentite(req.identite);
++    const verdict = await limiteur.verifier(`adresse:${identite.userId}`, REGLES.ecriture);
++    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
++    return identite;
++  };
++
++  app.get(contrat.PATHS.adresses, async (req, reply) => {
++    const identite = exigerIdentite(req.identite);
++    return reply.code(200).send(await adresses.lister(db, identite.userId));
++  });
++
++  app.post(contrat.PATHS.adresses, async (req, reply) => {
++    const identite = await ecrire(req);
++    const r = await executerUneSeuleFois(
++      db,
++      {
++        cle: lireCle(req),
++        methode: 'POST',
++        chemin: contrat.PATHS.adresses,
++        corps: req.body,
++        utilisateurId: identite.userId,
++      },
++      async () => {
++        const saisie = valider(contrat.AddressInputSchema, req.body);
++        return { status: 201, corps: await adresses.creer(db, identite.userId, saisie) };
++      },
++    );
++    return reply.code(r.status).send(r.corps);
++  });
++
++  app.patch('/moi/adresses/:id', async (req, reply) => {
++    const identite = await ecrire(req);
++    const { id } = req.params as { id: string };
++    const r = await executerUneSeuleFois(
++      db,
++      {
++        cle: lireCle(req),
++        methode: 'PATCH',
++        chemin: contrat.PATHS.adresse(id),
++        corps: req.body,
++        utilisateurId: identite.userId,
++      },
++      async () => {
++        const patch = valider(contrat.AddressPatchSchema, req.body);
++        return { status: 200, corps: await adresses.modifier(db, identite.userId, id, patch) };
++      },
++    );
++    return reply.code(r.status).send(r.corps);
++  });
++
++  // DELETE sans clé d'idempotence : supprimer deux fois ne fait rien de plus
++  // (RD-3, rejouable).
++  app.delete('/moi/adresses/:id', async (req, reply) => {
++    const identite = await ecrire(req);
++    const { id } = req.params as { id: string };
++    await adresses.supprimer(db, identite.userId, id);
++    return reply.code(204).send();
++  });
++}
+diff --git a/apps/api/src/plateforme/idempotence.ts b/apps/api/src/plateforme/idempotence.ts
+index 4c88308..cc85533 100644
+--- a/apps/api/src/plateforme/idempotence.ts
++++ b/apps/api/src/plateforme/idempotence.ts
+@@ -82,6 +82,12 @@ export async function executerUneSeuleFois(
+     const existante = await db.idempotencyKey.findUnique({ where: { key: params.cle } });
+     if (!existante) throw erreurs.conflit();
+ 
++    // Revue F3.3 — la clé appartient à son compte : rejouée par un autre
++    // avec le même corps (même chemin `/moi/adresses` pour tous), elle ne
++    // doit pas rendre la réponse du premier — son adresse, son numéro.
++    if ((existante.userId ?? null) !== (params.utilisateurId ?? null)) {
++      throw erreurs.cleIdempotenceReutilisee();
++    }
+     if (existante.requestFingerprint !== trace) {
+       // Le pire cas : même clé, requête différente. On refuse plutôt que de
+       // rendre la réponse d'une autre opération.
+diff --git a/apps/api/src/modules/catalogue/uuid.ts b/apps/api/src/plateforme/uuid.ts
+similarity index 76%
+rename from apps/api/src/modules/catalogue/uuid.ts
+rename to apps/api/src/plateforme/uuid.ts
+index 51a8f22..efd1242 100644
+--- a/apps/api/src/modules/catalogue/uuid.ts
++++ b/apps/api/src/plateforme/uuid.ts
+@@ -1,5 +1,5 @@
+ /**
+- * Catalogue — la forme d'un uuid, écrite une fois (revue F1.11). Insensible à
++ * La forme d'un uuid, écrite une fois (revue F1.11 ; plateforme depuis F3.3). Insensible à
+  * la casse, comme le `CHECK shop_slug_pas_uuid` : un identifiant en
+  * majuscules reste un identifiant, et un slug ne peut pas en avoir la forme.
+  */
+diff --git a/apps/api/test/adresses.test.ts b/apps/api/test/adresses.test.ts
+new file mode 100644
+index 0000000..58ea221
+--- /dev/null
++++ b/apps/api/test/adresses.test.ts
+@@ -0,0 +1,214 @@
++/** F3.3 — le carnet d'adresses de livraison. Spec : docs/specs/F3.3-adresses.md §5 */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import type { FastifyInstance } from 'fastify';
++import { address as contrat } from '@jp/contracts';
++import { creerServeur } from '../src/plateforme/serveur.js';
++import { Limiteur } from '../src/plateforme/debit.js';
++import { ErreurMetier } from '../src/plateforme/erreurs.js';
++import { enregistrerRoutesLivraison } from '../src/modules/livraison/routes.js';
++import * as adresses from '../src/modules/livraison/adresses.js';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++import { enTeteBearer, ouvrirUneSession, unEmailNeuf } from './fixtures.js';
++
++let base: BaseDeTest;
++let app: FastifyInstance;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++  app = await creerServeur({
++    db: base.prisma,
++    journaux: false,
++    modules: (f, db) => enregistrerRoutesLivraison(f, db, new Limiteur()),
++  });
++  await app.ready();
++});
++
++afterAll(async () => {
++  await app?.close();
++  await base?.arreter();
++});
++
++const cle = () => ({ 'idempotency-key': crypto.randomUUID() });
++
++async function titulaire() {
++  const u = await base.prisma.user.create({ data: { email: unEmailNeuf('adr') } });
++  const s = await ouvrirUneSession(base.prisma, u.id);
++  return { id: u.id, entetes: enTeteBearer(s.jetonAcces) };
++}
++
++const ajouter = (entetes: Record<string, string>, payload: object) =>
++  app.inject({
++    method: 'POST',
++    url: contrat.PATHS.adresses,
++    headers: { ...entetes, ...cle() },
++    payload,
++  });
++
++const lire = (entetes: Record<string, string>) =>
++  app.inject({ method: 'GET', url: contrat.PATHS.adresses, headers: entetes });
++
++const MAISON = {
++  label: 'Maison',
++  neighborhood: 'Analamahitsy',
++  landmarks: 'Près de l’épicerie Tsara, portail bleu',
++  recipientPhone: '+261 34 12 345 67',
++};
++
++describe('F3.3 — le carnet', () => {
++  it('créer, lire, modifier, supprimer ; la supprimée reste en base', async () => {
++    const a = await titulaire();
++    const cree = await ajouter(a.entetes, MAISON);
++    expect(cree.statusCode).toBe(201);
++    const adresse = contrat.AddressSchema.parse(cree.json());
++    expect(adresse.recipientPhone).toBe('0341234567');
++
++    const travail = await ajouter(a.entetes, { label: 'Travail', neighborhood: 'Antaninarenina' });
++    const carnet = contrat.AddressBookSchema.parse((await lire(a.entetes)).json());
++    expect(carnet.items.map((x) => x.label)).toEqual(['Travail', 'Maison']);
++    expect(carnet.max).toBe(10);
++
++    const modif = await app.inject({
++      method: 'PATCH',
++      url: contrat.PATHS.adresse(adresse.id),
++      headers: { ...a.entetes, ...cle() },
++      payload: { neighborhood: 'Ivandry', recipientPhone: null },
++    });
++    expect(modif.statusCode).toBe(200);
++    expect(modif.json()).toMatchObject({
++      neighborhood: 'Ivandry',
++      recipientPhone: null,
++      landmarks: MAISON.landmarks,
++    });
++
++    const supp = () =>
++      app.inject({
++        method: 'DELETE',
++        url: contrat.PATHS.adresse(adresse.id),
++        headers: a.entetes,
++      });
++    expect((await supp()).statusCode).toBe(204);
++    expect((await supp()).statusCode).toBe(204);
++    const apres = contrat.AddressBookSchema.parse((await lire(a.entetes)).json());
++    expect(apres.items.map((x) => x.id)).toEqual([travail.json<{ id: string }>().id]);
++    const ligne = await base.prisma.address.findUniqueOrThrow({ where: { id: adresse.id } });
++    expect(ligne.supprimeeLe).not.toBeNull();
++  });
++
++  it('la même clé rejouée ne crée qu’une adresse', async () => {
++    const a = await titulaire();
++    const k = cle();
++    const envoyer = () =>
++      app.inject({
++        method: 'POST',
++        url: contrat.PATHS.adresses,
++        headers: { ...a.entetes, ...k },
++        payload: MAISON,
++      });
++    const [r1, r2] = [await envoyer(), await envoyer()];
++    expect(r1.json<{ id: string }>().id).toBe(r2.json<{ id: string }>().id);
++    expect(await base.prisma.address.count({ where: { userId: a.id } })).toBe(1);
++  });
++
++  it.each([
++    ['un code postal', { ...MAISON, postalCode: '101' }],
++    ['un champ inconnu', { ...MAISON, ville: 'Tana' }],
++    ['un numéro fixe', { ...MAISON, recipientPhone: '020 22 123 45' }],
++    [
++      'un quartier d’un seul caractère (revue : compté comme la base)',
++      { ...MAISON, neighborhood: '🏠' },
++    ],
++  ])('refuse %s (400)', async (_quoi, payload) => {
++    const a = await titulaire();
++    expect((await ajouter(a.entetes, payload)).statusCode).toBe(400);
++  });
++
++  it('sans compte : 401', async () => {
++    const r = await app.inject({ method: 'GET', url: contrat.PATHS.adresses });
++    expect(r.statusCode).toBe(401);
++  });
++});
++
++describe('F3.3 — RD-2, dix au plus', () => {
++  it('la onzième : 409 ADRESSES_TROP_NOMBREUSES ; une supprimée libère une place', async () => {
++    const a = await titulaire();
++    for (let i = 0; i < 10; i++) {
++      expect(
++        (await ajouter(a.entetes, { label: `A${i}`, neighborhood: 'Ivandry' })).statusCode,
++      ).toBe(201);
++    }
++    const onzieme = await ajouter(a.entetes, { label: 'Trop', neighborhood: 'Ivandry' });
++    expect(onzieme.statusCode).toBe(409);
++    expect(onzieme.json()).toMatchObject({ code: 'ADRESSES_TROP_NOMBREUSES' });
++    const [premiere] = contrat.AddressBookSchema.parse((await lire(a.entetes)).json()).items;
++    await app.inject({
++      method: 'DELETE',
++      url: contrat.PATHS.adresse(premiere!.id),
++      headers: a.entetes,
++    });
++    expect(
++      (await ajouter(a.entetes, { label: 'Encore', neighborhood: 'Ivandry' })).statusCode,
++    ).toBe(201);
++  });
++
++  it('à neuf, dix ajouts simultanés : jamais plus de dix', async () => {
++    const a = await titulaire();
++    for (let i = 0; i < 9; i++) {
++      await adresses.creer(base.prisma, a.id, { label: `A${i}`, neighborhood: 'Ivandry' });
++    }
++    const r = await Promise.allSettled(
++      Array.from({ length: 10 }, (_, i) =>
++        adresses.creer(base.prisma, a.id, { label: `B${i}`, neighborhood: 'Ivandry' }),
++      ),
++    );
++    expect(r.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
++    for (const x of r) {
++      if (x.status === 'rejected') {
++        expect(x.reason).toBeInstanceOf(ErreurMetier);
++        expect((x.reason as ErreurMetier).code).toBe('ADRESSES_TROP_NOMBREUSES');
++      }
++    }
++    expect(await base.prisma.address.count({ where: { userId: a.id, supprimeeLe: null } })).toBe(
++      10,
++    );
++  });
++});
++
++describe('F3.3 — RD-5, privée', () => {
++  it('l’adresse d’un autre compte : 404 en modification et suppression, absente du carnet', async () => {
++    const a = await titulaire();
++    const b = await titulaire();
++    const id = (await ajouter(a.entetes, MAISON)).json<{ id: string }>().id;
++    const patch = await app.inject({
++      method: 'PATCH',
++      url: contrat.PATHS.adresse(id),
++      headers: { ...b.entetes, ...cle() },
++      payload: { label: 'Volée' },
++    });
++    expect(patch.statusCode).toBe(404);
++    const del = await app.inject({
++      method: 'DELETE',
++      url: contrat.PATHS.adresse(id),
++      headers: b.entetes,
++    });
++    expect(del.statusCode).toBe(404);
++    expect(contrat.AddressBookSchema.parse((await lire(b.entetes)).json()).items).toEqual([]);
++    const ligne = await base.prisma.address.findUniqueOrThrow({ where: { id } });
++    expect(ligne.libelle).toBe('Maison');
++    expect(ligne.supprimeeLe).toBeNull();
++  });
++
++  it('un identifiant qui n’est pas un uuid, une adresse supprimée : 404 en modification', async () => {
++    const a = await titulaire();
++    const id = (await ajouter(a.entetes, MAISON)).json<{ id: string }>().id;
++    await app.inject({ method: 'DELETE', url: contrat.PATHS.adresse(id), headers: a.entetes });
++    for (const cible of [id, 'pas-un-uuid']) {
++      const r = await app.inject({
++        method: 'PATCH',
++        url: contrat.PATHS.adresse(cible),
++        headers: { ...a.entetes, ...cle() },
++        payload: { label: 'Retour' },
++      });
++      expect(r.statusCode).toBe(404);
++    }
++  });
++});
+diff --git a/apps/api/test/identite-erreurs.test.ts b/apps/api/test/identite-erreurs.test.ts
+index 15676b8..e7e7317 100644
+--- a/apps/api/test/identite-erreurs.test.ts
++++ b/apps/api/test/identite-erreurs.test.ts
+@@ -24,6 +24,7 @@ import { LANGUAGES, variablesOf, type MessageKey } from '@jp/i18n';
+ import { ERREURS } from '../src/modules/identite/erreurs.js';
+ import { ERREURS as CATALOGUE } from '../src/modules/catalogue/erreurs.js';
+ import { ERREURS as STOCK } from '../src/modules/stock/erreurs.js';
++import { ERREURS as LIVRAISON } from '../src/modules/livraison/erreurs.js';
+ import { erreurs, ErreurMetier } from '../src/plateforme/erreurs.js';
+ 
+ /** Toutes les erreurs du dépôt, construites avec des arguments plausibles. */
+@@ -54,6 +55,8 @@ const TOUTES: readonly (readonly [string, ErreurMetier])[] = [
+   ['RESERVATION_EN_PAIEMENT', STOCK.RESERVATION_EN_PAIEMENT()],
+   ['SERVICE_OCCUPE', STOCK.SERVICE_OCCUPE()],
+   ['ENCAISSEMENT_INDISPONIBLE', STOCK.ENCAISSEMENT_INDISPONIBLE()],
++  // F3.3 — le carnet d'adresses.
++  ['ADRESSES_TROP_NOMBREUSES', LIVRAISON.ADRESSES_TROP_NOMBREUSES(10)],
+   ['SMS_INDISPONIBLE', ERREURS.SMS_INDISPONIBLE()],
+   ['CHANGEMENT_ABSENT', ERREURS.CHANGEMENT_ABSENT()],
+   ['EMAIL_INDISPONIBLE', ERREURS.EMAIL_INDISPONIBLE()],
+diff --git a/apps/api/test/plateforme.test.ts b/apps/api/test/plateforme.test.ts
+index 977a814..0689417 100644
+--- a/apps/api/test/plateforme.test.ts
++++ b/apps/api/test/plateforme.test.ts
+@@ -91,6 +91,23 @@ describe('idempotence — RB10', () => {
+     ).rejects.toMatchObject({ code: 'CLE_IDEMPOTENCE_REUTILISEE' });
+   });
+ 
++  it('revue F3.3 — la clé d’un compte, rejouée par un autre, ne rend rien', async () => {
++    const [a, b] = await Promise.all(
++      ['ia', 'ib'].map((p) =>
++        base.prisma.user.create({ data: { email: `${p}-${crypto.randomUUID()}@jp.mg` } }),
++      ),
++    );
++    const cle = crypto.randomUUID();
++    const pour = (utilisateurId: string) => ({ ...requete(cle, { x: 1 }), utilisateurId });
++    await executerUneSeuleFois(base.prisma, pour(a!.id), async () => ({
++      status: 201,
++      corps: { secret: 'de A' },
++    }));
++    await expect(
++      executerUneSeuleFois(base.prisma, pour(b!.id), async () => ({ status: 201, corps: {} })),
++    ).rejects.toMatchObject({ code: 'CLE_IDEMPOTENCE_REUTILISEE' });
++  });
++
+   it('refuse une seconde requête pendant que la première tourne', async () => {
+     const cle = crypto.randomUUID();
+     let libere: () => void = () => {};
+diff --git a/docs/specs/F3.3-adresses.md b/docs/specs/F3.3-adresses.md
+index d6886f0..e6c3028 100644
+--- a/docs/specs/F3.3-adresses.md
++++ b/docs/specs/F3.3-adresses.md
+@@ -114,3 +114,22 @@ quatre `CHECK`, leurs bornes exactes, l'index et sa condition.
+ compteur « n sur 10 », états vide / plein / erreur), le formulaire (puces
+ de nom, quartier libre, repères avec compteur, numéro facultatif, erreurs à
+ la frappe, suppression confirmée dans l'écran), microcopie FR / MG.
++
++**Backend (#146).**
++- Contrat `address` : `ADDRESS_MAX`, `BORNES_ADRESSE` (les mêmes que les
++  `CHECK`), `AddressInputSchema` strict (repères vides → `null`, numéro
++  normalisé par `phoneInput`), `AddressPatchSchema` (au moins un champ,
++  `null` efface repères et numéro), `AddressSchema`, `AddressBookSchema`
++  (`items`, `max`), `champsFautifsAdresse` et `grouperTelephone` pour le
++  formulaire — `address.test.ts` (12).
++- `livraison/adresses.ts` : `lister`, `creer` (verrou `FOR UPDATE` sur
++  `app_user`, puis comptage), `modifier` (`updateMany` conditionné au
++  titulaire et à la vie de la ligne), `supprimer` (pose `deleted_at`,
++  rejouable). Adresse d'un autre, supprimée ou identifiant mal formé : 404.
++- Routes `GET|POST /moi/adresses`, `PATCH|DELETE /moi/adresses/:id` (compte
++  requis ; POST et PATCH idempotents, débit d'écriture) ; erreur
++  `ADRESSES_TROP_NOMBREUSES` (409, FR / MG / EN).
++- `estUuid` passe de `catalogue` à `plateforme/uuid.ts` : deux modules s'en
++  servent désormais.
++- Tests : `test/adresses.test.ts` (10) — cycle complet, rejeu de clé, 400,
++  401, onzième refusée, dix ajouts simultanés à neuf, adresse d'un autre.
+diff --git a/packages/contracts/src/address.test.ts b/packages/contracts/src/address.test.ts
+new file mode 100644
+index 0000000..42bbff8
+--- /dev/null
++++ b/packages/contracts/src/address.test.ts
+@@ -0,0 +1,86 @@
++/** F3.3 — le carnet d'adresses : les bornes, le numéro, le formulaire (spec RD-1) */
++import { describe, expect, it } from 'vitest';
++
++import {
++  AddressInputSchema,
++  AddressPatchSchema,
++  champsFautifsAdresse,
++  grouperTelephone,
++} from './address.js';
++
++const base = { label: 'Maison', neighborhood: 'Analamahitsy' };
++
++describe('F3.3 — AddressInputSchema', () => {
++  it('normalise le numéro, rogne, et rend des repères vides à null', () => {
++    const r = AddressInputSchema.parse({
++      label: '  Maison ',
++      neighborhood: 'Analamahitsy',
++      landmarks: '   ',
++      recipientPhone: '+261 34 12 345 67',
++    });
++    expect(r).toEqual({
++      label: 'Maison',
++      neighborhood: 'Analamahitsy',
++      landmarks: null,
++      recipientPhone: '0341234567',
++    });
++  });
++
++  it.each([
++    ['un code postal', { ...base, postalCode: '101' }],
++    ['un nom vide', { ...base, label: ' ' }],
++    ['un nom de 31 caractères', { ...base, label: 'x'.repeat(31) }],
++    ['un quartier d’une lettre', { ...base, neighborhood: 'A' }],
++    ['un quartier d’un seul caractère hors BMP (revue)', { ...base, neighborhood: '🏠' }],
++    ['des repères de 301 caractères', { ...base, landmarks: 'é'.repeat(301) }],
++    ['un numéro fixe', { ...base, recipientPhone: '020 22 123 45' }],
++  ])('refuse %s', (_quoi, corps) => {
++    expect(AddressInputSchema.safeParse(corps).success).toBe(false);
++  });
++
++  it('accepte 300 caractères accentués de repères : on compte des caractères', () => {
++    expect(AddressInputSchema.safeParse({ ...base, landmarks: 'é'.repeat(300) }).success).toBe(
++      true,
++    );
++  });
++});
++
++describe('F3.3 — AddressPatchSchema', () => {
++  it('null efface les repères et le numéro', () => {
++    expect(AddressPatchSchema.parse({ landmarks: null, recipientPhone: null })).toEqual({
++      landmarks: null,
++      recipientPhone: null,
++    });
++  });
++
++  it('refuse un corps vide et un nom effacé', () => {
++    expect(AddressPatchSchema.safeParse({}).success).toBe(false);
++    expect(AddressPatchSchema.safeParse({ label: null }).success).toBe(false);
++  });
++});
++
++describe('F3.3 — le formulaire', () => {
++  it('signale les mêmes champs que le serveur refuserait', () => {
++    expect(
++      champsFautifsAdresse({ label: '', neighborhood: 'A', landmarks: '', recipientPhone: '12' }),
++    ).toEqual(['label', 'neighborhood', 'recipientPhone']);
++    expect(
++      champsFautifsAdresse({
++        label: 'Maison',
++        neighborhood: 'Ivandry',
++        landmarks: '',
++        recipientPhone: '',
++      }),
++    ).toEqual([]);
++  });
++
++  it('compte les caractères comme la base (revue)', () => {
++    expect(
++      champsFautifsAdresse({ label: '🏠', neighborhood: '🏠', landmarks: '', recipientPhone: '' }),
++    ).toEqual(['neighborhood']);
++  });
++
++  it('groupe le numéro pour la lecture', () => {
++    expect(grouperTelephone('0341234567')).toBe('034 12 345 67');
++  });
++});
+diff --git a/packages/contracts/src/address.ts b/packages/contracts/src/address.ts
+new file mode 100644
+index 0000000..ef4d334
+--- /dev/null
++++ b/packages/contracts/src/address.ts
+@@ -0,0 +1,138 @@
++/**
++ * Contrat — le carnet d'adresses de livraison (F3.3)
++ *
++ * Spec : docs/specs/F3.3-adresses.md. **Par quartier et repères, jamais par
++ * code postal** (RD-1, R-L2). Les bornes sont ici et non dans l'API : le
++ * formulaire les applique à la frappe, le serveur les applique à la
++ * réception, la base (`CHECK`) les applique à l'écriture — trois fois la même
++ * règle, écrite une seule fois pour les deux premières.
++ */
++import { z } from 'zod';
++
++import { normaliserTelephone, phoneInput } from './phone.js';
++
++/** RD-2 — un carnet, pas un annuaire. */
++export const ADDRESS_MAX = 10;
++
++/** Les noms proposés en puces ; « Autre » ouvre un nom libre (design §2). */
++export const LIBELLES_SUGGERES = ['Maison', 'Travail'] as const;
++
++/** RD-1 — les bornes, en caractères, identiques aux `CHECK` de la base. */
++export const BORNES_ADRESSE = {
++  label: { min: 1, max: 30 },
++  neighborhood: { min: 2, max: 80 },
++  landmarks: { min: 0, max: 300 },
++} as const;
++
++/**
++ * Revue — la longueur en CARACTÈRES, comme `char_length` en base : `.length`
++ * compte des unités UTF-16, et « 🏠 » en vaudrait deux — un quartier d'un
++ * seul caractère passerait ici pour être refusé par le `CHECK` (500).
++ */
++export const longueur = (s: string): number => [...s].length;
++
++const texte = (b: { readonly min: number; readonly max: number }) =>
++  z
++    .string()
++    .max(b.max * 2)
++    .trim()
++    .refine((s) => longueur(s) >= b.min && longueur(s) <= b.max, {
++      message: `Entre ${b.min} et ${b.max} caractères.`,
++    });
++
++/**
++ * Des repères vides valent « pas de repères » : `''` et `null` disent la même
++ * chose, la base ne garde que `null`.
++ */
++const reperes = texte(BORNES_ADRESSE.landmarks).transform((s) => (s === '' ? null : s));
++
++/** `POST /moi/adresses`. Strict : un `postalCode` envoyé est un 400, pas un champ ignoré. */
++export const AddressInputSchema = z
++  .object({
++    label: texte(BORNES_ADRESSE.label),
++    neighborhood: texte(BORNES_ADRESSE.neighborhood),
++    landmarks: reperes.optional(),
++    recipientPhone: phoneInput.optional(),
++  })
++  .strict();
++export type AddressInput = z.input<typeof AddressInputSchema>;
++export type AddressInputParsed = z.output<typeof AddressInputSchema>;
++
++/**
++ * `PATCH /moi/adresses/:id` : les champs à changer, au moins un. `null`
++ * efface les repères ou le numéro ; le nom et le quartier ne s'effacent pas.
++ */
++export const AddressPatchSchema = z
++  .object({
++    label: texte(BORNES_ADRESSE.label),
++    neighborhood: texte(BORNES_ADRESSE.neighborhood),
++    landmarks: reperes.nullable(),
++    recipientPhone: phoneInput.nullable(),
++  })
++  .partial()
++  .strict()
++  .refine((p) => Object.keys(p).length > 0, { message: 'Au moins un champ à modifier.' });
++export type AddressPatch = z.input<typeof AddressPatchSchema>;
++export type AddressPatchParsed = z.output<typeof AddressPatchSchema>;
++
++export const AddressSchema = z.object({
++  id: z.uuid(),
++  label: z.string(),
++  neighborhood: z.string(),
++  landmarks: z.string().nullable(),
++  recipientPhone: z.string().nullable(),
++  createdAt: z.iso.datetime({ offset: true }),
++});
++export type Address = z.infer<typeof AddressSchema>;
++
++/** `GET /moi/adresses` : les vivantes, les plus récentes d'abord ; `max` pour le compteur. */
++export const AddressBookSchema = z.object({
++  items: z.array(AddressSchema),
++  max: z.number().int().positive(),
++});
++export type AddressBook = z.infer<typeof AddressBookSchema>;
++
++export const PATHS = {
++  adresses: '/moi/adresses',
++  adresse: (id: string) => `/moi/adresses/${id}`,
++} as const;
++
++// ── Le formulaire (design §2) ───────────────────────────────────────────────
++
++export type ChampAdresse = 'label' | 'neighborhood' | 'landmarks' | 'recipientPhone';
++
++/** Ce que le formulaire tient : des chaînes brutes, telles que tapées. */
++export interface SaisieAdresse {
++  readonly label: string;
++  readonly neighborhood: string;
++  readonly landmarks: string;
++  readonly recipientPhone: string;
++}
++
++const hors = (s: string, b: { readonly min: number; readonly max: number }) => {
++  const n = longueur(s.trim());
++  return n < b.min || n > b.max;
++};
++
++/**
++ * Les champs fautifs d'une saisie, avec les mêmes bornes que le serveur. Un
++ * numéro vide est permis (facultatif) ; un numéro tapé doit être un mobile
++ * malgache.
++ */
++export function champsFautifsAdresse(s: SaisieAdresse): readonly ChampAdresse[] {
++  const fautes: ChampAdresse[] = [];
++  if (hors(s.label, BORNES_ADRESSE.label)) fautes.push('label');
++  if (hors(s.neighborhood, BORNES_ADRESSE.neighborhood)) fautes.push('neighborhood');
++  if (hors(s.landmarks, BORNES_ADRESSE.landmarks)) fautes.push('landmarks');
++  if (s.recipientPhone.trim() !== '' && normaliserTelephone(s.recipientPhone) === null) {
++    fautes.push('recipientPhone');
++  }
++  return fautes;
++}
++
++/** Le numéro national groupé pour la lecture : `0341234567` → `034 12 345 67`. */
++export function grouperTelephone(national: string): string {
++  return /^0\d{9}$/.test(national)
++    ? `${national.slice(0, 3)} ${national.slice(3, 5)} ${national.slice(5, 8)} ${national.slice(8)}`
++    : national;
++}
+diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
+index ee9c844..fbc8237 100644
+--- a/packages/contracts/src/index.ts
++++ b/packages/contracts/src/index.ts
+@@ -53,3 +53,4 @@ export * as storefront from './storefront.js';
+ export * as measure from './measure.js';
+ export * as dashboard from './dashboard.js';
+ export * as share from './share.js';
++export * as address from './address.js';
+diff --git a/packages/i18n/src/messages.ts b/packages/i18n/src/messages.ts
+index acb1e31..33c1132 100644
+--- a/packages/i18n/src/messages.ts
++++ b/packages/i18n/src/messages.ts
+@@ -74,6 +74,7 @@ const EN = {
+   'error.reservation_paying': 'A payment is under way: cannot cancel.',
+   'error.payment_unavailable': 'This shop cannot take payments yet.',
+   'error.measurements_invalid': 'Check the measurements.',
++  'error.addresses_too_many': 'At most {max} addresses: delete one first.',
+   'preview.open': 'Open in JP',
+   'preview.shop_fallback': 'Shop on JP',
+   'notification.reservation_expired.title': 'Your reservation has expired',
+@@ -190,6 +191,7 @@ const FR: Messages = {
+   'error.reservation_paying': 'Paiement en cours : pas d’annulation.',
+   'error.payment_unavailable': 'Cette boutique n’encaisse pas encore.',
+   'error.measurements_invalid': 'Vérifiez les mesures.',
++  'error.addresses_too_many': '{max} adresses au plus : supprimez-en une d’abord.',
+   'preview.open': 'Ouvrir dans JP',
+   'preview.shop_fallback': 'Boutique sur JP',
+   'notification.reservation_expired.title': 'Réservation expirée',
+@@ -303,6 +305,7 @@ const MG: Messages = {
+   'error.reservation_paying': 'Eo am-pandoavana : tsy foanana.',
+   'error.payment_unavailable': 'Tsy mandray vola mbola ity.',
+   'error.measurements_invalid': 'Hamarino ny refy.',
++  'error.addresses_too_many': 'Adiresy {max} farafahabetsany : fafao ny iray aloha.',
+   'preview.open': 'Sokafy ao amin’ny JP',
+   'preview.shop_fallback': 'Fivarotana ao amin’ny JP',
+   'notification.reservation_expired.title': 'Lany fotoana',
+-- 
+2.43.0
+

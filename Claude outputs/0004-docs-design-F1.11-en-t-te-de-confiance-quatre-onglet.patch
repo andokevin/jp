@@ -1,0 +1,215 @@
+From 37563561e1e991bd4c9dbda53919ffa3c51192b5 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 14:53:43 +0300
+Subject: [PATCH 4/6] =?UTF-8?q?docs(design):=20F1.11=20=E2=80=94=20en-t?=
+ =?UTF-8?q?=C3=AAte=20de=20confiance,=20quatre=20onglets,=20fiche=20aux=20?=
+ =?UTF-8?q?variantes=20barr=C3=A9es=20(#66)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- en-tête : logo ou initiale, badge, note et avis, abonnés, délai en
+  jours, partage ; « Nouvelle boutique » à la place d'un score nul
+  (écarté : masquer la colonne, la place vide intrigue) ;
+- écarté une couverture par défaut : 180 dp pour ne rien dire ;
+- onglets chargés au premier appui (écarté : quatre requêtes à
+  l'ouverture sur réseau lent), onglet et défilement gardés au retour ;
+- vignette épuisée atténuée mais présente, variante épuisée barrée (R-A3) ;
+- quatre états, hors ligne sur la dernière visite ;
+- côté vendeuse : « Voir ma vitrine », « Partager le lien », présentation.
+
+Closes #66
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/design-vitrine.md |   6 ++
+ docs/design/F1.11-vitrine.md | 148 +++++++++++++++++++++++++++++++++++
+ docs/specs/F1.11-vitrine.md  |   6 ++
+ 3 files changed, 160 insertions(+)
+ create mode 100644 .changeset/design-vitrine.md
+ create mode 100644 docs/design/F1.11-vitrine.md
+
+diff --git a/.changeset/design-vitrine.md b/.changeset/design-vitrine.md
+new file mode 100644
+index 0000000..b68838b
+--- /dev/null
++++ b/.changeset/design-vitrine.md
+@@ -0,0 +1,6 @@
++---
++---
++
++# F1.11 — design de la vitrine
++
++Issue #66. `docs/design/F1.11-vitrine.md`.
+diff --git a/docs/design/F1.11-vitrine.md b/docs/design/F1.11-vitrine.md
+new file mode 100644
+index 0000000..0038836
+--- /dev/null
++++ b/docs/design/F1.11-vitrine.md
+@@ -0,0 +1,148 @@
++# F1.11 — Vitrine publique · design
++
++> Issue #66 · étape `design` de F1.11. **La spec fait foi** :
++> [docs/specs/F1.11-vitrine.md](../specs/F1.11-vitrine.md). Écrans de
++> l'acheteuse (mobile, `features/vitrine`) et accès depuis l'écran boutique
++> de la vendeuse.
++>
++> **Écart au prompt Stitch** (plan F1.19) : pas d'image de couverture (la
++> boutique n'en a pas encore — le logo seul, ou l'initiale), pas de bouton
++> « Suivre » (F9.1), pas de promotion, d'événement ni de bandeau de direct
++> (F1.19). Pas de prix barré ni de puce « Mesuré » (F1.9, F1.18).
++
++## 1. La vitrine
++
++```
++ ┌──────────────────────────────────────────┐
++ │ (M)  Miora Boutique  ✓ Boutique vérifiée │  logo 56 dp, ou l'initiale
++ │                                          │
++ │  4,8 ★        1 240         2 jours      │  trois colonnes
++ │  126 avis     abonnés       d'expédition │
++ │                               [ ↗ ]      │  partager, 48 dp
++ ├──────────────────────────────────────────┤
++ │ Articles · Directs · Avis · À propos     │  onglets, soulignés
++ ├──────────────────────────────────────────┤
++ │ ┌────────┐ ┌────────┐                    │
++ │ │ image  │ │ image  │   grille 2 colonnes│
++ │ │        │ │ ÉPUISÉ │   carré, `list`    │
++ │ └────────┘ └────────┘                    │
++ │ Robe wax    Chemise                      │  2 lignes au plus
++ │ 50 000 Ar   35 000 Ar                    │
++ └──────────────────────────────────────────┘
++```
++
++- **Chiffres** : note « 4,8 ★ » et « 126 avis » ; sans avis, « — » et
++  « Aucun avis ». Score : sans vente honorée, la colonne dit « Nouvelle
++  boutique » (RV-7) — jamais « 0 ». Délai : « 2 jours » (`delaiEnJours`),
++  « — » s'il est inconnu. Nombres au format de la langue (`1 240`).
++- **Boutique gelée** : un bandeau neutre sous l'en-tête, « Ventes
++  suspendues pour le moment ». La grille reste visible.
++- **Vignette** : image carrée taille `list` (`thumb` en économie de données),
++  nom sur deux lignes au plus, prix. Épuisé : pastille « Épuisé » posée
++  sur l'image, image à 60 % d'opacité — la vignette reste (R-A3).
++  Appui : la fiche. Cible : la vignette entière.
++- **Chargement** : squelettes gris (en-tête et six vignettes), pas de
++  roue au milieu d'un écran blanc.
++
++## 2. Les onglets
++
++| Onglet | Contenu | Vide |
++|---|---|---|
++| Articles | la grille, page suivante en fin de défilement | « Pas encore d'article en ligne » + « Miora prépare sa collection. » |
++| Directs | « À venir » (date, heure, titre), puis « Replays » | « Aucun direct pour l'instant » |
++| Avis | note en étoiles, texte, auteur (« Hanta R. », sinon « Acheteuse JP »), date ; réponse de la boutique en retrait | « Aucun avis pour l'instant » |
++| À propos | description, « Sur JP depuis septembre 2026 », délai d'expédition, ventes honorées | description absente : « Cette boutique ne s'est pas encore présentée. » |
++
++L'onglet choisi et la position de défilement sont **gardés** au retour
++depuis une fiche. Un onglet n'est chargé qu'au premier appui (économie de
++données) ; « Articles » arrive avec l'en-tête.
++
++## 3. La fiche publique
++
++```
++ [ photo detail, défilement horizontal, 1/4 ]
++ Robe wax                           ✓ badge + nom de la boutique ›
++ 50 000 Ar
++ TAILLE / COULEUR
++ [ S · Bleu ] [ M · Bleu ] [ ~~L · Bleu~~ ]    ← épuisée : barrée, grisée
++ Marque · Matière
++ Description…
++```
++
++- Variante épuisée **barrée**, jamais retirée (R-A3) ; lecteur d'écran :
++  « L bleu, épuisée ».
++- Article masqué (lien ancien) : bandeau « Cet article n'est plus
++  proposé. » ; pas de choix de variante.
++- Boutique gelée ou article épuisé : aucun bouton d'achat. « Je prends »
++  arrive avec F1.15.
++- L'appui sur la boutique ouvre sa vitrine.
++
++## 4. Les quatre états
++
++| État | Vitrine | Fiche |
++|---|---|---|
++| chargement | squelettes | squelette photo + deux lignes |
++| erreur | « Impossible d'afficher la boutique » + « Réessayer » | idem |
++| hors ligne | la dernière vitrine lue (mémoire de l'écran) avec « Hors ligne — affichage de la dernière visite » ; sinon « Pas de connexion » + « Réessayer » | idem |
++| introuvable (404) | « Cette boutique n'existe plus. » | « Cet article n'existe plus. » |
++
++## 5. Côté vendeuse
++
++Sur l'écran boutique (tableau de bord), en tête : « Voir ma vitrine » et
++« Partager le lien » (feuille de partage du système, lien
++`https://jp.mg/b/<slug>`) — un appui chacun (RV-9). Sous « Ma boutique » :
++champ « Présentation » (500 caractères, compteur), enregistré par
++« Enregistrer ».
++
++## 6. Microcopie (`LIBELLES_VITRINE`)
++
++| Clé | Français | Malagasy |
++|---|---|---|
++| `onglets.articles` | Articles | Entana |
++| `onglets.directs` | Directs | Mivantana |
++| `onglets.avis` | Avis | Hevitra |
++| `onglets.apropos` | À propos | Momba |
++| `avis` | {n} avis | Hevitra {n} |
++| `aucunAvis` | Aucun avis | Tsy misy hevitra |
++| `abonnes` | abonnés | mpanaraka |
++| `expedition` | d'expédition | handefasana |
++| `jours` | {n} jours | {n} andro |
++| `jour` | 1 jour | 1 andro |
++| `nouvelle` | Nouvelle boutique | Fivarotana vaovao |
++| `ventesSuspendues` | Ventes suspendues pour le moment | Tsy mivarotra aloha |
++| `epuise` | Épuisé | Lany |
++| `videArticles` | Pas encore d'article en ligne | Mbola tsy misy entana |
++| `videArticlesCorps` | {boutique} prépare sa collection. | Manomana ny entany {boutique}. |
++| `videDirects` | Aucun direct pour l'instant | Tsy misy mivantana aloha |
++| `aVenir` | À venir | Ho avy |
++| `replays` | Replays | Averina |
++| `videAvis` | Aucun avis pour l'instant | Tsy misy hevitra aloha |
++| `acheteuseJp` | Acheteuse JP | Mpividy JP |
++| `depuis` | Sur JP depuis {mois} | Ao amin'ny JP hatramin'ny {mois} |
++| `ventesHonorees` | {n} ventes honorées | Varotra {n} vita |
++| `sansPresentation` | Cette boutique ne s'est pas encore présentée. | Mbola tsy nampahafantatra ny tenany. |
++| `plusPropose` | Cet article n'est plus proposé. | Tsy amidy intsony ity. |
++| `introuvableBoutique` | Cette boutique n'existe plus. | Tsy misy intsony ity fivarotana ity. |
++| `introuvableArticle` | Cet article n'existe plus. | Tsy misy intsony ity entana ity. |
++| `erreur` | Impossible d'afficher la boutique | Tsy hita ny fivarotana |
++| `horsLigne` | Hors ligne — affichage de la dernière visite | Tsy misy tambajotra — ny farany hita |
++| `pasDeConnexion` | Pas de connexion | Tsy misy tambajotra |
++| `reessayer` | Réessayer | Andramo indray |
++| `voirVitrine` | Voir ma vitrine | Jereo ny fivarotako |
++| `partager` | Partager le lien | Zarao ny rohy |
++| `presentation` | Présentation | Fampahafantarana |
++
++Libellés malgaches : premier jet, à relire par l'équipe.
++
++## 7. Décisions — retenu / écarté / pourquoi
++
++- **Retenu** : en-tête sans couverture. *Écarté* : une couverture par
++  défaut (dégradé, motif) — elle prend 180 dp sur un petit écran pour ne
++  rien dire. La couverture viendra quand la boutique pourra en poser une.
++- **Retenu** : onglets chargés au premier appui. *Écarté* : tout charger à
++  l'ouverture — quatre requêtes sur un réseau lent pour une acheteuse qui
++  ne regardera peut-être que la grille.
++- **Retenu** : « Nouvelle boutique » à la place du score nul. *Écarté* :
++  masquer la colonne — la place vide intrigue plus qu'elle ne rassure.
++- **Contraste** : texte `text` sur `background` ≥ 7:1 ; pastille « Épuisé »
++  blanc sur `danger` ≥ 4,5:1 ; image atténuée, le texte jamais.
+diff --git a/docs/specs/F1.11-vitrine.md b/docs/specs/F1.11-vitrine.md
+index e428873..2d8240c 100644
+--- a/docs/specs/F1.11-vitrine.md
++++ b/docs/specs/F1.11-vitrine.md
+@@ -169,3 +169,9 @@ status = 'online' AND deleted_at IS NULL` ; l'unité de
+ `average_shipping_delay` (heures) écrite en commentaire de colonne et dans
+ le schéma. Aucun `CHECK` de format sur le slug : les boutiques existantes
+ n'ont pas été créées par `slugDe`. Tests : `test/vitrine-schema.test.ts` (3).
++
++**Design (#66).** `docs/design/F1.11-vitrine.md` : en-tête sans couverture
++(logo ou initiale, badge, trois chiffres, partage), quatre onglets chargés
++au premier appui, vignette épuisée atténuée mais présente, fiche publique
++aux variantes barrées, quatre états (dont hors ligne sur la dernière
++visite), « Voir ma vitrine » et « Partager le lien » côté vendeuse.
+-- 
+2.43.0
+

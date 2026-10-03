@@ -31,3 +31,5 @@ Thumbs.db
 .vscode/
 .idea/
 apps/api/src/genere/
+# Fichiers de livraison préparés par Claude (scripts de publication, messages)
+livraison-claude/

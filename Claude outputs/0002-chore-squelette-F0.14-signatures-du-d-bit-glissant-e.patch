@@ -1,0 +1,310 @@
+From 18d45c6ffab0f033e2f5a2d84b216ce99bc224a2 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 07:28:18 +0300
+Subject: [PATCH 2/6] =?UTF-8?q?chore(squelette):=20F0.14=20=E2=80=94=20sig?=
+ =?UTF-8?q?natures=20du=20d=C3=A9bit=20glissant=20et=20des=20param=C3=A8tr?=
+ =?UTF-8?q?es=20OTP=20(#30)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- plateforme/debit.ts : EntreeDebit, RegleNommee, VerdictNomme ;
+  MagasinDebit.consommer (fenêtre glissante, tout ou rien) ;
+  Limiteur.consommer(regles) ;
+- plateforme/debit-redis.ts : MagasinDebitRedis (ioredis, déjà dépendance
+  de l'API par BullMQ) ;
+- modules/identite/parametres-otp.ts : parametresOtp, reglesOtp,
+  empreinteAdresse, CLES_PARAMETRES_OTP (les noms du mini-plan) ;
+- contracts : OTP_RATE_LIMITS.perIp10Min ; identite : Failure.retryAfterS ;
+- test/debit-otp.test.ts en it.todo.
+
+Pourquoi un consommer « tout ou rien » à côté de verifier : quatre
+verifier successifs enregistreraient la demande dans les barrières déjà
+passées avant qu'une suivante refuse — une demande refusée userait le
+quota. verifier garde sa forme pour les autres routes.
+Pourquoi parametres-otp.ts dans identite : les clés otp_* sont du
+domaine ; la plateforme ne fournit que le mécanisme.
+
+Closes #30
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/squelette-debit-otp.md             | 11 +++++
+ .../src/modules/identite/parametres-otp.ts    | 42 ++++++++++++++++
+ apps/api/src/plateforme/debit-redis.ts        | 33 +++++++++++++
+ apps/api/src/plateforme/debit.ts              | 48 +++++++++++++++++++
+ apps/api/test/debit-otp.test.ts               | 20 ++++++++
+ docs/specs/F0.14-debit-otp.md                 | 15 ++++++
+ packages/contracts/src/auth.ts                |  7 +++
+ packages/identite/src/flow.ts                 |  2 +
+ 8 files changed, 178 insertions(+)
+ create mode 100644 .changeset/squelette-debit-otp.md
+ create mode 100644 apps/api/src/modules/identite/parametres-otp.ts
+ create mode 100644 apps/api/src/plateforme/debit-redis.ts
+ create mode 100644 apps/api/test/debit-otp.test.ts
+
+diff --git a/.changeset/squelette-debit-otp.md b/.changeset/squelette-debit-otp.md
+new file mode 100644
+index 0000000..e7d3268
+--- /dev/null
++++ b/.changeset/squelette-debit-otp.md
+@@ -0,0 +1,11 @@
++---
++'@jp/contracts': patch
++'@jp/api': patch
++'@jp/identite': patch
++---
++
++# F0.14 — squelette : débit OTP
++
++Issue #30. Signatures de `Limiteur.consommer`, du magasin Redis, du lecteur de
++paramètres OTP ; `OTP_RATE_LIMITS.perIp10Min` ; `Failure.retryAfterS` ; tests
++en attente.
+diff --git a/apps/api/src/modules/identite/parametres-otp.ts b/apps/api/src/modules/identite/parametres-otp.ts
+new file mode 100644
+index 0000000..f0012c8
+--- /dev/null
++++ b/apps/api/src/modules/identite/parametres-otp.ts
+@@ -0,0 +1,42 @@
++/**
++ * F0.14 (D4, R-O1) — les plafonds OTP, lus dans `setting`, repli sur le
++ * contrat, gardés 60 s en mémoire.
++ */
++import type { PrismaClient } from '../../genere/prisma/client.js';
++import type { RegleNommee } from '../../plateforme/debit.js';
++
++export interface ParametresOtp {
++  readonly ttlS: number;
++  readonly maxParMinute: number;
++  readonly maxParHeure: number;
++  readonly maxParJour: number;
++  readonly maxParIp10min: number;
++  readonly maxTentatives: number;
++}
++
++/** Les clés de `setting` — les noms du mini-plan (§3). */
++export const CLES_PARAMETRES_OTP = {
++  ttlS: 'otp_ttl_s',
++  maxParMinute: 'otp_max_par_minute',
++  maxParHeure: 'otp_max_par_heure',
++  maxParJour: 'otp_max_par_jour',
++  maxParIp10min: 'otp_max_par_ip_10min',
++  maxTentatives: 'otp_max_tentatives',
++} as const satisfies Record<keyof ParametresOtp, string>;
++
++export async function parametresOtp(
++  _db: PrismaClient,
++  _maintenant: number = Date.now(),
++): Promise<ParametresOtp> {
++  throw new Error('F0.14 — paramètres OTP : issue #33');
++}
++
++/** RD-2 — les quatre règles, dans l'ordre IP → jour → heure → minute. */
++export function reglesOtp(_p: ParametresOtp, _email: string, _ip: string): readonly RegleNommee[] {
++  throw new Error('F0.14 — règles OTP : issue #33');
++}
++
++/** RD-5 — l'empreinte d'une adresse, pour les clés du limiteur. */
++export function empreinteAdresse(_email: string): string {
++  throw new Error('F0.14 — empreinte : issue #33');
++}
+diff --git a/apps/api/src/plateforme/debit-redis.ts b/apps/api/src/plateforme/debit-redis.ts
+new file mode 100644
+index 0000000..f82ca35
+--- /dev/null
++++ b/apps/api/src/plateforme/debit-redis.ts
+@@ -0,0 +1,33 @@
++/**
++ * F0.14 (D2) — le magasin de débit Redis : un ensemble trié par clé, un
++ * script Lua pour le « tout ou rien » atomique entre instances de l'API.
++ *
++ * Redis n'est pas autorité : sa perte rouvre le débit (quelques courriels de
++ * trop). Le compteur de tentatives de saisie, lui, reste en base.
++ */
++import type { Redis } from 'ioredis';
++
++import type { EntreeDebit, MagasinDebit } from './debit.js';
++
++export class MagasinDebitRedis implements MagasinDebit {
++  constructor(private readonly redis: Redis) {}
++
++  async incrementer(
++    _cle: string,
++    _fenetreMs: number,
++  ): Promise<{ compte: number; expireDansMs: number }> {
++    void this.redis;
++    throw new Error('F0.14 — magasin Redis : issue #33');
++  }
++
++  async reinitialiser(_cle: string): Promise<void> {
++    throw new Error('F0.14 — magasin Redis : issue #33');
++  }
++
++  async consommer(
++    _entrees: readonly EntreeDebit[],
++    _maintenant: number,
++  ): Promise<{ readonly refusee: number | null; readonly attendreMs: number }> {
++    throw new Error('F0.14 — magasin Redis : issue #33');
++  }
++}
+diff --git a/apps/api/src/plateforme/debit.ts b/apps/api/src/plateforme/debit.ts
+index 5e82a82..45f0700 100644
+--- a/apps/api/src/plateforme/debit.ts
++++ b/apps/api/src/plateforme/debit.ts
+@@ -28,6 +28,36 @@ export interface Verdict {
+ export interface MagasinDebit {
+   incrementer(cle: string, fenetreMs: number): Promise<{ compte: number; expireDansMs: number }>;
+   reinitialiser(cle: string): Promise<void>;
++  /**
++   * F0.14 (D1, D3) — fenêtre GLISSANTE, tout ou rien : vérifie chaque entrée
++   * dans l'ordre, rend l'indice de la première refusée et son attente ; si
++   * aucune ne l'est, enregistre l'instant dans toutes. Atomique.
++   */
++  consommer(
++    entrees: readonly EntreeDebit[],
++    maintenant: number,
++  ): Promise<{ readonly refusee: number | null; readonly attendreMs: number }>;
++}
++
++/** Une clé et sa règle, telles que le magasin les voit. */
++export interface EntreeDebit {
++  readonly cle: string;
++  readonly max: number;
++  readonly fenetreMs: number;
++}
++
++/** Une règle nommée : le nom dit QUELLE barrière a refusé (`ip`, `jour`…). */
++export interface RegleNommee {
++  readonly nom: string;
++  readonly cle: string;
++  readonly regle: RegleDebit;
++}
++
++export interface VerdictNomme {
++  readonly autorise: boolean;
++  readonly attendreS: number;
++  /** Le nom de la règle qui a refusé, `null` si tout est passé. */
++  readonly refusePar: string | null;
+ }
+ 
+ /** Magasin en mémoire. Remplacé par Redis à `S5`. */
+@@ -50,6 +80,13 @@ export class MagasinMemoire implements MagasinDebit {
+     this.compteurs.delete(cle);
+   }
+ 
++  async consommer(
++    _entrees: readonly EntreeDebit[],
++    _maintenant: number,
++  ): Promise<{ readonly refusee: number | null; readonly attendreMs: number }> {
++    throw new Error('F0.14 — fenêtre glissante : issue #33');
++  }
++
+   /** Retire les entrées expirées. Sans ça, la carte grossit indéfiniment. */
+   nettoyer(): number {
+     const maintenant = Date.now();
+@@ -82,6 +119,17 @@ export class Limiteur {
+   }
+ 
+   /** Après une réussite, on remet le compteur à zéro : la personne est légitime. */
++  /**
++   * F0.14 (D3) — plusieurs règles, tout ou rien, dans l'ordre donné : la
++   * première qui refuse est rendue ; si aucune ne refuse, toutes enregistrent.
++   */
++  async consommer(
++    _regles: readonly RegleNommee[],
++    _maintenant: number = Date.now(),
++  ): Promise<VerdictNomme> {
++    throw new Error('F0.14 — consommer : issue #33');
++  }
++
+   async reussi(cle: string): Promise<void> {
+     await this.magasin.reinitialiser(cle);
+   }
+diff --git a/apps/api/test/debit-otp.test.ts b/apps/api/test/debit-otp.test.ts
+new file mode 100644
+index 0000000..3b20a84
+--- /dev/null
++++ b/apps/api/test/debit-otp.test.ts
+@@ -0,0 +1,20 @@
++/** F0.14 — débit OTP, fenêtre glissante, anti-énumération. Spec : docs/specs/F0.14-debit-otp.md */
++import { describe, it } from 'vitest';
++
++describe('F0.14 — le limiteur (D1, D3)', () => {
++  it.todo('2 demandes en 30 s : la seconde refusée, attente de 30 s');
++  it.todo('6 demandes en 1 h : refus ; après la fenêtre, de nouveau autorisé');
++  it.todo('une demande refusée ne consomme aucun quota (RD-2)');
++  it.todo('le premier refus rendu est le plus large (IP → jour → heure → minute)');
++  it.todo('magasin Redis : même comportement, partagé entre deux limiteurs');
++});
++
++describe('F0.14 — POST /identite/otp/emettre', () => {
++  it.todo('429 OTP_DEBIT_DEPASSE avec Retry-After et un délai lisible (RD-3)');
++  it.todo('51 demandes depuis une IP en 10 min : refus par IP');
++  it.todo('5 codes faux invalident le code ; un nouveau code fonctionne');
++  it.todo('écart de temps adresse connue / inconnue sous le seuil, sur 100 appels (RD-4)');
++  it.todo('la demande sans objet écrit une ligne née consommée (RD-4)');
++  it.todo('aucune adresse en clair dans les journaux ni les clés (RD-5)');
++  it.todo('les plafonds suivent setting, avec repli sur le contrat (D4)');
++});
+diff --git a/docs/specs/F0.14-debit-otp.md b/docs/specs/F0.14-debit-otp.md
+index 9cd5993..fd94c2c 100644
+--- a/docs/specs/F0.14-debit-otp.md
++++ b/docs/specs/F0.14-debit-otp.md
+@@ -138,3 +138,18 @@ périmètre : l'événement `otp.debit_depasse` est émis avec la portée du ref
+ - L'envoi réel du courriel (prestataire, file `notification`) : le code reste
+   affiché en développement (`OTP_EN_CLAIR=1`) comme depuis F0.1.
+ - Le tableau de bord des anomalies et le blocage temporaire manuel (F11.7).
++
++## 7. Livré — squelette *(issue #30)*
++
++- `plateforme/debit.ts` : `EntreeDebit`, `RegleNommee`, `VerdictNomme`,
++  `MagasinDebit.consommer` (tout ou rien, glissant), `Limiteur.consommer`.
++- `plateforme/debit-redis.ts` : `MagasinDebitRedis`.
++- `modules/identite/parametres-otp.ts` : `ParametresOtp`,
++  `CLES_PARAMETRES_OTP`, `parametresOtp`, `reglesOtp`, `empreinteAdresse`.
++- `auth.OTP_RATE_LIMITS.perIp10Min` ; `Failure.retryAfterS` (`@jp/identite`).
++- `apps/api/test/debit-otp.test.ts` : ce que #31 et #33 doivent prouver, en
++  `it.todo`.
++
++Pourquoi `parametres-otp.ts` dans `modules/identite` et non dans la plateforme :
++les clés `otp_*` sont du domaine de l'identité ; la plateforme ne fournit que le
++mécanisme (`RegleNommee`, `Limiteur`).
+diff --git a/packages/contracts/src/auth.ts b/packages/contracts/src/auth.ts
+index 2c239ef..1d7423c 100644
+--- a/packages/contracts/src/auth.ts
++++ b/packages/contracts/src/auth.ts
+@@ -388,10 +388,17 @@ export type RevokeAllResponse = z.infer<typeof RevokeAllResponseSchema>;
+ 
+ export const OTP_TTL_SECONDS = 600; // 10 minutes
+ export const OTP_MAX_ATTEMPTS = 5;
++/**
++ * F0.14 (RD-1, R-C7) — les plafonds de `POST /identite/otp/emettre`, valeurs
++ * PAR DÉFAUT : le serveur lit les siennes dans `setting` (R-O1) et retombe sur
++ * celles-ci. Le client s'en sert pour son décompte avant tout refus.
++ */
+ export const OTP_RATE_LIMITS = {
+   perMinute: 1,
+   perHour: 5,
+   perDay: 10,
++  /** Par adresse IP, sur 10 minutes — la barrière contre l'énumération distribuée. */
++  perIp10Min: 50,
+ } as const;
+ 
+ export const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 jours
+diff --git a/packages/identite/src/flow.ts b/packages/identite/src/flow.ts
+index a531074..f977780 100644
+--- a/packages/identite/src/flow.ts
++++ b/packages/identite/src/flow.ts
+@@ -24,6 +24,8 @@ export interface Failure {
+   readonly code: string;
+   /** Déjà traduit par le serveur, dans la langue annoncée à l'envoi. */
+   readonly message: string;
++  /** F0.14 (RD-3, RD-6) — `Retry-After` d'un 429, en secondes. */
++  readonly retryAfterS?: number;
+ }
+ 
+ export interface FlowState {
+-- 
+2.43.0
+

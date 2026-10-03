@@ -68,7 +68,10 @@ enum ExternalProvider {
   @@map("external_provider")
 }
 
-/// Le cycle d'une demande instruite par un humain du back-office.
+/// Le cycle d'une demande. L'enum est partagée par deux usages qui ne
+/// décident pas de la même façon : pour la vérification boutique la décision
+/// est automatique (`DP-05`), pour la récupération de mot de passe elle reste
+/// instruite par le support.
 enum RequestState {
   pending
   in_progress
@@ -569,19 +572,6 @@ enum VerificationStatus {
   @@map("verification_status")
 }
 
-/// **`cin_recto`, `cin_verso` et `selfie` forment le dossier attendu.**
-/// `nif_stat` reste possible et n'est jamais exigé : beaucoup de vendeuses
-/// réelles n'ont ni NIF ni carte statistique, et l'exiger fermerait la
-/// plateforme à celles pour qui elle est faite.
-enum IdentityDocumentType {
-  cin_recto
-  cin_verso
-  selfie
-  nif_stat
-
-  @@map("identity_document_type")
-}
-
 enum UserStatus {
   active
   suspended
@@ -613,8 +603,6 @@ model User {
   /// L'identifiant du compte (R-C1). Unique, jamais réutilisable.
   email           String    @unique
   emailVerifiedAt DateTime? @map("email_verified_at") @db.Timestamptz(6)
-
-  passwordHash String? @map("password_hash") // hashé jamais en clair
 
   /// Le téléphone n'est PLUS un identifiant : c'est un contact de
   /// livraison (R-C15). D'où le point d'interrogation — il peut être vide.
@@ -697,13 +685,12 @@ model User {
   preferencesNotification NotificationPreference[]
   adhesionClub            ClubMembership?
   liensPartage            ShareLink[]
-  documentsIdentite       IdentityDocument[]
   identitesExternes       ExternalIdentity[]
   creatorProfile          CreatorProfile?
   membresEquipe           TeamMember[]
   adresses                Address[]
   demandesVerification    VerificationRequest[]    @relation("demandeur")
-  verificationsDecidees   VerificationRequest[]    @relation("decideur_verification")
+  empreintesIdentite      IdentityFingerprint[]
   recuperationsCiblees    PasswordRecoveryRequest[]    @relation("cible_recuperation")
   recuperationsDecidees   PasswordRecoveryRequest[]    @relation("decideur_recuperation")
   demandesChangementEmail EmailChangeRequest[]
@@ -829,31 +816,6 @@ model Shop {
 
   @@index([verificationStatus])
   @@map("shop")
-}
-
-/// Les pièces du dossier de vérification.
-///
-/// `urlChiffree` est **chiffrée au repos** (R-V5) : ce sont des pièces
-/// d'identité, et une fuite de cette table serait une fuite d'identités, pas
-/// un incident technique.
-model IdentityDocument {
-  id String @id @default(uuid(7)) @db.Uuid
-
-  user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
-  userId String @map("user_id") @db.Uuid
-
-  type        IdentityDocumentType
-  urlChiffree String               @map("encrypted_url")
-  /// Empreinte SHA-256 du fichier : détecte le même document redéposé sous
-  /// deux comptes.
-  empreinte   String
-
-  creeLe DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-
-  /// Une pièce de chaque type par personne. Redéposer remplace la ligne au
-  /// lieu d'en empiler une seconde.
-  @@unique([userId, type])
-  @@map("identity_document")
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -1437,25 +1399,103 @@ model TeamMember {
 }
 
 /// Le dossier de vérification d'une boutique — **le verrou de la mise en
-/// vente** (`DP-07`).
+/// vente** (`DP-07`). Ce que la boutique voit sous le nom « ma vérification » ;
+/// il survit aux tentatives (`VerificationSession`).
+///
+/// Aucun décideur humain (`DP-05`) : la trace de la décision est la tentative
+/// qui l'a portée, pas une personne.
 model VerificationRequest {
-  id String @id @default(uuid(7)) @db.Uuid
+  id String @id(map: "demande_verification_pkey") @default(uuid(7)) @db.Uuid
 
-  demandeur   User   @relation("demandeur", fields: [demandeurId], references: [id], onDelete: Restrict)
+  demandeur   User   @relation("demandeur", fields: [demandeurId], references: [id], onDelete: Restrict, map: "demande_verification_demandeur_id_fkey")
   demandeurId String @map("requester_id") @db.Uuid
 
-  statut        RequestState @default(pending)
-  motifDecision String?     @map("decision_reason")
+  statut        RequestState @default(pending) @map("state")
+  motifDecision String?      @map("decision_reason")
 
-  /// `Restrict` : on n'efface pas la trace de qui a vérifié une identité.
-  decidePar   User?     @relation("decideur_verification", fields: [decideParId], references: [id], onDelete: Restrict)
-  decideParId String?   @map("decided_by_id") @db.Uuid
-  decideLe    DateTime? @map("decided_at") @db.Timestamptz(6)
+  /// Recopié dans `shop.mobile_money_msisdn` **à l'approbation seulement**.
+  msisdnDeclare       String? @map("declared_msisdn")
+  /// Part chez le prestataire en `expected_details` (spec F0.6 D6).
+  nomTitulaireDeclare String? @map("declared_holder_name")
+  /// `R-V6` — la minorité ferme le dossier pour de bon. En base : vrai ⇒
+  /// `statut = rejected`, et un dossier fermé ne se modifie plus (déclencheur).
+  refusDefinitif      Boolean @default(false) @map("definitive_refusal")
 
   creeLe DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  @@index([statut, creeLe])
+  tentatives VerificationSession[]
+
+  @@index([statut, creeLe], map: "demande_verification_statut_cree_le_idx")
   @@map("verification_request")
+}
+
+/// Une tentative : un passage chez le prestataire. Une interruption, une
+/// expiration, un refus suivi d'un nouvel essai en créent une nouvelle.
+///
+/// **Ce qui n'y est pas, exprès** : l'URL de session (un droit au porteur, on
+/// la redemande au prestataire) et le corps de décision (nom, date de
+/// naissance, numéro de pièce — spec F0.6 D3). Seuls des verdicts et des codes.
+///
+/// En base : `decided_at` posé ⇔ statut final (`Approved`, `Declined`), et une
+/// tentative décidée ne se modifie plus (déclencheur). `jp_app` n'a pas `DELETE`.
+///
+/// **Contrat** : tout `UPDATE` porte `WHERE … AND decided_at IS NULL` — un
+/// rejeu tardif touche alors zéro ligne au lieu de lever une exception.
+/// `motif` ne reçoit qu'un code JP, jamais la raison brute du prestataire.
+model VerificationSession {
+  id String @id @default(uuid(7)) @db.Uuid
+
+  dossier   VerificationRequest @relation(fields: [dossierId], references: [id], onDelete: Restrict)
+  dossierId String              @map("request_id") @db.Uuid
+
+  prestataire        String @default("didit") @map("provider")
+  /// L'identifiant de session chez le prestataire. `@unique` : c'est la clé
+  /// qui rend le traitement d'un webhook idempotent.
+  sessionPrestataire String @unique @map("provider_session_id")
+  flux               String @map("workflow_id")
+  fluxVersion        Int    @map("workflow_version")
+
+  /// La chaîne BRUTE du prestataire — volontairement pas une énumération (D10).
+  statutPrestataire String @map("provider_status")
+
+  /// Les verdicts, un par point de contrôle. `NULL` = pas encore rendu.
+  pieceOk       Boolean? @map("document_ok")
+  vivaciteOk    Boolean? @map("liveness_ok")
+  visageOk      Boolean? @map("face_match_ok")
+  amlOk         Boolean? @map("aml_ok")
+  majeur        Boolean? @map("is_adult")
+  nomConcordant Boolean? @map("name_matches")
+
+  /// Les codes `risk` renvoyés par le prestataire, tels quels. Aucun texte.
+  avertissements String[] @default([]) @map("warnings")
+  motif          String?  @map("decision_reason")
+
+  creeLe   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expireLe DateTime? @map("expires_at") @db.Timestamptz(6)
+  /// Dernière lecture de `GET /decision/` — la réconciliation (§7) ne relit
+  /// pas une tentative lue il y a moins de dix minutes.
+  luLe     DateTime? @map("last_checked_at") @db.Timestamptz(6)
+  decideLe DateTime? @map("decided_at") @db.Timestamptz(6)
+
+  @@index([dossierId, creeLe])
+  @@index([statutPrestataire, creeLe])
+  @@map("verification_session")
+}
+
+/// L'anti-redépôt (spec F0.6 D4) : HMAC-SHA256 du couple (état émetteur,
+/// numéro de pièce). La clé primaire est l'invariant « une pièce, un compte ».
+/// `jp_app` n'a ni `UPDATE` ni `DELETE` : une empreinte effaçable rendrait
+/// `R-V6` contournable.
+model IdentityFingerprint {
+  empreinte String @id @map("fingerprint")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
+  userId String @map("user_id") @db.Uuid
+
+  vuLe DateTime @default(now()) @map("first_seen_at") @db.Timestamptz(6)
+
+  @@index([userId])
+  @@map("identity_fingerprint")
 }
 
 /// « J'ai perdu l'accès à mon adresse électronique. »
@@ -1469,12 +1509,12 @@ model PasswordRecoveryRequest {
   userTarget   User   @relation("cible_recuperation", fields: [userTargetId], references: [id], onDelete: Restrict)
   userTargetId String @map("target_user_id") @db.Uuid
 
-  emailAncien   String      @map("old_email")
-  emailNouveau  String      @map("new_email")
+  emailAncien   String       @map("old_email")
+  emailNouveau  String       @map("new_email")
   statut        RequestState @default(pending)
-  motifDecision String?     @map("decision_reason")
+  motifDecision String?      @map("decision_reason")
 
-  decidePar   User?     @relation("decideur_recuperation", fields: [decideParId], references: [id], onDelete: Restrict)
+  decidePar   User?     @relation("decideur_recuperation", fields: [decideParId], references: [id], onDelete: Restrict, map: "demande_recuperation_decide_par_id_fkey")
   decideParId String?   @map("decided_by_id") @db.Uuid
   decideLe    DateTime? @map("decided_at") @db.Timestamptz(6)
 

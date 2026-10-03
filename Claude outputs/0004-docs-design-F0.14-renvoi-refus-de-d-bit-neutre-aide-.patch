@@ -1,0 +1,143 @@
+From d1976a6a31df9cc015640746ce0959a856c19724 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 07:30:18 +0300
+Subject: [PATCH 4/6] =?UTF-8?q?docs(design):=20F0.14=20=E2=80=94=20renvoi,?=
+ =?UTF-8?q?=20refus=20de=20d=C3=A9bit=20neutre,=20aide=20apr=C3=A8s=20deux?=
+ =?UTF-8?q?=20renvois=20(#32)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Pas d'écran propre : des états des écrans adresse et code de F0.1.
+
+Décisions :
+- refus de débit en carte neutre avec horloge, délai vivant depuis
+  Retry-After, jamais rouge (RD-8) — ce n'est pas une faute ;
+- les cases du code restent actives pendant un refus, contrairement au
+  prompt Stitch : le code déjà reçu reste valable, les griser ferait
+  croire qu'il est perdu ;
+- « Renvoyer le code dans 0:24 » depuis une échéance absolue rangée
+  sur l'appareil (RD-6) ;
+- aide « Vous ne recevez rien ? » au troisième envoi, pas avant : un
+  renvoi est normal, deux disent que quelque chose ne va pas ;
+- microcopie FR / MG.
+
+Closes #32
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ docs/design/F0.14-debit-otp.md | 84 ++++++++++++++++++++++++++++++++++
+ docs/specs/F0.14-debit-otp.md  |  8 ++++
+ 2 files changed, 92 insertions(+)
+ create mode 100644 docs/design/F0.14-debit-otp.md
+
+diff --git a/docs/design/F0.14-debit-otp.md b/docs/design/F0.14-debit-otp.md
+new file mode 100644
+index 0000000..7787033
+--- /dev/null
++++ b/docs/design/F0.14-debit-otp.md
+@@ -0,0 +1,84 @@
++# F0.14 — Renvoi de code et débit · design
++
++> Issue #32 · étape `design` de F0.14. **La spec fait foi** :
++> [docs/specs/F0.14-debit-otp.md](../specs/F0.14-debit-otp.md) (RD-3, RD-6 à
++> RD-8). Pas d'écran propre : des **états** des écrans « adresse » et « code »
++> de F0.1 (`EcranConnexion`). Ce document fixe ce que le frontend (issue #34)
++> écrit dans `LABELS` (`@jp/identite`) et dans `EcranConnexion`.
++>
++> Aucun jeton nouveau, aucune icône nouvelle : l'horloge (`IconeHorloge`) et le
++> cadenas (`IconeCadenas`) existent.
++>
++> **Écart au prompt Stitch** : les cases du code ne sont pas « vidées et
++> grisées » pendant un refus de débit — le code déjà reçu reste valable et
++> saisissable ; seul le **renvoi** est bloqué. Griser les cases ferait croire
++> que le code est perdu.
++
++---
++
++## 1. Les états du lien « Renvoyer le code »
++
++| État | Rendu | Accessibilité |
++|---|---|---|
++| Attente (débit minute) | cadenas + « Renvoyer le code dans 0:24 », `textSecondary` | bouton désactivé ; libellé avec le délai |
++| Ouvert | « Renvoyer le code », `action`, souligné | bouton actif |
++| Refusé par le serveur (429) | la carte neutre du §2 **à la place** du lien | région vivante polie |
++
++Le décompte « 0:24 » est calculé depuis une **échéance absolue** rangée sur
++l'appareil (RD-6) : fermer et rouvrir l'application ne le remet pas à zéro.
++
++## 2. La carte neutre de refus (RD-3, RD-8)
++
++```
++┌──────────────────────────────────────────────┐
++│ ⏱  Trop de demandes. Réessayez dans 4 min.   │   fond backgroundSecondary, bordure border
++└──────────────────────────────────────────────┘   texte text, 14/20, rayon 8, marges 12
++```
++
++- **Jamais rouge** : ce n'est pas une faute. Fond `backgroundSecondary`,
++  texte `text` (16,1:1), icône horloge `textSecondary`.
++- Le délai est **vivant** : la carte se met à jour chaque seconde depuis
++  `Retry-After` ; à zéro, elle disparaît et le lien redevient « Renvoyer le
++  code ».
++- Sur l'écran **adresse**, la même carte remplace le message d'erreur, et le
++  bouton « Recevoir le code » reste désactivé jusqu'à zéro.
++
++## 3. L'aide après deux renvois (RD-7)
++
++Sous le lien de renvoi, à partir du **troisième** envoi (deux renvois) :
++
++```
++Vous ne recevez rien ?
++ · Vérifiez vos courriers indésirables.
++ · L'adresse est peut-être mal écrite.
++Utiliser une autre adresse                 ← lien, action, cible 48
++```
++
++- Titre 14 gras `text` ; puces 14/20 `textSecondary` ; lien 16 `action`
++  souligné.
++- « Utiliser une autre adresse » ramène à l'écran adresse (même effet que
++  « Modifier » à côté de l'adresse), sans effacer ce qui est tapé.
++
++## 4. Microcopie
++
++| Clé (`LABELS`) | Français | Malagasy |
++|---|---|---|
++| `screen2ResendIn` | Renvoyer le code dans {time} | Alefaso indray afaka {time} |
++| `rateLimited` | Trop de demandes. Réessayez dans {time}. | Be loatra ny fangatahana. Andramo indray afaka {time}. |
++| `noCodeTitle` | Vous ne recevez rien ? | Tsy mahazo na inona na inona ve ianao? |
++| `noCodeSpam` | Vérifiez vos courriers indésirables. | Jereo ao amin'ny mailaka tsy ilaina (spam). |
++| `noCodeTypo` | L'adresse est peut-être mal écrite. | Mety diso soratra ny adiresy. |
++| `useAnotherAddress` | Utiliser une autre adresse | Hampiasa adiresy hafa |
++
++`{time}` : « 0:24 » sous la minute (décompte), sinon la durée de `@jp/i18n`
++(« 4 min »). **À faire relire** (malgache) : « mailaka tsy ilaina »,
++« diso soratra ».
++
++## 5. Décisions — retenu / écarté / pourquoi
++
++| Retenu | Écarté | Pourquoi |
++|---|---|---|
++| Carte neutre avec horloge | message rouge | RD-8 : la personne n'a rien fait de mal |
++| Cases du code laissées actives pendant un 429 | cases grisées (prompt) | le code reçu reste valable |
++| Aide au 3ᵉ envoi | dès le 1ᵉʳ renvoi | un renvoi est normal ; deux disent que quelque chose ne va pas |
++| Délai vivant | « Réessayez plus tard » | R-C8 : un blocage muet est vécu comme une panne |
+diff --git a/docs/specs/F0.14-debit-otp.md b/docs/specs/F0.14-debit-otp.md
+index c0960f5..bbcf571 100644
+--- a/docs/specs/F0.14-debit-otp.md
++++ b/docs/specs/F0.14-debit-otp.md
+@@ -171,3 +171,11 @@ Migration `20261003100000_f0_14_parametres_otp` (+ `down.sql`) :
+ pointaient vers des colonnes renommées à l'étape 8 (`cle` au lieu de `key`,
+ etc.) ; toute lecture Prisma échouait. `@map` ajoutés, aucune migration SQL.
+ Tests : `apps/api/test/parametres-otp-schema.test.ts`.
++
++## 9. Livré — design *(issue #32)*
++
++[docs/design/F0.14-debit-otp.md](../design/F0.14-debit-otp.md) : trois états du
++lien de renvoi, carte neutre de refus au délai vivant (écrans adresse et code),
++aide « Vous ne recevez rien ? » au troisième envoi, microcopie FR / MG. Écart
++au prompt : les cases du code restent actives pendant un refus (le code reçu
++reste valable).
+-- 
+2.43.0
+

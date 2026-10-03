@@ -22,6 +22,8 @@ export const EMIS = [
   EVENEMENTS.sessionReutilisationDetectee,
   EVENEMENTS.sessionEvincee,
   EVENEMENTS.sessionReverifiee,
+  // ── F0.6 ──
+  EVENEMENTS.vendeurVerifie,
 ] as const;
 
 export const CONSOMMES = [] as const;

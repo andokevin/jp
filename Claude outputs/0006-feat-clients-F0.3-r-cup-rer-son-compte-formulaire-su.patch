@@ -1,0 +1,1315 @@
+From 7049849f37383fdb320447ad7a13bb6eb49225c3 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 10:01:35 +0300
+Subject: [PATCH 6/6] =?UTF-8?q?feat(clients):=20F0.3=20=E2=80=94=20r=C3=A9?=
+ =?UTF-8?q?cup=C3=A9rer=20son=20compte=20:=20formulaire,=20suivi=20du=20do?=
+ =?UTF-8?q?ssier,=20confirmation=20(#524)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Construit :
+- @jp/identite : RecoveryClient ; toMsisdn, toAmount, toRecoveryRequest ;
+  RECOVERY_LABELS FR / MG ;
+- mobile : noyau/dossier.ts ; EcranRecuperation, EcranDossier ; routes
+  /recuperation et /recuperation/[numero] ; liens depuis la connexion.
+
+Pourquoi :
+- un champ facultatif illisible est omis, pas bloquant : c'est un point
+  perdu, pas une raison d'empêcher la demande ;
+- le numéro de dossier et la nouvelle adresse rangés sur l'appareil :
+  on suit la demande sans l'avoir notée, et l'écran dit où partira le
+  code ; le numéro seul ne permet rien sans ce code ;
+- au code juste, la session est rangée comme à la connexion ordinaire
+  puis « / » la lit : un seul chemin d'ouverture de session ;
+- le refus en texte ordinaire, suivi de « Il n'y a pas de recours »
+  (DP-05) : une décision n'est pas une faute de saisie.
+
+Revue : renvoi du code après envoi ; états « expirée » et « confirmée » ;
+plus d'état « annulée » (lu « refusée ») ; dossier oublié à un état
+final ; le lien « Suivre ma demande » relu à chaque retour sur « / ».
+
+Closes #524
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/frontend-recuperation.md           |   9 +
+ apps/mobile/app/index.tsx                     |  14 ++
+ apps/mobile/app/recuperation/[numero].tsx     |  48 +++++
+ apps/mobile/app/recuperation/index.tsx        |  28 +++
+ .../identite/ecrans/EcranConnexion.tsx        |  39 ++++
+ .../recuperation/ecrans/EcranDossier.tsx      | 197 ++++++++++++++++++
+ .../recuperation/ecrans/EcranRecuperation.tsx | 193 +++++++++++++++++
+ .../mobile/src/features/recuperation/index.ts |   9 +
+ .../recuperation/recuperation.test.ts         |  59 ++++++
+ apps/mobile/src/noyau/dossier.ts              |  35 ++++
+ apps/mobile/src/noyau/magasin.ts              |   2 +
+ docs/design/F0.3-recuperation.md              |  16 +-
+ docs/specs/F0.3-recuperation.md               |  62 +++++-
+ packages/identite/src/index.ts                |   5 +
+ packages/identite/src/recovery-api.ts         |  37 ++++
+ packages/identite/src/recovery-flow.ts        |  78 +++++++
+ packages/identite/src/recovery-labels.ts      |  99 +++++++++
+ packages/identite/src/recovery.test.ts        | 107 ++++++++++
+ 18 files changed, 1027 insertions(+), 10 deletions(-)
+ create mode 100644 .changeset/frontend-recuperation.md
+ create mode 100644 apps/mobile/app/recuperation/[numero].tsx
+ create mode 100644 apps/mobile/app/recuperation/index.tsx
+ create mode 100644 apps/mobile/src/features/recuperation/ecrans/EcranDossier.tsx
+ create mode 100644 apps/mobile/src/features/recuperation/ecrans/EcranRecuperation.tsx
+ create mode 100644 apps/mobile/src/features/recuperation/index.ts
+ create mode 100644 apps/mobile/src/features/recuperation/recuperation.test.ts
+ create mode 100644 apps/mobile/src/noyau/dossier.ts
+ create mode 100644 packages/identite/src/recovery-api.ts
+ create mode 100644 packages/identite/src/recovery-flow.ts
+ create mode 100644 packages/identite/src/recovery-labels.ts
+ create mode 100644 packages/identite/src/recovery.test.ts
+
+diff --git a/.changeset/frontend-recuperation.md b/.changeset/frontend-recuperation.md
+new file mode 100644
+index 0000000..a136fac
+--- /dev/null
++++ b/.changeset/frontend-recuperation.md
+@@ -0,0 +1,9 @@
++---
++'@jp/identite': minor
++'@jp/mobile': minor
++---
++
++# F0.3 — frontend : récupération de compte
++
++Issue #524. Formulaire, suivi du dossier gardé sur l'appareil, confirmation par
++code sur la nouvelle adresse.
+diff --git a/apps/mobile/app/index.tsx b/apps/mobile/app/index.tsx
+index 6760159..bb48530 100644
+--- a/apps/mobile/app/index.tsx
++++ b/apps/mobile/app/index.tsx
+@@ -43,6 +43,7 @@ import { baseApi } from '../src/noyau/config.js';
+ import { departDepuis, etatSession, fermerSession, ouvrirSession } from '../src/noyau/session.js';
+ import { ordinaire, secret } from '../src/noyau/stockage.js';
+ import { jetonInviteRange, oublierJetonInvite, reprendreIntention } from '../src/noyau/invite.js';
++import { lireDossier } from '../src/noyau/dossier.js';
+ 
+ const BASE = baseApi(process.env);
+ 
+@@ -72,6 +73,15 @@ export default function Accueil() {
+    * « Je prends » (F1.10) a pu en créer un entre-temps.
+    */
+   const jetonInvite = useRef<StoredGuest | null>(null);
++  // F0.3 — un dossier de récupération rangé : « Suivre ma demande ».
++  // Relu à CHAQUE retour sur « / » : au retour de /recuperation, le lien doit
++  // apparaître ; après un état final, disparaître.
++  const [dossier, setDossier] = useState<string | null>(null);
++  useFocusEffect(
++    useCallback(() => {
++      void lireDossier(ordinaire).then((d) => setDossier(d?.numero ?? null));
++    }, []),
++  );
+   const lireJetonInvite = useCallback(
+     () => guestTokenToAttach(jetonInvite.current, Date.now()),
+     [],
+@@ -184,6 +194,10 @@ export default function Accueil() {
+       onSession={onSession}
+       onCodeVerified={onCodeVerifie}
+       guestToken={lireJetonInvite}
++      recuperation={{
++        surEntree: () => router.push('/recuperation'),
++        surSuivi: dossier ? () => router.push(`/recuperation/${dossier}`) : null,
++      }}
+       lienInvite={
+         depart.quoi === 'connexion-invite'
+           ? { libelle: libellesInvite.back, surAppui: () => setDepart({ quoi: 'invite' }) }
+diff --git a/apps/mobile/app/recuperation/[numero].tsx b/apps/mobile/app/recuperation/[numero].tsx
+new file mode 100644
+index 0000000..1e3d283
+--- /dev/null
++++ b/apps/mobile/app/recuperation/[numero].tsx
+@@ -0,0 +1,48 @@
++/**
++ * La route « /recuperation/[numero] » — F0.3. Au code juste, la session est
++ * rangée comme à la connexion ordinaire, le dossier oublié, et l'on revient à
++ * « / », qui lit la session et ouvre l'accueil.
++ */
++import { useEffect, useState } from 'react';
++import { router, useLocalSearchParams } from 'expo-router';
++import { screenLanguage } from '@jp/identite';
++
++import { EcranDossier } from '../../src/features/recuperation/index.js';
++import { useLangue } from '../../src/noyau/LangueContexte.js';
++import { baseApi } from '../../src/noyau/config.js';
++import { lireDossier, oublierDossier } from '../../src/noyau/dossier.js';
++import { ouvrirSession } from '../../src/noyau/session.js';
++import { ordinaire, secret } from '../../src/noyau/stockage.js';
++
++const BASE = baseApi(process.env);
++
++export default function Dossier() {
++  const { langue } = useLangue();
++  const { numero } = useLocalSearchParams<{ numero: string }>();
++  const [adresse, setAdresse] = useState<string | null>(null);
++
++  useEffect(() => {
++    void lireDossier(ordinaire).then((d) => {
++      if (d && d.numero === numero) setAdresse(d.nouvelleAdresse);
++    });
++  }, [numero]);
++
++  return (
++    <EcranDossier
++      base={BASE}
++      langue={screenLanguage(langue)}
++      numero={String(numero)}
++      nouvelleAdresse={adresse}
++      surSession={(s) => {
++        void (async () => {
++          await ouvrirSession(s.token, s.expiresAt, secret, s.user.email);
++          await oublierDossier(ordinaire);
++          router.replace('/');
++        })();
++      }}
++      surCreerCompte={() => router.replace('/')}
++      surNouvelle={() => router.replace('/recuperation')}
++      surFin={() => void oublierDossier(ordinaire)}
++    />
++  );
++}
+diff --git a/apps/mobile/app/recuperation/index.tsx b/apps/mobile/app/recuperation/index.tsx
+new file mode 100644
+index 0000000..455617c
+--- /dev/null
++++ b/apps/mobile/app/recuperation/index.tsx
+@@ -0,0 +1,28 @@
++/**
++ * La route « /recuperation » — F0.3. Le numéro reçu est rangé sur
++ * l'appareil, puis « Suivre ma demande » ouvre le dossier.
++ */
++import { router } from 'expo-router';
++import { screenLanguage } from '@jp/identite';
++
++import { EcranRecuperation } from '../../src/features/recuperation/index.js';
++import { useLangue } from '../../src/noyau/LangueContexte.js';
++import { baseApi } from '../../src/noyau/config.js';
++import { rangerDossier } from '../../src/noyau/dossier.js';
++import { ordinaire } from '../../src/noyau/stockage.js';
++
++const BASE = baseApi(process.env);
++
++export default function Recuperation() {
++  const { langue } = useLangue();
++  return (
++    <EcranRecuperation
++      base={BASE}
++      langue={screenLanguage(langue)}
++      surRecue={(r, nouvelleAdresse) =>
++        void rangerDossier(ordinaire, { numero: r.numero, nouvelleAdresse })
++      }
++      surSuivre={(numero) => router.replace(`/recuperation/${numero}`)}
++    />
++  );
++}
+diff --git a/apps/mobile/src/features/identite/ecrans/EcranConnexion.tsx b/apps/mobile/src/features/identite/ecrans/EcranConnexion.tsx
+index 08afedd..c859127 100644
+--- a/apps/mobile/src/features/identite/ecrans/EcranConnexion.tsx
++++ b/apps/mobile/src/features/identite/ecrans/EcranConnexion.tsx
+@@ -37,6 +37,7 @@ import {
+   initialScreenLanguage,
+   remainingWait,
+   showNoCodeHelp,
++  RECOVERY_LABELS,
+   waitLabel,
+ } from '@jp/identite';
+ import { reservationTimer } from '@jp/ui';
+@@ -88,6 +89,14 @@ export function EcranConnexion(props: {
+    * (design §2). Absent : pas de lien.
+    */
+   readonly lienInvite?: { readonly libelle: string; readonly surAppui: () => void };
++  /**
++   * F0.3 — « Je n'ai plus accès à cette adresse », et « Suivre ma demande »
++   * quand un dossier est rangé sur l'appareil.
++   */
++  readonly recuperation?: {
++    readonly surEntree: () => void;
++    readonly surSuivi: (() => void) | null;
++  };
+ }) {
+   /*
+    * `getLocales()` est synchrone et rend les locales DANS L'ORDRE de
+@@ -198,6 +207,30 @@ export function EcranConnexion(props: {
+                   <Text style={styles.lienInviteTexte}>{props.lienInvite.libelle}</Text>
+                 </Pressable>
+               ) : null}
++              {props.recuperation ? (
++                <>
++                  <Pressable
++                    onPress={props.recuperation.surEntree}
++                    accessibilityRole="link"
++                    style={styles.lienRecuperation}
++                  >
++                    <Text style={styles.lienRecuperationTexte}>
++                      {RECOVERY_LABELS[language].entry}
++                    </Text>
++                  </Pressable>
++                  {props.recuperation.surSuivi ? (
++                    <Pressable
++                      onPress={props.recuperation.surSuivi}
++                      accessibilityRole="link"
++                      style={styles.lienRecuperation}
++                    >
++                      <Text style={styles.lienRecuperationTexte}>
++                        {RECOVERY_LABELS[language].follow}
++                      </Text>
++                    </Pressable>
++                  ) : null}
++                </>
++              ) : null}
+             </>
+           ) : null}
+ 
+@@ -352,4 +385,10 @@ const styles = StyleSheet.create({
+   timerText: { fontSize: 13, lineHeight: 17 },
+   lienInvite: { minHeight: 48, marginTop: 24, alignItems: 'center', justifyContent: 'center' },
+   lienInviteTexte: { fontSize: 16, color: PALETTE.action, textDecorationLine: 'underline' },
++  lienRecuperation: { minHeight: 48, alignItems: 'center', justifyContent: 'center' },
++  lienRecuperationTexte: {
++    fontSize: 14,
++    color: PALETTE.texteSecondaire,
++    textDecorationLine: 'underline',
++  },
+ });
+diff --git a/apps/mobile/src/features/recuperation/ecrans/EcranDossier.tsx b/apps/mobile/src/features/recuperation/ecrans/EcranDossier.tsx
+new file mode 100644
+index 0000000..e5a6f57
+--- /dev/null
++++ b/apps/mobile/src/features/recuperation/ecrans/EcranDossier.tsx
+@@ -0,0 +1,197 @@
++/**
++ * F0.3 — le suivi d'un dossier (design §4) : en attente, acceptée (code sur
++ * la nouvelle adresse, puis session), refusée (motif + pas de recours),
++ * annulée. Le refus n'est pas rouge : c'est une décision, pas une faute.
++ */
++import { useCallback, useEffect, useMemo, useState } from 'react';
++import { Pressable, StyleSheet, Text } from 'react-native';
++import {
++  LABELS,
++  Offline,
++  RECOVERY_LABELS,
++  RecoveryClient,
++  fill,
++  type ScreenLanguage,
++} from '@jp/identite';
++import { time } from '@jp/i18n';
++import type { auth, recovery } from '@jp/contracts';
++
++import { PageAuth, Ressort } from '../../identite/composants/chrome.js';
++import {
++  BoutonPrincipal,
++  ChampTexte,
++  MessageErreur,
++  Soutien,
++  Titre,
++} from '../../identite/composants/champs.js';
++import { PALETTE, SERIF } from '../../identite/theme.js';
++import { useEconomie } from '../../../noyau/EconomieContexte.js';
++
++export function EcranDossier(props: {
++  readonly base: string;
++  readonly langue: ScreenLanguage;
++  readonly numero: string;
++  /** L'adresse de la demande, si l'appareil la connaît — pour « Recevez un code sur … ». */
++  readonly nouvelleAdresse: string | null;
++  readonly surSession: (session: auth.SessionResponse) => void;
++  readonly surCreerCompte: () => void;
++  /** Après une expiration : refaire une demande. */
++  readonly surNouvelle: () => void;
++  /** Un état final (refusée, expirée, confirmée) : le dossier n'a plus à être suivi. */
++  readonly surFin: () => void;
++}) {
++  const t = RECOVERY_LABELS[props.langue];
++  const tl = LABELS[props.langue];
++  const dataSaver = useEconomie().actif;
++  const client = useMemo(
++    () => new RecoveryClient({ base: props.base, language: props.langue, dataSaver }),
++    [props.base, props.langue, dataSaver],
++  );
++  const [etat, setEtat] = useState<recovery.RecoveryStatusResponse | null>(null);
++  const [erreur, setErreur] = useState<string | null>(null);
++  const [enCours, setEnCours] = useState(false);
++  const [codeEnvoye, setCodeEnvoye] = useState(false);
++  const [code, setCode] = useState('');
++
++  const message = useCallback(
++    (e: unknown) =>
++      e instanceof Offline ? tl.offline : ((e as { message?: string }).message ?? tl.offline),
++    [tl.offline],
++  );
++
++  const { surFin } = props;
++  const charger = useCallback(async () => {
++    setErreur(null);
++    try {
++      const e = await client.status(props.numero);
++      setEtat(e);
++      // Un état final : « Suivre ma demande » n'a plus à s'afficher.
++      if (e.status === 'rejected' || e.status === 'expired' || e.status === 'confirmed') surFin();
++    } catch (e) {
++      setErreur(message(e));
++    }
++  }, [client, props.numero, message, surFin]);
++
++  useEffect(() => {
++    void charger();
++  }, [charger]);
++
++  const agir = async (action: () => Promise<void>) => {
++    if (enCours) return;
++    setEnCours(true);
++    setErreur(null);
++    try {
++      await action();
++    } catch (e) {
++      setErreur(message(e));
++    } finally {
++      setEnCours(false);
++    }
++  };
++
++  return (
++    <PageAuth horsLigne={false} texteHorsLigne="">
++      <Titre texte={t.title} />
++      <Text style={styles.numero}>{fill(t.file, { numero: props.numero })}</Text>
++
++      {etat?.status === 'pending' ? (
++        <>
++          <Soutien>
++            {`${t.pending} ${fill(t.answerFrom, { time: time(new Date(etat.answerAt), props.langue) })}.`}
++          </Soutien>
++          <Pressable onPress={() => void charger()} accessibilityRole="button" style={styles.lien}>
++            <Text style={styles.lienTexte}>{t.refresh}</Text>
++          </Pressable>
++        </>
++      ) : null}
++
++      {etat?.status === 'rejected' ? (
++        <>
++          <Text style={styles.texte}>{etat.reason}</Text>
++          <Text style={styles.secondaire}>{t.noAppeal}</Text>
++          <Pressable onPress={props.surCreerCompte} accessibilityRole="link" style={styles.lien}>
++            <Text style={styles.lienTexte}>{t.createAccount}</Text>
++          </Pressable>
++        </>
++      ) : null}
++
++      {etat?.status === 'expired' ? (
++        <>
++          <Text style={styles.texte}>{t.expired}</Text>
++          <Pressable onPress={props.surNouvelle} accessibilityRole="link" style={styles.lien}>
++            <Text style={styles.lienTexte}>{t.title}</Text>
++          </Pressable>
++        </>
++      ) : null}
++
++      {etat?.status === 'confirmed' ? <Text style={styles.texte}>{t.confirmed}</Text> : null}
++
++      {etat?.status === 'accepted' ? (
++        <>
++          <Soutien>{fill(t.accepted, { email: props.nouvelleAdresse ?? '…' })}</Soutien>
++          {codeEnvoye ? (
++            <>
++              <ChampTexte
++                label={tl.screen2Label}
++                exemple="123456"
++                valeur={code}
++                enErreur={false}
++                surSaisie={(v) => setCode(v.replace(/\D/g, '').slice(0, 6))}
++                keyboardType="number-pad"
++                autoComplete="one-time-code"
++                textContentType="oneTimeCode"
++                maxLength={6}
++              />
++              {/* Un code expiré ou épuisé ne doit pas laisser la personne sans issue. */}
++              <Pressable
++                onPress={() => void agir(async () => client.sendCode(props.numero))}
++                accessibilityRole="button"
++                style={styles.lien}
++              >
++                <Text style={styles.lienTexte}>{t.resendCode}</Text>
++              </Pressable>
++            </>
++          ) : null}
++        </>
++      ) : null}
++
++      {erreur ? <MessageErreur texte={erreur} /> : null}
++      <Ressort />
++
++      {etat?.status === 'accepted' ? (
++        codeEnvoye ? (
++          <BoutonPrincipal
++            libelle={tl.screen2Button}
++            libelleAttente={tl.waiting}
++            enCours={enCours}
++            actif={code.length === 6}
++            surAppui={() =>
++              void agir(async () => props.surSession(await client.confirm(props.numero, code)))
++            }
++          />
++        ) : (
++          <BoutonPrincipal
++            libelle={t.getCode}
++            libelleAttente={tl.waiting}
++            enCours={enCours}
++            actif
++            surAppui={() =>
++              void agir(async () => {
++                await client.sendCode(props.numero);
++                setCodeEnvoye(true);
++              })
++            }
++          />
++        )
++      ) : null}
++    </PageAuth>
++  );
++}
++
++const styles = StyleSheet.create({
++  numero: { fontFamily: SERIF, fontSize: 20, color: PALETTE.texte, marginTop: 8 },
++  texte: { fontSize: 16, lineHeight: 24, color: PALETTE.texte, marginTop: 16 },
++  secondaire: { fontSize: 14, lineHeight: 20, color: PALETTE.texteSecondaire, marginTop: 8 },
++  lien: { minHeight: 48, justifyContent: 'center' },
++  lienTexte: { fontSize: 16, color: PALETTE.action, textDecorationLine: 'underline' },
++});
+diff --git a/apps/mobile/src/features/recuperation/ecrans/EcranRecuperation.tsx b/apps/mobile/src/features/recuperation/ecrans/EcranRecuperation.tsx
+new file mode 100644
+index 0000000..6f0e41c
+--- /dev/null
++++ b/apps/mobile/src/features/recuperation/ecrans/EcranRecuperation.tsx
+@@ -0,0 +1,193 @@
++/**
++ * F0.3 — « Récupérer mon compte » (design §2 et §3)
++ *
++ * Le formulaire, puis « Demande reçue » avec le numéro et l'heure de réponse.
++ * La règle de ce qui part est dans `@jp/identite` (`toRecoveryRequest`) : les
++ * champs facultatifs mal remplis sont omis, pas bloquants.
++ */
++import { useMemo, useState } from 'react';
++import { ScrollView, StyleSheet, Text, View } from 'react-native';
++import {
++  EMPTY_RECOVERY_FORM,
++  Offline,
++  RECOVERY_LABELS,
++  LABELS,
++  RecoveryClient,
++  fill,
++  toRecoveryRequest,
++  type RecoveryForm,
++  type ScreenLanguage,
++} from '@jp/identite';
++import { time } from '@jp/i18n';
++import type { recovery } from '@jp/contracts';
++
++import { PageAuth, Ressort } from '../../identite/composants/chrome.js';
++import {
++  Aide,
++  BoutonPrincipal,
++  ChampTexte,
++  MessageErreur,
++  Soutien,
++  Titre,
++} from '../../identite/composants/champs.js';
++import { PALETTE, SERIF } from '../../identite/theme.js';
++import { useEconomie } from '../../../noyau/EconomieContexte.js';
++
++export function EcranRecuperation(props: {
++  readonly base: string;
++  readonly langue: ScreenLanguage;
++  readonly surRecue: (reponse: recovery.RecoveryAccepted, nouvelleAdresse: string) => void;
++  readonly surSuivre: (numero: string) => void;
++}) {
++  const t = RECOVERY_LABELS[props.langue];
++  const dataSaver = useEconomie().actif;
++  const client = useMemo(
++    () => new RecoveryClient({ base: props.base, language: props.langue, dataSaver }),
++    [props.base, props.langue, dataSaver],
++  );
++  const [f, setF] = useState<RecoveryForm>(EMPTY_RECOVERY_FORM);
++  const [envoi, setEnvoi] = useState(false);
++  const [erreur, setErreur] = useState<string | null>(null);
++  const [recue, setRecue] = useState<recovery.RecoveryAccepted | null>(null);
++  const corps = toRecoveryRequest(f);
++  const champ = (cle: keyof RecoveryForm) => (v: string) => {
++    setErreur(null);
++    setF((x) => ({ ...x, [cle]: v }));
++  };
++
++  const envoyer = async () => {
++    if (corps === null || envoi) return;
++    setEnvoi(true);
++    try {
++      const r = await client.request(corps);
++      setRecue(r);
++      props.surRecue(r, corps.newEmail);
++    } catch (e) {
++      setErreur(
++        e instanceof Offline
++          ? LABELS[props.langue].offline
++          : ((e as { message?: string }).message ?? LABELS[props.langue].offline),
++      );
++    } finally {
++      setEnvoi(false);
++    }
++  };
++
++  if (recue) {
++    return (
++      <PageAuth horsLigne={false} texteHorsLigne="">
++        <Titre texte={t.received} />
++        <Text style={styles.numero}>{fill(t.file, { numero: recue.numero })}</Text>
++        <Soutien>
++          {fill(t.answerFrom, { time: time(new Date(recue.answerAt), props.langue) })}
++        </Soutien>
++        <Ressort />
++        <BoutonPrincipal
++          libelle={t.follow}
++          libelleAttente={LABELS[props.langue].waiting}
++          enCours={false}
++          actif
++          surAppui={() => props.surSuivre(recue.numero)}
++        />
++      </PageAuth>
++    );
++  }
++
++  const avecMention = (libelle: string) => `${libelle} · ${t.optional}`;
++  return (
++    <PageAuth horsLigne={false} texteHorsLigne="">
++      <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
++        <Titre texte={t.title} />
++        <Soutien>{t.intro}</Soutien>
++        <ChampTexte
++          label={t.oldEmail}
++          exemple="hanta@gmail.com"
++          valeur={f.oldEmail}
++          enErreur={false}
++          surSaisie={champ('oldEmail')}
++          keyboardType="email-address"
++          autoCapitalize="none"
++          autoComplete="email"
++          returnKeyType="next"
++        />
++        <ChampTexte
++          label={t.newEmail}
++          exemple="hanta.nouvelle@gmail.com"
++          valeur={f.newEmail}
++          enErreur={false}
++          surSaisie={champ('newEmail')}
++          keyboardType="email-address"
++          autoCapitalize="none"
++          returnKeyType="next"
++        />
++        <Aide texte={t.newEmailHelp} />
++        <ChampTexte
++          label={t.firstName}
++          exemple="Hanta"
++          valeur={f.firstName}
++          enErreur={false}
++          surSaisie={champ('firstName')}
++          autoCapitalize="words"
++          returnKeyType="next"
++        />
++        <ChampTexte
++          label={avecMention(t.lastOrder)}
++          exemple="robe wax bleue"
++          valeur={f.lastOrder}
++          enErreur={false}
++          surSaisie={champ('lastOrder')}
++          returnKeyType="next"
++        />
++        <Aide texte={t.lastOrderHelp} />
++        <ChampTexte
++          label={avecMention(t.amount)}
++          exemple="50 000"
++          suffixe="Ar"
++          valeur={f.amount}
++          enErreur={false}
++          surSaisie={champ('amount')}
++          keyboardType="number-pad"
++          returnKeyType="next"
++        />
++        <Aide texte={t.amountHelp} />
++        <ChampTexte
++          label={avecMention(t.phone)}
++          exemple="034 12 345 67"
++          valeur={f.phone}
++          enErreur={false}
++          surSaisie={champ('phone')}
++          keyboardType="phone-pad"
++          autoComplete="tel"
++          returnKeyType="done"
++        />
++        <View style={styles.carte}>
++          <Text style={styles.carteTexte}>{t.freeze}</Text>
++        </View>
++        {erreur ? <MessageErreur texte={erreur} /> : null}
++        <View style={styles.bas}>
++          <BoutonPrincipal
++            libelle={t.send}
++            libelleAttente={LABELS[props.langue].waiting}
++            enCours={envoi}
++            actif={corps !== null}
++            surAppui={() => void envoyer()}
++          />
++        </View>
++      </ScrollView>
++    </PageAuth>
++  );
++}
++
++const styles = StyleSheet.create({
++  numero: { fontFamily: SERIF, fontSize: 20, color: PALETTE.texte, marginTop: 8 },
++  carte: {
++    marginTop: 16,
++    padding: 12,
++    borderRadius: 8,
++    borderWidth: 1,
++    borderColor: PALETTE.bordure,
++    backgroundColor: PALETTE.fondBandeau,
++  },
++  carteTexte: { fontSize: 14, lineHeight: 20, color: PALETTE.texte },
++  bas: { marginTop: 24, marginBottom: 24 },
++});
+diff --git a/apps/mobile/src/features/recuperation/index.ts b/apps/mobile/src/features/recuperation/index.ts
+new file mode 100644
+index 0000000..9a80f33
+--- /dev/null
++++ b/apps/mobile/src/features/recuperation/index.ts
+@@ -0,0 +1,9 @@
++/**
++ * Mobile — récupération de compte (F0.3)
++ *
++ * Le formulaire et le suivi du dossier. La règle (ce qui part, ce qui
++ * concorde) est dans `@jp/identite` et l'API ; ces écrans n'en réécrivent rien.
++ */
++export const DOMAINE = 'recuperation' as const;
++export { EcranRecuperation } from './ecrans/EcranRecuperation.js';
++export { EcranDossier } from './ecrans/EcranDossier.js';
+diff --git a/apps/mobile/src/features/recuperation/recuperation.test.ts b/apps/mobile/src/features/recuperation/recuperation.test.ts
+new file mode 100644
+index 0000000..30fbd67
+--- /dev/null
++++ b/apps/mobile/src/features/recuperation/recuperation.test.ts
+@@ -0,0 +1,59 @@
++/** F0.3 — ce que le rendu doit tenir, et le dossier rangé sur l'appareil */
++import { readdirSync, readFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { describe, expect, it } from 'vitest';
++import { RECOVERY_LABELS } from '@jp/identite';
++
++import type { Magasin } from '../../noyau/magasin.js';
++import { lireDossier, oublierDossier, rangerDossier } from '../../noyau/dossier.js';
++
++const ICI = fileURLToPath(new URL('.', import.meta.url));
++const code = (chemin: string) =>
++  readFileSync(join(ICI, chemin), 'utf8')
++    .replace(/\/\*[\s\S]*?\*\//g, '')
++    .replace(/^\s*\/\/.*$/gm, '');
++const ECRANS = readdirSync(join(ICI, 'ecrans')).map((f) => `ecrans/${f}`);
++
++describe('F0.3 — écrans', () => {
++  it('le refus n’est pas un message d’erreur, et l’absence de recours est dite (DP-05)', () => {
++    const c = code('ecrans/EcranDossier.tsx');
++    const refus = c.slice(
++      c.indexOf("etat?.status === 'rejected'"),
++      c.indexOf("etat?.status === 'expired'"),
++    );
++    expect(refus).not.toContain('MessageErreur');
++    expect(refus).toContain('t.noAppeal');
++  });
++
++  it('aucun libellé de la récupération écrit en dur', () => {
++    const libelles = [...Object.values(RECOVERY_LABELS.fr), ...Object.values(RECOVERY_LABELS.mg)];
++    for (const f of ECRANS) for (const l of libelles) expect(code(f)).not.toContain(l);
++  });
++
++  it('la règle de ce qui part vient de @jp/identite', () => {
++    expect(code('ecrans/EcranRecuperation.tsx')).toContain('toRecoveryRequest(f)');
++  });
++});
++
++function magasin(): Magasin {
++  const m = new Map<string, string>();
++  return {
++    lire: async (c) => m.get(c) ?? null,
++    ecrire: async (c, v) => void m.set(c, v),
++    effacer: async (c) => void m.delete(c),
++  };
++}
++
++describe('F0.3 — le dossier rangé', () => {
++  it('se range, se relit, s’oublie ; un numéro mal formé est ignoré', async () => {
++    const m = magasin();
++    expect(await lireDossier(m)).toBeNull();
++    await rangerDossier(m, { numero: 'REC-AAAAAAAA', nouvelleAdresse: 'a@jp.mg' });
++    expect(await lireDossier(m)).toEqual({ numero: 'REC-AAAAAAAA', nouvelleAdresse: 'a@jp.mg' });
++    await oublierDossier(m);
++    expect(await lireDossier(m)).toBeNull();
++    await rangerDossier(m, { numero: 'faux', nouvelleAdresse: 'a@jp.mg' });
++    expect(await lireDossier(m)).toBeNull();
++  });
++});
+diff --git a/apps/mobile/src/noyau/dossier.ts b/apps/mobile/src/noyau/dossier.ts
+new file mode 100644
+index 0000000..6de2044
+--- /dev/null
++++ b/apps/mobile/src/noyau/dossier.ts
+@@ -0,0 +1,35 @@
++/**
++ * F0.3 — le dernier dossier de récupération, rangé sur l'appareil (design §3)
++ * pour le suivre sans avoir noté son numéro. Magasin ordinaire : le numéro
++ * sert à SUIVRE ; l'action qui compte exige un code reçu à la nouvelle adresse.
++ */
++import { recovery } from '@jp/contracts';
++
++import { CLES, type Magasin } from './magasin.js';
++
++export interface DossierRange {
++  readonly numero: string;
++  readonly nouvelleAdresse: string;
++}
++
++export async function lireDossier(magasin: Magasin): Promise<DossierRange | null> {
++  try {
++    const brut: unknown = JSON.parse((await magasin.lire(CLES.recuperationDossier)) ?? 'null');
++    if (brut === null || typeof brut !== 'object') return null;
++    const { numero, nouvelleAdresse } = brut as Record<string, unknown>;
++    if (!recovery.recoveryNumber.safeParse(numero).success) return null;
++    return typeof nouvelleAdresse === 'string'
++      ? { numero: numero as string, nouvelleAdresse }
++      : null;
++  } catch {
++    return null;
++  }
++}
++
++export async function rangerDossier(magasin: Magasin, d: DossierRange): Promise<void> {
++  await magasin.ecrire(CLES.recuperationDossier, JSON.stringify(d));
++}
++
++export async function oublierDossier(magasin: Magasin): Promise<void> {
++  await magasin.effacer(CLES.recuperationDossier);
++}
+diff --git a/apps/mobile/src/noyau/magasin.ts b/apps/mobile/src/noyau/magasin.ts
+index cefd38f..1d7b246 100644
+--- a/apps/mobile/src/noyau/magasin.ts
++++ b/apps/mobile/src/noyau/magasin.ts
+@@ -59,6 +59,8 @@ export const CLES = {
+    * adresse seulement ; un envoi réussi n'y écrit rien.
+    */
+   otpRenvoi: 'jp.otp.renvoi',
++  /** F0.3 — le numéro du dernier dossier de récupération : le suivre sans l'avoir noté. */
++  recuperationDossier: 'jp.recuperation.dossier',
+   /** F0.10 (RI-7) — l'intention de reprise après inscription, en JSON. */
+   inviteIntention: 'jp.invite.intention',
+ } as const;
+diff --git a/docs/design/F0.3-recuperation.md b/docs/design/F0.3-recuperation.md
+index b54e418..196b487 100644
+--- a/docs/design/F0.3-recuperation.md
++++ b/docs/design/F0.3-recuperation.md
+@@ -30,8 +30,8 @@
+  Plus tard, depuis l'écran de connexion (lien « Suivre ma demande ») ─► /recuperation/REC-…
+      ├─ en attente   : « Nous vérifions. Réponse à partir de 14:32. »
+      ├─ refusée      : motif écrit + « Il n'y a pas de recours. »
+-     ├─ annulée      : « Vous vous êtes reconnectée avec l'ancienne adresse. »
+-     └─ acceptée     : « Recevoir le code » ─► 6 cases ─► session ouverte
++     ├─ expirée      : acceptée mais pas confirmée en 72 h → refaire une demande
++     └─ acceptée     : « Recevoir le code » ─► 6 cases (+ « Renvoyer le code ») ─► session ouverte
+ ```
+ 
+ ## 2. Le formulaire (`/recuperation`)
+@@ -72,8 +72,12 @@ l'appareil : pas besoin de le noter.
+ | en attente | « Nous vérifions votre demande. Réponse à partir de 14:32. » | « Actualiser » (lien) |
+ | acceptée | « C'est bien votre compte. Recevez un code sur **nouvelle@…** pour terminer. » | « Recevoir le code », puis les 6 cases et « Vérifier » |
+ | refusée | le motif du serveur, en `text` ; puis « Il n'y a pas de recours. Vous pouvez créer un nouveau compte. » en `textSecondary` | « Créer un compte » (lien vers la connexion) |
+-| annulée | « Demande annulée : vous vous êtes reconnectée avec l'ancienne adresse. » | — |
+-| confirmée | (session ouverte, retour à l'accueil) | — |
++| expirée | « Cette demande a expiré sans être confirmée. Vous pouvez en faire une nouvelle. » | « Récupérer mon compte » |
++| confirmée | « Votre compte utilise maintenant votre nouvelle adresse. » puis l'accueil | — |
++
++Une demande annulée par la connexion de la propriétaire **se lit « refusée »**
++(RR-9) : il n'y a pas d'écran « annulée ». Un état final (refusée, expirée,
++confirmée) oublie le dossier rangé sur l'appareil.
+ 
+ Le refus n'est **pas rouge** : c'est une décision, pas une faute de saisie.
+ 
+@@ -106,7 +110,9 @@ Le refus n'est **pas rouge** : c'est une décision, pas une faute de saisie.
+ | `getCode` | Recevoir le code | Handray ny kaody |
+ | `noAppeal` | Il n'y a pas de recours. Vous pouvez créer un nouveau compte. | Tsy misy fitoriana. Afaka manokatra kaonty vaovao ianao. |
+ | `createAccount` | Créer un compte | Hanokatra kaonty |
+-| `cancelled` | Demande annulée : vous vous êtes reconnectée avec l'ancienne adresse. | Nofoanana ny fangatahana : niditra tamin'ny adiresy taloha ianao. |
++| `expired` | Cette demande a expiré sans être confirmée. Vous pouvez en faire une nouvelle. | Lany daty ity fangatahana ity. Afaka manao vaovao ianao. |
++| `confirmed` | Votre compte utilise maintenant votre nouvelle adresse. | Ny adiresy vaovao no ampiasain'ny kaontinao izao. |
++| `resendCode` | Renvoyer le code | Alefaso indray ny kaody |
+ 
+ **À faire relire** (malgache) : « fitoriana », « antontan-taratasy »,
+ « tombanana ».
+diff --git a/docs/specs/F0.3-recuperation.md b/docs/specs/F0.3-recuperation.md
+index 08545fd..2520d95 100644
+--- a/docs/specs/F0.3-recuperation.md
++++ b/docs/specs/F0.3-recuperation.md
+@@ -45,8 +45,8 @@ déclarations sont comparées à l'historique réel du compte :
+ | Point | Concorde si | Poids |
+ |---|---|---|
+ | Prénom | égal au prénom du compte, sans casse ni accents | 1 |
+-| Téléphone | égal (normalisé `+261…`) au téléphone du compte ou d'une adresse de livraison | 2 |
+-| Dernière commande | un mot de 3 lettres ou plus commun avec un article des **3 dernières commandes** | 2 |
++| Téléphone | égal (normalisé `+261…`) au téléphone d'une **adresse de livraison** — pas celui du compte, souvent public | 2 |
++| Dernière commande | 1 à 4 mots utiles (≥ 3 lettres, hors mots vides) dont **la moitié au moins** figure dans **un même** article des 3 dernières commandes | 2 |
+ | Montant | à ±20 % du total d'une des 3 dernières commandes | 1 |
+ 
+ **Acceptée si le score atteint 4 sur 6 et qu'au moins un point « preuve »
+@@ -84,7 +84,18 @@ déclencheur), pas par le code : un état lisible, pas une règle éparpillée.
+ **RR-9 — La vraie propriétaire garde la main** : toute connexion réussie au
+ compte visé (code reçu sur l'ancienne adresse) pendant l'attente **annule**
+ les demandes ouvertes. Si elle lit encore ses courriels, ce n'était pas elle
+-qui avait perdu l'accès.
++qui avait perdu l'accès. Une demande annulée **se lit « refusée »** (montrer
++l'annulation dirait que les réponses étaient justes) et **compte pour le
++verrou** de RR-5 comme un refus.
++
++**RR-10 — Une acceptation expire** 72 h après l'échéance si elle n'est pas
++confirmée : elle se lit « expirée », ne gèle plus le numéro, et libère la place
++d'une nouvelle demande.
++
++**RR-11 — Le code de récupération est rangé à part** dans `otp_code`, sous la
++clé `recuperation:<numero>` et non sous l'adresse : il n'ouvre pas la
++connexion ordinaire, et un code d'inscription demandé par n'importe qui pour
++la nouvelle adresse ne le masque pas.
+ 
+ ## 4. Décisions techniques
+ 
+@@ -117,7 +128,7 @@ adresse ; mêmes mécanismes que F0.14 (fenêtre glissante, tout ou rien).
+ - `POST /identite/recuperation` *(public)* `{ oldEmail, newEmail, firstName,
+   lastOrder?, amount?, phone? }` → `202 { numero, answerAt }`.
+ - `GET /identite/recuperation/:numero` *(public)* → `{ numero, status:
+-  'pending' | 'accepted' | 'rejected' | 'confirmed' | 'cancelled', answerAt,
++  'pending' | 'accepted' | 'rejected' | 'confirmed' | 'expired', answerAt,
+   reason? }` ; avant l'échéance, toujours `pending`.
+ - `POST /identite/recuperation/:numero/code` *(public)* → 202 ; envoie un code
+   à la nouvelle adresse, si et seulement si la demande est `accepted`.
+@@ -157,7 +168,7 @@ Pourquoi deux fichiers : la règle (`concordance.ts`) se teste sans base ;
+ ## 9. Livré — base de données *(issue #521)*
+ 
+ - `20261004100000_f0_3_etats_recuperation` : `request_state` gagne
+-  `confirmed` et `cancelled` — à part, parce que PostgreSQL refuse qu'une
++  `confirmed`, `cancelled` et `expired` — à part, parce que PostgreSQL refuse qu'une
+   valeur neuve d'énuméré serve dans la transaction qui l'ajoute.
+ - `20261004100100_f0_3_recuperation` : `target_user_id` facultatif ; colonnes
+   `declared_*`, `score`, `points` (JSONB), `answer_at`, `confirmed_at`,
+@@ -213,3 +224,44 @@ les quatre routes.
+ compte 30 jours — y compris si c'est quelqu'un d'autre qui les a faites. C'est
+ le prix du verrou contre la devinette ; les demandes non évaluées (adresse
+ inconnue, demande déjà ouverte) ne comptent pas.
++
++## 12. Livré — frontend *(issue #524)*
++
++- `@jp/identite` : `RecoveryClient` (sans jeton) ; `recovery-flow.ts` —
++  `toMsisdn` (quatre écritures d'un numéro malgache → `+261…`), `toAmount`,
++  `toRecoveryRequest` (l'essentiel exigé, un facultatif illisible omis plutôt
++  que bloquant) ; `RECOVERY_LABELS` FR / MG.
++- Mobile :
++  - `noyau/dossier.ts` : `lireDossier`, `rangerDossier`, `oublierDossier`
++    (`CLES.recuperationDossier`, avec la nouvelle adresse pour l'afficher) ;
++  - `features/recuperation` : `EcranRecuperation` (formulaire, puis « Demande
++    reçue »), `EcranDossier` (cinq états ; code puis session si acceptée ;
++    refus en texte ordinaire suivi de l'absence de recours) ;
++  - routes `/recuperation` et `/recuperation/[numero]` (au code juste : session
++    rangée, dossier oublié, retour à « / ») ;
++  - `EcranConnexion` : liens « Je n'ai plus accès à cette adresse » et, si un
++    dossier est rangé, « Suivre ma demande ».
++
++**Revue** (agent reviewer, 1 bloquant) — traités :
++- **bloquant** : une LISTE de mots dans « dernière commande » finissait par
++  toucher un article → 1 à 4 mots utiles, mots vides retirés, la moitié dans
++  un même article ;
++- le téléphone du compte (souvent public) comptait comme preuve → seuls les
++  téléphones de livraison ;
++- « annulée » révélait des réponses justes, et l'annulation ne coûtait rien →
++  lue « refusée », comptée pour le verrou ;
++- codes de récupération et de connexion mélangés → clé à part (RR-11) ;
++- une acceptation jamais confirmée bloquait et gelait pour toujours →
++  expiration à 72 h (RR-10), dans le code et dans le déclencheur ;
++- sessions coupées hors transaction → dedans ; P2002 sur l'adresse → 409 ;
++  compte supprimé ou suspendu entre-temps → 409 ;
++- audit écrit seulement pour une adresse connue (écart de temps) → toujours ;
++- le déclencheur cassait l'anonymisation et se contournait par `user_id` →
++  NULL permis, `user_id` surveillé, demandes supprimées avec le compte ;
++- mobile : renvoi du code, états « expirée » et « confirmée », dossier oublié
++  à un état final, lien relu à chaque retour sur « / » ;
++- `answer_at` sans défaut ; `randomInt` incluait jamais 999 999.
++
++**À faire avant la production** : avertir l'ancienne adresse à chaque demande
++— c'est la seule défense de la propriétaire pendant l'heure d'attente
++(RR-9 suppose qu'elle se connecte). Hors de F0.3 faute d'envoi de courriels.
+diff --git a/packages/identite/src/index.ts b/packages/identite/src/index.ts
+index d3e00bf..b808b8d 100644
+--- a/packages/identite/src/index.ts
++++ b/packages/identite/src/index.ts
+@@ -76,3 +76,8 @@ export * from './block-api.js';
+ export * from './block-flow.js';
+ export * from './block-hook.js';
+ export * from './block-labels.js';
++
++// F0.3 — récupération de compte
++export * from './recovery-api.js';
++export * from './recovery-flow.js';
++export * from './recovery-labels.js';
+diff --git a/packages/identite/src/recovery-api.ts b/packages/identite/src/recovery-api.ts
+new file mode 100644
+index 0000000..4afb8ef
+--- /dev/null
++++ b/packages/identite/src/recovery-api.ts
+@@ -0,0 +1,37 @@
++/**
++ * F0.3 — le client de la récupération de compte. Toutes les routes sont
++ * publiques : aucun jeton n'est envoyé. Spec : `docs/specs/F0.3-recuperation.md` §5.
++ */
++import { auth, recovery } from '@jp/contracts';
++
++import { createCaller, type ClientOptions } from './http.js';
++
++export class RecoveryClient {
++  private readonly call: ReturnType<typeof createCaller>;
++
++  constructor(options: Omit<ClientOptions, 'token'>) {
++    this.call = createCaller(options);
++  }
++
++  async request(body: recovery.RecoveryRequest): Promise<recovery.RecoveryAccepted> {
++    return recovery.RecoveryAcceptedSchema.parse(
++      await this.call('POST', recovery.PATHS.recuperation, body),
++    );
++  }
++
++  async status(numero: string): Promise<recovery.RecoveryStatusResponse> {
++    return recovery.RecoveryStatusSchema.parse(
++      await this.call('GET', recovery.recoveryPath(numero)),
++    );
++  }
++
++  async sendCode(numero: string): Promise<void> {
++    await this.call('POST', recovery.recoveryPath(numero, '/code'));
++  }
++
++  async confirm(numero: string, code: string): Promise<auth.SessionResponse> {
++    return auth.SessionResponseSchema.parse(
++      await this.call('POST', recovery.recoveryPath(numero, '/confirmer'), { code }),
++    );
++  }
++}
+diff --git a/packages/identite/src/recovery-flow.ts b/packages/identite/src/recovery-flow.ts
+new file mode 100644
+index 0000000..f45855f
+--- /dev/null
++++ b/packages/identite/src/recovery-flow.ts
+@@ -0,0 +1,78 @@
++/**
++ * F0.3 — le formulaire de récupération, sans écran : ce qui est tapé, ce qui
++ * part, ce qui s'affiche. Spec : `docs/specs/F0.3-recuperation.md` RR-1.
++ */
++import { recovery } from '@jp/contracts';
++
++import { plausibleEmail } from './flow.js';
++
++/** Ce que l'écran tient : du texte, tel que tapé. */
++export interface RecoveryForm {
++  readonly oldEmail: string;
++  readonly newEmail: string;
++  readonly firstName: string;
++  readonly lastOrder: string;
++  readonly amount: string;
++  readonly phone: string;
++}
++
++export const EMPTY_RECOVERY_FORM: RecoveryForm = {
++  oldEmail: '',
++  newEmail: '',
++  firstName: '',
++  lastOrder: '',
++  amount: '',
++  phone: '',
++};
++
++/**
++ * « 034 12 345 67 », « 0341234567 », « 261341234567 », « +261 34 12 345 67 »
++ * → `+261341234567`. `null` si ce n'est pas un numéro malgache.
++ */
++export function toMsisdn(texte: string): string | null {
++  const chiffres = texte.replace(/\D/g, '');
++  const national =
++    chiffres.length === 10 && chiffres.startsWith('0')
++      ? chiffres.slice(1)
++      : chiffres.length === 12 && chiffres.startsWith('261')
++        ? chiffres.slice(3)
++        : chiffres.length === 9
++          ? chiffres
++          : null;
++  const msisdn = national === null ? null : `+261${national}`;
++  return msisdn !== null && /^\+261[23]\d{8}$/.test(msisdn) ? msisdn : null;
++}
++
++/** « 50 000 », « 50000 Ar », « 50.000 » → 50000 ; `null` si rien d'utilisable. */
++export function toAmount(texte: string): number | null {
++  const chiffres = texte.replace(/\D/g, '');
++  if (chiffres.length === 0 || chiffres.length > 9) return null;
++  const n = Number(chiffres);
++  return n > 0 ? n : null;
++}
++
++/**
++ * Le corps à envoyer, ou `null` s'il manque l'essentiel (les deux adresses,
++ * différentes, et le prénom). Les champs facultatifs mal remplis sont
++ * OMIS plutôt que bloquants : un téléphone illisible est un point perdu, pas
++ * une raison d'empêcher la demande.
++ */
++export function toRecoveryRequest(f: RecoveryForm): recovery.RecoveryRequest | null {
++  const oldEmail = f.oldEmail.trim().toLowerCase();
++  const newEmail = f.newEmail.trim().toLowerCase();
++  const firstName = f.firstName.trim();
++  if (!plausibleEmail(oldEmail) || !plausibleEmail(newEmail)) return null;
++  if (oldEmail === newEmail || firstName.length === 0) return null;
++  const phone = toMsisdn(f.phone);
++  const amount = toAmount(f.amount);
++  const lastOrder = f.lastOrder.trim();
++  const corps = {
++    oldEmail,
++    newEmail,
++    firstName,
++    ...(lastOrder ? { lastOrder: lastOrder.slice(0, 120) } : {}),
++    ...(amount !== null ? { amount } : {}),
++    ...(phone !== null ? { phone } : {}),
++  };
++  return recovery.RecoveryRequestSchema.safeParse(corps).success ? corps : null;
++}
+diff --git a/packages/identite/src/recovery-labels.ts b/packages/identite/src/recovery-labels.ts
+new file mode 100644
+index 0000000..1053505
+--- /dev/null
++++ b/packages/identite/src/recovery-labels.ts
+@@ -0,0 +1,99 @@
++/**
++ * F0.3 — la microcopie de la récupération. Source : `docs/design/F0.3-recuperation.md` §5.
++ * Malagasy à faire relire : « fitoriana », « antontan-taratasy », « tombanana ».
++ */
++import type { ScreenLanguage } from './labels.js';
++
++export interface RecoveryLabels {
++  readonly entry: string;
++  readonly follow: string;
++  readonly title: string;
++  readonly intro: string;
++  readonly oldEmail: string;
++  readonly newEmail: string;
++  readonly newEmailHelp: string;
++  readonly firstName: string;
++  readonly lastOrder: string;
++  readonly lastOrderHelp: string;
++  readonly amount: string;
++  readonly amountHelp: string;
++  readonly phone: string;
++  readonly optional: string;
++  readonly freeze: string;
++  readonly send: string;
++  readonly received: string;
++  readonly file: string;
++  readonly answerFrom: string;
++  readonly pending: string;
++  readonly refresh: string;
++  readonly accepted: string;
++  readonly getCode: string;
++  readonly noAppeal: string;
++  readonly createAccount: string;
++  readonly expired: string;
++  readonly confirmed: string;
++  readonly resendCode: string;
++}
++
++export const RECOVERY_LABELS: Readonly<Record<ScreenLanguage, RecoveryLabels>> = {
++  fr: {
++    entry: 'Je n’ai plus accès à cette adresse',
++    follow: 'Suivre ma demande',
++    title: 'Récupérer mon compte',
++    intro: 'Nous allons vérifier que ce compte est bien le vôtre. Réponse à partir d’une heure.',
++    oldEmail: 'ANCIENNE ADRESSE EMAIL',
++    newEmail: 'NOUVELLE ADRESSE EMAIL',
++    newEmailHelp: 'Nous y enverrons un code',
++    firstName: 'VOTRE PRÉNOM',
++    lastOrder: 'VOTRE DERNIÈRE COMMANDE',
++    lastOrderHelp: 'Le nom d’un article suffit — par exemple : robe wax bleue',
++    amount: 'MONTANT APPROXIMATIF',
++    amountHelp: 'Une estimation suffit',
++    phone: 'TÉLÉPHONE DE LIVRAISON',
++    optional: 'facultatif',
++    freeze: 'Le numéro mobile money de votre boutique ne peut pas changer pendant la vérification.',
++    send: 'Envoyer ma demande',
++    received: 'Demande reçue',
++    file: 'Dossier {numero}',
++    answerFrom: 'Réponse à partir de {time}',
++    pending: 'Nous vérifions votre demande.',
++    refresh: 'Actualiser',
++    accepted: 'C’est bien votre compte. Recevez un code sur {email} pour terminer.',
++    getCode: 'Recevoir le code',
++    noAppeal: 'Il n’y a pas de recours. Vous pouvez créer un nouveau compte.',
++    createAccount: 'Créer un compte',
++    expired: 'Cette demande a expiré sans être confirmée. Vous pouvez en faire une nouvelle.',
++    confirmed: 'Votre compte utilise maintenant votre nouvelle adresse.',
++    resendCode: 'Renvoyer le code',
++  },
++  mg: {
++    entry: 'Tsy afaka miditra amin’io adiresy io intsony aho',
++    follow: 'Hanaraka ny fangatahako',
++    title: 'Haverina ny kaontiko',
++    intro: 'Hojerenay fa anao tokoa io kaonty io. Valiny afaka adiny iray.',
++    oldEmail: 'ADIRESY TALOHA',
++    newEmail: 'ADIRESY VAOVAO',
++    newEmailHelp: 'Handefasanay kaody',
++    firstName: 'NY ANARANAO',
++    lastOrder: 'NY KAOMANDY FARANY',
++    lastOrderHelp: 'Ampy ny anaran’ny entana iray — ohatra : akanjo wax manga',
++    amount: 'VIDINY TOMBANANA',
++    amountHelp: 'Ampy ny tombana',
++    phone: 'FINDAIN’NY FANATERANA',
++    optional: 'tsy voatery',
++    freeze: 'Tsy azo ovaina ny laharana mobile money an’ny fivarotanao mandritra ny fanamarinana.',
++    send: 'Alefaso ny fangatahako',
++    received: 'Voaray ny fangatahana',
++    file: 'Antontan-taratasy {numero}',
++    answerFrom: 'Valiny manomboka amin’ny {time}',
++    pending: 'Eo am-panamarinana ny fangatahanao izahay.',
++    refresh: 'Havaozina',
++    accepted: 'Anao tokoa ity kaonty ity. Mahazoa kaody ao amin’ny {email} hamaranana.',
++    getCode: 'Handray ny kaody',
++    noAppeal: 'Tsy misy fitoriana. Afaka manokatra kaonty vaovao ianao.',
++    createAccount: 'Hanokatra kaonty',
++    expired: 'Lany daty ity fangatahana ity. Afaka manao vaovao ianao.',
++    confirmed: 'Ny adiresy vaovao no ampiasain’ny kaontinao izao.',
++    resendCode: 'Alefaso indray ny kaody',
++  },
++};
+diff --git a/packages/identite/src/recovery.test.ts b/packages/identite/src/recovery.test.ts
+new file mode 100644
+index 0000000..7949097
+--- /dev/null
++++ b/packages/identite/src/recovery.test.ts
+@@ -0,0 +1,107 @@
++/** F0.3 — le formulaire de récupération, sans écran */
++import { describe, expect, it } from 'vitest';
++
++import { RecoveryClient } from './recovery-api.js';
++import { EMPTY_RECOVERY_FORM, toAmount, toMsisdn, toRecoveryRequest } from './recovery-flow.js';
++import { RECOVERY_LABELS } from './recovery-labels.js';
++
++const f = {
++  ...EMPTY_RECOVERY_FORM,
++  oldEmail: ' Hanta@Gmail.com',
++  newEmail: 'hanta.nouvelle@gmail.com',
++  firstName: ' Hanta ',
++};
++
++describe('F0.3 — toMsisdn', () => {
++  it.each([
++    ['034 12 345 67', '+261341234567'],
++    ['0341234567', '+261341234567'],
++    ['261341234567', '+261341234567'],
++    ['+261 34 12 345 67', '+261341234567'],
++    ['341234567', '+261341234567'],
++    ['12345', null],
++    ['0441234567', null],
++  ])('%s → %s', (texte, attendu) => {
++    expect(toMsisdn(texte)).toBe(attendu);
++  });
++});
++
++describe('F0.3 — toAmount', () => {
++  it.each([
++    ['50 000', 50000],
++    ['50.000 Ar', 50000],
++    ['', null],
++    ['0', null],
++    ['9999999999', null],
++  ])('« %s » → %s', (texte, attendu) => {
++    expect(toAmount(texte)).toBe(attendu);
++  });
++});
++
++describe('F0.3 — toRecoveryRequest', () => {
++  it('l’essentiel suffit ; les adresses en minuscules, le prénom sans espaces', () => {
++    expect(toRecoveryRequest(f)).toEqual({
++      oldEmail: 'hanta@gmail.com',
++      newEmail: 'hanta.nouvelle@gmail.com',
++      firstName: 'Hanta',
++    });
++  });
++
++  it('les facultatifs remplis partent, normalisés', () => {
++    expect(
++      toRecoveryRequest({
++        ...f,
++        lastOrder: ' robe wax ',
++        amount: '50 000',
++        phone: '034 12 345 67',
++      }),
++    ).toMatchObject({ lastOrder: 'robe wax', amount: 50000, phone: '+261341234567' });
++  });
++
++  it('un facultatif illisible est omis, il ne bloque pas', () => {
++    const r = toRecoveryRequest({ ...f, phone: '12', amount: 'beaucoup' });
++    expect(r).not.toBeNull();
++    expect(r).not.toHaveProperty('phone');
++    expect(r).not.toHaveProperty('amount');
++  });
++
++  it.each([
++    [{ oldEmail: '' }],
++    [{ newEmail: 'pas-une-adresse' }],
++    [{ firstName: '  ' }],
++    [{ newEmail: 'HANTA@gmail.com' }],
++  ])('refuse sans l’essentiel : %j', (champ) => {
++    expect(toRecoveryRequest({ ...f, ...champ })).toBeNull();
++  });
++});
++
++describe('F0.3 — RecoveryClient', () => {
++  it('aucune route n’envoie de jeton ; les chemins suivent le contrat', async () => {
++    const appels: { url: string; init: RequestInit | undefined }[] = [];
++    const f2 = (async (url: string, init?: RequestInit) => {
++      appels.push({ url, init });
++      return {
++        ok: true,
++        status: 200,
++        json: async () => ({ numero: 'REC-AAAAAAAA', status: 'pending', answerAt: 1 }),
++      };
++    }) as unknown as typeof fetch;
++    const c = new RecoveryClient({ base: '', fetch: f2 });
++    await c.status('REC-AAAAAAAA');
++    await c.sendCode('REC-AAAAAAAA');
++    expect(appels.map((a) => a.url)).toEqual([
++      '/identite/recuperation/REC-AAAAAAAA',
++      '/identite/recuperation/REC-AAAAAAAA/code',
++    ]);
++    for (const a of appels) expect(a.init?.headers).not.toHaveProperty('Authorization');
++  });
++});
++
++describe('F0.3 — microcopie', () => {
++  it('les deux langues ont les mêmes clés, aucune vide ; le recours est dit (DP-05)', () => {
++    expect(Object.keys(RECOVERY_LABELS.mg).sort()).toEqual(Object.keys(RECOVERY_LABELS.fr).sort());
++    for (const l of ['fr', 'mg'] as const)
++      for (const v of Object.values(RECOVERY_LABELS[l])) expect(v.trim()).not.toBe('');
++    expect(RECOVERY_LABELS.fr.noAppeal).toContain('pas de recours');
++  });
++});
+-- 
+2.43.0
+

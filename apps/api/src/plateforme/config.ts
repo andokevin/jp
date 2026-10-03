@@ -140,3 +140,95 @@ export function dureeJetonAcces(): number {
   dureeRetenue ??= dureeJetonAccesMs(process.env);
   return dureeRetenue;
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// F0.6 — le prestataire de vérification d'identité (Didit)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Les sept variables de la vérification boutique (cinq requises) *(spec F0.6 §4, §5.3, D4)*.
+ *
+ * **Deux secrets distincts, jamais confondus** : `DIDIT_CLE_API` sort (nous
+ * appelons Didit), `DIDIT_SECRET_WEBHOOK` entre (Didit nous appelle). Les
+ * confondre donnerait à quiconque reçoit un webhook le pouvoir d'en émettre.
+ *
+ * `VERIFICATION_POIVRE_EMPREINTE` est le poivre du HMAC des numéros de pièce
+ * (D4). Il vit HORS base : une fuite de la table seule ne rend rien. Le changer
+ * rend toutes les empreintes existantes inutilisables — c'est un secret à
+ * sauvegarder, pas à régénérer.
+ */
+export interface ConfigVerification {
+  readonly cleApi: string;
+  readonly fluxId: string;
+  readonly secretWebhook: string;
+  readonly poivreEmpreinte: string;
+  /** Rejeter un webhook `sandbox` en production, et l'inverse (§5.2). */
+  readonly environnement: 'live' | 'sandbox';
+  /** Où Didit renvoie la personne à la fin du parcours (page web de retour). */
+  readonly urlRetour: string;
+  readonly urlBase: string;
+}
+
+export const CLES_VERIFICATION = {
+  cleApi: 'DIDIT_CLE_API',
+  fluxId: 'DIDIT_FLUX_ID',
+  secretWebhook: 'DIDIT_SECRET_WEBHOOK',
+  poivreEmpreinte: 'VERIFICATION_POIVRE_EMPREINTE',
+  environnement: 'DIDIT_ENVIRONNEMENT',
+  urlRetour: 'DIDIT_URL_RETOUR',
+  urlBase: 'DIDIT_URL_BASE',
+} as const;
+
+/**
+ * Lit la configuration de vérification.
+ *
+ * **Rend `null` si AUCUNE variable n'est posée** : un poste de développement
+ * sans compte Didit doit pouvoir démarrer l'API pour travailler sur autre
+ * chose. Les routes de vérification répondent alors 503 « indisponible ».
+ * **Lève si elles le sont à moitié** : une clé d'API sans secret de webhook,
+ * c'est des dossiers déposés dont aucun verdict ne pourra jamais être reçu —
+ * le pire des deux mondes, et il ne se voit qu'en recette.
+ */
+export function configVerification(
+  env: Record<string, string | undefined>,
+): ConfigVerification | null {
+  const lire = (cle: string) => env[cle]?.trim() ?? '';
+  const requises = [
+    CLES_VERIFICATION.cleApi,
+    CLES_VERIFICATION.fluxId,
+    CLES_VERIFICATION.secretWebhook,
+    CLES_VERIFICATION.poivreEmpreinte,
+    CLES_VERIFICATION.urlRetour,
+  ];
+  const posees = requises.filter((c) => lire(c) !== '');
+  if (posees.length === 0) return null;
+  const manquantes = requises.filter((c) => lire(c) === '');
+  if (manquantes.length > 0) {
+    throw new Error(
+      `Configuration de vérification incomplète : ${manquantes.join(', ')} manque(nt). ` +
+        `Posez les cinq variables, ou aucune (la vérification est alors désactivée). Voir .env.example.`,
+    );
+  }
+
+  // 32 caractères : en deçà, le poivre se devine plus vite que la table ne se vole.
+  if (lire(CLES_VERIFICATION.poivreEmpreinte).length < 32) {
+    throw new Error(`${CLES_VERIFICATION.poivreEmpreinte} doit faire au moins 32 caractères.`);
+  }
+
+  const environnement = lire(CLES_VERIFICATION.environnement) || 'sandbox';
+  if (environnement !== 'live' && environnement !== 'sandbox') {
+    throw new Error(
+      `${CLES_VERIFICATION.environnement} vaut « live » ou « sandbox » ; reçu « ${environnement} ».`,
+    );
+  }
+
+  return {
+    cleApi: lire(CLES_VERIFICATION.cleApi),
+    fluxId: lire(CLES_VERIFICATION.fluxId),
+    secretWebhook: lire(CLES_VERIFICATION.secretWebhook),
+    poivreEmpreinte: lire(CLES_VERIFICATION.poivreEmpreinte),
+    environnement,
+    urlRetour: lire(CLES_VERIFICATION.urlRetour),
+    urlBase: lire(CLES_VERIFICATION.urlBase) || 'https://verification.didit.me',
+  };
+}

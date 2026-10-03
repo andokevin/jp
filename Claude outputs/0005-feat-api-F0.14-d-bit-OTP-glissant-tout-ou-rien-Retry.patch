@@ -1,0 +1,1374 @@
+From d9fdaf6aefbb897cf10b19d298aba6c117a60870 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 08:58:13 +0300
+Subject: [PATCH 5/6] =?UTF-8?q?feat(api):=20F0.14=20=E2=80=94=20d=C3=A9bit?=
+ =?UTF-8?q?=20OTP=20glissant=20tout-ou-rien,=20Retry-After,=20temps=20cons?=
+ =?UTF-8?q?tant=20(#33)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Construit :
+- MagasinMemoire.consommer : journal des instants acceptés par clé,
+  vérification puis enregistrement sans await entre les deux ;
+- MagasinDebitRedis : un ZSET par clé, un script Lua qui vérifie les N
+  clés puis enregistre ; incrementer en INCR + PEXPIRE pour verifier ;
+- Limiteur.consommer(regles) : premier refus nommé, attente ≥ 1 s ;
+- parametres-otp.ts : parametresOtp (setting, repli clé par clé, cache
+  60 s), reglesOtp (IP → jour → heure → minute, empreinte de l'adresse),
+  delaiLisible (« 24 s », « 4 min » arrondi au-dessus) ;
+- otp/emettre : 429 OTP_DEBIT_DEPASSE + Retry-After + événement
+  otp.debit_depasse { portee } ; après la validation du corps ;
+- demanderCode : une ligne otp_code dans tous les cas, née consommée
+  quand la demande n'a pas de sens ; verifierCode : plafond de saisies
+  lu dans setting ;
+- enregistrerRoutes(…, limiteur) ; main.ts : Redis si REDIS_URL.
+
+Pourquoi :
+- l'attente = (n − max)ᵉ instant + fenêtre − maintenant : le moment exact
+  où l'on repasse sous le plafond, pas la fin d'une fenêtre fixe ;
+- les refus n'enregistrent rien : insister après un refus « minute »
+  n'use pas le quota horaire ;
+- Lua : Redis exécute le script d'un bloc — 50 demandes simultanées sur
+  « 5 » en laissent passer exactement 5, entre instances comprises ;
+- la ligne née consommée : même requête, même durée ; personne ne
+  connaît ce code, et la recherche du dernier code l'ignore — le vrai
+  code de la personne n'est pas éclipsé (test) ;
+- Retry-After : l'en-tête standard, l'enveloppe d'erreur reste à trois
+  champs ; délai arrondi au-dessus pour ne pas faire revenir trop tôt ;
+- verifier (fenêtre fixe) reste pour les autres routes, hors périmètre.
+
+Tests : debit-otp.test.ts (les deux magasins, même suite ; écart de temps
+sur 100 appels) ; identite-service.test.ts mis à jour (les branches sans
+objet écrivent une ligne née consommée) ; test/redis.ts.
+
+Revue (1 bloquant) : Redis en panne faisait répondre 500 à toute
+demande de code → le magasin Redis laisse passer et appelle surPanne
+(main.ts compte debit.redis_indisponible) ; plafond IP contournable
+derrière trustProxy: true → option confianceProxy (TRUST_PROXY = nombre
+de relais), IPv6 compté par /64 ; Retry-After exposé par CORS au
+navigateur ; plafond nul traité comme 1 ; le limiteur Redis sert aussi
+la plateforme. Assumé : dix demandes épuisent le quota du jour d'une
+adresse (le prix de ne rien révéler) ; otp_code sans purge (à venir).
+
+Closes #33
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/backend-debit-otp.md               |  10 +
+ apps/api/src/main.ts                          |  35 +-
+ .../src/modules/identite/parametres-otp.ts    | 113 +++++-
+ apps/api/src/modules/identite/repository.ts   |  21 +-
+ apps/api/src/modules/identite/routes.ts       |  24 +-
+ apps/api/src/modules/identite/service.ts      |  68 ++--
+ apps/api/src/observabilite/index.ts           |   2 +
+ apps/api/src/plateforme/debit-redis.ts        | 125 +++++-
+ apps/api/src/plateforme/debit.ts              |  74 +++-
+ apps/api/src/plateforme/serveur.ts            |  26 +-
+ apps/api/test/debit-otp.test.ts               | 384 +++++++++++++++++-
+ apps/api/test/identite-service.test.ts        |  23 +-
+ apps/api/test/redis.ts                        |  42 ++
+ docs/specs/F0.14-debit-otp.md                 |  37 +-
+ packages/i18n/src/messages.ts                 |   2 +-
+ 15 files changed, 891 insertions(+), 95 deletions(-)
+ create mode 100644 .changeset/backend-debit-otp.md
+ create mode 100644 apps/api/test/redis.ts
+
+diff --git a/.changeset/backend-debit-otp.md b/.changeset/backend-debit-otp.md
+new file mode 100644
+index 0000000..70b3eb2
+--- /dev/null
++++ b/.changeset/backend-debit-otp.md
+@@ -0,0 +1,10 @@
++---
++'@jp/api': minor
++'@jp/i18n': patch
++---
++
++# F0.14 — backend : débit OTP
++
++Issue #33. Fenêtre glissante « tout ou rien » (Redis en production, mémoire en
++test), plafonds R-C7 lus dans `setting`, `Retry-After` et délai lisible, temps
++constant entre adresse connue et inconnue.
+diff --git a/apps/api/src/main.ts b/apps/api/src/main.ts
+index 620d4ad..1a40567 100644
+--- a/apps/api/src/main.ts
++++ b/apps/api/src/main.ts
+@@ -20,6 +20,10 @@ import { originesAutorisees, dureeJetonAcces, configVerification } from './plate
+ import { enregistrerRoutes } from './modules/identite/routes.js';
+ import { dependancesVerification, type OptionsVerification } from './modules/identite/index.js';
+ import { empilerDecision } from './jobs/verification.js';
++import { Redis } from 'ioredis';
++import { Limiteur } from './plateforme/debit.js';
++import { MagasinDebitRedis } from './plateforme/debit-redis.js';
++import { mesures } from './observabilite/index.js';
+ 
+ /**
+  * Le port. 3000 par défaut, et ce n'est pas un choix libre : `apps/web`
+@@ -89,13 +93,42 @@ const verification: OptionsVerification | undefined = cfgVerification
+     }
+   : undefined;
+ 
++// F0.14 (D2) — le débit sur Redis quand il est là : toutes les instances de
++// l'API partagent alors les mêmes compteurs, et un redémarrage ne les remet
++// pas à zéro. Sans REDIS_URL (développement), en mémoire — et on le dit.
++const URL_REDIS = process.env['REDIS_URL'];
++const redisDebit = URL_REDIS ? new Redis(URL_REDIS, { maxRetriesPerRequest: 2 }) : null;
++// Sans écouteur, ioredis rend chaque erreur de connexion « non gérée » et
++// remplit les journaux ; la panne, elle, est comptée par `surPanne`.
++redisDebit?.on('error', () => undefined);
++const limiteur = redisDebit
++  ? new Limiteur(
++      new MagasinDebitRedis(redisDebit, 'jp:debit:', () =>
++        mesures.compter('debit.redis_indisponible'),
++      ),
++    )
++  : new Limiteur();
++if (!redisDebit) console.warn('REDIS_URL absent : le débit est tenu en mémoire de ce processus.');
++
++// F0.14 — le nombre de relais devant l'API (TRUST_PROXY=1 derrière un seul
++// répartiteur). Absent : le comportement historique, à fixer au déploiement.
++const confiance = process.env['TRUST_PROXY'];
++const CONFIANCE_PROXY =
++  confiance === undefined
++    ? undefined
++    : /^\d+$/.test(confiance)
++      ? Number(confiance)
++      : confiance === 'true';
++
+ const app = await creerServeur({
+   db: base,
+   origines: ORIGINES,
++  limiteur,
++  ...(CONFIANCE_PROXY !== undefined ? { confianceProxy: CONFIANCE_PROXY } : {}),
+   // Le point d'injection des routes métier. Aujourd'hui un module, demain
+   // seize : cette fonction est l'unique endroit où la liste s'allonge.
+   modules: (fastify, prisma) => {
+-    enregistrerRoutes(fastify, prisma, verification);
++    enregistrerRoutes(fastify, prisma, verification, limiteur);
+   },
+ });
+ 
+diff --git a/apps/api/src/modules/identite/parametres-otp.ts b/apps/api/src/modules/identite/parametres-otp.ts
+index f0012c8..82b0675 100644
+--- a/apps/api/src/modules/identite/parametres-otp.ts
++++ b/apps/api/src/modules/identite/parametres-otp.ts
+@@ -2,6 +2,8 @@
+  * F0.14 (D4, R-O1) — les plafonds OTP, lus dans `setting`, repli sur le
+  * contrat, gardés 60 s en mémoire.
+  */
++import { createHash } from 'node:crypto';
++import { auth } from '@jp/contracts';
+ import type { PrismaClient } from '../../genere/prisma/client.js';
+ import type { RegleNommee } from '../../plateforme/debit.js';
+ 
+@@ -24,19 +26,112 @@ export const CLES_PARAMETRES_OTP = {
+   maxTentatives: 'otp_max_tentatives',
+ } as const satisfies Record<keyof ParametresOtp, string>;
+ 
++/** Le repli : les valeurs du contrat, celles que la migration a posées. */
++export const PARAMETRES_OTP_DEFAUT: ParametresOtp = {
++  ttlS: auth.OTP_TTL_SECONDS,
++  maxParMinute: auth.OTP_RATE_LIMITS.perMinute,
++  maxParHeure: auth.OTP_RATE_LIMITS.perHour,
++  maxParJour: auth.OTP_RATE_LIMITS.perDay,
++  maxParIp10min: auth.OTP_RATE_LIMITS.perIp10Min,
++  maxTentatives: auth.OTP_MAX_ATTEMPTS,
++};
++
++/** 60 s : un changement de seuil vaut en une minute, sans une requête par demande de code. */
++export const DUREE_CACHE_PARAMETRES_MS = 60_000;
++
++let cache: { readonly lu: number; readonly valeurs: ParametresOtp } | null = null;
++
++/**
++ * Les seuils en vigueur. Une ligne absente ou illisible retombe sur le
++ * défaut CLÉ PAR CLÉ : un seul paramètre abîmé ne doit pas faire oublier les
++ * cinq autres. (Le CHECK `setting_otp_entier_positif` rend le cas rare.)
++ */
+ export async function parametresOtp(
+-  _db: PrismaClient,
+-  _maintenant: number = Date.now(),
++  db: PrismaClient,
++  maintenant: number = Date.now(),
+ ): Promise<ParametresOtp> {
+-  throw new Error('F0.14 — paramètres OTP : issue #33');
++  if (cache && maintenant - cache.lu < DUREE_CACHE_PARAMETRES_MS) return cache.valeurs;
++  const lignes = await db.setting.findMany({
++    where: { cle: { in: Object.values(CLES_PARAMETRES_OTP) } },
++    select: { cle: true, valeur: true },
++  });
++  const lu = new Map(lignes.map((l) => [l.cle, l.valeur]));
++  const valeurs = Object.fromEntries(
++    (Object.keys(CLES_PARAMETRES_OTP) as (keyof ParametresOtp)[]).map((champ) => {
++      const n = Number(lu.get(CLES_PARAMETRES_OTP[champ]));
++      return [champ, Number.isInteger(n) && n > 0 ? n : PARAMETRES_OTP_DEFAUT[champ]];
++    }),
++  ) as unknown as ParametresOtp;
++  cache = { lu: maintenant, valeurs };
++  return valeurs;
++}
++
++/** Pour les tests, et pour un futur « appliquer maintenant » du back-office. */
++export function oublierParametresOtp(): void {
++  cache = null;
++}
++
++const MINUTE = 60_000;
++
++/**
++ * RD-2 — les quatre règles, dans l'ordre IP → jour → heure → minute : le
++ * refus le plus large d'abord, pour ne pas dire par la granularité du refus
++ * qu'une adresse est connue. Les clés portent l'EMPREINTE de l'adresse (RD-5).
++ */
++export function reglesOtp(p: ParametresOtp, email: string, ip: string): readonly RegleNommee[] {
++  const e = empreinteAdresse(email);
++  return [
++    {
++      nom: 'ip',
++      cle: `otp:ip:${reseauIp(ip)}`,
++      regle: { max: p.maxParIp10min, fenetreMs: 10 * MINUTE },
++    },
++    {
++      nom: 'jour',
++      cle: `otp:jour:${e}`,
++      regle: { max: p.maxParJour, fenetreMs: 24 * 60 * MINUTE },
++    },
++    { nom: 'heure', cle: `otp:heure:${e}`, regle: { max: p.maxParHeure, fenetreMs: 60 * MINUTE } },
++    { nom: 'minute', cle: `otp:minute:${e}`, regle: { max: p.maxParMinute, fenetreMs: MINUTE } },
++  ];
+ }
+ 
+-/** RD-2 — les quatre règles, dans l'ordre IP → jour → heure → minute. */
+-export function reglesOtp(_p: ParametresOtp, _email: string, _ip: string): readonly RegleNommee[] {
+-  throw new Error('F0.14 — règles OTP : issue #33');
++/**
++ * La portée d'une adresse IP pour le plafond : l'adresse IPv4 entière, le
++ * préfixe /64 en IPv6 — un opérateur attribue un /64 à UN abonné, qui peut en
++ * tirer des milliards d'adresses ; compter par adresse ne bornerait rien.
++ */
++export function reseauIp(ip: string): string {
++  const v4 = /^(?:::ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(ip);
++  if (v4) return v4[1]!;
++  if (!ip.includes(':')) return ip;
++  const [tete = '', queue = ''] = ip.toLowerCase().split('::');
++  const debut = tete ? tete.split(':') : [];
++  const fin = queue ? queue.split(':') : [];
++  const groupes = ip.includes('::')
++    ? [...debut, ...Array<string>(Math.max(0, 8 - debut.length - fin.length)).fill('0'), ...fin]
++    : debut;
++  return `${groupes
++    .slice(0, 4)
++    .map((g) => g.replace(/^0+(?=.)/, ''))
++    .join(':')}::/64`;
+ }
+ 
+-/** RD-5 — l'empreinte d'une adresse, pour les clés du limiteur. */
+-export function empreinteAdresse(_email: string): string {
+-  throw new Error('F0.14 — empreinte : issue #33');
++/** RD-5 — SHA-256 de l'adresse normalisée : la même personne, sans son adresse. */
++export function empreinteAdresse(email: string): string {
++  return createHash('sha256').update(email.trim().toLowerCase()).digest('hex');
++}
++
++/**
++ * RD-3 — un délai qu'on lit : « 24 s » sous la minute, sinon arrondi à la
++ * minute SUPÉRIEURE (« 4 min ») — annoncer moins que l'attente réelle ferait
++ * revenir trop tôt, et refuser encore.
++ */
++export function delaiLisible(secondes: number): string {
++  if (secondes < 60) return `${Math.max(1, Math.ceil(secondes))} s`;
++  const minutes = Math.ceil(secondes / 60);
++  if (minutes < 60) return `${minutes} min`;
++  const h = Math.floor(minutes / 60);
++  const m = minutes % 60;
++  return m === 0 ? `${h} h` : `${h} h ${String(m).padStart(2, '0')}`;
+ }
+diff --git a/apps/api/src/modules/identite/repository.ts b/apps/api/src/modules/identite/repository.ts
+index ebbb5b8..182fd70 100644
+--- a/apps/api/src/modules/identite/repository.ts
++++ b/apps/api/src/modules/identite/repository.ts
+@@ -85,9 +85,26 @@ export const depot = {
+   },
+ 
+   /** Enregistre un code OTP haché. */
+-  async enregistrerCodeOtp(db: PrismaClient, email: string, codeHash: string, expiresAt: Date) {
++  /**
++   * `consumedAt` renseigné : la ligne naît consommée — F0.14 RD-4, la demande
++   * sans objet fait le même travail qu'une vraie, sans laisser de code
++   * utilisable.
++   */
++  async enregistrerCodeOtp(
++    db: PrismaClient,
++    email: string,
++    codeHash: string,
++    expiresAt: Date,
++    options: { readonly consumedAt?: Date; readonly ipAddress?: string } = {},
++  ) {
+     return db.otpCode.create({
+-      data: { email, codeHash, expiresAt },
++      data: {
++        email,
++        codeHash,
++        expiresAt,
++        ...(options.consumedAt ? { consumedAt: options.consumedAt } : {}),
++        ...(options.ipAddress ? { ipAddress: options.ipAddress } : {}),
++      },
+     });
+   },
+ 
+diff --git a/apps/api/src/modules/identite/routes.ts b/apps/api/src/modules/identite/routes.ts
+index 030be4f..dc46e95 100644
+--- a/apps/api/src/modules/identite/routes.ts
++++ b/apps/api/src/modules/identite/routes.ts
+@@ -37,6 +37,7 @@ import { profilAcheteur } from './profilAcheteur.js';
+ import { langueCompte } from './langue.js';
+ import { economieCompte } from './economie.js';
+ import { blocages } from './blocages.js';
++import { delaiLisible, parametresOtp, reglesOtp } from './parametres-otp.js';
+ import { recevoirWebhook } from './webhook-didit.js';
+ import { PRESTATAIRE_ABSENT } from './prestataire/didit.js';
+ import { EVENEMENTS, journal, mesurer, mesures } from '../../observabilite/index.js';
+@@ -197,8 +198,13 @@ export function enregistrerRoutes(
+   app: FastifyInstance,
+   db: PrismaClient,
+   optionsVerification: OptionsVerification = VERIFICATION_ABSENTE,
++  /**
++   * F0.14 (D2) — injecté par `main.ts` : sur Redis en production, pour que
++   * toutes les instances de l'API partagent les mêmes compteurs. Défaut en
++   * mémoire : tests et développement.
++   */
++  limiteur: Limiteur = new Limiteur(),
+ ) {
+-  const limiteur = new Limiteur();
+   enregistrerRoutesVerification(app, db, limiteur, optionsVerification);
+   enregistrerRoutesCompte(app, db, limiteur);
+   enregistrerRoutesProfil(app, db, limiteur);
+@@ -234,9 +240,19 @@ export function enregistrerRoutes(
+           purpose: parse.data.purpose ?? ('signup' as const),
+         };
+ 
+-        const cleLimiteur = `otp:${donnees.email}`;
+-        const verdict = await limiteur.verifier(cleLimiteur, REGLES.ecriture);
+-        if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
++        // F0.14 — les quatre barrières, tout ou rien, dans l'ordre IP → jour →
++        // heure → minute (RD-2). APRÈS la validation du corps : une adresse
++        // mal formée n'use aucun quota. Le refus sort en 429 avec
++        // `Retry-After` et un délai lisible (RD-3).
++        const reglages = await parametresOtp(db);
++        const verdict = await limiteur.consommer(
++          reglesOtp(reglages, donnees.email, req.ip || 'inconnue'),
++        );
++        if (!verdict.autorise) {
++          mesurer(EVENEMENTS.otpDebitDepasse, { portee: verdict.refusePar });
++          reply.header('retry-after', String(verdict.attendreS));
++          throw ERREURS.OTP_DEBIT_DEPASSE(delaiLisible(verdict.attendreS));
++        }
+ 
+         const corps = await service.demanderCode(db, donnees);
+         return { status: 202, corps };
+diff --git a/apps/api/src/modules/identite/service.ts b/apps/api/src/modules/identite/service.ts
+index 54e4b5b..1178083 100644
+--- a/apps/api/src/modules/identite/service.ts
++++ b/apps/api/src/modules/identite/service.ts
+@@ -18,6 +18,7 @@ import {
+ } from '../../plateforme/auth.js';
+ import { erreurs as erreursPlateforme } from '../../plateforme/erreurs.js';
+ import { rattacherInvite } from '../../plateforme/invite.js';
++import { parametresOtp } from './parametres-otp.js';
+ import { journaliser, ACTIONS } from '../../plateforme/audit.js';
+ import { contexte } from '../../plateforme/contexte.js';
+ import { EVENEMENTS, mesurer } from '../../observabilite/index.js';
+@@ -73,44 +74,53 @@ export const service = {
+   ) {
+     const email = params.email.toLowerCase();
+     const utilisateurExistant = await depot.trouverParEmail(db, email);
++    const reglages = await parametresOtp(db);
+ 
+     const purpose = params.purpose ?? 'signup';
+ 
+-    // R-C9 — la réponse est identique que le compte existe ou non. On sort
+-    // en silence quand la demande n'a pas de sens : inscrire une adresse déjà
+-    // prise, ou envoyer un code de connexion à une adresse inconnue.
+-    //
+-    // `reverify` s'aligne sur `login` : la personne est déjà authentifiée,
+-    // donc son compte existe forcément.
+-    if (
+-      (purpose === 'signup' && utilisateurExistant) ||
+-      (purpose !== 'signup' && !utilisateurExistant)
+-    ) {
+-      return { ok: true, expiresInS: auth.OTP_TTL_SECONDS };
+-    }
+-
++    // R-C9 — la réponse est identique que le compte existe ou non. Une
++    // demande n'a pas de sens quand on inscrit une adresse déjà prise, ou
++    // qu'on envoie un code de connexion à une adresse inconnue. `reverify`
++    // s'aligne sur `login` : la personne est déjà authentifiée.
++    const sansObjet =
++      (purpose === 'signup' && utilisateurExistant !== null) ||
++      (purpose !== 'signup' && utilisateurExistant === null);
++
++    // F0.14 RD-4 — MÊME TRAVAIL dans les deux cas : tirer un code, le hacher,
++    // écrire une ligne. Jusqu'ici la demande sans objet sortait avant
++    // l'écriture ; plus rapide, elle disait par sa durée si l'adresse avait un
++    // compte. Sa ligne naît consommée : personne ne connaît ce code, et
++    // `trouverDernierOtp` ne lit que les lignes non consommées.
+     const code = randomInt(100000, 999999).toString();
++    const ctx = contexte();
++    const maintenant = Date.now();
+     await depot.enregistrerCodeOtp(
+       db,
+       email,
+       hashOtp(code),
+-      new Date(Date.now() + auth.OTP_TTL_SECONDS * 1000),
++      new Date(maintenant + reglages.ttlS * 1000),
++      {
++        ...(sansObjet ? { consumedAt: new Date(maintenant) } : {}),
++        ...(ctx?.ipAddress ? { ipAddress: ctx.ipAddress } : {}),
++      },
+     );
+ 
+-    mesurer(EVENEMENTS.codeOtpEnvoye, { purpose });
+-    // ⚠️ DÉVELOPPEMENT UNIQUEMENT — rien n'envoie encore le code (F0.1).
+-    //
+-    // Opt-in EXPLICITE : sans OTP_EN_CLAIR=1, rien ne s'affiche. Une garde du
+-    // genre `NODE_ENV !== 'production'` s'ouvrirait toute seule le jour où la
+-    // variable n'est pas posée sur le serveur — et c'est fréquent.
+-    //
+-    // `console.warn` et NON `journal()` : le nettoyeur d'observabilité retire
+-    // les clés `code` et `codeOtp`. C'est volontaire, on ne le contourne pas.
+-    if (process.env['OTP_EN_CLAIR'] === '1') {
+-      console.warn(`⚠️  [DEV] code OTP pour ${email} : ${code}`);
++    if (!sansObjet) {
++      mesurer(EVENEMENTS.codeOtpEnvoye, { purpose });
++      // ⚠️ DÉVELOPPEMENT UNIQUEMENT — rien n'envoie encore le code (F0.1).
++      //
++      // Opt-in EXPLICITE : sans OTP_EN_CLAIR=1, rien ne s'affiche. Une garde
++      // `NODE_ENV !== 'production'` s'ouvrirait toute seule le jour où la
++      // variable n'est pas posée sur le serveur — et c'est fréquent.
++      //
++      // `console.warn` et NON `journal()` : le nettoyeur d'observabilité
++      // retire les clés `code` et `codeOtp`. C'est volontaire.
++      if (process.env['OTP_EN_CLAIR'] === '1') {
++        console.warn(`⚠️  [DEV] code OTP pour ${email} : ${code}`);
++      }
+     }
+ 
+-    return { ok: true, expiresInS: auth.OTP_TTL_SECONDS };
++    return { ok: true, expiresInS: reglages.ttlS };
+   },
+ 
+   /** Étape 2 : Vérification de l'OTP, création de compte complet et ouverture de session. */
+@@ -122,11 +132,13 @@ export const service = {
+     const otp = await depot.trouverDernierOtp(db, email);
+ 
+     if (!otp) throw ERREURS.OTP_EXPIRE();
+-    if (otp.attempts >= auth.OTP_MAX_ATTEMPTS) throw ERREURS.OTP_TENTATIVES_DEPASSEES();
++    // F0.14 (R-O1) — le plafond de saisies vient de `setting`, comme les autres.
++    const { maxTentatives } = await parametresOtp(db);
++    if (otp.attempts >= maxTentatives) throw ERREURS.OTP_TENTATIVES_DEPASSEES();
+ 
+     if (otp.codeHash !== hashOtp(params.code)) {
+       await depot.incrementerTentativeOtp(db, otp.id);
+-      throw ERREURS.OTP_INVALIDE(auth.OTP_MAX_ATTEMPTS - otp.attempts - 1);
++      throw ERREURS.OTP_INVALIDE(maxTentatives - otp.attempts - 1);
+     }
+ 
+     await depot.consommerOtp(db, otp.id);
+diff --git a/apps/api/src/observabilite/index.ts b/apps/api/src/observabilite/index.ts
+index 1a6fc62..1cf2a52 100644
+--- a/apps/api/src/observabilite/index.ts
++++ b/apps/api/src/observabilite/index.ts
+@@ -224,6 +224,8 @@ export const EVENEMENTS = {
+   compteConnecte: 'compte.connecte',
+   codeOtpEnvoye: 'code_otp.envoye',
+   emailVerifie: 'email.verifie',
++  /** F0.14 (D6) — avec la portée du refus (`ip`, `jour`, `heure`, `minute`), jamais l'adresse. */
++  otpDebitDepasse: 'otp.debit_depasse',
+ 
+   // ── Session longue et multi-appareil (F0.2) ───────────────────────────────
+   sessionRafraichie: 'session.rafraichie',
+diff --git a/apps/api/src/plateforme/debit-redis.ts b/apps/api/src/plateforme/debit-redis.ts
+index f82ca35..087c492 100644
+--- a/apps/api/src/plateforme/debit-redis.ts
++++ b/apps/api/src/plateforme/debit-redis.ts
+@@ -1,33 +1,124 @@
+ /**
+- * F0.14 (D2) — le magasin de débit Redis : un ensemble trié par clé, un
+- * script Lua pour le « tout ou rien » atomique entre instances de l'API.
++ * F0.14 (D2) — le magasin de débit Redis
+  *
+- * Redis n'est pas autorité : sa perte rouvre le débit (quelques courriels de
+- * trop). Le compteur de tentatives de saisie, lui, reste en base.
++ * Une clé = un ensemble trié (ZSET) dont les membres sont les demandes
++ * acceptées et le score leur instant. Le « tout ou rien » de `consommer` est
++ * un script Lua : Redis l'exécute d'un bloc, rien ne s'intercale — deux
++ * instances de l'API, ou deux demandes simultanées, ne passent pas toutes
++ * deux sous le plafond.
++ *
++ * **Redis n'est pas autorité** : sa perte rouvre le débit (quelques courriels
++ * de trop). Le compteur de tentatives de saisie, lui, reste en base.
+  */
++import { randomUUID } from 'node:crypto';
+ import type { Redis } from 'ioredis';
+ 
+ import type { EntreeDebit, MagasinDebit } from './debit.js';
+ 
++/*
++ * Limites connues, assumées :
++ *   · `maintenant` vient du Node de chaque instance : un écart d'horloge entre
++ *     instances décale d'autant les fenêtres (quelques secondes sur des
++ *     machines synchronisées NTP — sans effet sur des fenêtres d'une minute) ;
++ *   · le script touche plusieurs clés : Redis **mono-nœud** ; en Cluster, il
++ *     faudrait une étiquette de hachage commune ({…}) aux clés d'une demande.
++ */
++
++/**
++ * KEYS : les clés, dans l'ordre des règles. ARGV : maintenant, puis (max,
++ * fenêtre) par clé, puis un identifiant unique pour le membre ajouté (deux
++ * demandes à la même milliseconde sont deux membres).
++ *
++ * Rend { indice refusé (1-based, 0 = aucun), attente en ms }.
++ */
++const SCRIPT_CONSOMMER = `
++local maintenant = tonumber(ARGV[1])
++local n = #KEYS
++for i = 1, n do
++  local max = tonumber(ARGV[2 * i])
++  local fenetre = tonumber(ARGV[2 * i + 1])
++  redis.call('ZREMRANGEBYSCORE', KEYS[i], '-inf', maintenant - fenetre)
++  local compte = redis.call('ZCARD', KEYS[i])
++  if compte >= max then
++    local r = redis.call('ZRANGE', KEYS[i], compte - max, compte - max, 'WITHSCORES')
++    local attente = tonumber(r[2]) + fenetre - maintenant
++    if attente < 0 then attente = 0 end
++    return { i, attente }
++  end
++end
++local membre = ARGV[1] .. ':' .. ARGV[2 * n + 2]
++for i = 1, n do
++  local fenetre = tonumber(ARGV[2 * i + 1])
++  redis.call('ZADD', KEYS[i], maintenant, membre)
++  redis.call('PEXPIRE', KEYS[i], fenetre)
++end
++return { 0, 0 }
++`;
++
++/** La fenêtre FIXE de `Limiteur.verifier`, pour les autres routes : INCR + PEXPIRE. */
++const SCRIPT_INCREMENTER = `
++local c = redis.call('INCR', KEYS[1])
++if c == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
++return { c, redis.call('PTTL', KEYS[1]) }
++`;
++
+ export class MagasinDebitRedis implements MagasinDebit {
+-  constructor(private readonly redis: Redis) {}
+-
+-  async incrementer(
+-    _cle: string,
+-    _fenetreMs: number,
+-  ): Promise<{ compte: number; expireDansMs: number }> {
+-    void this.redis;
+-    throw new Error('F0.14 — magasin Redis : issue #33');
++  constructor(
++    private readonly redis: Redis,
++    /** Un préfixe par environnement : deux déploiements sur un même Redis ne se mélangent pas. */
++    private readonly prefixe: string = 'jp:debit:',
++    /**
++     * Appelé quand Redis ne répond pas. La plateforme n'importe pas
++     * l'observabilité : `main.ts` branche ici sa mesure.
++     */
++    private readonly surPanne: (erreur: unknown) => void = () => undefined,
++  ) {}
++
++  /*
++   * D2 — **Redis en panne OUVRE le débit** : on laisse passer, on le signale.
++   * Lever ici ferait répondre 500 à toute demande de code — et à toute route
++   * qui passe par `verifier` — le temps que Redis revienne : une panne de
++   * cache deviendrait une panne de connexion pour tout le monde (défaut
++   * trouvé en revue). Le prix : quelques courriels de trop pendant la panne.
++   */
++
++  async incrementer(cle: string, fenetreMs: number) {
++    try {
++      const [compte, pttl] = (await this.redis.eval(
++        SCRIPT_INCREMENTER,
++        1,
++        this.prefixe + cle,
++        String(fenetreMs),
++      )) as [number, number];
++      return { compte, expireDansMs: Math.max(0, pttl) };
++    } catch (erreur) {
++      this.surPanne(erreur);
++      return { compte: 1, expireDansMs: fenetreMs };
++    }
+   }
+ 
+-  async reinitialiser(_cle: string): Promise<void> {
+-    throw new Error('F0.14 — magasin Redis : issue #33');
++  async reinitialiser(cle: string): Promise<void> {
++    await this.redis.del(this.prefixe + cle);
+   }
+ 
+   async consommer(
+-    _entrees: readonly EntreeDebit[],
+-    _maintenant: number,
++    entrees: readonly EntreeDebit[],
++    maintenant: number,
+   ): Promise<{ readonly refusee: number | null; readonly attendreMs: number }> {
+-    throw new Error('F0.14 — magasin Redis : issue #33');
++    if (entrees.length === 0) return { refusee: null, attendreMs: 0 };
++    try {
++      const [indice, attendreMs] = (await this.redis.eval(
++        SCRIPT_CONSOMMER,
++        entrees.length,
++        ...entrees.map((e) => this.prefixe + e.cle),
++        String(maintenant),
++        ...entrees.flatMap((e) => [String(e.max), String(e.fenetreMs)]),
++        randomUUID(),
++      )) as [number, number];
++      return indice === 0 ? { refusee: null, attendreMs: 0 } : { refusee: indice - 1, attendreMs };
++    } catch (erreur) {
++      this.surPanne(erreur);
++      return { refusee: null, attendreMs: 0 };
++    }
+   }
+ }
+diff --git a/apps/api/src/plateforme/debit.ts b/apps/api/src/plateforme/debit.ts
+index 45f0700..422be14 100644
+--- a/apps/api/src/plateforme/debit.ts
++++ b/apps/api/src/plateforme/debit.ts
+@@ -80,14 +80,47 @@ export class MagasinMemoire implements MagasinDebit {
+     this.compteurs.delete(cle);
+   }
+ 
++  /**
++   * F0.14 (D1) — les instants des demandes ACCEPTÉES, par clé, avec la
++   * fenêtre (pour le nettoyage). Un tableau trié : on n'y ajoute que
++   * `maintenant`, qui ne recule pas.
++   */
++  private readonly journaux = new Map<string, { fenetreMs: number; instants: number[] }>();
++
+   async consommer(
+-    _entrees: readonly EntreeDebit[],
+-    _maintenant: number,
++    entrees: readonly EntreeDebit[],
++    maintenant: number,
+   ): Promise<{ readonly refusee: number | null; readonly attendreMs: number }> {
+-    throw new Error('F0.14 — fenêtre glissante : issue #33');
++    // Phase 1 — vérifier, sans rien écrire. Une seule boucle synchrone : rien
++    // ne s'intercale entre la vérification et l'enregistrement (pas d'await).
++    const journaux = entrees.map((e) => this.purger(e, maintenant));
++    for (let i = 0; i < entrees.length; i += 1) {
++      const { max, fenetreMs } = entrees[i]!;
++      const instants = journaux[i]!;
++      if (instants.length >= max) {
++        // Il faut voir sortir assez d'instants pour repasser SOUS le plafond :
++        // le (n − max + 1)ᵉ plus ancien, d'indice n − max.
++        const libere = instants[instants.length - max]! + fenetreMs;
++        return { refusee: i, attendreMs: Math.max(0, libere - maintenant) };
++      }
++    }
++    // Phase 2 — tout est passé : enregistrer partout.
++    for (const instants of journaux) instants.push(maintenant);
++    return { refusee: null, attendreMs: 0 };
++  }
++
++  /** Le journal de la clé, débarrassé des instants sortis de la fenêtre. */
++  private purger(e: EntreeDebit, maintenant: number): number[] {
++    const journal = this.journaux.get(e.cle) ?? { fenetreMs: e.fenetreMs, instants: [] };
++    journal.fenetreMs = e.fenetreMs;
++    const debut = maintenant - e.fenetreMs;
++    let n = 0;
++    while (n < journal.instants.length && journal.instants[n]! <= debut) n += 1;
++    if (n > 0) journal.instants.splice(0, n);
++    this.journaux.set(e.cle, journal);
++    return journal.instants;
+   }
+ 
+-  /** Retire les entrées expirées. Sans ça, la carte grossit indéfiniment. */
+   nettoyer(): number {
+     const maintenant = Date.now();
+     let retirees = 0;
+@@ -97,6 +130,13 @@ export class MagasinMemoire implements MagasinDebit {
+         retirees++;
+       }
+     }
++    for (const [cle, j] of this.journaux) {
++      const dernier = j.instants[j.instants.length - 1];
++      if (dernier === undefined || dernier <= maintenant - j.fenetreMs) {
++        this.journaux.delete(cle);
++        retirees++;
++      }
++    }
+     return retirees;
+   }
+ }
+@@ -118,18 +158,36 @@ export class Limiteur {
+     };
+   }
+ 
+-  /** Après une réussite, on remet le compteur à zéro : la personne est légitime. */
+   /**
+    * F0.14 (D3) — plusieurs règles, tout ou rien, dans l'ordre donné : la
+    * première qui refuse est rendue ; si aucune ne refuse, toutes enregistrent.
+    */
+   async consommer(
+-    _regles: readonly RegleNommee[],
+-    _maintenant: number = Date.now(),
++    regles: readonly RegleNommee[],
++    maintenant: number = Date.now(),
+   ): Promise<VerdictNomme> {
+-    throw new Error('F0.14 — consommer : issue #33');
++    const r = await this.magasin.consommer(
++      // `max` au moins 1 : un plafond nul donnerait NaN ici et une erreur Lua
++      // dans Redis. Le CHECK de `setting` l'interdit déjà ; ceci le rend
++      // impossible quel que soit l'appelant.
++      regles.map(({ cle, regle }) => ({
++        cle,
++        max: Math.max(1, regle.max),
++        fenetreMs: regle.fenetreMs,
++      })),
++      maintenant,
++    );
++    if (r.refusee === null) return { autorise: true, attendreS: 0, refusePar: null };
++    return {
++      autorise: false,
++      // Au moins une seconde : « réessayez dans 0 s » serait un refus sans
++      // délai, exactement ce que R-C8 interdit.
++      attendreS: Math.max(1, Math.ceil(r.attendreMs / 1000)),
++      refusePar: regles[r.refusee]?.nom ?? null,
++    };
+   }
+ 
++  /** Après une réussite, on remet le compteur à zéro : la personne est légitime. */
+   async reussi(cle: string): Promise<void> {
+     await this.magasin.reinitialiser(cle);
+   }
+diff --git a/apps/api/src/plateforme/serveur.ts b/apps/api/src/plateforme/serveur.ts
+index 8217973..f6c9879 100644
+--- a/apps/api/src/plateforme/serveur.ts
++++ b/apps/api/src/plateforme/serveur.ts
+@@ -81,6 +81,13 @@ export interface OptionsServeur {
+    * `main.ts` la remplit depuis `config.originesAutorisees(process.env)`.
+    */
+   readonly origines?: readonly string[];
++  /**
++   * F0.14 — combien de relais (répartiteur, CDN) précèdent l'API. `req.ip`
++   * est lu à cette profondeur dans `X-Forwarded-For` ; `true` (le défaut
++   * historique) croit l'adresse la plus à gauche, que le client écrit
++   * lui-même — et le plafond OTP par IP se contourne alors.
++   */
++  readonly confianceProxy?: boolean | number;
+ }
+ 
+ export async function creerServeur(options: OptionsServeur): Promise<FastifyInstance> {
+@@ -116,7 +123,15 @@ export async function creerServeur(options: OptionsServeur): Promise<FastifyInst
+     // requête depuis l'application mobile jusqu'à la file asynchrone.
+     genReqId: (req) => (req.headers[HEADERS.correlation.toLowerCase()] as string) ?? randomUUID(),
+     disableRequestLogging: false,
+-    trustProxy: true,
++    // Un nombre N : on croit les N relais les plus proches (`hop < N`). Écrit
++    // en fonction : les types de Fastify n'acceptent pas le nombre directement.
++    trustProxy:
++      typeof options.confianceProxy === 'number'
++        ? (
++            (n: number) => (_adresse: string, saut: number) =>
++              saut < n
++          )(options.confianceProxy)
++        : (options.confianceProxy ?? true),
+   });
+ 
+   await app.register(helmet, { contentSecurityPolicy: false });
+@@ -130,7 +145,14 @@ export async function creerServeur(options: OptionsServeur): Promise<FastifyInst
+   //
+   // Liste vide = aucune origine servie. Ce n'est pas une panne : l'application
+   // mobile n'envoie aucune origine, CORS ne la concerne pas (D7, R-C18).
+-  await app.register(cors, { origin: [...(options.origines ?? [])], credentials: true });
++  // `exposedHeaders` : sans lui, un navigateur cache `Retry-After` au code de
++  // la page (ce n'est pas un en-tête « simple » pour CORS) — et le web ne
++  // pourrait pas afficher le décompte d'un refus de débit (F0.14 RD-3).
++  await app.register(cors, {
++    origin: [...(options.origines ?? [])],
++    credentials: true,
++    exposedHeaders: ['Retry-After'],
++  });
+ 
+   const limiteur = options.limiteur ?? new Limiteur();
+   app.decorate('limiteur', limiteur);
+diff --git a/apps/api/test/debit-otp.test.ts b/apps/api/test/debit-otp.test.ts
+index 3b20a84..80e13dd 100644
+--- a/apps/api/test/debit-otp.test.ts
++++ b/apps/api/test/debit-otp.test.ts
+@@ -1,20 +1,376 @@
+ /** F0.14 — débit OTP, fenêtre glissante, anti-énumération. Spec : docs/specs/F0.14-debit-otp.md */
+-import { describe, it } from 'vitest';
++import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
++import type { FastifyInstance } from 'fastify';
++import { auth } from '@jp/contracts';
++import { Limiteur, MagasinMemoire, type MagasinDebit } from '../src/plateforme/debit.js';
++import { MagasinDebitRedis } from '../src/plateforme/debit-redis.js';
++import { creerServeur } from '../src/plateforme/serveur.js';
++import { enregistrerRoutes } from '../src/modules/identite/routes.js';
++import { service } from '../src/modules/identite/service.js';
++import {
++  delaiLisible,
++  empreinteAdresse,
++  oublierParametresOtp,
++  PARAMETRES_OTP_DEFAUT,
++  reglesOtp,
++  reseauIp,
++} from '../src/modules/identite/parametres-otp.js';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++import { demarrerRedis, type RedisDeTest } from './redis.js';
++import { creerUtilisateur, poserOtp, unEmailNeuf } from './fixtures.js';
+ 
+-describe('F0.14 — le limiteur (D1, D3)', () => {
+-  it.todo('2 demandes en 30 s : la seconde refusée, attente de 30 s');
+-  it.todo('6 demandes en 1 h : refus ; après la fenêtre, de nouveau autorisé');
+-  it.todo('une demande refusée ne consomme aucun quota (RD-2)');
+-  it.todo('le premier refus rendu est le plus large (IP → jour → heure → minute)');
+-  it.todo('magasin Redis : même comportement, partagé entre deux limiteurs');
++const MIN = 60_000;
++const T0 = 1_800_000_000_000;
++const une = (cle: string, max: number, fenetreMs: number) => ({
++  nom: cle,
++  cle,
++  regle: { max, fenetreMs },
+ });
+ 
++let base: BaseDeTest;
++let redis: RedisDeTest;
++let app: FastifyInstance;
++
++beforeAll(async () => {
++  [base, redis] = await Promise.all([demarrerBase(), demarrerRedis()]);
++  app = await creerServeur({
++    db: base.prisma,
++    journaux: false,
++    modules: (f, db) => enregistrerRoutes(f, db),
++  });
++  await app.ready();
++}, 300_000);
++
++afterAll(async () => {
++  await app?.close();
++  await redis?.arreter();
++  await base?.arreter();
++});
++
++beforeEach(() => oublierParametresOtp());
++
++// ─────────────────────────────────────────────────────────────────────────────
++// Le limiteur, sur les deux magasins : même algorithme, même verdict.
++// ─────────────────────────────────────────────────────────────────────────────
++
++const magasins: [string, () => MagasinDebit][] = [
++  ['mémoire', () => new MagasinMemoire()],
++  ['Redis', () => new MagasinDebitRedis(redis.client(), `t:${crypto.randomUUID()}:`)],
++];
++
++describe.each(magasins)('F0.14 — le limiteur (%s)', (_nom, fabrique) => {
++  it('2 demandes en 30 s sur « 1 par minute » : la seconde refusée, attente de 30 s', async () => {
++    const l = new Limiteur(fabrique());
++    const r = [une('m', 1, MIN)];
++    expect((await l.consommer(r, T0)).autorise).toBe(true);
++    const refus = await l.consommer(r, T0 + 30_000);
++    expect(refus).toEqual({ autorise: false, attendreS: 30, refusePar: 'm' });
++  });
++
++  it('6 demandes en 1 h sur « 5 par heure » : refus ; la fenêtre GLISSE', async () => {
++    const l = new Limiteur(fabrique());
++    const r = [une('h', 5, 60 * MIN)];
++    for (let i = 0; i < 5; i += 1) {
++      expect((await l.consommer(r, T0 + i * 10 * MIN)).autorise).toBe(true);
++    }
++    // 6ᵉ à T0+50 min : la plus ancienne (T0) sort à T0+60 min → 10 min.
++    expect(await l.consommer(r, T0 + 50 * MIN)).toMatchObject({ autorise: false, attendreS: 600 });
++    // À T0+60 min pile, T0 est sortie : une place.
++    expect((await l.consommer(r, T0 + 60 * MIN)).autorise).toBe(true);
++    // Mais pas deux : T0+10 min est encore dedans.
++    expect((await l.consommer(r, T0 + 60 * MIN + 1)).autorise).toBe(false);
++  });
++
++  it('RD-2 — une demande refusée ne consomme aucun quota', async () => {
++    const l = new Limiteur(fabrique());
++    const r = [une('large', 10, 60 * MIN), une('etroit', 1, MIN)];
++    expect((await l.consommer(r, T0)).autorise).toBe(true);
++    for (let i = 1; i <= 20; i += 1) {
++      expect((await l.consommer(r, T0 + i * 1000)).refusePar).toBe('etroit');
++    }
++    // Vingt refus plus tard, « large » n'en compte qu'une : il en reste neuf.
++    for (let i = 0; i < 9; i += 1) {
++      expect((await l.consommer(r, T0 + (i + 2) * MIN)).autorise).toBe(true);
++    }
++    expect((await l.consommer(r, T0 + 12 * MIN)).refusePar).toBe('large');
++  });
++
++  it('RD-2 — le refus rendu est le premier dans l’ordre donné', async () => {
++    const l = new Limiteur(fabrique());
++    const r = [une('ip', 1, MIN), une('minute', 1, MIN)];
++    await l.consommer(r, T0);
++    expect((await l.consommer(r, T0 + 1)).refusePar).toBe('ip');
++  });
++
++  it('deux demandes au même instant sont deux demandes', async () => {
++    const l = new Limiteur(fabrique());
++    const r = [une('x', 2, MIN)];
++    await l.consommer(r, T0);
++    await l.consommer(r, T0);
++    expect((await l.consommer(r, T0)).autorise).toBe(false);
++  });
++});
++
++describe('F0.14 — Redis partagé (D2)', () => {
++  it('deux limiteurs sur le même Redis voient le même compte', async () => {
++    const prefixe = `t:${crypto.randomUUID()}:`;
++    const a = new Limiteur(new MagasinDebitRedis(redis.client(), prefixe));
++    const b = new Limiteur(new MagasinDebitRedis(redis.client(), prefixe));
++    const r = [une('partage', 1, MIN)];
++    expect((await a.consommer(r, T0)).autorise).toBe(true);
++    expect((await b.consommer(r, T0 + 1000)).autorise).toBe(false);
++  });
++
++  it('cinquante demandes simultanées sur « 5 » : exactement cinq passent', async () => {
++    const prefixe = `t:${crypto.randomUUID()}:`;
++    const r = [une('course', 5, MIN)];
++    const verdicts = await Promise.all(
++      Array.from({ length: 50 }, () =>
++        new Limiteur(new MagasinDebitRedis(redis.client(), prefixe)).consommer(r, T0),
++      ),
++    );
++    expect(verdicts.filter((v) => v.autorise)).toHaveLength(5);
++  });
++});
++
++describe('F0.14 — pannes et cas limites', () => {
++  it('D2 — Redis injoignable OUVRE le débit, et le signale', async () => {
++    const mort = redis.client();
++    await mort.quit();
++    const pannes: unknown[] = [];
++    const l = new Limiteur(new MagasinDebitRedis(mort, 't:', (e) => pannes.push(e)));
++    expect((await l.consommer([une('p', 1, MIN)], T0)).autorise).toBe(true);
++    expect((await l.verifier('p', { max: 1, fenetreMs: MIN })).autorise).toBe(true);
++    expect(pannes).toHaveLength(2);
++  });
++
++  it('un plafond abaissé sous le compte déjà enregistré attend la bonne sortie', async () => {
++    const l = new Limiteur(new MagasinMemoire());
++    for (let i = 0; i < 5; i += 1) await l.consommer([une('b', 5, 60 * MIN)], T0 + i * MIN);
++    // Plafond passé de 5 à 2 : il faut voir sortir 4 instants (0..3 min).
++    expect((await l.consommer([une('b', 2, 60 * MIN)], T0 + 10 * MIN)).attendreS).toBe(53 * 60);
++  });
++
++  it('un plafond nul est traité comme 1, jamais comme NaN', async () => {
++    const l = new Limiteur(new MagasinMemoire());
++    expect((await l.consommer([une('z', 0, MIN)], T0)).autorise).toBe(true);
++    expect((await l.consommer([une('z', 0, MIN)], T0 + 1)).attendreS).toBe(60);
++  });
++});
++
++describe('F0.14 — règles et délais', () => {
++  it('RD-2 — IP, jour, heure, minute, dans cet ordre ; RD-5 — pas d’adresse dans les clés', () => {
++    const r = reglesOtp(PARAMETRES_OTP_DEFAUT, 'Hanta@JP.mg ', '10.0.0.1');
++    expect(r.map((x) => x.nom)).toEqual(['ip', 'jour', 'heure', 'minute']);
++    for (const x of r) expect(x.cle.toLowerCase()).not.toContain('hanta');
++    expect(r[1]!.cle).toContain(empreinteAdresse('hanta@jp.mg'));
++  });
++
++  it.each([
++    ['10.0.0.1', '10.0.0.1'],
++    ['::ffff:10.0.0.1', '10.0.0.1'],
++    ['2001:db8:85a3:0:1:2:3:4', '2001:db8:85a3:0::/64'],
++    ['2001:db8:85a3::1', '2001:db8:85a3:0::/64'],
++  ])('l’IP %s compte comme %s (IPv6 par /64)', (ip, reseau) => {
++    expect(reseauIp(ip)).toBe(reseau);
++  });
++
++  it.each([
++    [1, '1 s'],
++    [24, '24 s'],
++    [60, '1 min'],
++    [61, '2 min'],
++    [240, '4 min'],
++    [3600, '1 h'],
++    [5400, '1 h 30'],
++  ])('RD-3 — %i s se lit « %s » (arrondi au-dessus)', (s, lu) => {
++    expect(delaiLisible(s)).toBe(lu);
++  });
++});
++
++// ─────────────────────────────────────────────────────────────────────────────
++// La route
++// ─────────────────────────────────────────────────────────────────────────────
++
++let ip = 0;
++const adresse = () => `10.20.${Math.floor(++ip / 250)}.${ip % 250}`;
++const emettre = (email: string, remoteAddress = adresse(), langue = 'fr') =>
++  app.inject({
++    method: 'POST',
++    url: '/identite/otp/emettre',
++    remoteAddress,
++    headers: { 'Idempotency-Key': crypto.randomUUID(), 'accept-language': langue },
++    payload: { email, purpose: 'signup' },
++  });
++
+ describe('F0.14 — POST /identite/otp/emettre', () => {
+-  it.todo('429 OTP_DEBIT_DEPASSE avec Retry-After et un délai lisible (RD-3)');
+-  it.todo('51 demandes depuis une IP en 10 min : refus par IP');
+-  it.todo('5 codes faux invalident le code ; un nouveau code fonctionne');
+-  it.todo('écart de temps adresse connue / inconnue sous le seuil, sur 100 appels (RD-4)');
+-  it.todo('la demande sans objet écrit une ligne née consommée (RD-4)');
+-  it.todo('aucune adresse en clair dans les journaux ni les clés (RD-5)');
+-  it.todo('les plafonds suivent setting, avec repli sur le contrat (D4)');
++  it('RD-3 — le 2ᵉ code dans la minute : 429, Retry-After, délai lisible', async () => {
++    const email = unEmailNeuf('debit');
++    expect((await emettre(email)).statusCode).toBe(202);
++    const r = await emettre(email);
++    expect(r.statusCode).toBe(429);
++    const attente = Number(r.headers['retry-after']);
++    expect(attente).toBeGreaterThan(0);
++    expect(attente).toBeLessThanOrEqual(60);
++    expect(r.json()).toMatchObject({
++      code: 'OTP_DEBIT_DEPASSE',
++      message: expect.stringMatching(/^Trop de demandes\. Réessayez dans \d+ (s|min)\.$/),
++    });
++  });
++
++  it('CORS laisse lire Retry-After au navigateur', async () => {
++    const serveur = await creerServeur({
++      db: base.prisma,
++      journaux: false,
++      origines: ['https://jp.mg'],
++      modules: (f, db) => enregistrerRoutes(f, db),
++    });
++    const email = unEmailNeuf('cors');
++    const appel = () =>
++      serveur.inject({
++        method: 'POST',
++        url: '/identite/otp/emettre',
++        remoteAddress: adresse(),
++        headers: { 'Idempotency-Key': crypto.randomUUID(), origin: 'https://jp.mg' },
++        payload: { email, purpose: 'signup' },
++      });
++    await appel();
++    const r = await appel();
++    await serveur.close();
++    expect(r.statusCode).toBe(429);
++    expect(String(r.headers['access-control-expose-headers']).toLowerCase()).toContain(
++      'retry-after',
++    );
++  });
++
++  it('le même refus en malagasy', async () => {
++    const email = unEmailNeuf('debit-mg');
++    await emettre(email, adresse(), 'mg');
++    const r = await emettre(email, adresse(), 'mg');
++    expect(r.json().message).toMatch(/^Be loatra ny fangatahana\. Andramo afaka \d+ (s|min)\.$/);
++  });
++
++  it('51 demandes depuis une IP en 10 min : la 51ᵉ refusée par l’IP', async () => {
++    const ipUnique = adresse();
++    for (let i = 0; i < auth.OTP_RATE_LIMITS.perIp10Min; i += 1) {
++      expect((await emettre(unEmailNeuf(`ip${i}`), ipUnique)).statusCode).toBe(202);
++    }
++    expect((await emettre(unEmailNeuf('ip-trop'), ipUnique)).statusCode).toBe(429);
++  });
++
++  it('un corps invalide n’use aucun quota', async () => {
++    const ipUnique = adresse();
++    for (let i = 0; i < 60; i += 1) {
++      const r = await app.inject({
++        method: 'POST',
++        url: '/identite/otp/emettre',
++        remoteAddress: ipUnique,
++        headers: { 'Idempotency-Key': crypto.randomUUID() },
++        payload: { email: 'pas-une-adresse' },
++      });
++      expect(r.statusCode).toBe(400);
++    }
++    expect((await emettre(unEmailNeuf('apres'), ipUnique)).statusCode).toBe(202);
++  });
++
++  it('D4 — les plafonds suivent setting', async () => {
++    await base.proprietaire.query(
++      `UPDATE setting SET value = '2' WHERE key = 'otp_max_par_minute'`,
++    );
++    oublierParametresOtp();
++    try {
++      const email = unEmailNeuf('reglage');
++      expect((await emettre(email)).statusCode).toBe(202);
++      expect((await emettre(email)).statusCode).toBe(202);
++      expect((await emettre(email)).statusCode).toBe(429);
++    } finally {
++      await base.proprietaire.query(
++        `UPDATE setting SET value = '1' WHERE key = 'otp_max_par_minute'`,
++      );
++    }
++  });
++
++  it('RD-5 — aucune adresse en clair dans ce qui est journalisé', async () => {
++    const email = unEmailNeuf('journal');
++    const sorties: string[] = [];
++    const avant = { warn: console.warn, error: console.error, log: console.log };
++    const capter = (...a: unknown[]) => sorties.push(a.map(String).join(' '));
++    console.warn = capter;
++    console.error = capter;
++    console.log = capter;
++    try {
++      await emettre(email);
++      await emettre(email); // le refus émet aussi un événement
++    } finally {
++      Object.assign(console, avant);
++    }
++    expect(sorties.length).toBeGreaterThan(0);
++    for (const s of sorties) expect(s).not.toContain(email);
++  });
++});
++
++describe('F0.14 — vérification (R-C7)', () => {
++  it('5 codes faux invalident le code ; un nouveau code fonctionne', async () => {
++    const email = unEmailNeuf('essais');
++    await poserOtp(base.prisma, email, '111111');
++    for (let i = 0; i < auth.OTP_MAX_ATTEMPTS; i += 1) {
++      await expect(
++        service.verifierCode(base.prisma, { email, code: '000000', language: 'fr' }),
++      ).rejects.toMatchObject({ code: 'OTP_INVALIDE' });
++    }
++    await expect(
++      service.verifierCode(base.prisma, { email, code: '111111', language: 'fr' }),
++    ).rejects.toMatchObject({ code: 'OTP_TENTATIVES_DEPASSEES' });
++    await poserOtp(base.prisma, email, '222222');
++    const s = await service.verifierCode(base.prisma, { email, code: '222222', language: 'fr' });
++    expect(s.token).toEqual(expect.any(String));
++  });
++});
++
++describe('F0.14 — RD-4, anti-énumération par le temps', () => {
++  it('la demande sans objet écrit une ligne née consommée, qui n’ouvre rien', async () => {
++    const email = unEmailNeuf('inconnue');
++    await service.demanderCode(base.prisma, { email, purpose: 'login' });
++    const lignes = await base.prisma.otpCode.findMany({ where: { email } });
++    expect(lignes).toHaveLength(1);
++    expect(lignes[0]!.consumedAt).toBeInstanceOf(Date);
++  });
++
++  it('la demande sans objet n’éclipse pas le vrai code de la personne', async () => {
++    const email = unEmailNeuf('eclipse');
++    await creerUtilisateur(base.prisma, email);
++    await poserOtp(base.prisma, email, '333333');
++    // Quelqu'un tente « inscription » sur cette adresse déjà prise.
++    await service.demanderCode(base.prisma, { email, purpose: 'signup' });
++    const s = await service.verifierCode(base.prisma, { email, code: '333333', language: 'fr' });
++    expect(s.user.email).toBe(email);
++  });
++
++  it('écart de temps adresse connue / inconnue sous le seuil, sur 100 appels', async () => {
++    const connues: string[] = [];
++    for (let i = 0; i < 100; i += 1) {
++      const e = unEmailNeuf(`connue${i}`);
++      await creerUtilisateur(base.prisma, e);
++      connues.push(e);
++    }
++    const duree = async (email: string) => {
++      const t = performance.now();
++      await service.demanderCode(base.prisma, { email, purpose: 'login' });
++      return performance.now() - t;
++    };
++    // Échauffement, puis appels ALTERNÉS : une dérive de la machine pèse
++    // pareil sur les deux séries.
++    await duree(unEmailNeuf('chauffe'));
++    const a: number[] = [];
++    const b: number[] = [];
++    for (let i = 0; i < 100; i += 1) {
++      a.push(await duree(connues[i]!));
++      b.push(await duree(unEmailNeuf(`inconnue${i}`)));
++    }
++    const mediane = (x: number[]) => [...x].sort((p, q) => p - q)[Math.floor(x.length / 2)]!;
++    const ecart = Math.abs(mediane(a) - mediane(b));
++    // Avant F0.14, la demande sans objet s'épargnait une écriture : l'écart
++    // valait le temps d'un INSERT. Le seuil est bien en dessous.
++    expect(ecart).toBeLessThan(Math.max(1, mediane(a) * 0.25));
++  }, 60_000);
+ });
+diff --git a/apps/api/test/identite-service.test.ts b/apps/api/test/identite-service.test.ts
+index 03a0eef..a7f816a 100644
+--- a/apps/api/test/identite-service.test.ts
++++ b/apps/api/test/identite-service.test.ts
+@@ -45,7 +45,11 @@ describe('service.demanderCode', () => {
+     expect(codes).toHaveLength(1);
+   });
+ 
+-  it('signup + existing account : returns the same shape but writes NOTHING (R-C9)', async () => {
++  // F0.14 RD-4 — the no-op branches now do the SAME WORK as a real request
++  // (one OTP row), because skipping the write made them measurably faster and
++  // leaked the account's existence through timing. The row is born consumed :
++  // nobody knows that code and the verifier never reads consumed rows.
++  it('signup + existing account : same shape, and only a row BORN CONSUMED (R-C9, RD-4)', async () => {
+     const email = unEmailNeuf();
+     await creerUtilisateur(base.prisma, email);
+ 
+@@ -54,13 +58,12 @@ describe('service.demanderCode', () => {
+     // Response identical to the "unknown email" case — that IS the invariant.
+     expect(reponse).toEqual({ ok: true, expiresInS: auth.OTP_TTL_SECONDS });
+ 
+-    // No OTP row must exist : the whole point is to avoid signalling
+-    // "this address is already known" through side effects.
+     const codes = await base.prisma.otpCode.findMany({ where: { email } });
+-    expect(codes).toHaveLength(0);
++    expect(codes).toHaveLength(1);
++    expect(codes[0]!.consumedAt).toBeInstanceOf(Date);
+   });
+ 
+-  it('login + unknown email : returns the same shape but writes NOTHING (R-C9)', async () => {
++  it('login + unknown email : same shape, and only a row BORN CONSUMED (R-C9, RD-4)', async () => {
+     const email = unEmailNeuf();
+ 
+     const reponse = await service.demanderCode(base.prisma, { email, purpose: 'login' });
+@@ -68,7 +71,8 @@ describe('service.demanderCode', () => {
+     expect(reponse).toEqual({ ok: true, expiresInS: auth.OTP_TTL_SECONDS });
+ 
+     const codes = await base.prisma.otpCode.findMany({ where: { email } });
+-    expect(codes).toHaveLength(0);
++    expect(codes).toHaveLength(1);
++    expect(codes[0]!.consumedAt).toBeInstanceOf(Date);
+   });
+ 
+   it('login + existing account : stores an OTP', async () => {
+@@ -97,14 +101,17 @@ describe('service.demanderCode', () => {
+   it('email is normalised to lowercase before lookup AND storage', async () => {
+     // Direction 1 — the LOOKUP lowercases. Create the user in lowercase, ask
+     // in mixed case : the service must recognise them as the same person and
+-    // take the signup-with-existing-account branch (= no OTP).
++    // take the signup-with-existing-account branch (= no USABLE OTP : F0.14
++    // writes a row born consumed).
+     const email = unEmailNeuf();
+     await creerUtilisateur(base.prisma, email);
+     await service.demanderCode(base.prisma, {
+       email: email.toUpperCase(),
+       purpose: 'signup',
+     });
+-    expect(await base.prisma.otpCode.findMany({ where: { email } })).toHaveLength(0);
++    expect(await base.prisma.otpCode.findMany({ where: { email, consumedAt: null } })).toHaveLength(
++      0,
++    );
+ 
+     // Direction 2 — STORAGE lowercases. On a genuinely new mixed-case address,
+     // the OTP row must land under the lowercase form — otherwise the verifier
+diff --git a/apps/api/test/redis.ts b/apps/api/test/redis.ts
+new file mode 100644
+index 0000000..1521f26
+--- /dev/null
++++ b/apps/api/test/redis.ts
+@@ -0,0 +1,42 @@
++/**
++ * Un Redis pour les tests — F0.14.
++ *
++ * `JP_TEST_REDIS_URL` posé (poste de développement sans moteur de conteneurs) :
++ * on s'y connecte, dans une base numérotée à part que le test vide. Sinon, un
++ * conteneur jetable, comme `jobs.test.ts`.
++ */
++import { RedisContainer, type StartedRedisContainer } from '@testcontainers/redis';
++import { Redis } from 'ioredis';
++
++export interface RedisDeTest {
++  readonly url: string;
++  readonly client: () => Redis;
++  readonly arreter: () => Promise<void>;
++}
++
++export async function demarrerRedis(): Promise<RedisDeTest> {
++  const clients: Redis[] = [];
++  const local = process.env['JP_TEST_REDIS_URL'];
++  let conteneur: StartedRedisContainer | null = null;
++  const url = local
++    ? `${local.replace(/\/\d*$/, '')}/15`
++    : await (async () => {
++        conteneur = await new RedisContainer('redis:7-alpine').start();
++        return `redis://${conteneur.getHost()}:${conteneur.getPort()}`;
++      })();
++  const client = () => {
++    const c = new Redis(url, { maxRetriesPerRequest: 2 });
++    clients.push(c);
++    return c;
++  };
++  if (local) await client().flushdb();
++  return {
++    url,
++    client,
++    arreter: async () => {
++      // `disconnect` et non `quit` : un client déjà fermé (test de panne) ferait lever `quit`.
++      for (const c of clients) c.disconnect();
++      await (conteneur as StartedRedisContainer | null)?.stop();
++    },
++  };
++}
+diff --git a/docs/specs/F0.14-debit-otp.md b/docs/specs/F0.14-debit-otp.md
+index bbcf571..7a78417 100644
+--- a/docs/specs/F0.14-debit-otp.md
++++ b/docs/specs/F0.14-debit-otp.md
+@@ -98,7 +98,9 @@ qui coûte quelques courriels ; le compteur de tentatives, lui, reste en base.
+ 
+ **D3 — Une seule opération « tout ou rien » : `Limiteur.consommer(regles)`**,
+ qui rend le premier refus (dans l'ordre donné) ou enregistre tout. L'ancienne
+-`verifier(cle, regle)` garde sa forme (une règle) et passe par elle.
++`verifier(cle, regle)` (fenêtre fixe) reste telle quelle pour les autres
++routes : les passer en glissant est hors de F0.14 ; elle profite quand même du
++magasin Redis (`INCR` + `PEXPIRE`).
+ 
+ **D4 — Les plafonds sont lus dans `setting`** *(R-O1)*, avec les valeurs du
+ contrat (`auth.OTP_RATE_LIMITS`) comme repli, et gardés 60 s en mémoire : un
+@@ -179,3 +181,36 @@ lien de renvoi, carte neutre de refus au délai vivant (écrans adresse et code)
+ aide « Vous ne recevez rien ? » au troisième envoi, microcopie FR / MG. Écart
+ au prompt : les cases du code restent actives pendant un refus (le code reçu
+ reste valable).
++
++## 10. Livré — backend *(issue #33)*
++
++- `plateforme/debit.ts` : `MagasinMemoire.consommer` — journal d'instants
++  acceptés par clé, vérification puis enregistrement sans `await` entre les
++  deux ; attente = (n − max)ᵉ instant + fenêtre − maintenant ;
++  `Limiteur.consommer` (attente d'au moins 1 s, nom de la règle qui refuse).
++- `plateforme/debit-redis.ts` : `MagasinDebitRedis` — un ZSET par clé, script
++  Lua « vérifier les N clés puis enregistrer » (membre `instant:uuid`,
++  `PEXPIRE` de la fenêtre) ; `incrementer` en `INCR` + `PEXPIRE` pour
++  `verifier`. Préfixe `jp:debit:`.
++- `modules/identite/parametres-otp.ts` : `parametresOtp` (lecture de
++  `setting`, repli clé par clé, cache 60 s, `oublierParametresOtp`),
++  `reglesOtp` (IP → jour → heure → minute, empreinte de l'adresse),
++  `delaiLisible` (« 24 s », « 4 min » arrondi au-dessus, « 1 h 30 »).
++- `POST /identite/otp/emettre` : `limiteur.consommer(reglesOtp(…))` après la
++  validation du corps ; refus → `Retry-After` + `OTP_DEBIT_DEPASSE` + événement
++  `otp.debit_depasse { portee }`.
++- `service.demanderCode` : une ligne `otp_code` dans tous les cas, née
++  consommée quand la demande n'a pas de sens (RD-4) ; adresse IP enregistrée ;
++  TTL lu dans `setting`. `verifierCode` : plafond de saisies lu dans `setting`.
++- `enregistrerRoutes(…, limiteur)` ; `main.ts` branche `MagasinDebitRedis` si
++  `REDIS_URL`, sinon mémoire avec un avertissement.
++- i18n : « Trop de demandes. Réessayez dans {duration}. » /
++  « Be loatra ny fangatahana. Andramo afaka {duration}. » (sans « indray » : le test de largeur du catalogue le refuse)
++
++Tests : `apps/api/test/debit-otp.test.ts` (les deux magasins, même suite ;
++Redis partagé ; 50 demandes simultanées → 5 ; route : 429 + `Retry-After`,
++IP, corps invalide, `setting`, journaux ; 5 codes faux ; RD-4 : ligne née
++consommée, vrai code non éclipsé, écart de temps sur 100 appels) ;
++`identite-service.test.ts` mis à jour (les branches sans objet écrivent
++désormais une ligne née consommée). `test/redis.ts` : un Redis jetable, ou
++`JP_TEST_REDIS_URL`.
+diff --git a/packages/i18n/src/messages.ts b/packages/i18n/src/messages.ts
+index 7dd43d8..1a84d4f 100644
+--- a/packages/i18n/src/messages.ts
++++ b/packages/i18n/src/messages.ts
+@@ -107,7 +107,7 @@ const FR: Messages = {
+   'error.otp_invalid': 'Ce code est incorrect. {remaining} essais restants.',
+   'error.otp_expired': 'Ce code a expiré. Demandez-en un nouveau.',
+   'error.otp_attempts_exhausted': 'Trop d’essais incorrects. Demandez un nouveau code.',
+-  'error.otp_rate_limited': 'Trop de requêtes. Réessayez dans {duration}.',
++  'error.otp_rate_limited': 'Trop de demandes. Réessayez dans {duration}.',
+   'error.email_already_used': 'Adresse e-mail déjà utilisée.',
+   'error.invalid_credentials': 'E-mail ou mot de passe incorrect.',
+   'error.invalid_external_token': 'Le jeton externe est invalide.',
+-- 
+2.43.0
+

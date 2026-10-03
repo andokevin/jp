@@ -1,0 +1,195 @@
+From c23225cf145801b3bf483d1d4e09e59a53bee31e Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 15:31:31 +0300
+Subject: [PATCH 4/6] =?UTF-8?q?docs(design):=20F1.15=20=E2=80=94=20feuille?=
+ =?UTF-8?q?=20du=20bas,=20d=C3=A9lai=20avant=20le=20bouton,=20rupture=20qu?=
+ =?UTF-8?q?i=20propose=20les=20tailles=20relues=20(#72)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- délai d'expédition affiché avant « Je prends », fixé en bas ; motif à la
+  place du bouton quand l'achat est fermé (encaissement, direct seulement) ;
+- feuille du bas (écarté : un écran plein — la fiche, et en direct la
+  vidéo, restent en vue) : variantes barrées, quantité absente à 1,
+  sous-total et phrase « frais à l'étape suivante, avant tout paiement »
+  (écarté : taire les frais, le sous-total passerait pour définitif) ;
+- cinq issues ; la rupture propose les tailles relues, pas celles de
+  l'ouverture ;
+- l'invitée revient feuille ouverte, même choix, minuteur en cours.
+
+Closes #72
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/design-achat-immediat.md |   6 ++
+ docs/design/F1.15-achat-immediat.md | 128 ++++++++++++++++++++++++++++
+ docs/specs/F1.15-achat-immediat.md  |   6 ++
+ 3 files changed, 140 insertions(+)
+ create mode 100644 .changeset/design-achat-immediat.md
+ create mode 100644 docs/design/F1.15-achat-immediat.md
+
+diff --git a/.changeset/design-achat-immediat.md b/.changeset/design-achat-immediat.md
+new file mode 100644
+index 0000000..0166068
+--- /dev/null
++++ b/.changeset/design-achat-immediat.md
+@@ -0,0 +1,6 @@
++---
++---
++
++# F1.15 — design de l'achat immédiat
++
++Issue #72. `docs/design/F1.15-achat-immediat.md`.
+diff --git a/docs/design/F1.15-achat-immediat.md b/docs/design/F1.15-achat-immediat.md
+new file mode 100644
+index 0000000..94646d9
+--- /dev/null
++++ b/docs/design/F1.15-achat-immediat.md
+@@ -0,0 +1,128 @@
++# F1.15 — Achat immédiat · design
++
++> Issue #72 · étape `design` de F1.15. **La spec fait foi** :
++> [docs/specs/F1.15-achat-immediat.md](../specs/F1.15-achat-immediat.md).
++> Écrans de l'acheteuse (mobile, `features/vitrine` pour la fiche,
++> `features/achat` pour la feuille, partagée avec le direct).
++>
++> **Écarts au prompt Stitch** : pas de prix barré (F1.9), pas de mesures ni
++> d'état (F1.18), pas de questions (F1.20), pas de bande « Autres articles »
++> (F1.19), pas de « Suivre » (F9.1). Dans la feuille, **pas de livraison,
++> de total ni de « Payer »** : ils arrivent avec F3.2, F3.5 et F4.1, qui se
++> brancheront sous le récapitulatif (spec §1). Pas de « Prévenez-moi »
++> (F7.4, hors tranche) : la rupture propose les autres tailles et la
++> vitrine.
++
++## 1. La fiche : ce qui change
++
++```
++ …photos, nom, boutique, prix, TAILLE / COULEUR…
++ ┌────────────────────────────────────────────┐
++ │ 🚚 Expédié en 2 jours                       │  ← RA-7, AVANT le bouton
++ └────────────────────────────────────────────┘
++ …marque · matière, description…
++ ════════════════════════════════════════════ (fixé en bas, toujours visible)
++ [               Je prends                  ]
++   Réservé pour vous 30 min, sans compte.       ← invitée seulement (F0.10)
++```
++
++- **Délai** : « Expédié en {n} jours » (arrondi au jour supérieur), ou
++  « Délai d'expédition pas encore connu » — une ligne, au-dessus de la
++  description, jamais sous le bouton.
++- **Bouton fixé** : pleine largeur, 56 dp, zone sûre respectée. Il n'existe
++  que si l'article s'achète :
++  - boutique qui n'encaisse pas : à la place, bandeau neutre « Cette
++    boutique ne peut pas encore encaisser : l'achat est fermé pour
++    l'instant. » ;
++  - achat depuis la fiche coupé : « Cet article s'achète pendant les
++    directs de la boutique. » ;
++  - épuisé, masqué, boutique gelée : rien de plus que ce que la fiche dit
++    déjà (F1.11).
++
++## 2. La feuille « Je prends »
++
++Feuille du bas (`Modal` transparent, voile à 40 %), poignée, fermeture par
++glissement, par le voile ou le retour Android.
++
++```
++ ─── (poignée)
++ [vignette] Robe wax bleue
++            50 000 Ar
++ TAILLE / COULEUR
++ [ ~~S · Bleu~~ ] [ M · Bleu ✓ ] [ L · Bleu ]
++ QUANTITÉ           [ − ]  1  [ + ]        ← absent si le disponible est 1
++ Sous-total                       50 000 Ar
++ Les frais de livraison s'affichent à l'étape suivante, avant tout paiement.
++ [               Je prends                  ]
++```
++
++- Variante épuisée **barrée, grisée, inactive** (R-A3), lue « S bleu,
++  épuisée ». Choisie : bordure épaisse et coche.
++- Sous-total = prix × quantité, au format ariary.
++- **Envoi** : bouton en attente (« Un instant… »), rien d'autre ne bouge.
++
++## 3. Les issues
++
++| Étape | Contenu |
++|---|---|
++| réservée | minuteur (F1.10) « Réservé 29:58 » ; « Il est à vous pendant 30 minutes. » ; invitée : bouton « Créer mon compte pour payer » ; compte : (la suite arrive avec le paiement) ; lien « Annuler ma réservation » |
++| en file | carte de file (F1.10) ; lien « Quitter la liste » |
++| rupture | titre « Désolé, le dernier vient de partir », corps « Quelqu'un l'a réservé pendant que vous choisissiez. » ; s'il reste des tailles : « Encore disponible : » et leurs pastilles (un appui revient au choix) ; sinon « Voir la boutique » |
++| indisponible | « Cette boutique ne peut pas encore encaisser. » ou « Cet article n'est plus proposé. » ; « Fermer » |
++| erreur | « Pas de connexion » ou « Impossible de réserver pour l'instant. » ; « Réessayer » (le même choix repart) |
++
++## 4. L'invitée (US-VENTE-08)
++
++1. « Je prends » : le jeton invité est créé à ce moment (jamais à
++   l'ouverture), la réservation posée — le minuteur tourne.
++2. « Créer mon compte pour payer » : l'intention est mémorisée, l'écran
++   d'inscription s'ouvre (le même que depuis l'accueil invité).
++3. Inscription terminée : retour **sur cette fiche, feuille ouverte, même
++   taille, même quantité, minuteur en cours**.
++4. Réservation perdue entre-temps : retour sur la fiche, feuille ouverte à
++   l'étape « rupture » ou « indisponible » — le motif, pas un écran vide.
++
++## 5. Microcopie (`LIBELLES_ACHAT`, ajouts)
++
++| Clé | Français | Malagasy |
++|---|---|---|
++| `jePrends` | Je prends | Haka aho |
++| `unInstant` | Un instant… | Kely monja… |
++| `variantes` | TAILLE / COULEUR | HABE / LOKO |
++| `quantite` | QUANTITÉ | ISA |
++| `sousTotal` | Sous-total | Vidiny |
++| `fraisPlusTard` | Les frais de livraison s'affichent à l'étape suivante, avant tout paiement. | Aseho amin'ny dingana manaraka ny saran'ny fandefasana, alohan'ny fandoavana. |
++| `aVous` | Il est à vous pendant {minutes} minutes. | Anao mandritra ny {minutes} minitra. |
++| `creerComptePayer` | Créer mon compte pour payer | Hanokatra kaonty handoavana |
++| `annulerReservation` | Annuler ma réservation | Foano ny fitahirizana |
++| `ruptureTitre` | Désolé, le dernier vient de partir | Miala tsiny, lany ny farany |
++| `ruptureCorps` | Quelqu'un l'a réservé pendant que vous choisissiez. | Nisy naka azy teo am-pisafidiananao. |
++| `encoreDisponible` | Encore disponible : | Mbola misy : |
++| `voirBoutique` | Voir la boutique | Jereo ny fivarotana |
++| `encaissementFerme` | Cette boutique ne peut pas encore encaisser. | Tsy mbola mandray vola ity fivarotana ity. |
++| `encaissementFermeFiche` | Cette boutique ne peut pas encore encaisser : l'achat est fermé pour l'instant. | Tsy mbola mandray vola ity fivarotana ity : mbola mihidy ny fividianana. |
++| `enDirectSeulement` | Cet article s'achète pendant les directs de la boutique. | Mandritra ny mivantana ihany no amidy ity. |
++| `plusPropose` | Cet article n'est plus proposé. | Tsy amidy intsony ity. |
++| `erreurReserver` | Impossible de réserver pour l'instant. | Tsy azo tehirizina aloha. |
++| `pasDeConnexion` | Pas de connexion | Tsy misy tambajotra |
++| `reessayer` | Réessayer | Andramo indray |
++| `fermer` | Fermer | Hidio |
++| `expedieEn` | Expédié en {n} jours | Alefa ao anatin'ny {n} andro |
++| `expedieEn1` | Expédié en 1 jour | Alefa ao anatin'ny 1 andro |
++| `delaiInconnu` | Délai d'expédition pas encore connu | Mbola tsy fantatra ny faharetan'ny fandefasana |
++
++Libellés malgaches : premier jet, à relire par l'équipe.
++
++## 6. Décisions — retenu / écarté / pourquoi
++
++- **Retenu** : feuille du bas plutôt qu'un écran. *Écarté* : un écran
++  plein — hors direct, l'acheteuse doit garder la fiche en vue (photos,
++  tailles) pendant qu'elle choisit ; en direct, la vidéo doit continuer.
++- **Retenu** : la phrase « frais à l'étape suivante, avant tout paiement ».
++  *Écarté* : ne rien dire des frais — l'acheteuse croirait le sous-total
++  définitif (RB7).
++- **Retenu** : la rupture propose les autres tailles **relues**. *Écarté* :
++  garder la liste de l'ouverture — elle mentirait exactement au moment où
++  le stock vient de bouger.
++- **Cibles** : pastilles de variante, `−`, `+` et liens à 48 dp ; contraste
++  texte ≥ 4,5:1 ; le minuteur garde ses annonces (F1.10).
+diff --git a/docs/specs/F1.15-achat-immediat.md b/docs/specs/F1.15-achat-immediat.md
+index f718986..b5338e5 100644
+--- a/docs/specs/F1.15-achat-immediat.md
++++ b/docs/specs/F1.15-achat-immediat.md
+@@ -157,3 +157,9 @@ jamais plus long que le plus court délai hors direct) à côté de
+ nul. L'origine d'une commande et d'une réservation existait déjà ; les
+ délais d'acceptation sont des réglages semés. Tests :
+ `test/achat-schema.test.ts` (1).
++
++**Design (#72).** `docs/design/F1.15-achat-immediat.md` : délai
++d'expédition avant le bouton, « Je prends » fixé en bas (remplacé par le
++motif quand l'achat est fermé), feuille du bas (variantes barrées,
++quantité, sous-total, frais annoncés pour l'étape suivante), cinq issues,
++parcours de l'invitée jusqu'au retour feuille ouverte.
+-- 
+2.43.0
+

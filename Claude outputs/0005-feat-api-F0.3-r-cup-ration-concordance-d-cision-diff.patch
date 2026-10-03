@@ -1,0 +1,1503 @@
+From c1ffcb0a7f7482675ff915568034572dda6b456c Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 09:56:38 +0300
+Subject: [PATCH 5/6] =?UTF-8?q?feat(api):=20F0.3=20=E2=80=94=20r=C3=A9cup?=
+ =?UTF-8?q?=C3=A9ration=20:=20concordance,=20d=C3=A9cision=20diff=C3=A9r?=
+ =?UTF-8?q?=C3=A9e,=20confirmation=20par=20code=20(#523)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Construit :
+- concordance.ts : normaliser, mots, normaliserTelephone, concordance
+  (prénom 1, téléphone 2, commande 2, montant ±20 % 1 ; seuil 4 et une
+  preuve) ;
+- recuperation.ts : nouveauNumero, demander, lire, envoyerCode,
+  confirmer, annulerSurConnexion ;
+- routes publiques /identite/recuperation (+ /:numero, /code,
+  /confirmer), débits dédiés ; verifierCode annule les demandes ouvertes
+  d'un compte existant (RR-9) ; i18n recovery.rejected.
+
+Pourquoi :
+- l'historique est lu MÊME pour une adresse sans compte, sur un
+  identifiant qui ne désigne rien : même travail, même durée (R-C9) ;
+- la décision est écrite tout de suite avec son échéance, et lire rend
+  pending jusque-là : pas de file, pas de travailleur, et pas d'oracle ;
+- les demandes non évaluables (adresse inconnue, demande déjà ouverte,
+  compte verrouillé) sont écrites refusées avec points { evalue: false }
+  et ne comptent pas pour le verrou — sinon trois envois de l'adresse de
+  quelqu'un fermeraient sa récupération ;
+- un seul motif traduit pour tout refus : il ne guide pas qui devine ;
+- confirmation en transaction avec la demande relue FOR UPDATE : deux
+  confirmations simultanées ne passent pas ; adresse déjà prise → 409 ;
+  sessions de l'ancien accès toutes coupées ;
+- avant l'échéance, une annulation ne se voit pas : elle dirait que la
+  propriétaire est active.
+
+Revue (1 bloquant) : une LISTE de mots dans « dernière commande »
+finissait par toucher un article → 1 à 4 mots utiles, mots vides
+retirés, la moitié dans un même article ; le téléphone du compte
+(souvent public) ne compte plus, seuls ceux de livraison ; une
+annulation se lit « refusée » et compte pour le verrou ; code de
+récupération rangé sous recuperation:<numero>, séparé de la connexion
+ordinaire ; acceptation expirée à 72 h ; sessions coupées DANS la
+transaction, P2002 → 409, compte supprimé entre-temps → 409 ; audit
+écrit dans tous les cas (écart de temps) ; demandes supprimées avec le
+compte anonymisé.
+À faire avant la production : avertir l'ancienne adresse à chaque
+demande (hors F0.3, pas d'envoi de courriels).
+
+Closes #523
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/backend-recuperation.md            |  10 +
+ apps/api/src/modules/identite/concordance.ts  | 108 +++-
+ apps/api/src/modules/identite/recuperation.ts | 418 +++++++++++++-
+ apps/api/src/modules/identite/repository.ts   |   4 +
+ apps/api/src/modules/identite/routes.ts       | 102 +++-
+ apps/api/src/modules/identite/service.ts      |   6 +
+ apps/api/test/invite-routes.test.ts           |   4 +
+ apps/api/test/recuperation.test.ts            | 518 +++++++++++++++++-
+ docs/specs/F0.3-recuperation.md               |  35 ++
+ packages/contracts/src/recovery.ts            |  10 +-
+ packages/i18n/src/messages.ts                 |   6 +
+ 11 files changed, 1183 insertions(+), 38 deletions(-)
+ create mode 100644 .changeset/backend-recuperation.md
+
+diff --git a/.changeset/backend-recuperation.md b/.changeset/backend-recuperation.md
+new file mode 100644
+index 0000000..522a2ef
+--- /dev/null
++++ b/.changeset/backend-recuperation.md
+@@ -0,0 +1,10 @@
++---
++'@jp/api': minor
++'@jp/i18n': patch
++---
++
++# F0.3 — backend : récupération de compte
++
++Issue #523. Demande décidée par le système sur seuil de concordance, lisible
++après une heure ; confirmation par code sur la nouvelle adresse ; annulation par
++une connexion de la propriétaire.
+diff --git a/apps/api/src/modules/identite/concordance.ts b/apps/api/src/modules/identite/concordance.ts
+index 3f30c77..c2a3b30 100644
+--- a/apps/api/src/modules/identite/concordance.ts
++++ b/apps/api/src/modules/identite/concordance.ts
+@@ -14,7 +14,11 @@ export interface Declarations {
+ /** Ce que le compte a réellement vécu. Vide pour une adresse sans compte. */
+ export interface Historique {
+   readonly firstName: string | null;
+-  /** Le téléphone du compte et ceux de ses adresses de livraison, normalisés. */
++  /**
++   * Les téléphones de ses adresses de LIVRAISON. Pas celui du compte : celui
++   * d'une vendeuse est affiché sur sa boutique — ce ne serait pas une preuve
++   * (défaut trouvé en revue).
++   */
+   readonly phones: readonly string[];
+   /** Les 3 dernières commandes : noms d'articles et total. */
+   readonly orders: readonly { readonly articles: readonly string[]; readonly total: number }[];
+@@ -36,6 +40,104 @@ export interface Verdict {
+ export const POIDS = { firstName: 1, phone: 2, lastOrder: 2, amount: 1 } as const;
+ export const SEUIL = 4;
+ 
+-export function concordance(_d: Declarations, _h: Historique): Verdict {
+-  throw new Error('F0.3 — concordance : issue #523');
++/** Sans casse ni accents : « Hanta », « hanta », « Hantà » sont le même prénom. */
++export function normaliser(texte: string): string {
++  return texte.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
++}
++
++/**
++ * Les mots qui ne désignent rien : ils sont dans tous les noms d'articles, ou
++ * dans aucun. Sans cette liste, « pour avec les » gagnerait des points.
++ */
++export const MOTS_VIDES: ReadonlySet<string> = new Set([
++  'les',
++  'des',
++  'une',
++  'pour',
++  'avec',
++  'sans',
++  'sur',
++  'dans',
++  'par',
++  'aux',
++  'est',
++  'que',
++  'qui',
++  'mon',
++  'mes',
++  'son',
++  'ses',
++  'tres',
++  'plus',
++  'the',
++  'and',
++  // malgache : « ary » (et), « ilay », « ireo », « amin », « sady », « misy », « tsy », « kely »
++  'ary',
++  'ilay',
++  'ireo',
++  'amin',
++  'sady',
++  'misy',
++  'tsy',
++  'kely',
++]);
++
++/** Les mots de 3 lettres ou plus, hors mots vides — « de », « pour » ne prouvent rien. */
++export function mots(texte: string): ReadonlySet<string> {
++  return new Set(
++    normaliser(texte)
++      .split(/[^a-z0-9]+/)
++      .filter((m) => m.length >= 3 && !MOTS_VIDES.has(m)),
++  );
++}
++
++/**
++ * RR-3 — au plus 4 mots déclarés : une LISTE de mots (« robe jupe sac top
++ * jean… ») finirait par toucher un article sans rien savoir (défaut bloquant
++ * trouvé en revue).
++ */
++export const MAX_MOTS_COMMANDE = 4;
++
++/**
++ * Un numéro malgache sous une seule forme, `+261XXXXXXXXX` : « 034 12 345 67 »,
++ * « 0341234567 », « 261341234567 » et « +261 34 12 345 67 » sont le même.
++ */
++export function normaliserTelephone(numero: string): string {
++  const chiffres = numero.replace(/\D/g, '');
++  if (chiffres.length === 10 && chiffres.startsWith('0')) return `+261${chiffres.slice(1)}`;
++  return `+${chiffres}`;
++}
++
++/** RR-3 — le montant concorde à ±20 % d'un total réel. */
++export const TOLERANCE_MONTANT = 0.2;
++
++export function concordance(d: Declarations, h: Historique): Verdict {
++  const declares = d.lastOrder ? mots(d.lastOrder) : new Set<string>();
++  // La moitié au moins des mots déclarés, dans UN MÊME article : « robe
++  // wax » concorde avec « Robe wax bleue », pas avec une robe d'une commande
++  // et du wax d'une autre.
++  const requis = Math.ceil(declares.size / 2);
++  const telephone = d.phone === undefined ? null : normaliserTelephone(d.phone);
++  const montant = d.amount;
++  const points: Points = {
++    firstName: h.firstName !== null && normaliser(d.firstName) === normaliser(h.firstName),
++    phone: telephone !== null && h.phones.some((p) => normaliserTelephone(p) === telephone),
++    lastOrder:
++      declares.size > 0 &&
++      declares.size <= MAX_MOTS_COMMANDE &&
++      h.orders.some((o) =>
++        o.articles.some((a) => [...mots(a)].filter((m) => declares.has(m)).length >= requis),
++      ),
++    amount:
++      montant !== undefined &&
++      h.orders.some((o) => Math.abs(o.total - montant) <= TOLERANCE_MONTANT * o.total),
++  };
++  const score = (Object.keys(POIDS) as (keyof Points)[]).reduce(
++    (total, cle) => total + (points[cle] ? POIDS[cle] : 0),
++    0,
++  );
++  // Au moins une PREUVE : le prénom et un montant rond se devinent ; un
++  // téléphone de livraison ou un article réellement commandé, beaucoup moins.
++  const preuve = points.phone || points.lastOrder;
++  return { score, points, accepted: score >= SEUIL && preuve };
+ }
+diff --git a/apps/api/src/modules/identite/recuperation.ts b/apps/api/src/modules/identite/recuperation.ts
+index ce9e37e..a0d352d 100644
+--- a/apps/api/src/modules/identite/recuperation.ts
++++ b/apps/api/src/modules/identite/recuperation.ts
+@@ -1,45 +1,429 @@
+ /**
+  * F0.3 — la récupération de compte : demande, lecture, code, confirmation.
+  * Spec : `docs/specs/F0.3-recuperation.md`.
++ *
++ * Le chemin d'une demande :
++ *   1. `demander` lit l'historique du compte visé (ou d'aucun), applique
++ *      `concordance`, ÉCRIT la décision avec son échéance (`answer_at`) ;
++ *   2. `lire` rend `pending` jusqu'à l'échéance, puis la décision (RR-4) ;
++ *   3. acceptée : `envoyerCode` à la NOUVELLE adresse, puis `confirmer` fait
++ *      passer le compte à cette adresse, coupe ses sessions, en ouvre une.
+  */
+-import type { auth, recovery } from '@jp/contracts';
++import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
++import { recovery, type auth } from '@jp/contracts';
++import { translate, type Language } from '@jp/i18n';
+ import type { PrismaClient } from '../../genere/prisma/client.js';
++import { ouvrirSession } from '../../plateforme/auth.js';
++import { journaliser } from '../../plateforme/audit.js';
++import { contexte } from '../../plateforme/contexte.js';
++import { erreurs } from '../../plateforme/erreurs.js';
++import { concordance, type Historique, type Points } from './concordance.js';
++import { ERREURS } from './erreurs.js';
++import { parametresOtp } from './parametres-otp.js';
++
++const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
++
++/** D2 — `REC-` + 8 caractères base32 : 40 bits tirés au hasard. */
++export function nouveauNumero(): string {
++  const octets = randomBytes(5);
++  let bits = 0n;
++  for (const o of octets) bits = (bits << 8n) | BigInt(o);
++  let s = '';
++  for (let i = 7; i >= 0; i -= 1) s += BASE32[Number((bits >> BigInt(i * 5)) & 31n)];
++  return `REC-${s}`;
++}
++
++const hacher = (code: string) => createHash('sha256').update(code).digest('hex');
++
++/**
++ * La clé sous laquelle le code de récupération est rangé dans `otp_code`.
++ * PAS l'adresse nue : le code de connexion ordinaire vit sous l'adresse, et
++ * les deux se seraient servis l'un de l'autre — un code de récupération
++ * ouvrant `/identite/otp/verifier`, ou un code d'inscription demandé par
++ * n'importe qui masquant celui de la récupération (défaut trouvé en revue).
++ */
++export function cleCodeRecuperation(numero: string): string {
++  return `recuperation:${numero}`;
++}
++
++/** Les points d'une demande NON évaluée (adresse inconnue, compte fermé, demande déjà ouverte). */
++const NON_EVALUEE = { evalue: false };
++
++/** Les commandes qui comptent : payées au moins une fois (pas un brouillon, pas une annulée). */
++const ETATS_COMMANDE_REELLE = [
++  'paid',
++  'awaiting_threshold',
++  'preparing',
++  'shipped',
++  'delivered',
++  'confirmed',
++  'refunded',
++];
++
++/**
++ * L'historique réel d'un compte (RR-3). Lu en SQL et non par Prisma : les
++ * noms d'articles traversent trois tables, et les colonnes de ces tables ont
++ * été renommées à l'étape 8 sans que tous les modèles suivent.
++ *
++ * Appelé AUSSI pour une adresse sans compte, avec un identifiant qui ne
++ * désigne rien : la demande fait le même travail dans les deux cas — sinon sa
++ * durée dirait si l'adresse existe (R-C9, même leçon que F0.14).
++ */
++async function historique(db: PrismaClient, userId: string): Promise<Historique> {
++  const [utilisateur, telephones, commandes] = await Promise.all([
++    db.$queryRaw<{ first_name: string | null }[]>`
++      SELECT first_name FROM app_user WHERE id = ${userId}::uuid`,
++    db.$queryRaw<{ recipient_phone: string }[]>`
++      SELECT recipient_phone FROM address
++      WHERE user_id = ${userId}::uuid AND deleted_at IS NULL AND recipient_phone IS NOT NULL`,
++    db.$queryRaw<{ id: string; total: number; articles: string[] }[]>`
++      SELECT o.id, o.total, array_agg(a.name) AS articles
++      FROM (
++        SELECT id, total, created_at FROM sales_order
++        WHERE buyer_id = ${userId}::uuid AND status::text = ANY(${ETATS_COMMANDE_REELLE})
++        ORDER BY created_at DESC LIMIT 3
++      ) o
++      JOIN order_line l ON l.order_id = o.id
++      JOIN variant v ON v.id = l.variant_id
++      JOIN article a ON a.id = v.article_id
++      GROUP BY o.id, o.total, o.created_at
++      ORDER BY o.created_at DESC`,
++  ]);
++  const u = utilisateur[0];
++  return {
++    firstName: u?.first_name ?? null,
++    // Les téléphones de LIVRAISON seulement : celui du compte peut être public.
++    phones: telephones.map((t) => t.recipient_phone),
++    orders: commandes.map((c) => ({ articles: c.articles, total: Number(c.total) })),
++  };
++}
++
++type Etat =
++  'pending' | 'in_progress' | 'accepted' | 'rejected' | 'confirmed' | 'cancelled' | 'expired';
++
++/**
++ * RR-4 — ce que l'on montre : `pending` jusqu'à l'échéance, quoi qu'il soit
++ * décidé. Ensuite : une annulation (RR-9) se lit `rejected` — la montrer
++ * dirait que les réponses étaient justes ; une acceptation échue (RR-10) se
++ * lit `expired`, même si personne n'a encore écrit l'état en base.
++ */
++function statutVisible(etat: Etat, reponseLe: Date, maintenant: number): recovery.RecoveryStatus {
++  if (maintenant < reponseLe.getTime()) return 'pending';
++  if (etat === 'in_progress' || etat === 'pending') return 'pending';
++  if (etat === 'cancelled') return 'rejected';
++  if (
++    etat === 'accepted' &&
++    maintenant >= reponseLe.getTime() + recovery.RECOVERY_ACCEPTANCE_TTL_MS
++  ) {
++    return 'expired';
++  }
++  return etat;
++}
+ 
+ export const recuperation = {
+   /** RR-2 — enregistre et décide ; rend toujours `{ numero, answerAt }`. */
+   async demander(
+-    _db: PrismaClient,
+-    _demande: recovery.RecoveryRequest,
+-    _maintenant: number = Date.now(),
++    db: PrismaClient,
++    demande: recovery.RecoveryRequest,
++    maintenant: number = Date.now(),
+   ): Promise<recovery.RecoveryAccepted> {
+-    throw new Error('F0.3 — demander : issue #523');
++    const ancienne = demande.oldEmail.trim().toLowerCase();
++    const reponseLe = new Date(maintenant + recovery.RECOVERY_ANSWER_DELAY_MS);
++    const numero = nouveauNumero();
++    const ip = contexte()?.ipAddress;
++
++    const cible = await db.user.findUnique({
++      where: { email: ancienne },
++      select: { id: true, status: true },
++    });
++    const compte = cible && cible.status !== 'deleted' ? cible.id : null;
++
++    // RR-10 — une acceptation échue libère la place avant tout : sinon elle
++    // bloquerait toute nouvelle demande pour toujours. Faite aussi quand il
++    // n'y a pas de compte (même travail, R-C9).
++    const cle = compte ?? randomUUID();
++    await db.passwordRecoveryRequest.updateMany({
++      where: {
++        userTargetId: cle,
++        statut: 'accepted',
++        reponseLe: { lt: new Date(maintenant - recovery.RECOVERY_ACCEPTANCE_TTL_MS) },
++      },
++      data: { statut: 'expired' },
++    });
++
++    // Le même travail dans tous les cas (R-C9) : l'historique est lu même
++    // quand il n'y a pas de compte, sur un identifiant qui ne désigne rien.
++    const [h, refusRecents, ouverte] = await Promise.all([
++      historique(db, cle),
++      // Les refus ET les annulations : une annulation (RR-9) veut dire que
++      // quelqu'un d'autre que la propriétaire avait les bonnes réponses — elle
++      // compte pour le verrou comme un refus. Les demandes non évaluées n'ont
++      // pas de compte visé : elles ne comptent pas.
++      db.passwordRecoveryRequest.count({
++        where: {
++          userTargetId: cle,
++          statut: { in: ['rejected', 'cancelled'] },
++          creeLe: { gte: new Date(maintenant - recovery.RECOVERY_LOCK_MS) },
++        },
++      }),
++      db.passwordRecoveryRequest.count({
++        where: { userTargetId: cle, statut: { in: ['pending', 'accepted'] } },
++      }),
++    ]);
++
++    const verdict = concordance(
++      {
++        firstName: demande.firstName,
++        lastOrder: demande.lastOrder,
++        amount: demande.amount,
++        phone: demande.phone,
++      },
++      h,
++    );
++
++    // RR-5 — ni adresse, ni compte verrouillé, ni demande déjà ouverte : la
++    // demande est enregistrée NON évaluée, et refusée — même réponse, même
++    // délai. Seules les demandes évaluées comptent pour le verrou : sans
++    // cela, n'importe qui fermerait la récupération de n'importe qui en
++    // envoyant trois fois l'adresse.
++    const evaluable =
++      compte !== null && refusRecents < recovery.RECOVERY_MAX_REJECTIONS && ouverte === 0;
++    const accepte = evaluable && verdict.accepted;
++
++    const donnees = {
++      numero,
++      emailAncien: ancienne,
++      emailNouveau: demande.newEmail.trim().toLowerCase(),
++      prenomDeclare: demande.firstName,
++      ...(demande.lastOrder !== undefined ? { derniereCommandeDecl: demande.lastOrder } : {}),
++      ...(demande.amount !== undefined ? { montantDeclare: demande.amount } : {}),
++      ...(demande.phone !== undefined ? { telephoneDeclare: demande.phone } : {}),
++      ...(ip ? { ipAddress: ip } : {}),
++      reponseLe,
++      score: evaluable ? verdict.score : 0,
++      points: evaluable ? { evalue: true, ...verdict.points } : NON_EVALUEE,
++      statut: accepte ? ('accepted' as const) : ('rejected' as const),
++      ...(accepte ? {} : { motifDecision: 'recovery.rejected' }),
++      decideLe: new Date(maintenant),
++    };
++
++    let evaluee = evaluable;
++    try {
++      await db.passwordRecoveryRequest.create({
++        data: { ...donnees, ...(evaluable && compte ? { userTargetId: compte } : {}) },
++      });
++    } catch (e) {
++      // Deux demandes simultanées sur un même compte : l'index unique a
++      // refusé la seconde (RR-5). Elle est enregistrée non évaluée.
++      if ((e as { code?: string }).code !== 'P2002') throw e;
++      evaluee = false;
++      await db.passwordRecoveryRequest.create({
++        data: {
++          ...donnees,
++          score: 0,
++          points: NON_EVALUEE,
++          statut: 'rejected',
++          motifDecision: 'recovery.rejected',
++        },
++      });
++    }
++
++    // Une ligne d'audit dans TOUS les cas (R-C9 : même travail) ; les points
++    // comparés, pas les valeurs (RR-3) — l'audit dit POURQUOI.
++    await journaliser(db, {
++      action: 'identite.recuperation.decidee',
++      cibleType: 'recuperation',
++      ...(evaluee && compte ? { targetId: compte } : {}),
++      apres: evaluee
++        ? { numero, evalue: true, score: verdict.score, points: verdict.points as Points, accepte }
++        : { numero, evalue: false },
++    });
++    return { numero, answerAt: reponseLe.getTime() };
+   },
+ 
+   /** RR-4 — `pending` tant que l'échéance n'est pas passée. */
+   async lire(
+-    _db: PrismaClient,
+-    _numero: string,
+-    _maintenant: number = Date.now(),
++    db: PrismaClient,
++    numero: string,
++    langue: Language,
++    maintenant: number = Date.now(),
+   ): Promise<recovery.RecoveryStatusResponse> {
+-    throw new Error('F0.3 — lire : issue #523');
++    const d = await db.passwordRecoveryRequest.findUnique({
++      where: { numero },
++      select: { statut: true, reponseLe: true, motifDecision: true },
++    });
++    if (!d) throw erreurs.introuvable();
++    const status = statutVisible(d.statut, d.reponseLe, maintenant);
++    return {
++      numero,
++      status,
++      answerAt: d.reponseLe.getTime(),
++      ...(status === 'rejected' ? { reason: translate('recovery.rejected', langue) } : {}),
++    };
+   },
+ 
+   /** RR-7 — un code à la nouvelle adresse, pour une demande acceptée seulement. */
+-  async envoyerCode(_db: PrismaClient, _numero: string): Promise<void> {
+-    throw new Error('F0.3 — envoyerCode : issue #523');
++  async envoyerCode(
++    db: PrismaClient,
++    numero: string,
++    maintenant: number = Date.now(),
++  ): Promise<{ readonly expiresInS: number }> {
++    const d = await acceptee(db, numero, maintenant);
++    const { ttlS } = await parametresOtp(db);
++    // `randomInt` exclut la borne haute : 1 000 000 pour que 999 999 existe.
++    const code = randomInt(100000, 1000000).toString();
++    await db.otpCode.create({
++      data: {
++        email: cleCodeRecuperation(numero),
++        codeHash: hacher(code),
++        expiresAt: new Date(maintenant + ttlS * 1000),
++      },
++    });
++    // ⚠️ DÉVELOPPEMENT UNIQUEMENT — même garde que `demanderCode` (F0.1).
++    if (process.env['OTP_EN_CLAIR'] === '1') {
++      console.warn(`⚠️  [DEV] code de récupération pour ${d.emailNouveau} : ${code}`);
++    }
++    return { expiresInS: ttlS };
+   },
+ 
+   /** RR-7 — code juste : adresse changée, sessions coupées, session ouverte. */
+   async confirmer(
+-    _db: PrismaClient,
+-    _numero: string,
+-    _code: string,
++    db: PrismaClient,
++    numero: string,
++    code: string,
++    maintenant: number = Date.now(),
+   ): Promise<auth.SessionResponse> {
+-    throw new Error('F0.3 — confirmer : issue #523');
++    const d = await acceptee(db, numero, maintenant);
++    const { maxTentatives } = await parametresOtp(db);
++    const otp = await db.otpCode.findFirst({
++      where: {
++        email: cleCodeRecuperation(numero),
++        consumedAt: null,
++        expiresAt: { gt: new Date(maintenant) },
++      },
++      orderBy: { createdAt: 'desc' },
++    });
++    if (!otp) throw ERREURS.OTP_EXPIRE();
++    if (otp.attempts >= maxTentatives) throw ERREURS.OTP_TENTATIVES_DEPASSEES();
++    if (otp.codeHash !== hacher(code)) {
++      await db.otpCode.update({ where: { id: otp.id }, data: { attempts: { increment: 1 } } });
++      throw ERREURS.OTP_INVALIDE(maxTentatives - otp.attempts - 1);
++    }
++
++    const userId = d.userTargetId;
++    // UNE transaction (RR-7) : la demande relue VERROUILLÉE (deux
++    // confirmations simultanées ne passent pas), l'adresse libre, le compte
++    // encore là, le code consommé, la demande close, l'adresse changée ET
++    // toutes les sessions de l'ancien accès coupées — ou rien de tout cela.
++    // Couper les sessions après le commit laissait, sur un échec, un compte
++    // à la nouvelle adresse avec les anciennes sessions vivantes.
++    let utilisateur: {
++      id: string;
++      email: string;
++      firstName: string | null;
++      passwordFingerprint: string | null;
++    };
++    try {
++      utilisateur = await db.$transaction(async (tx) => {
++        const encore = await tx.$queryRaw<{ state: string }[]>`
++          SELECT state::text FROM password_recovery_request WHERE id = ${d.id}::uuid FOR UPDATE`;
++        if (encore[0]?.state !== 'accepted') throw erreurs.conflit();
++        const cibleEncore = await tx.user.findUnique({
++          where: { id: userId },
++          select: { status: true },
++        });
++        if (
++          !cibleEncore ||
++          cibleEncore.status === 'deleted' ||
++          cibleEncore.status === 'suspended'
++        ) {
++          throw erreurs.conflit();
++        }
++        const prise = await tx.user.findUnique({
++          where: { email: d.emailNouveau },
++          select: { id: true },
++        });
++        if (prise && prise.id !== userId) throw ERREURS.EMAIL_DEJA_UTILISE();
++        await tx.otpCode.update({
++          where: { id: otp.id },
++          data: { consumedAt: new Date(maintenant) },
++        });
++        await tx.passwordRecoveryRequest.update({
++          where: { id: d.id },
++          data: { statut: 'confirmed', confirmeLe: new Date(maintenant) },
++        });
++        await tx.session.updateMany({
++          where: { userId, revokedAt: null },
++          data: { revokedAt: new Date(maintenant), revokedReason: 'recuperation' },
++        });
++        return tx.user.update({
++          where: { id: userId },
++          data: { email: d.emailNouveau, emailVerifiedAt: new Date(maintenant) },
++          select: { id: true, email: true, firstName: true, passwordFingerprint: true },
++        });
++      });
++    } catch (e) {
++      // Un autre compte a pris l'adresse entre la vérification et l'écriture :
++      // l'unicité de `app_user.email` tranche, on le dit proprement.
++      if ((e as { code?: string }).code === 'P2002') throw ERREURS.EMAIL_DEJA_UTILISE();
++      throw e;
++    }
++
++    const ctx = contexte();
++    const session = await ouvrirSession(db, {
++      userId: utilisateur.id,
++      ...(ctx?.ipAddress ? { ipAddress: ctx.ipAddress } : {}),
++      ...(ctx?.appareil ? { device: ctx.appareil } : {}),
++    });
++    await journaliser(db, {
++      action: 'identite.recuperation.confirmee',
++      cibleType: 'utilisateur',
++      targetId: utilisateur.id,
++      apres: { numero },
++    });
++    return {
++      token: session.jetonAcces,
++      expiresAt: session.expireLe,
++      jetonRafraichissement: session.jetonRafraichissement,
++      rafraichissementExpireLe: session.rafraichissementExpireLe,
++      sessionId: session.sessionId,
++      user: {
++        id: utilisateur.id,
++        email: utilisateur.email,
++        firstName: utilisateur.firstName,
++        hasPassword: Boolean(utilisateur.passwordFingerprint),
++        isNew: false,
++      },
++    };
+   },
+ 
+   /** RR-9 — la vraie propriétaire s'est connectée : ses demandes ouvertes tombent. */
+-  async annulerSurConnexion(_db: PrismaClient, _userId: string): Promise<number> {
+-    throw new Error('F0.3 — annulerSurConnexion : issue #523');
++  async annulerSurConnexion(db: PrismaClient, userId: string): Promise<number> {
++    const { count } = await db.passwordRecoveryRequest.updateMany({
++      where: { userTargetId: userId, statut: { in: ['pending', 'accepted'] } },
++      data: { statut: 'cancelled' },
++    });
++    if (count > 0) {
++      await journaliser(db, {
++        action: 'identite.recuperation.annulee',
++        cibleType: 'utilisateur',
++        targetId: userId,
++        apres: { demandes: count },
++      });
++    }
++    return count;
+   },
+ };
++
++/** Une demande ACCEPTÉE et lisible (échéance passée), avec un compte visé. Sinon 409. */
++async function acceptee(db: PrismaClient, numero: string, maintenant: number) {
++  const d = await db.passwordRecoveryRequest.findUnique({
++    where: { numero },
++    select: { id: true, statut: true, reponseLe: true, emailNouveau: true, userTargetId: true },
++  });
++  if (!d) throw erreurs.introuvable();
++  if (statutVisible(d.statut, d.reponseLe, maintenant) !== 'accepted' || d.userTargetId === null) {
++    throw erreurs.conflit();
++  }
++  return { ...d, userTargetId: d.userTargetId };
++}
+diff --git a/apps/api/src/modules/identite/repository.ts b/apps/api/src/modules/identite/repository.ts
+index 182fd70..8b8770b 100644
+--- a/apps/api/src/modules/identite/repository.ts
++++ b/apps/api/src/modules/identite/repository.ts
+@@ -599,6 +599,10 @@ export const depotCompte = {
+       UPDATE address SET label = '', neighborhood = '', landmarks = NULL, recipient_phone = NULL,
+              deleted_at = COALESCE(deleted_at, ${maintenant})
+        WHERE user_id = ${u}::uuid`;
++    // F0.3 — les demandes de récupération portent des adresses, un prénom, un
++    // téléphone déclarés : elles partent avec le compte. Avant la boutique :
++    // une demande ouverte gèlerait son numéro (déclencheur `shop_msisdn_gele`).
++    await db.$executeRaw`DELETE FROM password_recovery_request WHERE target_user_id = ${u}::uuid`;
+     // La boutique disparaît ; ses commandes, factures et avis restent.
+     await db.$executeRaw`
+       UPDATE shop SET deleted_at = COALESCE(deleted_at, ${maintenant}), mobile_money_msisdn = NULL
+diff --git a/apps/api/src/modules/identite/routes.ts b/apps/api/src/modules/identite/routes.ts
+index dc46e95..56a766e 100644
+--- a/apps/api/src/modules/identite/routes.ts
++++ b/apps/api/src/modules/identite/routes.ts
+@@ -20,6 +20,7 @@ import {
+   guest,
+   paginationSchema,
+   profile,
++  recovery,
+   settings,
+   verification as contratVerification,
+ } from '@jp/contracts';
+@@ -37,12 +38,31 @@ import { profilAcheteur } from './profilAcheteur.js';
+ import { langueCompte } from './langue.js';
+ import { economieCompte } from './economie.js';
+ import { blocages } from './blocages.js';
+-import { delaiLisible, parametresOtp, reglesOtp } from './parametres-otp.js';
++import { recuperation } from './recuperation.js';
++import {
++  delaiLisible,
++  empreinteAdresse,
++  parametresOtp,
++  reglesOtp,
++  reseauIp,
++} from './parametres-otp.js';
+ import { recevoirWebhook } from './webhook-didit.js';
+ import { PRESTATAIRE_ABSENT } from './prestataire/didit.js';
+ import { EVENEMENTS, journal, mesurer, mesures } from '../../observabilite/index.js';
+ 
+ export const routes = [
++  { methode: 'POST', chemin: '/identite/recuperation', quoi: 'Demande de récupération (F0.3)' },
++  { methode: 'GET', chemin: '/identite/recuperation/:numero', quoi: 'Suivi d’une demande (F0.3)' },
++  {
++    methode: 'POST',
++    chemin: '/identite/recuperation/:numero/code',
++    quoi: 'Code à la nouvelle adresse (F0.3)',
++  },
++  {
++    methode: 'POST',
++    chemin: '/identite/recuperation/:numero/confirmer',
++    quoi: 'Confirmation : l’adresse du compte change (F0.3)',
++  },
+   { methode: 'PUT', chemin: '/moi/blocages/:userId', quoi: 'Bloquer une personne (F0.12)' },
+   {
+     methode: 'DELETE',
+@@ -211,6 +231,7 @@ export function enregistrerRoutes(
+   enregistrerRoutesReglages(app, db, limiteur);
+   enregistrerRoutesInvite(app, db, limiteur);
+   enregistrerRoutesBlocages(app, db, limiteur);
++  enregistrerRoutesRecuperation(app, db, limiteur);
+ 
+   // 1. Send an OTP
+   app.post('/identite/otp/emettre', PUBLIQUE, async (req, reply) => {
+@@ -695,6 +716,85 @@ function enregistrerRoutesBlocages(app: FastifyInstance, db: PrismaClient, limit
+   });
+ }
+ 
++/** F0.3 (D5) — les plafonds de `POST /identite/recuperation`. */
++export const PLAFONDS_RECUPERATION = {
++  ip: { max: 5, fenetreMs: 3_600_000 },
++  adresse: { max: 3, fenetreMs: 86_400_000 },
++} as const;
++
++/**
++ * F0.3 — `/identite/recuperation`. Toutes PUBLIQUES : la personne n'a plus de
++ * session. Ce qui protège : le débit, l'échéance d'une heure (RR-4), et le
++ * code envoyé à la nouvelle adresse (RR-7).
++ */
++function enregistrerRoutesRecuperation(app: FastifyInstance, db: PrismaClient, limiteur: Limiteur) {
++  const dossier = (req: FastifyRequest) => {
++    const parse = recovery.RecoveryParamsSchema.safeParse(req.params);
++    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
++    return parse.data.numero;
++  };
++  const refuser = (reply: { header: (k: string, v: string) => unknown }, attendreS: number) => {
++    reply.header('retry-after', String(attendreS));
++    return erreurs.debitDepasse(delaiLisible(attendreS));
++  };
++
++  app.post(recovery.PATHS.recuperation, PUBLIQUE, async (req, reply) => {
++    const parse = recovery.RecoveryRequestSchema.safeParse(req.body);
++    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
++    const verdict = await limiteur.consommer([
++      {
++        nom: 'ip',
++        cle: `recuperation:ip:${reseauIp(req.ip || 'inconnue')}`,
++        regle: PLAFONDS_RECUPERATION.ip,
++      },
++      {
++        nom: 'adresse',
++        cle: `recuperation:adresse:${empreinteAdresse(parse.data.oldEmail)}`,
++        regle: PLAFONDS_RECUPERATION.adresse,
++      },
++    ]);
++    if (!verdict.autorise) throw refuser(reply, verdict.attendreS);
++    return reply.code(202).send(await recuperation.demander(db, parse.data));
++  });
++
++  app.get(recovery.PATHS.dossier, PUBLIQUE, async (req, reply) => {
++    const numero = dossier(req);
++    const verdict = await limiteur.verifier(
++      `recuperation-lecture:${reseauIp(req.ip || 'inconnue')}`,
++      REGLES.lecture,
++    );
++    if (!verdict.autorise) throw refuser(reply, verdict.attendreS);
++    return reply.code(200).send(await recuperation.lire(db, numero, req.contexte.language));
++  });
++
++  app.post(recovery.PATHS.code, PUBLIQUE, async (req, reply) => {
++    const numero = dossier(req);
++    // Le même débit qu'un code ordinaire (F0.14), porté par le dossier.
++    const verdict = await limiteur.consommer([
++      { nom: 'minute', cle: `recuperation-code:${numero}`, regle: { max: 1, fenetreMs: 60_000 } },
++      {
++        nom: 'heure',
++        cle: `recuperation-code-h:${numero}`,
++        regle: { max: 5, fenetreMs: 3_600_000 },
++      },
++    ]);
++    if (!verdict.autorise) throw refuser(reply, verdict.attendreS);
++    return reply.code(202).send(await recuperation.envoyerCode(db, numero));
++  });
++
++  app.post(recovery.PATHS.confirmer, PUBLIQUE, async (req, reply) => {
++    const numero = dossier(req);
++    const parse = recovery.RecoveryConfirmSchema.safeParse(req.body);
++    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
++    const verdict = await limiteur.verifier(`recuperation-confirmer:${numero}`, {
++      max: 5,
++      fenetreMs: 600_000,
++    });
++    if (!verdict.autorise) throw refuser(reply, verdict.attendreS);
++    return reply.code(200).send(await recuperation.confirmer(db, numero, parse.data.code));
++  });
++}
++
+ /** F0.10 (D7) — les plafonds de `POST /invites`, par heure. */
+ export const PLAFOND_INVITE_IP = { max: 300, fenetreMs: 3_600_000 } as const;
+ export const PLAFOND_INVITE_GLOBAL = { max: 5_000, fenetreMs: 3_600_000 } as const;
+diff --git a/apps/api/src/modules/identite/service.ts b/apps/api/src/modules/identite/service.ts
+index 1178083..afc3d31 100644
+--- a/apps/api/src/modules/identite/service.ts
++++ b/apps/api/src/modules/identite/service.ts
+@@ -19,6 +19,7 @@ import {
+ import { erreurs as erreursPlateforme } from '../../plateforme/erreurs.js';
+ import { rattacherInvite } from '../../plateforme/invite.js';
+ import { parametresOtp } from './parametres-otp.js';
++import { recuperation } from './recuperation.js';
+ import { journaliser, ACTIONS } from '../../plateforme/audit.js';
+ import { contexte } from '../../plateforme/contexte.js';
+ import { EVENEMENTS, mesurer } from '../../observabilite/index.js';
+@@ -180,6 +181,11 @@ export const service = {
+     // existe et une session qui tient (spéc D5).
+     const rattachees = await reprendreInvite(db, params.guestToken, utilisateur.id);
+ 
++    // F0.3 (RR-9) — un code reçu sur l'adresse du compte prouve que la
++    // propriétaire lit encore ses courriels : ses demandes de récupération
++    // ouvertes n'ont plus lieu d'être.
++    if (!estNouveau) await recuperation.annulerSurConnexion(db, utilisateur.id);
++
+     return {
+       // F0.2 — l'ouverture rend désormais LE COUPLE. Les trois champs de
+       // rafraîchissement sont optionnels au contrat : un client F0.1 lit
+diff --git a/apps/api/test/invite-routes.test.ts b/apps/api/test/invite-routes.test.ts
+index 5040747..e6592ed 100644
+--- a/apps/api/test/invite-routes.test.ts
++++ b/apps/api/test/invite-routes.test.ts
+@@ -117,12 +117,16 @@ describe('D3 — la liste blanche', () => {
+     // Ajouter une route publique casse ce test : c'est voulu. Une ouverture
+     // est une décision relue, pas un oubli d'`exigerIdentite`.
+     expect(app.routesOuvertes()).toEqual([
++      'GET /identite/recuperation/:numero (public)',
+       'GET /sante (public)',
+       'POST /essai/invite (invite)',
+       'POST /identite/connexion (public)',
+       'POST /identite/otp/emettre (public)',
+       'POST /identite/otp/verifier (public)',
+       'POST /identite/rafraichir (public)',
++      'POST /identite/recuperation (public)',
++      'POST /identite/recuperation/:numero/code (public)',
++      'POST /identite/recuperation/:numero/confirmer (public)',
+       'POST /invites (public)',
+       'POST /prestataires/didit/webhook (public)',
+     ]);
+diff --git a/apps/api/test/recuperation.test.ts b/apps/api/test/recuperation.test.ts
+index 9d0cab9..7de38d5 100644
+--- a/apps/api/test/recuperation.test.ts
++++ b/apps/api/test/recuperation.test.ts
+@@ -1,28 +1,514 @@
+ /** F0.3 — récupération de compte. Spec : docs/specs/F0.3-recuperation.md */
+-import { describe, it } from 'vitest';
++import { createHash } from 'node:crypto';
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import type { FastifyInstance } from 'fastify';
++import { auth, recovery } from '@jp/contracts';
++import { creerServeur } from '../src/plateforme/serveur.js';
++import { enregistrerRoutes } from '../src/modules/identite/routes.js';
++import { concordance, type Historique } from '../src/modules/identite/concordance.js';
++import {
++  cleCodeRecuperation,
++  nouveauNumero,
++  recuperation,
++} from '../src/modules/identite/recuperation.js';
++import { depotCompte } from '../src/modules/identite/repository.js';
++import { service } from '../src/modules/identite/service.js';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++import { ouvrirUneSession, poserOtp, unEmailNeuf } from './fixtures.js';
++
++let base: BaseDeTest;
++let app: FastifyInstance;
++const HEURE = recovery.RECOVERY_ANSWER_DELAY_MS;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++  app = await creerServeur({
++    db: base.prisma,
++    journaux: false,
++    modules: (f, db) => enregistrerRoutes(f, db),
++  });
++  await app.ready();
++});
++
++afterAll(async () => {
++  await app?.close();
++  await base?.arreter();
++});
++
++// ─────────────────────────────────────────────────────────────────────────────
++// La règle, sans base
++// ─────────────────────────────────────────────────────────────────────────────
++
++const H: Historique = {
++  firstName: 'Hantà',
++  phones: ['+261341234567'],
++  orders: [{ articles: ['Robe wax bleue', 'Sac'], total: 50_000 }],
++};
+ 
+ describe('F0.3 — concordance (RR-3)', () => {
+-  it.todo('prénom + téléphone + commande : acceptée');
+-  it.todo('prénom + montant seuls (score 2) : refusée');
+-  it.todo('score 4 sans preuve impossible par construction ; score 4 avec preuve : acceptée');
+-  it.todo('compte sans commande : refusée même avec prénom et téléphone');
++  it('prénom + téléphone + commande : acceptée, casse, accents et format ignorés', () => {
++    const v = concordance(
++      { firstName: 'hanta', phone: '034 12 345 67', lastOrder: 'la robe WAX' },
++      H,
++    );
++    expect(v).toEqual({
++      score: 5,
++      points: { firstName: true, phone: true, lastOrder: true, amount: false },
++      accepted: true,
++    });
++  });
++
++  it('prénom + montant seuls (score 2) : refusée', () => {
++    expect(concordance({ firstName: 'Hanta', amount: 52_000 }, H).accepted).toBe(false);
++  });
++
++  it('téléphone + commande sans prénom (score 4, deux preuves) : acceptée', () => {
++    expect(
++      concordance({ firstName: 'Autre', phone: '+261341234567', lastOrder: 'robe' }, H).accepted,
++    ).toBe(true);
++  });
++
++  it('le montant concorde à ±20 %, pas au-delà', () => {
++    expect(concordance({ firstName: 'x', amount: 60_000 }, H).points.amount).toBe(true);
++    expect(concordance({ firstName: 'x', amount: 60_001 }, H).points.amount).toBe(false);
++  });
++
++  it('un compte sans commande : refusé même avec prénom et téléphone (score 3)', () => {
++    const v = concordance(
++      { firstName: 'Hanta', phone: '0341234567', lastOrder: 'robe' },
++      { ...H, orders: [] },
++    );
++    expect(v).toMatchObject({ score: 3, accepted: false });
++  });
++
++  it('les mots de moins de 3 lettres et les mots vides ne prouvent rien', () => {
++    expect(concordance({ firstName: 'x', lastOrder: 'la de' }, H).points.lastOrder).toBe(false);
++    const avecVide = { ...H, orders: [{ articles: ['Robe pour la plage'], total: 1 }] };
++    expect(concordance({ firstName: 'x', lastOrder: 'pour avec' }, avecVide).points.lastOrder).toBe(
++      false,
++    );
++  });
++
++  it('B1 — une LISTE de mots ne gagne pas : au plus 4, et la moitié dans un même article', () => {
++    const liste = 'robe jupe sac top jean short lamba chemise pantalon basket';
++    expect(concordance({ firstName: 'x', lastOrder: liste }, H).points.lastOrder).toBe(false);
++    // Quatre mots dont un seul juste : moins de la moitié.
++    expect(
++      concordance({ firstName: 'x', lastOrder: 'robe jupe jean short' }, H).points.lastOrder,
++    ).toBe(false);
++    // Deux sur trois, dans le même article : oui.
++    expect(concordance({ firstName: 'x', lastOrder: 'robe bleue jean' }, H).points.lastOrder).toBe(
++      true,
++    );
++  });
++
++  it('prénom + téléphone public + montant deviné, sans commande : refusée', () => {
++    // Le téléphone ne compte que s'il est celui d'une adresse de LIVRAISON.
++    expect(
++      concordance({ firstName: 'Hanta', phone: '0341234567', amount: 50_000 }, { ...H, phones: [] })
++        .accepted,
++    ).toBe(false);
++  });
++
++  it('le numéro de dossier a le format du contrat', () => {
++    for (let i = 0; i < 50; i += 1) expect(recovery.recoveryNumber.parse(nouveauNumero()));
++  });
++});
++
++// ─────────────────────────────────────────────────────────────────────────────
++// Avec la base
++// ─────────────────────────────────────────────────────────────────────────────
++
++let n = 0;
++/** Un compte avec un prénom, un téléphone, et une commande payée de « Robe wax bleue ». */
++async function compteAvecHistorique() {
++  n += 1;
++  const email = unEmailNeuf('recup');
++  const u = await base.prisma.user.create({
++    data: { email, firstName: 'Hanta', phone: '+261349999999' },
++  });
++  // Le téléphone qui compte : celui d'une adresse de livraison (RR-3).
++  await base.appli.query(
++    `INSERT INTO address (id, user_id, label, neighborhood, recipient_phone)
++     VALUES (gen_random_uuid(), $1, 'Maison', 'Analamahitsy', '+261341234567')`,
++    [u.id],
++  );
++  const vendeuse = await base.prisma.user.create({ data: { email: unEmailNeuf('vend') } });
++  const { rows: shop } = await base.appli.query<{ id: string }>(
++    `INSERT INTO shop (id, user_id, name, slug, mobile_money_msisdn)
++     VALUES (gen_random_uuid(), $1, 'B', $2, '+261340000009') RETURNING id`,
++    [u.id, `s-${Date.now()}-${n}`],
++  );
++  const { rows: shopV } = await base.appli.query<{ id: string }>(
++    `INSERT INTO shop (id, user_id, name, slug) VALUES (gen_random_uuid(), $1, 'V', $2) RETURNING id`,
++    [vendeuse.id, `v-${Date.now()}-${n}`],
++  );
++  const { rows: art } = await base.appli.query<{ id: string }>(
++    `INSERT INTO article (id, shop_id, universe_key, name, price_ariary)
++     VALUES (gen_random_uuid(), $1, 'mode', 'Robe wax bleue', 50000) RETURNING id`,
++    [shopV[0]!.id],
++  );
++  const { rows: v } = await base.appli.query<{ id: string }>(
++    `INSERT INTO variant (id, article_id, stock_quantity) VALUES (gen_random_uuid(), $1, 3) RETURNING id`,
++    [art[0]!.id],
++  );
++  const { rows: o } = await base.appli.query<{ id: string }>(
++    `INSERT INTO sales_order (id, numero, buyer_id, status, universe_key, subtotal, total)
++     VALUES (gen_random_uuid(), $1, $2, 'delivered', 'mode', 50000, 50000) RETURNING id`,
++    [`CMD-${Date.now()}-${n}`, u.id],
++  );
++  await base.appli.query(
++    `INSERT INTO order_line (id, order_id, variant_id, shop_id, quantity, unit_price)
++     VALUES (gen_random_uuid(), $1, $2, $3, 1, 50000)`,
++    [o[0]!.id, v[0]!.id, shopV[0]!.id],
++  );
++  return { id: u.id, email, shopId: shop[0]!.id };
++}
++
++let ip = 0;
++const demander = (corps: Record<string, unknown>) =>
++  app.inject({
++    method: 'POST',
++    url: recovery.PATHS.recuperation,
++    remoteAddress: `10.30.${Math.floor(++ip / 250)}.${ip % 250}`,
++    payload: corps,
++  });
++
++const bonne = (email: string) => ({
++  oldEmail: email,
++  newEmail: unEmailNeuf('nouvelle'),
++  firstName: 'Hanta',
++  lastOrder: 'robe wax',
++  phone: '+261341234567',
+ });
+ 
++/** Fait passer l'échéance d'une demande — le temps, sans attendre une heure. */
++async function echoir(numero: string) {
++  await base.prisma.passwordRecoveryRequest.update({
++    where: { numero },
++    data: { reponseLe: new Date(Date.now() - 1000) },
++  });
++}
++
++const lire = (numero: string) => app.inject({ method: 'GET', url: recovery.recoveryPath(numero) });
++
+ describe('F0.3 — POST /identite/recuperation', () => {
+-  it.todo('adresse inconnue : 202, même forme, refusée à l’échéance (RR-2)');
+-  it.todo('la décision n’est lisible qu’après une heure (RR-4)');
+-  it.todo('une seule demande ouverte ; trois refus puis 30 jours fermé (RR-5)');
+-  it.todo('le motif ne dit pas quel point a échoué (RR-6)');
+-  it.todo('les points comparés sont journalisés, pas les valeurs (RR-3)');
++  it('RR-2 — adresse inconnue : 202, même forme ; refusée à l’échéance', async () => {
++    const r = await demander({ ...bonne(unEmailNeuf('inconnue')) });
++    expect(r.statusCode).toBe(202);
++    const { numero, answerAt } = recovery.RecoveryAcceptedSchema.parse(r.json());
++    expect(answerAt - Date.now()).toBeGreaterThan(HEURE - 60_000);
++    await echoir(numero);
++    expect((await lire(numero)).json()).toMatchObject({ status: 'rejected' });
++  });
++
++  it('RR-4 — la décision n’est lisible qu’après l’échéance', async () => {
++    const c = await compteAvecHistorique();
++    const { numero } = (await demander(bonne(c.email))).json<{ numero: string }>();
++    expect((await lire(numero)).json()).toMatchObject({ status: 'pending' });
++    await echoir(numero);
++    expect((await lire(numero)).json()).toMatchObject({ status: 'accepted' });
++  });
++
++  it('RR-6 — le motif d’un refus est le même pour un compte réel et une adresse inconnue', async () => {
++    const c = await compteAvecHistorique();
++    const a = (
++      await demander({ ...bonne(c.email), firstName: 'X', lastOrder: 'zzz', phone: undefined })
++    ).json<{ numero: string }>();
++    const b = (await demander(bonne(unEmailNeuf('rien')))).json<{ numero: string }>();
++    await echoir(a.numero);
++    await echoir(b.numero);
++    const ra = (await lire(a.numero)).json<{ reason: string }>();
++    const rb = (await lire(b.numero)).json<{ reason: string }>();
++    expect(ra.reason).toBe(rb.reason);
++    expect(ra.reason).not.toMatch(/prénom|téléphone|commande|montant/i);
++  });
++
++  it('RR-3 — les points comparés sont gardés, jamais les valeurs du compte', async () => {
++    const c = await compteAvecHistorique();
++    const { numero } = (await demander(bonne(c.email))).json<{ numero: string }>();
++    const d = await base.prisma.passwordRecoveryRequest.findUniqueOrThrow({ where: { numero } });
++    expect(d.points).toEqual({
++      evalue: true,
++      firstName: true,
++      phone: true,
++      lastOrder: true,
++      amount: false,
++    });
++    expect(JSON.stringify(d.points)).not.toContain('261341234567');
++    expect(d.score).toBe(5);
++  });
++
++  it('RR-5 — une seule demande évaluée à la fois ; la seconde est refusée', async () => {
++    const c = await compteAvecHistorique();
++    const premiere = (await demander(bonne(c.email))).json<{ numero: string }>();
++    const seconde = (await demander(bonne(c.email))).json<{ numero: string }>();
++    await echoir(premiere.numero);
++    await echoir(seconde.numero);
++    expect((await lire(premiere.numero)).json().status).toBe('accepted');
++    expect((await lire(seconde.numero)).json().status).toBe('rejected');
++  });
++
++  it('RR-5 — trois refus évalués puis le compte est fermé, même avec les bonnes réponses', async () => {
++    const c = await compteAvecHistorique();
++    for (let i = 0; i < recovery.RECOVERY_MAX_REJECTIONS; i += 1) {
++      await recuperation.demander(base.prisma, {
++        oldEmail: c.email,
++        newEmail: unEmailNeuf(`faux${i}`),
++        firstName: 'Faux',
++      });
++    }
++    const { numero } = await recuperation.demander(base.prisma, bonne(c.email));
++    await echoir(numero);
++    expect((await lire(numero)).json().status).toBe('rejected');
++  });
++
++  it('RR-5 — des demandes NON évaluées ne verrouillent pas le compte', async () => {
++    const c = await compteAvecHistorique();
++    const ouverte = await recuperation.demander(base.prisma, bonne(c.email));
++    for (let i = 0; i < 5; i += 1) await recuperation.demander(base.prisma, bonne(c.email));
++    // La propriétaire se reconnecte : la demande ouverte tombe…
++    await recuperation.annulerSurConnexion(base.prisma, c.id);
++    await echoir(ouverte.numero);
++    // … et une nouvelle demande est encore évaluée.
++    const neuve = await recuperation.demander(base.prisma, bonne(c.email));
++    await echoir(neuve.numero);
++    expect((await lire(neuve.numero)).json().status).toBe('accepted');
++  });
++
++  it('D5 — six demandes depuis une IP en une heure : la sixième refusée', async () => {
++    const adresse = '10.99.0.1';
++    const appel = () =>
++      app.inject({
++        method: 'POST',
++        url: recovery.PATHS.recuperation,
++        remoteAddress: adresse,
++        payload: bonne(unEmailNeuf('ip')),
++      });
++    for (let i = 0; i < 5; i += 1) expect((await appel()).statusCode).toBe(202);
++    const r = await appel();
++    expect(r.statusCode).toBe(429);
++    expect(r.headers['retry-after']).toBeDefined();
++  });
++
++  it('un corps invalide : 400 (même adresse deux fois)', async () => {
++    const e = unEmailNeuf('meme');
++    expect((await demander({ ...bonne(e), newEmail: e })).statusCode).toBe(400);
++  });
+ });
+ 
+ describe('F0.3 — confirmation (RR-7)', () => {
+-  it.todo('pas de code pour une demande refusée ou en attente');
+-  it.todo('code juste : adresse changée, sessions coupées, session ouverte');
+-  it.todo('nouvelle adresse déjà prise : 409, rien ne change');
++  const code = (numero: string) =>
++    app.inject({ method: 'POST', url: recovery.recoveryPath(numero, '/code') });
++  const confirmer = (numero: string, c: string) =>
++    app.inject({
++      method: 'POST',
++      url: recovery.recoveryPath(numero, '/confirmer'),
++      payload: { code: c },
++    });
++
++  it('pas de code pour une demande en attente ou refusée : 409', async () => {
++    const c = await compteAvecHistorique();
++    const { numero } = await recuperation.demander(base.prisma, bonne(c.email));
++    expect((await code(numero)).statusCode).toBe(409);
++    const refusee = await recuperation.demander(base.prisma, bonne(unEmailNeuf('x')));
++    await echoir(refusee.numero);
++    expect((await code(refusee.numero)).statusCode).toBe(409);
++  });
++
++  it('code juste : adresse changée, sessions coupées, session ouverte, gel levé', async () => {
++    const c = await compteAvecHistorique();
++    const ancienne = await ouvrirUneSession(base.prisma, c.id);
++    const demande = bonne(c.email);
++    const { numero } = await recuperation.demander(base.prisma, demande);
++
++    // RR-8 — pendant l'instruction, le numéro mobile money est gelé.
++    await expect(
++      base.appli.query(`UPDATE shop SET mobile_money_msisdn = '+261340000008' WHERE id = $1`, [
++        c.shopId,
++      ]),
++    ).rejects.toMatchObject({ code: '23514' });
++
++    await echoir(numero);
++    expect((await code(numero)).statusCode).toBe(202);
++    await poserOtp(base.prisma, cleCodeRecuperation(numero), '424242');
++    const r = await confirmer(numero, '424242');
++    expect(r.statusCode).toBe(200);
++    const s = auth.SessionResponseSchema.parse(r.json());
++    expect(s.user).toMatchObject({ id: c.id, email: demande.newEmail });
++
++    const u = await base.prisma.user.findUniqueOrThrow({ where: { id: c.id } });
++    expect(u.email).toBe(demande.newEmail);
++    expect(u.emailVerifiedAt).toBeInstanceOf(Date);
++    const vieille = await base.prisma.session.findUniqueOrThrow({
++      where: { id: ancienne.sessionId },
++    });
++    expect(vieille.revokedAt).toBeInstanceOf(Date);
++    expect((await lire(numero)).json().status).toBe('confirmed');
++    // Confirmée : le numéro se change de nouveau.
++    await base.appli.query(`UPDATE shop SET mobile_money_msisdn = '+261340000008' WHERE id = $1`, [
++      c.shopId,
++    ]);
++    // Une seconde confirmation ne rejoue rien.
++    expect((await confirmer(numero, '424242')).statusCode).toBe(409);
++  });
++
++  it('code faux : l’adresse ne change pas', async () => {
++    const c = await compteAvecHistorique();
++    const demande = bonne(c.email);
++    const { numero } = await recuperation.demander(base.prisma, demande);
++    await echoir(numero);
++    await poserOtp(base.prisma, cleCodeRecuperation(numero), '111111');
++    expect((await confirmer(numero, '222222')).json().code).toBe('OTP_INVALIDE');
++    const u = await base.prisma.user.findUniqueOrThrow({ where: { id: c.id } });
++    expect(u.email).toBe(c.email);
++  });
++
++  it('nouvelle adresse déjà prise par un autre compte : 409, rien ne change', async () => {
++    const c = await compteAvecHistorique();
++    const prise = unEmailNeuf('prise');
++    await base.prisma.user.create({ data: { email: prise } });
++    const { numero } = await recuperation.demander(base.prisma, {
++      ...bonne(c.email),
++      newEmail: prise,
++    });
++    await echoir(numero);
++    await poserOtp(base.prisma, cleCodeRecuperation(numero), '333333');
++    const r = await confirmer(numero, '333333');
++    expect(r.statusCode).toBe(409);
++    expect(r.json().code).toBe('EMAIL_DEJA_UTILISE');
++    expect((await lire(numero)).json().status).toBe('accepted');
++  });
++});
++
++describe('F0.3 — RR-9, la propriétaire se reconnecte', () => {
++  it('un code vérifié sur l’ancienne adresse annule la demande — lue « refusée »', async () => {
++    const c = await compteAvecHistorique();
++    const { numero } = await recuperation.demander(base.prisma, bonne(c.email));
++    await poserOtp(base.prisma, c.email, '555555');
++    await service.verifierCode(base.prisma, { email: c.email, code: '555555', language: 'fr' });
++    await echoir(numero);
++    // « annulée » dirait que les réponses étaient justes : on lit un refus.
++    expect((await lire(numero)).json()).toMatchObject({ status: 'rejected' });
++    // Le gel est levé avec elle.
++    await base.appli.query(`UPDATE shop SET mobile_money_msisdn = '+261340000007' WHERE id = $1`, [
++      c.shopId,
++    ]);
++  });
++
++  it('avant l’échéance, l’annulation ne se voit pas (elle dirait que la propriétaire est active)', async () => {
++    const c = await compteAvecHistorique();
++    const { numero } = await recuperation.demander(base.prisma, bonne(c.email));
++    await recuperation.annulerSurConnexion(base.prisma, c.id);
++    expect((await lire(numero)).json().status).toBe('pending');
++  });
+ });
+ 
+-describe('F0.3 — gel et annulation', () => {
+-  it.todo('numéro mobile money figé tant qu’une demande est ouverte (RR-8)');
+-  it.todo('une connexion de la propriétaire annule la demande (RR-9)');
++describe('F0.3 — revue : verrou, expiration, codes séparés, concurrence', () => {
++  it('trois annulations verrouillent comme trois refus', async () => {
++    const c = await compteAvecHistorique();
++    for (let i = 0; i < recovery.RECOVERY_MAX_REJECTIONS; i += 1) {
++      await recuperation.demander(base.prisma, bonne(c.email));
++      await recuperation.annulerSurConnexion(base.prisma, c.id);
++    }
++    const { numero } = await recuperation.demander(base.prisma, bonne(c.email));
++    await echoir(numero);
++    expect((await lire(numero)).json().status).toBe('rejected');
++  });
++
++  it('RR-10 — une acceptation échue se lit « expirée », libère la place et le gel', async () => {
++    const c = await compteAvecHistorique();
++    const { numero } = await recuperation.demander(base.prisma, bonne(c.email));
++    await base.prisma.passwordRecoveryRequest.update({
++      where: { numero },
++      data: { reponseLe: new Date(Date.now() - recovery.RECOVERY_ACCEPTANCE_TTL_MS - 1000) },
++    });
++    expect((await lire(numero)).json().status).toBe('expired');
++    expect(
++      (await app.inject({ method: 'POST', url: recovery.recoveryPath(numero, '/code') }))
++        .statusCode,
++    ).toBe(409);
++    // Le gel est levé sans que personne n'ait rien écrit.
++    await base.appli.query(`UPDATE shop SET mobile_money_msisdn = '+261340000006' WHERE id = $1`, [
++      c.shopId,
++    ]);
++    // Et une nouvelle demande est évaluée.
++    const neuve = await recuperation.demander(base.prisma, bonne(c.email));
++    await echoir(neuve.numero);
++    expect((await lire(neuve.numero)).json().status).toBe('accepted');
++  });
++
++  it('le code de récupération n’ouvre pas /otp/verifier, et un code d’inscription ne confirme pas', async () => {
++    const c = await compteAvecHistorique();
++    const demande = bonne(c.email);
++    const { numero } = await recuperation.demander(base.prisma, demande);
++    await echoir(numero);
++    await poserOtp(base.prisma, cleCodeRecuperation(numero), '616161');
++    await expect(
++      service.verifierCode(base.prisma, {
++        email: demande.newEmail,
++        code: '616161',
++        language: 'fr',
++      }),
++    ).rejects.toMatchObject({ code: 'OTP_EXPIRE' });
++    await poserOtp(base.prisma, demande.newEmail, '717171');
++    const r = await app.inject({
++      method: 'POST',
++      url: recovery.recoveryPath(numero, '/confirmer'),
++      payload: { code: '717171' },
++    });
++    expect(r.json().code).toBe('OTP_INVALIDE');
++  });
++
++  it('deux demandes simultanées sur un compte : une seule acceptée', async () => {
++    const c = await compteAvecHistorique();
++    const [a, b] = await Promise.all([
++      recuperation.demander(base.prisma, bonne(c.email)),
++      recuperation.demander(base.prisma, bonne(c.email)),
++    ]);
++    await echoir(a.numero);
++    await echoir(b.numero);
++    const etats = [(await lire(a.numero)).json().status, (await lire(b.numero)).json().status];
++    expect(etats.sort()).toEqual(['accepted', 'rejected']);
++  });
++
++  it('l’anonymisation d’un compte passe malgré une demande ouverte, et l’emporte', async () => {
++    const c = await compteAvecHistorique();
++    await recuperation.demander(base.prisma, bonne(c.email));
++    await base.prisma.$transaction((tx) => depotCompte.anonymiser(tx, c.id, c.email, new Date()));
++    expect(await base.prisma.passwordRecoveryRequest.count({ where: { userTargetId: c.id } })).toBe(
++      0,
++    );
++  });
++});
++
++describe('F0.3 — un numéro inconnu', () => {
++  it('404 pour un numéro bien formé qui n’existe pas ; 400 mal formé', async () => {
++    expect((await lire('REC-AAAAAAAA')).statusCode).toBe(404);
++    expect((await lire('abc')).statusCode).toBe(400);
++  });
++
++  it('le code envoyé est rangé haché, sous la clé du dossier', async () => {
++    const c = await compteAvecHistorique();
++    const { numero } = await recuperation.demander(base.prisma, bonne(c.email));
++    await echoir(numero);
++    const vus: string[] = [];
++    const avant = console.warn;
++    const ancien = process.env['OTP_EN_CLAIR'];
++    process.env['OTP_EN_CLAIR'] = '1';
++    console.warn = (...a: unknown[]) => void vus.push(a.map(String).join(' '));
++    try {
++      await recuperation.envoyerCode(base.prisma, numero);
++    } finally {
++      console.warn = avant;
++      if (ancien === undefined) delete process.env['OTP_EN_CLAIR'];
++      else process.env['OTP_EN_CLAIR'] = ancien;
++    }
++    const code = /(\d{6})\s*$/.exec(vus.join('\n'))?.[1];
++    expect(code).toBeDefined();
++    const otp = await base.prisma.otpCode.findFirstOrThrow({
++      where: { email: cleCodeRecuperation(numero) },
++    });
++    expect(otp.codeHash).toBe(createHash('sha256').update(code!).digest('hex'));
++  });
+ });
+diff --git a/docs/specs/F0.3-recuperation.md b/docs/specs/F0.3-recuperation.md
+index 92d7820..08545fd 100644
+--- a/docs/specs/F0.3-recuperation.md
++++ b/docs/specs/F0.3-recuperation.md
+@@ -178,3 +178,38 @@ depuis la connexion, formulaire (champs facultatifs dits comme tels), demande
+ reçue avec l'heure de réponse, suivi en cinq états, microcopie FR / MG. Écarts
+ au prompt : le gel porte sur le numéro mobile money (DP-07), champ « nouvelle
+ adresse » ajouté, absence de recours écrite (DP-05).
++
++## 11. Livré — backend *(issue #523)*
++
++- `concordance.ts` : `normaliser` (casse, accents), `mots` (≥ 3 lettres),
++  `normaliserTelephone` (`+261…`), `concordance` (poids, seuil 4, une preuve
++  exigée), `TOLERANCE_MONTANT`.
++- `recuperation.ts` :
++  - `nouveauNumero` (40 bits, base32) ;
++  - `demander` : lit le compte, l'historique en SQL (3 dernières commandes
++    réelles, noms d'articles, téléphones du compte et des adresses) — **aussi
++    pour une adresse sans compte**, sur un identifiant qui ne désigne rien ;
++    compte les refus **évalués** des 30 derniers jours et la demande ouverte ;
++    écrit la décision (`accepted` / `rejected`) avec `answer_at` ; une demande
++    non évaluable est écrite `rejected` avec `points = { evalue: false }`, et ne
++    compte pas pour le verrou ; conflit d'unicité (demandes simultanées) → non
++    évaluée ; audit `identite.recuperation.decidee` avec les points ;
++  - `lire` : `pending` avant l'échéance, puis l'état ; motif traduit
++    (`recovery.rejected`, identique pour tous les refus) ;
++  - `envoyerCode` / `confirmer` : demande acceptée et lisible, sinon 409 ;
++    confirmation dans une transaction (demande relue `FOR UPDATE`, adresse
++    libre, code consommé, demande `confirmed`, adresse changée et vérifiée),
++    puis toutes les sessions coupées et une session ouverte ;
++  - `annulerSurConnexion`, appelé par `verifierCode` pour un compte existant.
++- Routes publiques `POST /identite/recuperation` (5 / h / IP, 3 / jour /
++  ancienne adresse), `GET …/:numero`, `POST …/:numero/code` (1 / min, 5 / h
++  par dossier), `POST …/:numero/confirmer` (5 / 10 min par dossier).
++- i18n `recovery.rejected` FR / EN / MG.
++
++Tests : `apps/api/test/recuperation.test.ts` ; la liste blanche de F0.10 gagne
++les quatre routes.
++
++**Compromis** : trois demandes évaluées et refusées ferment la récupération du
++compte 30 jours — y compris si c'est quelqu'un d'autre qui les a faites. C'est
++le prix du verrou contre la devinette ; les demandes non évaluées (adresse
++inconnue, demande déjà ouverte) ne comptent pas.
+diff --git a/packages/contracts/src/recovery.ts b/packages/contracts/src/recovery.ts
+index 8ee1553..e6c7688 100644
+--- a/packages/contracts/src/recovery.ts
++++ b/packages/contracts/src/recovery.ts
+@@ -12,6 +12,9 @@ import { emailSchema, phoneSchema } from './common.js';
+ /** RR-4 — la décision est calculée tout de suite, lisible une heure après. */
+ export const RECOVERY_ANSWER_DELAY_MS = 60 * 60 * 1000;
+ 
++/** RR-10 — une acceptation jamais confirmée expire 72 h après l'échéance. */
++export const RECOVERY_ACCEPTANCE_TTL_MS = 72 * 60 * 60 * 1000;
++
+ /** RR-5 — trois refus sur un même compte, puis trente jours de fermeture. */
+ export const RECOVERY_MAX_REJECTIONS = 3;
+ export const RECOVERY_LOCK_MS = 30 * 24 * 60 * 60 * 1000;
+@@ -45,12 +48,17 @@ export const RecoveryAcceptedSchema = z.object({
+ });
+ export type RecoveryAccepted = z.infer<typeof RecoveryAcceptedSchema>;
+ 
++/**
++ * Ce que le client voit. Pas d'« annulée » : une demande annulée par la
++ * connexion de la propriétaire (RR-9) se lit `rejected` — l'annulation seule
++ * dirait que les réponses étaient justes (défaut trouvé en revue).
++ */
+ export const RECOVERY_STATUSES = [
+   'pending',
+   'accepted',
+   'rejected',
+   'confirmed',
+-  'cancelled',
++  'expired',
+ ] as const;
+ export type RecoveryStatus = (typeof RECOVERY_STATUSES)[number];
+ 
+diff --git a/packages/i18n/src/messages.ts b/packages/i18n/src/messages.ts
+index 1a84d4f..f2f4d94 100644
+--- a/packages/i18n/src/messages.ts
++++ b/packages/i18n/src/messages.ts
+@@ -49,6 +49,9 @@ const EN = {
+   'error.otp_attempts_exhausted': 'Too many wrong attempts. Request a new code.',
+   'error.otp_rate_limited': 'Too many requests. Try again in {duration}.',
+   'error.email_already_used': 'This email is already in use.',
++  // F0.3 (RR-6) — le motif d'un refus de récupération : il ne dit pas quel point a échoué.
++  'recovery.rejected':
++    'The information you gave does not match the history of this account closely enough.',
+   'error.invalid_credentials': 'Email or password is incorrect.',
+   'error.invalid_external_token': 'The external token is invalid.',
+   'error.email_unverified': 'Please verify your email before continuing.',
+@@ -109,6 +112,8 @@ const FR: Messages = {
+   'error.otp_attempts_exhausted': 'Trop d’essais incorrects. Demandez un nouveau code.',
+   'error.otp_rate_limited': 'Trop de demandes. Réessayez dans {duration}.',
+   'error.email_already_used': 'Adresse e-mail déjà utilisée.',
++  'recovery.rejected':
++    'Les informations fournies ne correspondent pas assez à l’historique de ce compte.',
+   'error.invalid_credentials': 'E-mail ou mot de passe incorrect.',
+   'error.invalid_external_token': 'Le jeton externe est invalide.',
+   'error.email_unverified': 'Vérifiez votre e-mail avant de continuer.',
+@@ -175,6 +180,7 @@ const MG: Messages = {
+   'error.otp_attempts_exhausted': 'Be loatra ny diso. Mangataha kaody vaovao.',
+   'error.otp_rate_limited': 'Be loatra ny fangatahana. Andramo afaka {duration}.',
+   'error.email_already_used': 'Efa ampiasaina io adiresy mailaka io.',
++  'recovery.rejected': 'Tsy mifanaraka tsara amin’ny tantaran’ity kaonty ity ny zavatra nomenao.',
+   'error.invalid_credentials': 'Diso ny mailaka na ny tenimiafina.',
+   'error.invalid_external_token': 'Tsy mety ny jeton ivelany.',
+   'error.email_unverified': 'Hamarino aloha ny mailakao vao manohy.',
+-- 
+2.43.0
+

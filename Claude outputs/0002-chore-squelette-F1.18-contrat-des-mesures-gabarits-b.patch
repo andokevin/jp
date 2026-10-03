@@ -1,0 +1,438 @@
+From f377d40277dc9302d0fc448fbea017472e62a66b Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 15:59:35 +0300
+Subject: [PATCH 2/6] =?UTF-8?q?chore(squelette):=20F1.18=20=E2=80=94=20con?=
+ =?UTF-8?q?trat=20des=20mesures=20:=20gabarits,=20bornes,=20comparaison=20?=
+ =?UTF-8?q?au=20profil=20(#82)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- measure.ts, pur : points et bornes par gabarit (haut, bas, enfant,
+  chaussures), gabarit de chacune des 14 catégories mesurables,
+  validerMesures (hors bornes, point absent, sans catégorie),
+  comparerMesures (écart vêtement − corps, verdict d'ensemble pessimiste :
+  un point trop petit suffit) ;
+- écarté un module d'API : l'écran de saisie refuse à la frappe et l'écran
+  de l'acheteuse compare sans rien envoyer, avec la même fonction ;
+- CLOTHING_CONDITIONS et avertissementsPublication dans article ;
+- test : chaque catégorie mesurable est une feuille de la liste de
+  référence.
+
+Revue : pas de comparaison pour un vêtement d'enfant (l'acheteuse achète
+pour un autre) ; normaliser et memesMesures.
+
+Closes #82
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/squelette-fiche-enrichie.md |   8 +
+ docs/specs/F1.18-fiche-enrichie.md     |  11 ++
+ packages/contracts/src/article.ts      |  18 +++
+ packages/contracts/src/index.ts        |   1 +
+ packages/contracts/src/measure.test.ts | 114 ++++++++++++++
+ packages/contracts/src/measure.ts      | 198 +++++++++++++++++++++++++
+ 6 files changed, 350 insertions(+)
+ create mode 100644 .changeset/squelette-fiche-enrichie.md
+ create mode 100644 packages/contracts/src/measure.test.ts
+ create mode 100644 packages/contracts/src/measure.ts
+
+diff --git a/.changeset/squelette-fiche-enrichie.md b/.changeset/squelette-fiche-enrichie.md
+new file mode 100644
+index 0000000..67a68fc
+--- /dev/null
++++ b/.changeset/squelette-fiche-enrichie.md
+@@ -0,0 +1,8 @@
++---
++'@jp/contracts': minor
++---
++
++# F1.18 — squelette de la fiche enrichie
++
++Issue #82. Contrat `measure` (gabarits, bornes, validation, comparaison au
++profil), état en quatre valeurs, avertissement sous 3 photos.
+diff --git a/docs/specs/F1.18-fiche-enrichie.md b/docs/specs/F1.18-fiche-enrichie.md
+index 5b212ee..6b46602 100644
+--- a/docs/specs/F1.18-fiche-enrichie.md
++++ b/docs/specs/F1.18-fiche-enrichie.md
+@@ -120,3 +120,14 @@ ArticlePublic += { condition, measurements, measured } ; StorefrontTile += { mea
+ | fiche publique et vignette | `condition`, `measurements`, `measured` |
+ | comparaison : proche, plus petit, plus grand ; sans profil ; sans point commun | verdicts ; `null` sans erreur |
+ | la fiche publique ne dépend pas de l'appelant | même corps avec ou sans jeton |
++
++## 6. Livré
++
++**Squelette (#82).** Contrat `measure` écrit et éprouvé dès ici, parce
++qu'il est pur et partagé par l'API et les deux écrans : `MEASURE_KEYS`,
++`GABARITS` (bornes), `gabaritDe` (14 catégories de référence mesurables),
++`pointsDe`, `MeasurementsSchema`, `validerMesures`, `estMesure`,
++`comparerMesures` (seuils `ECART_PROCHE`). Dans `article` :
++`CLOTHING_CONDITIONS`, `avertissementsPublication` (`few_photos` sous
++3 photos). Tests : `measure.test.ts` (11), dont la cohérence des gabarits
++avec la liste de catégories.
+diff --git a/packages/contracts/src/article.ts b/packages/contracts/src/article.ts
+index 954d7d7..7e20849 100644
+--- a/packages/contracts/src/article.ts
++++ b/packages/contracts/src/article.ts
+@@ -298,6 +298,24 @@ export const ArticleStatusChangeSchema = z
+ export type ArticleStatusChange = z.infer<typeof ArticleStatusChangeSchema>;
+ 
+ /** RA-2 — ce qui manque pour publier (R-A1), dans l'ordre de la fiche. */
++// ── F1.18 — état et avertissements (RF-1, RF-4) ────────────────────────────
++
++/** RF-1 — quatre valeurs, pas douze (`clothing_condition` en base). */
++export const CLOTHING_CONDITIONS = ['new_with_tags', 'excellent', 'good', 'fair'] as const;
++export type ClothingCondition = (typeof CLOTHING_CONDITIONS)[number];
++
++/** RF-4 — sous ce nombre de photos, un avertissement (jamais un refus). */
++export const PHOTOS_RECOMMANDEES = 3;
++export const PUBLISH_WARNINGS = ['few_photos'] as const;
++export type PublishWarning = (typeof PUBLISH_WARNINGS)[number];
++
++/** RF-4 — ce que la publication signale sans l'empêcher. */
++export function avertissementsPublication(fiche: {
++  readonly photoCount: number;
++}): readonly PublishWarning[] {
++  return fiche.photoCount < PHOTOS_RECOMMANDEES ? ['few_photos'] : [];
++}
++
+ export const MISSING_FIELDS = ['photo', 'name', 'price', 'category'] as const;
+ export type MissingField = (typeof MISSING_FIELDS)[number];
+ 
+diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
+index f1c15ed..50380d1 100644
+--- a/packages/contracts/src/index.ts
++++ b/packages/contracts/src/index.ts
+@@ -50,3 +50,4 @@ export * as article from './article.js';
+ export * as category from './category.js';
+ export * as reservation from './reservation.js';
+ export * as storefront from './storefront.js';
++export * as measure from './measure.js';
+diff --git a/packages/contracts/src/measure.test.ts b/packages/contracts/src/measure.test.ts
+new file mode 100644
+index 0000000..795dfbc
+--- /dev/null
++++ b/packages/contracts/src/measure.test.ts
+@@ -0,0 +1,114 @@
++/** F1.18 — les mesures réelles : gabarits, bornes, comparaison (RF-2, RF-5) */
++import { describe, expect, it } from 'vitest';
++
++import { avertissementsPublication } from './article.js';
++import { CATEGORIES, estFeuille } from './category.js';
++import {
++  comparerMesures,
++  estMesure,
++  GABARITS,
++  gabaritDe,
++  MeasurementsSchema,
++  memesMesures,
++  normaliser,
++  pointsDe,
++  validerMesures,
++} from './measure.js';
++
++const ROBES = '01920000-0000-7000-8000-000000000102';
++const PANTALONS = '01920000-0000-7000-8000-000000000104';
++const CHAUSSURES = '01920000-0000-7000-8000-000000000132';
++const SACS = '01920000-0000-7000-8000-000000000142';
++
++describe('F1.18 — gabarits (RF-2)', () => {
++  it('chaque catégorie mesurable est une feuille de la liste de référence (Mode)', () => {
++    const mesurables = CATEGORIES.filter((c) => gabaritDe(c.id) !== null);
++    expect(mesurables.length).toBe(14);
++    for (const c of mesurables) expect(estFeuille(c.id, 'mode'), c.fr).toBe(true);
++  });
++
++  it('robe : quatre points ; pantalon : taille, hanches, longueur ; sac : aucun', () => {
++    expect(pointsDe(gabaritDe(ROBES)!)).toEqual(['shoulders', 'chest', 'waist', 'length']);
++    expect(pointsDe(gabaritDe(PANTALONS)!)).toEqual(['waist', 'hips', 'length']);
++    expect(gabaritDe(SACS)).toBeNull();
++    expect(gabaritDe(null)).toBeNull();
++  });
++
++  it('les bornes de chaque gabarit sont cohérentes', () => {
++    for (const g of Object.values(GABARITS)) {
++      for (const b of Object.values(g)) expect(b.min).toBeLessThan(b.max);
++    }
++  });
++});
++
++describe('F1.18 — validerMesures (CA5)', () => {
++  it('dans les bornes : rien à redire ; sans mesure : rien non plus, même sans catégorie', () => {
++    expect(validerMesures(ROBES, { chest: 92, length: 108 })).toBeNull();
++    expect(validerMesures(null, {})).toBeNull();
++    expect(validerMesures(null, null)).toBeNull();
++  });
++
++  it('longueur de 5 cm, poitrine de 300 cm : hors bornes', () => {
++    expect(validerMesures(ROBES, { length: 5, chest: 300 })).toEqual({
++      length: 'hors_bornes',
++      chest: 'hors_bornes',
++    });
++  });
++
++  it('un point absent du gabarit ; des mesures sans catégorie mesurable', () => {
++    expect(validerMesures(CHAUSSURES, { chest: 90 })).toEqual({ chest: 'non_applicable' });
++    expect(validerMesures(SACS, { length: 30 })).toBe('sans_categorie');
++    expect(validerMesures(null, { length: 30 })).toBe('sans_categorie');
++  });
++
++  it('normaliser et comparer deux jeux de mesures', () => {
++    expect(normaliser({})).toBeNull();
++    expect(normaliser({ chest: 92 })).toEqual({ chest: 92 });
++    expect(memesMesures(null, {})).toBe(true);
++    expect(memesMesures({ chest: 92 }, { chest: 92 })).toBe(true);
++    expect(memesMesures({ chest: 92 }, { chest: 93 })).toBe(false);
++  });
++
++  it('la forme : entiers seulement, points connus seulement', () => {
++    expect(MeasurementsSchema.safeParse({ chest: 92.5 }).success).toBe(false);
++    expect(MeasurementsSchema.safeParse({ bras: 40 }).success).toBe(false);
++    expect(estMesure({})).toBe(false);
++    expect(estMesure({ waist: 74 })).toBe(true);
++  });
++});
++
++describe('F1.18 — comparerMesures (RF-5)', () => {
++  it('proche, plus petit, plus grand', () => {
++    expect(comparerMesures({ chest: 94, waist: 76 }, { chest: 90, waist: 74 })?.verdict).toBe(
++      'proche',
++    );
++    expect(comparerMesures({ chest: 86, waist: 80 }, { chest: 90, waist: 74 })?.verdict).toBe(
++      'plus_petit',
++    );
++    expect(comparerMesures({ chest: 110 }, { chest: 90 })?.verdict).toBe('plus_grand');
++  });
++
++  it('chaque ligne dit la mesure de l’acheteuse', () => {
++    expect(comparerMesures({ waist: 76 }, { waist: 74 })?.lignes).toEqual([
++      { cle: 'waist', article: 76, vous: 74, verdict: 'proche' },
++    ]);
++  });
++
++  it('revue — un vêtement d’enfant ne se compare pas au corps de l’acheteuse', () => {
++    expect(comparerMesures({ chest: 60 }, { chest: 90 }, 'child')).toBeNull();
++    expect(comparerMesures({ chest: 94 }, { chest: 90 }, 'top')?.verdict).toBe('proche');
++  });
++
++  it('sans profil ou sans point commun : pas de comparaison', () => {
++    expect(comparerMesures({ chest: 92 }, null)).toBeNull();
++    expect(comparerMesures({ shoulders: 38, length: 100 }, { chest: 90 })).toBeNull();
++    expect(comparerMesures({ chest: 92 }, { chest: null })).toBeNull();
++  });
++});
++
++describe('F1.18 — RF-4, photos', () => {
++  it('sous 3 photos : un avertissement, pas un manque', () => {
++    expect(avertissementsPublication({ photoCount: 2 })).toEqual(['few_photos']);
++    expect(avertissementsPublication({ photoCount: 3 })).toEqual([]);
++  });
++});
+diff --git a/packages/contracts/src/measure.ts b/packages/contracts/src/measure.ts
+new file mode 100644
+index 0000000..a35a7ab
+--- /dev/null
++++ b/packages/contracts/src/measure.ts
+@@ -0,0 +1,198 @@
++/**
++ * Contrat — les mesures réelles d'un article (F1.18, RF-2, RF-5)
++ *
++ * Spec : docs/specs/F1.18-fiche-enrichie.md. **Sans essayage, les mesures
++ * remplacent le fait de toucher le vêtement** (R-H4). Les points et leurs
++ * bornes dépendent du GABARIT de la catégorie : une paire de chaussures n'a
++ * pas de tour de poitrine.
++ *
++ * Ici et non dans l'API : l'écran de saisie montre les bons champs et refuse
++ * à la frappe, et l'écran de l'acheteuse compare avec son profil sans rien
++ * envoyer (D2).
++ */
++import { z } from 'zod';
++
++/** Les points de mesure possibles, dans l'ordre d'affichage. */
++export const MEASURE_KEYS = ['shoulders', 'chest', 'waist', 'hips', 'length'] as const;
++export type MeasureKey = (typeof MEASURE_KEYS)[number];
++
++export interface Borne {
++  readonly min: number;
++  readonly max: number;
++}
++
++/** RF-2 — les gabarits : leurs points et leurs bornes, en centimètres. */
++export const GABARITS = {
++  top: {
++    shoulders: { min: 25, max: 70 },
++    chest: { min: 50, max: 180 },
++    waist: { min: 40, max: 180 },
++    length: { min: 30, max: 200 },
++  },
++  bottom: {
++    waist: { min: 40, max: 180 },
++    hips: { min: 50, max: 200 },
++    length: { min: 20, max: 130 },
++  },
++  child: {
++    shoulders: { min: 10, max: 50 },
++    chest: { min: 25, max: 120 },
++    waist: { min: 20, max: 120 },
++    length: { min: 10, max: 120 },
++  },
++  shoes: {
++    // La semelle intérieure : ce qui se mesure sur une chaussure sans pied.
++    length: { min: 8, max: 35 },
++  },
++} as const satisfies Record<string, Partial<Record<MeasureKey, Borne>>>;
++export type Gabarit = keyof typeof GABARITS;
++
++/**
++ * RF-2 — le gabarit de chaque catégorie de référence (F1.7) qui se mesure.
++ * Absente : pas de mesure (accessoires, beauté).
++ */
++const GABARIT_DE_CATEGORIE: Readonly<Record<string, Gabarit>> = {
++  // Femme
++  '01920000-0000-7000-8000-000000000102': 'top', // Robes
++  '01920000-0000-7000-8000-000000000103': 'top', // Hauts
++  '01920000-0000-7000-8000-000000000104': 'bottom', // Pantalons et jupes
++  '01920000-0000-7000-8000-000000000105': 'top', // Ensembles
++  '01920000-0000-7000-8000-000000000106': 'top', // Lingerie
++  // Homme
++  '01920000-0000-7000-8000-000000000112': 'top', // Chemises et t-shirts
++  '01920000-0000-7000-8000-000000000113': 'bottom', // Pantalons
++  '01920000-0000-7000-8000-000000000114': 'top', // Ensembles
++  // Enfant
++  '01920000-0000-7000-8000-000000000122': 'child', // Fille
++  '01920000-0000-7000-8000-000000000123': 'child', // Garçon
++  '01920000-0000-7000-8000-000000000124': 'child', // Bébé
++  // Chaussures
++  '01920000-0000-7000-8000-000000000132': 'shoes',
++  '01920000-0000-7000-8000-000000000133': 'shoes',
++  '01920000-0000-7000-8000-000000000134': 'shoes',
++};
++
++export function gabaritDe(categoryId: string | null | undefined): Gabarit | null {
++  return categoryId ? (GABARIT_DE_CATEGORIE[categoryId] ?? null) : null;
++}
++
++/** Les points d'un gabarit, dans l'ordre d'affichage. */
++export function pointsDe(g: Gabarit): readonly MeasureKey[] {
++  return MEASURE_KEYS.filter((k) => k in GABARITS[g]);
++}
++
++/**
++ * La forme : des centimètres entiers, positifs. Les BORNES dépendent de la
++ * catégorie et se vérifient par `validerMesures` — le schéma seul ne connaît
++ * pas la catégorie.
++ */
++const cm = z.number().int().min(1).max(300);
++export const MeasurementsSchema = z
++  .object({
++    shoulders: cm,
++    chest: cm,
++    waist: cm,
++    hips: cm,
++    length: cm,
++  })
++  .partial()
++  .strict();
++export type Measurements = z.infer<typeof MeasurementsSchema>;
++
++export type ProblemeMesure = 'hors_bornes' | 'non_applicable';
++
++/**
++ * RF-2 — `null` si tout va ; sinon `'sans_categorie'` (des mesures sans
++ * catégorie qui se mesure), ou le problème de chaque point fautif.
++ */
++export function validerMesures(
++  categoryId: string | null | undefined,
++  mesures: Measurements | null | undefined,
++): Partial<Record<MeasureKey, ProblemeMesure>> | 'sans_categorie' | null {
++  const posees = mesures ? MEASURE_KEYS.filter((k) => mesures[k] !== undefined) : [];
++  if (posees.length === 0) return null;
++  const g = gabaritDe(categoryId);
++  if (!g) return 'sans_categorie';
++  const bornes: Partial<Record<MeasureKey, Borne>> = GABARITS[g];
++  const fautes: Partial<Record<MeasureKey, ProblemeMesure>> = {};
++  for (const k of posees) {
++    const b = bornes[k];
++    const v = mesures![k]!;
++    if (!b) fautes[k] = 'non_applicable';
++    else if (v < b.min || v > b.max) fautes[k] = 'hors_bornes';
++  }
++  return Object.keys(fautes).length > 0 ? fautes : null;
++}
++
++/** RF-3 — « mesuré » : au moins une mesure posée. */
++export const estMesure = (m: Measurements | null | undefined): boolean =>
++  !!m && MEASURE_KEYS.some((k) => m[k] !== undefined);
++
++/** Revue — `{}` et `null` disent la même chose : aucune mesure. */
++export const normaliser = (m: Measurements | null | undefined): Measurements | null =>
++  estMesure(m) ? m! : null;
++
++/** Deux jeux de mesures égaux point par point (aucune mesure = aucune mesure). */
++export function memesMesures(
++  a: Measurements | null | undefined,
++  b: Measurements | null | undefined,
++): boolean {
++  return MEASURE_KEYS.every((k) => (a?.[k] ?? null) === (b?.[k] ?? null));
++}
++
++// ── La comparaison au profil (RF-5, D2) ─────────────────────────────────────
++
++/** Les mesures du corps que le profil de l'acheteuse porte (F0.5). */
++export interface MesuresCorps {
++  readonly chest?: number | null;
++  readonly waist?: number | null;
++  readonly hips?: number | null;
++}
++
++/** RF-5 — l'aisance : un vêtement un peu plus grand que le corps est « proche ». */
++export const ECART_PROCHE = { min: -2, max: 10 } as const;
++
++export type Verdict = 'proche' | 'plus_petit' | 'plus_grand';
++
++export interface LigneComparaison {
++  readonly cle: 'chest' | 'waist' | 'hips';
++  readonly article: number;
++  readonly vous: number;
++  readonly verdict: Verdict;
++}
++
++const verdictDe = (ecart: number): Verdict =>
++  ecart < ECART_PROCHE.min ? 'plus_petit' : ecart > ECART_PROCHE.max ? 'plus_grand' : 'proche';
++
++/**
++ * RF-5 — chaque point commun à l'article et au profil (des TOURS : poitrine,
++ * taille, hanches mesurées en entier), et le verdict
++ * d'ensemble : « plus petit » si un point l'est (c'est le risque de retour),
++ * sinon « proche » si tous le sont, sinon « plus grand ». `null` sans point
++ * commun — pas de comparaison, pas d'erreur.
++ */
++export function comparerMesures(
++  mesures: Measurements | null | undefined,
++  corps: MesuresCorps | null | undefined,
++  /**
++   * Revue — le gabarit de l'article : un vêtement d'enfant ne se compare
++   * pas au corps de l'acheteuse (elle achète pour un autre) — `null`.
++   */
++  gabarit?: Gabarit | null,
++): { readonly verdict: Verdict; readonly lignes: readonly LigneComparaison[] } | null {
++  if (!mesures || !corps || gabarit === 'child') return null;
++  const lignes: LigneComparaison[] = [];
++  for (const cle of ['chest', 'waist', 'hips'] as const) {
++    const a = mesures[cle];
++    const v = corps[cle];
++    if (a === undefined || v === null || v === undefined) continue;
++    lignes.push({ cle, article: a, vous: v, verdict: verdictDe(a - v) });
++  }
++  if (lignes.length === 0) return null;
++  const verdict: Verdict = lignes.some((l) => l.verdict === 'plus_petit')
++    ? 'plus_petit'
++    : lignes.every((l) => l.verdict === 'proche')
++      ? 'proche'
++      : 'plus_grand';
++  return { verdict, lignes };
++}
+-- 
+2.43.0
+

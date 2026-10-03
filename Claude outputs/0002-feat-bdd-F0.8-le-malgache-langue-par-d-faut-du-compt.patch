@@ -1,0 +1,203 @@
+From 3938e3320c117ca9c74fe6df32bc396943066fc0 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Sun, 27 Sep 2026 22:01:45 +0300
+Subject: [PATCH 2/5] =?UTF-8?q?feat(bdd):=20F0.8=20=E2=80=94=20le=20malgac?=
+ =?UTF-8?q?he,=20langue=20par=20d=C3=A9faut=20du=20compte=20(#537)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+app_user.language : défaut 'fr' → 'mg' (RL-2). Une ligne de migration,
+un test, le dictionnaire corrigé (il disait « le code déclare en | fr »).
+
+Pourquoi seulement le défaut : les comptes existants sont en `fr` par
+DÉFAUT, pas par choix (l'inscription n'envoyait pas la langue sous la
+bonne clé, corrigé en #540) ; on ne peut pas savoir ce qu'ils auraient
+choisi, et le prochain choix explicite corrigera chacun. `en` reste dans l'énuméré : le retirer demanderait de
+recréer le type pour aucune ligne à protéger, et l'API sert aussi
+l'administration.
+
+Closes #537
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/bdd-langue.md                      |  8 ++++
+ apps/api/test/langue-schema.test.ts           | 40 +++++++++++++++++++
+ apps/api/test/socle.test.ts                   |  2 +-
+ docs/JP_DICTIONNAIRE_DONNEES.md               |  2 +-
+ docs/specs/F0.8-langue.md                     | 18 ++++++++-
+ .../down.sql                                  |  4 ++
+ .../migration.sql                             | 11 +++++
+ prisma/schema.prisma                          |  5 ++-
+ 8 files changed, 84 insertions(+), 6 deletions(-)
+ create mode 100644 .changeset/bdd-langue.md
+ create mode 100644 apps/api/test/langue-schema.test.ts
+ create mode 100644 prisma/migrations/20260929100000_f0_8_langue_par_defaut/down.sql
+ create mode 100644 prisma/migrations/20260929100000_f0_8_langue_par_defaut/migration.sql
+
+diff --git a/.changeset/bdd-langue.md b/.changeset/bdd-langue.md
+new file mode 100644
+index 0000000..738d7d6
+--- /dev/null
++++ b/.changeset/bdd-langue.md
+@@ -0,0 +1,8 @@
++---
++'@jp/api': patch
++---
++
++# F0.8 — le malgache, langue par défaut du compte
++
++Issue #537. `app_user.language` prend `mg` par défaut ; aucune ligne existante
++n'est réécrite.
+diff --git a/apps/api/test/langue-schema.test.ts b/apps/api/test/langue-schema.test.ts
+new file mode 100644
+index 0000000..c3722dd
+--- /dev/null
++++ b/apps/api/test/langue-schema.test.ts
+@@ -0,0 +1,40 @@
++/**
++ * F0.8 — le défaut de la langue du compte
++ *
++ * Une ligne créée sans langue — ce que ferait une inscription par un
++ * prestataire externe qui n'en fournit pas — est en malgache (RL-2). Et le
++ * changement de défaut n'a rien réécrit.
++ */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++
++let base: BaseDeTest;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++});
++
++afterAll(async () => {
++  await base?.arreter();
++});
++
++describe('F0.8 — app_user.language', () => {
++  it('un compte créé sans langue est en malgache', async () => {
++    const { rows } = await base.appli.query<{ language: string }>(
++      `INSERT INTO app_user (id, email) VALUES (gen_random_uuid(), $1) RETURNING language::text`,
++      [`l-${crypto.randomUUID()}@jp.mg`],
++    );
++    expect(rows[0]!.language).toBe('mg');
++  });
++
++  it('une langue donnée est gardée telle quelle, anglais compris (langue du serveur)', async () => {
++    for (const langue of ['fr', 'en']) {
++      const { rows } = await base.appli.query<{ language: string }>(
++        `INSERT INTO app_user (id, email, language) VALUES (gen_random_uuid(), $1, $2)
++         RETURNING language::text`,
++        [`l-${crypto.randomUUID()}@jp.mg`, langue],
++      );
++      expect(rows[0]!.language).toBe(langue);
++    }
++  });
++});
+diff --git a/apps/api/test/socle.test.ts b/apps/api/test/socle.test.ts
+index d7fef5b..c36fd7d 100644
+--- a/apps/api/test/socle.test.ts
++++ b/apps/api/test/socle.test.ts
+@@ -191,7 +191,7 @@ describe('le client Prisma applicatif', () => {
+     await base.prisma.user.create({ data: { email } });
+     const trouve = await base.prisma.user.findUnique({ where: { email } });
+     expect(trouve?.email).toBe(email);
+-    expect(trouve?.language).toBe('fr'); // français par défaut
++    expect(trouve?.language).toBe('mg'); // malgache par défaut (F0.8, RL-2)
+   });
+ });
+ 
+diff --git a/docs/JP_DICTIONNAIRE_DONNEES.md b/docs/JP_DICTIONNAIRE_DONNEES.md
+index f993d98..a9ec6b3 100644
+--- a/docs/JP_DICTIONNAIRE_DONNEES.md
++++ b/docs/JP_DICTIONNAIRE_DONNEES.md
+@@ -124,7 +124,7 @@ carte SIM, première cause historique de perte de compte.
+ | `telephone` | `string` **NULL** | **Contact de livraison seulement** *(R-C15)*. **Ni unique ni obligatoire** — un foyer partage un numéro, l'unicité casserait des cas réels |
+ | `telephone_verifie_le` | `timestamp` | — |
+ | `prenom`, `photo_url` | `string` | Affichage |
+-| `langue` | `enum` | `mg` \| `fr` *(⚠️ le code déclare `en` \| `fr` — voir §17)* |
++| `langue` | `enum` | `en` \| `fr` \| `mg`, **défaut `mg`** *(F0.8)*. L'interface ne propose que `mg` et `fr` ; notifications et factures liront cette valeur, jamais la langue de l'appareil |
+ | `date_naissance` | `date` | **Requise pour publier une vidéo** *(RB6)*. Vide tant qu'on ne publie pas |
+ | `statut` | `enum` | `actif` \| `suspendu` \| `supprime`. **Un compte se ferme par ce champ, jamais par `DELETE`** |
+ | `classements_publics` | `bool` | Consentement à apparaître dans les classements |
+diff --git a/docs/specs/F0.8-langue.md b/docs/specs/F0.8-langue.md
+index eead492..55caf61 100644
+--- a/docs/specs/F0.8-langue.md
++++ b/docs/specs/F0.8-langue.md
+@@ -63,8 +63,8 @@ un téléphone prêté ne doit pas changer la langue des factures de quelqu'un.
+ ## 3. Base de données
+ 
+ `app_user.language` existe (`en | fr | mg`, défaut `fr`). **Seul le défaut
+-change** : `mg` (RL-2). Aucune ligne existante n'est modifiée — une personne
+-inscrite a déjà une langue écrite par l'inscription. `en` reste dans
++change** : `mg` (RL-2). Aucune ligne existante n'est modifiée : on ne peut pas
++savoir ce que chacun aurait choisi (voir §9). `en` reste dans
+ l'énuméré : le retirer demanderait de recréer le type, pour aucune ligne à
+ protéger.
+ 
+@@ -123,3 +123,17 @@ protéger.
+ - `docs/JP_DICTIONNAIRE_DONNEES.md` §`utilisateur` : « `mg | fr` (⚠️ le code
+   déclare `en | fr`) » — le code déclare `en | fr | mg`, défaut `mg`. Corrigé
+   par #537.
++
++---
++
++## 9. Livré — base de données *(issue #537)*
++
++Migration `20260929100000_f0_8_langue_par_defaut` (+ `down.sql`) : une ligne,
++`ALTER COLUMN language SET DEFAULT 'mg'`. `schema.prisma` : `@default(mg)`.
++Test : `apps/api/test/langue-schema.test.ts` — un compte créé sans langue est
++en malgache, une langue fournie est gardée.
++
++| Retenu | Écarté | Pourquoi |
++|---|---|---|
++| Changer le **défaut** seulement | réécrire les comptes en `fr` vers `mg` | ils sont en `fr` **par défaut**, pas par choix (l'inscription n'envoyait pas la langue sous la bonne clé, §10) ; on ne peut pas savoir ce qu'ils auraient choisi, et le prochain choix explicite corrigera chacun *(justification reprise en revue)* |
++| Garder `en` dans l'énuméré | recréer le type sans `en` | aucune ligne à protéger, et l'API sert aussi des clients non malgaches (administration) |
+diff --git a/prisma/migrations/20260929100000_f0_8_langue_par_defaut/down.sql b/prisma/migrations/20260929100000_f0_8_langue_par_defaut/down.sql
+new file mode 100644
+index 0000000..51d6616
+--- /dev/null
++++ b/prisma/migrations/20260929100000_f0_8_langue_par_defaut/down.sql
+@@ -0,0 +1,4 @@
++-- Inverse de 20260929100000_f0_8_langue_par_defaut/migration.sql.
++-- À jouer à la main (psql, propriétaire), puis :
++--   DELETE FROM _prisma_migrations WHERE migration_name = '20260929100000_f0_8_langue_par_defaut';
++ALTER TABLE "app_user" ALTER COLUMN "language" SET DEFAULT 'fr';
+diff --git a/prisma/migrations/20260929100000_f0_8_langue_par_defaut/migration.sql b/prisma/migrations/20260929100000_f0_8_langue_par_defaut/migration.sql
+new file mode 100644
+index 0000000..a74df15
+--- /dev/null
++++ b/prisma/migrations/20260929100000_f0_8_langue_par_defaut/migration.sql
+@@ -0,0 +1,11 @@
++-- F0.8 — le malgache devient la langue par défaut du compte (issue #537).
++-- Spec : docs/specs/F0.8-langue.md §3, règle RL-2.
++--
++-- Seul le DÉFAUT change : aucune ligne existante n'est réécrite. Jusqu'à F0.8
++-- l'inscription n'envoyait pas la langue sous la bonne clé (`langue` au lieu de
++-- `language`) : tous les comptes existants sont en `fr` par défaut, pas par
++-- choix. On ne peut pas savoir ce qu'ils auraient choisi — les basculer tous en
++-- `mg` serait décider à leur place ; le prochain choix explicite (écran
++-- « Langue ») corrigera chacun. `en` reste dans l'énuméré — le retirer demanderait de
++-- recréer le type, pour aucune ligne à protéger.
++ALTER TABLE "app_user" ALTER COLUMN "language" SET DEFAULT 'mg';
+diff --git a/prisma/schema.prisma b/prisma/schema.prisma
+index 5a60a39..d17779d 100644
+--- a/prisma/schema.prisma
++++ b/prisma/schema.prisma
+@@ -615,8 +615,9 @@ model User {
+   firstName String? @map("first_name")
+   lastName  String? @map("last_name")
+   photoUrl  String?  @map("photo_url")
+-  /// Français par défaut : c'est la language écrite courante à Madagascar.
+-  language  Language @default(fr)
++  /// Malgache par défaut (F0.8, RL-2) : la langue parlée. Seul le défaut a changé,
++  /// aucune ligne n’a été réécrite. `en` reste une langue du serveur, pas un choix d’écran.
++  language  Language @default(mg)
+ 
+   /// Oriente le fil de découverte. Jamais affiché publiquement, jamais
+   /// obligatoire — une case imposée à l'inscription fait fuir.
+-- 
+2.43.0
+

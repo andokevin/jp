@@ -1,0 +1,361 @@
+From 78cc9bba60b6d35c4206384842f35620d9e6a491 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 16:14:09 +0300
+Subject: [PATCH 2/6] =?UTF-8?q?chore(squelette):=20F0.16=20=E2=80=94=20con?=
+ =?UTF-8?q?trat=20du=20t=C3=A9l=C3=A9phone,=20normalisation,=20signatures?=
+ =?UTF-8?q?=20du=20SMS=20(#564)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- normaliserTelephone et versE164 dans @jp/contracts, écrits dès le
+  squelette : pures, partagées par le serveur et les clients, et
+  c'est d'elles que dépend « un seul format stocké » ;
+- phoneInput normalise pendant la validation : le serveur ne reçoit
+  jamais deux écritures du même numéro ;
+- telephone.ts (lire, enregistrer, verifier, telephoneVerifie pour la
+  future expédition) et notification/sms.ts (fournisseur injecté) ;
+- TELEPHONE_ABSENT, et le texte du SMS en trois langues.
+
+Closes #564
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/squelette-telephone.md          | 10 +++
+ apps/api/src/modules/identite/erreurs.ts   |  5 ++
+ apps/api/src/modules/identite/telephone.ts | 43 ++++++++++++
+ apps/api/src/modules/notification/sms.ts   | 36 ++++++++++
+ apps/api/test/identite-erreurs.test.ts     |  1 +
+ docs/specs/F0.16-telephone.md              | 10 +++
+ packages/contracts/src/index.ts            |  1 +
+ packages/contracts/src/phone.test.ts       | 34 ++++++++++
+ packages/contracts/src/phone.ts            | 77 ++++++++++++++++++++++
+ packages/i18n/src/messages.ts              |  7 ++
+ 10 files changed, 224 insertions(+)
+ create mode 100644 .changeset/squelette-telephone.md
+ create mode 100644 apps/api/src/modules/identite/telephone.ts
+ create mode 100644 apps/api/src/modules/notification/sms.ts
+ create mode 100644 packages/contracts/src/phone.test.ts
+ create mode 100644 packages/contracts/src/phone.ts
+
+diff --git a/.changeset/squelette-telephone.md b/.changeset/squelette-telephone.md
+new file mode 100644
+index 0000000..d988405
+--- /dev/null
++++ b/.changeset/squelette-telephone.md
+@@ -0,0 +1,10 @@
++---
++'@jp/contracts': minor
++'@jp/i18n': patch
++'@jp/api': patch
++---
++
++# F0.16 — squelette du téléphone en contact de livraison
++
++Issue #564. Contrat `phone` avec la normalisation du numéro (un seul format,
++national) ; signatures de la vérification et de l'envoi de SMS.
+diff --git a/apps/api/src/modules/identite/erreurs.ts b/apps/api/src/modules/identite/erreurs.ts
+index 89afe6f..7d66a7c 100644
+--- a/apps/api/src/modules/identite/erreurs.ts
++++ b/apps/api/src/modules/identite/erreurs.ts
+@@ -45,6 +45,11 @@ export const ERREURS = {
+   CONTESTATION_INVALIDE: () =>
+     new ErreurMetier('CONTESTATION_INVALIDE', 400, 'error.contest_invalid'),
+ 
++  // ── Téléphone en contact de livraison (F0.16) ─────────────────────────────
++
++  /** Un code à vérifier alors qu'aucun numéro n'est enregistré. */
++  TELEPHONE_ABSENT: () => new ErreurMetier('TELEPHONE_ABSENT', 409, 'error.phone_absent'),
++
+   // ── Connexion Google (F0.13) — spec D4 : trois issues, pas plus ──────────
+ 
+   /** Signature, émetteur, audience, échéance, clé inconnue : le client relance le sélecteur. */
+diff --git a/apps/api/src/modules/identite/telephone.ts b/apps/api/src/modules/identite/telephone.ts
+new file mode 100644
+index 0000000..2b6a8e7
+--- /dev/null
++++ b/apps/api/src/modules/identite/telephone.ts
+@@ -0,0 +1,43 @@
++/**
++ * Identite — le téléphone en contact de livraison (F0.16)
++ *
++ * Spec : `docs/specs/F0.16-telephone.md`. Le numéro n'est demandé qu'à la
++ * première livraison (RT-1), vérifié par SMS (RT-2) — et ne bloque JAMAIS un
++ * paiement (RT-3, R-C16) : le paiement ne lit rien d'ici.
++ */
++import type { PrismaClient } from '../../genere/prisma/client.js';
++import type { phone as contrat } from '@jp/contracts';
++import type { FournisseurSms } from '../notification/sms.js';
++
++/** RT-2 — la clé du code porte le numéro : un code reçu sur un numéro n'en vérifie pas un autre. */
++export const cleCodeTelephone = (userId: string, numero: string) => `telephone:${userId}:${numero}`;
++
++export const telephone = {
++  async lire(_db: PrismaClient, _userId: string): Promise<contrat.PhoneState> {
++    throw new Error('F0.16 — à écrire à l’étape backend (#567)');
++  },
++  /** RT-5, RT-6 — enregistre, et envoie un code sauf si ce numéro est déjà vérifié. */
++  async enregistrer(
++    _db: PrismaClient,
++    _sms: FournisseurSms,
++    _userId: string,
++    _numero: string,
++  ): Promise<contrat.PhoneSent> {
++    throw new Error('F0.16 — à écrire à l’étape backend (#567)');
++  },
++  async verifier(_db: PrismaClient, _userId: string, _code: string): Promise<contrat.PhoneState> {
++    throw new Error('F0.16 — à écrire à l’étape backend (#567)');
++  },
++};
++
++/**
++ * RT-3 — pour la création d'une expédition (F3.3) : ce numéro est-il le
++ * numéro VÉRIFIÉ de ce compte ? Figé sur `shipment.verified_phone`.
++ */
++export async function telephoneVerifie(
++  _db: PrismaClient,
++  _userId: string,
++  _numero: string,
++): Promise<boolean> {
++  throw new Error('F0.16 — à écrire à l’étape backend (#567)');
++}
+diff --git a/apps/api/src/modules/notification/sms.ts b/apps/api/src/modules/notification/sms.ts
+new file mode 100644
+index 0000000..a1ba63d
+--- /dev/null
++++ b/apps/api/src/modules/notification/sms.ts
+@@ -0,0 +1,36 @@
++/**
++ * Notification — le SMS (F0.16, spec D3)
++ *
++ * Le SMS coûte : chaque envoi laisse une ligne `notification_sms` avec son
++ * coût et la référence du fournisseur. Le fournisseur est INJECTÉ — un vrai
++ * en production, `FOURNISSEUR_SMS_DEV` sinon, qui n'envoie rien.
++ */
++import type { PrismaClient } from '../../genere/prisma/client.js';
++
++export interface EnvoiSms {
++  /** Au format international (`+261…`, `versE164`). */
++  readonly msisdn: string;
++  readonly texte: string;
++}
++
++export interface FournisseurSms {
++  /** Lève si l'envoi échoue ; rend la référence et le coût facturé. */
++  envoyer(envoi: EnvoiSms): Promise<{ readonly reference: string; readonly coutAriary: number }>;
++  /** Le nom écrit dans `notification_sms.operator`. */
++  readonly nom: string;
++}
++
++export const FOURNISSEUR_SMS_DEV: FournisseurSms = {
++  nom: 'developpement',
++  envoyer: async () => {
++    throw new Error('F0.16 — à écrire à l’étape backend (#567)');
++  },
++};
++
++export async function envoyerSms(
++  _db: PrismaClient,
++  _fournisseur: FournisseurSms,
++  _envoi: EnvoiSms,
++): Promise<void> {
++  throw new Error('F0.16 — à écrire à l’étape backend (#567)');
++}
+diff --git a/apps/api/test/identite-erreurs.test.ts b/apps/api/test/identite-erreurs.test.ts
+index 7f54a32..1057913 100644
+--- a/apps/api/test/identite-erreurs.test.ts
++++ b/apps/api/test/identite-erreurs.test.ts
+@@ -32,6 +32,7 @@ const TOUTES: readonly (readonly [string, ErreurMetier])[] = [
+   ['OTP_DEBIT_DEPASSE', ERREURS.OTP_DEBIT_DEPASSE('60s')],
+   ['EMAIL_DEJA_UTILISE', ERREURS.EMAIL_DEJA_UTILISE()],
+   ['IDENTIFIANTS_INCORRECTS', ERREURS.IDENTIFIANTS_INCORRECTS()],
++  ['TELEPHONE_ABSENT', ERREURS.TELEPHONE_ABSENT()],
+   ['CHANGEMENT_ABSENT', ERREURS.CHANGEMENT_ABSENT()],
+   ['EMAIL_INDISPONIBLE', ERREURS.EMAIL_INDISPONIBLE()],
+   ['CONTESTATION_INVALIDE', ERREURS.CONTESTATION_INVALIDE()],
+diff --git a/docs/specs/F0.16-telephone.md b/docs/specs/F0.16-telephone.md
+index 9936c61..658cf22 100644
+--- a/docs/specs/F0.16-telephone.md
++++ b/docs/specs/F0.16-telephone.md
+@@ -109,3 +109,13 @@ PHONE_SKIP_AFTER_S = 60 · PATHS = { telephone, verifier }
+ - `plan/EP00-identite.md` §F0.16 : `ChampTelephone` vit dans
+   `features/livraison` comme prévu, mais l'écran de commande n'existe pas : un
+   écran provisoire « Mon téléphone » l'accueille jusqu'à F3.3.
++
++## 7. Livré
++
++**Squelette (#564).** Contrat `phone` (`packages/contracts/src/phone.ts`) —
++`normaliserTelephone` et `versE164` écrits et éprouvés dès ici (fonctions
++pures, `phone.test.ts`) ; `apps/api/src/modules/identite/telephone.ts`
++(`cleCodeTelephone`, `telephone.{lire, enregistrer, verifier}`,
++`telephoneVerifie`) et `apps/api/src/modules/notification/sms.ts`
++(`FournisseurSms`, `envoyerSms`) — signatures. Erreur `TELEPHONE_ABSENT`,
++texte du SMS `sms.phone_code` FR / EN / MG.
+diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
+index 30f55b5..f34c2a6 100644
+--- a/packages/contracts/src/index.ts
++++ b/packages/contracts/src/index.ts
+@@ -45,3 +45,4 @@ export * as block from './block.js';
+ export * as recovery from './recovery.js';
+ export * as google from './google.js';
+ export * as emailChange from './email-change.js';
++export * as phone from './phone.js';
+diff --git a/packages/contracts/src/phone.test.ts b/packages/contracts/src/phone.test.ts
+new file mode 100644
+index 0000000..90d51a4
+--- /dev/null
++++ b/packages/contracts/src/phone.test.ts
+@@ -0,0 +1,34 @@
++/** F0.16 — le numéro, écrit d'une seule façon (spec D1) */
++import { describe, expect, it } from 'vitest';
++
++import { normaliserTelephone, PhoneInputSchema, versE164 } from './phone.js';
++
++describe('F0.16 — normaliserTelephone', () => {
++  it.each([
++    ['034 12 345 67', '0341234567'],
++    ['0341234567', '0341234567'],
++    ['+261 34 12 345 67', '0341234567'],
++    ['261341234567', '0341234567'],
++    ['00261 32-12.345.67', '0321234567'],
++    ['(033) 12 345 67', '0331234567'],
++    ['341234567', '0341234567'],
++  ])('%s → %s', (saisie, attendu) => {
++    expect(normaliserTelephone(saisie)).toBe(attendu);
++  });
++
++  it.each([['0201234567'], ['034123456'], ['03412345678'], ['abc'], [''], ['+33612345678']])(
++    'refuse %s',
++    (saisie) => {
++      expect(normaliserTelephone(saisie)).toBeNull();
++    },
++  );
++
++  it('le format international n’est fabriqué que pour le SMS', () => {
++    expect(versE164('0341234567')).toBe('+261341234567');
++  });
++
++  it('le schéma rend le numéro normalisé', () => {
++    expect(PhoneInputSchema.parse({ phone: '+261 34 12 345 67' })).toEqual({ phone: '0341234567' });
++    expect(PhoneInputSchema.safeParse({ phone: '01 23' }).success).toBe(false);
++  });
++});
+diff --git a/packages/contracts/src/phone.ts b/packages/contracts/src/phone.ts
+new file mode 100644
+index 0000000..49f9e65
+--- /dev/null
++++ b/packages/contracts/src/phone.ts
+@@ -0,0 +1,77 @@
++/**
++ * Contrat — le téléphone en contact de livraison (F0.16)
++ *
++ * Spec : `docs/specs/F0.16-telephone.md` §4. Le téléphone n'est PAS un
++ * identifiant (F0.1) : c'est le numéro par lequel la boutique joint
++ * l'acheteuse pour la remise.
++ */
++import { z } from 'zod';
++
++import { otpCode } from './auth.js';
++
++/** RT-3 — au-delà, le client propose « Continuer sans vérifier » (R-C16). */
++export const PHONE_SKIP_AFTER_S = 60;
++
++/**
++ * D1 — le format stocké : national, `0` + 9 chiffres, préfixe mobile 032 à
++ * 039. Accepte les espaces, tirets, points, parenthèses, et les formes
++ * internationales `+261…` / `261…` / `00261…`. `null` si ce n'est pas un
++ * numéro mobile malgache.
++ */
++export function normaliserTelephone(saisie: string): string | null {
++  let chiffres = saisie.replace(/[\s.\-()]/g, '');
++  if (chiffres.startsWith('+')) chiffres = chiffres.slice(1);
++  if (chiffres.startsWith('00')) chiffres = chiffres.slice(2);
++  if (chiffres.startsWith('261')) chiffres = `0${chiffres.slice(3)}`;
++  if (!chiffres.startsWith('0')) chiffres = `0${chiffres}`;
++  return /^03[2-9]\d{7}$/.test(chiffres) ? chiffres : null;
++}
++
++/** Le format international, pour le fournisseur SMS : `0341234567` → `+261341234567`. */
++export function versE164(national: string): string {
++  return `+261${national.slice(1)}`;
++}
++
++/** Une saisie de numéro, normalisée au passage : le serveur ne reçoit jamais deux écritures. */
++export const phoneInput = z
++  .string()
++  .max(32)
++  .transform((s, ctx) => {
++    const n = normaliserTelephone(s);
++    if (n === null) {
++      ctx.addIssue({
++        code: 'custom',
++        message: 'Attendu un numéro mobile malgache (03X XX XXX XX).',
++      });
++      return z.NEVER;
++    }
++    return n;
++  });
++
++export const PhoneInputSchema = z.object({ phone: phoneInput }).strict();
++export type PhoneInput = z.infer<typeof PhoneInputSchema>;
++
++export const PhoneCodeSchema = z.object({ code: otpCode }).strict();
++export type PhoneCode = z.infer<typeof PhoneCodeSchema>;
++
++/** `GET /moi/telephone`. `phone` : `null` tant qu'aucun numéro n'est donné (RT-1). */
++export const PhoneStateSchema = z.object({
++  phone: z.string().nullable(),
++  verified: z.boolean(),
++});
++export type PhoneState = z.infer<typeof PhoneStateSchema>;
++
++/**
++ * `POST /moi/telephone` → 202. `expiresInS` : `null` quand aucun code n'est
++ * parti — numéro déjà vérifié (RT-6).
++ */
++export const PhoneSentSchema = PhoneStateSchema.extend({
++  expiresInS: z.number().int().positive().nullable(),
++  skipAfterS: z.number().int().positive(),
++});
++export type PhoneSent = z.infer<typeof PhoneSentSchema>;
++
++export const PATHS = {
++  telephone: '/moi/telephone',
++  verifier: '/moi/telephone/verifier',
++} as const;
+diff --git a/packages/i18n/src/messages.ts b/packages/i18n/src/messages.ts
+index 3a16d39..48e15a7 100644
+--- a/packages/i18n/src/messages.ts
++++ b/packages/i18n/src/messages.ts
+@@ -53,6 +53,9 @@ const EN = {
+   'recovery.rejected':
+     'The information you gave does not match the history of this account closely enough.',
+   'error.invalid_credentials': 'Email or password is incorrect.',
++  // F0.16 — téléphone.
++  'error.phone_absent': 'Enter your phone number first.',
++  'sms.phone_code': 'JP: your code is {code}. It expires in {minutes} min.',
+   // F0.15 — changement d'adresse email.
+   'notification.email_change.title': 'Your JP email address was changed',
+   'notification.email_change.body':
+@@ -128,6 +131,8 @@ const FR: Messages = {
+   'recovery.rejected':
+     'Les informations fournies ne correspondent pas assez à l’historique de ce compte.',
+   'error.invalid_credentials': 'E-mail ou mot de passe incorrect.',
++  'error.phone_absent': 'Saisissez d’abord votre numéro.',
++  'sms.phone_code': 'JP : votre code est {code}. Il expire dans {minutes} min.',
+   'error.email_change_absent': 'Cette demande n’est plus valable. Recommencez.',
+   'notification.email_change.title': 'L’adresse de votre compte JP a changé',
+   'notification.email_change.body':
+@@ -206,6 +211,8 @@ const MG: Messages = {
+   'error.email_already_used': 'Efa ampiasaina io adiresy mailaka io.',
+   'recovery.rejected': 'Tsy mifanaraka tsara amin’ny tantaran’ity kaonty ity ny zavatra nomenao.',
+   'error.invalid_credentials': 'Diso ny mailaka na ny tenimiafina.',
++  'error.phone_absent': 'Ampidiro aloha ny laharanao.',
++  'sms.phone_code': 'JP : {code} no kaodinao. Lany afaka {minutes} min.',
+   'error.email_change_absent': 'Tsy manan-kery intsony ity fangatahana ity. Avereno.',
+   'notification.email_change.title': 'Niova ny adiresin’ny kaonty JP-nao',
+   'notification.email_change.body':
+-- 
+2.43.0
+

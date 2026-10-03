@@ -1,0 +1,247 @@
+From 4eb6e151c34dc1e4d8e4aafaeeb090be354cb7c9 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 16:15:59 +0300
+Subject: [PATCH 3/6] =?UTF-8?q?feat(bdd):=20F0.16=20=E2=80=94=20un=20seul?=
+ =?UTF-8?q?=20format=20de=20num=C3=A9ro,=20pas=20de=20v=C3=A9rification=20?=
+ =?UTF-8?q?sans=20num=C3=A9ro=20(#565)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Aucune table nouvelle : phone et phone_verified_at existent depuis F0.1,
+shipment.verified_phone depuis le schéma de livraison.
+
+- les numéros déjà là ramenés au format national (+261… → 0…), les
+  illisibles effacés avec leur vérification : ils ne joignaient personne ;
+- revue : toute écriture lisible est ramenée sur ses seuls chiffres
+  (034 12…, 00261…, 341234567) ; ce qui reste illisible (fixes 020…)
+  n'est pas perdu : gardé dans sauvegarde.f0_16_telephones_effaces, hors
+  du modèle Prisma, et restauré par down.sql ;
+- CHECK du format 03[2-9] + 7 chiffres : une seule écriture en base,
+  quel que soit le chemin (profil, F0.16, seed, SQL) ;
+- CHECK « vérifié ⇒ un numéro » : effacer le numéro efface la preuve ;
+- aucune unicité (RT-4) ;
+- le contrat auth.phone du profil suit le même motif : il laissait passer
+  0201234567, que la base refuse maintenant.
+
+L'anonymisation (F0.11) efface désormais le numéro ET sa vérification :
+sans cela, le CHECK faisait échouer la suppression d'un compte vérifié
+(revue). Changeset @jp/contracts en minor : auth.phone se resserre.
+
+Closes #565
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/bdd-telephone.md                   | 10 +++++
+ apps/api/test/profil-routes.test.ts           |  3 +-
+ apps/api/test/recuperation.test.ts            |  2 +-
+ apps/api/test/telephone-schema.test.ts        | 43 ++++++++++++++++++
+ docs/specs/F0.16-telephone.md                 |  7 +++
+ packages/contracts/src/auth.ts                |  8 ++--
+ .../20261007100000_f0_16_telephone/down.sql   | 12 +++++
+ .../migration.sql                             | 45 +++++++++++++++++++
+ 8 files changed, 125 insertions(+), 5 deletions(-)
+ create mode 100644 .changeset/bdd-telephone.md
+ create mode 100644 apps/api/test/telephone-schema.test.ts
+ create mode 100644 prisma/migrations/20261007100000_f0_16_telephone/down.sql
+ create mode 100644 prisma/migrations/20261007100000_f0_16_telephone/migration.sql
+
+diff --git a/.changeset/bdd-telephone.md b/.changeset/bdd-telephone.md
+new file mode 100644
+index 0000000..10cb4bb
+--- /dev/null
++++ b/.changeset/bdd-telephone.md
+@@ -0,0 +1,10 @@
++---
++'@jp/api': patch
++'@jp/contracts': minor
++---
++
++# F0.16 — base : un seul format de numéro
++
++Issue #565. Le numéro du compte n'a plus qu'une écriture, nationale, tenue par
++la base ; une vérification sans numéro est refusée. Le profil suit le même
++format.
+diff --git a/apps/api/test/profil-routes.test.ts b/apps/api/test/profil-routes.test.ts
+index b75fe9c..fab622a 100644
+--- a/apps/api/test/profil-routes.test.ts
++++ b/apps/api/test/profil-routes.test.ts
+@@ -124,7 +124,8 @@ describe('F0.5 routes — lire et remplacer', () => {
+     const { utilisateur, entetes } = await unCompteConnecte();
+     await base.proprietaire.query(
+       `UPDATE app_user SET status = 'deleted', email = 'supprime+' || id || '@jp.invalid',
+-         first_name = NULL, last_name = NULL, phone = NULL, photo_url = NULL, birth_date = NULL,
++         first_name = NULL, last_name = NULL, phone = NULL, phone_verified_at = NULL,
++         photo_url = NULL, birth_date = NULL,
+          gender = NULL, password_fingerprint = NULL, deleted_at = now()
+        WHERE id = $1`,
+       [utilisateur.id],
+diff --git a/apps/api/test/recuperation.test.ts b/apps/api/test/recuperation.test.ts
+index 06f85de..de290c0 100644
+--- a/apps/api/test/recuperation.test.ts
++++ b/apps/api/test/recuperation.test.ts
+@@ -127,7 +127,7 @@ async function compteAvecHistorique() {
+   n += 1;
+   const email = unEmailNeuf('recup');
+   const u = await base.prisma.user.create({
+-    data: { email, firstName: 'Hanta', phone: '+261349999999' },
++    data: { email, firstName: 'Hanta', phone: '0349999999' },
+   });
+   // Le téléphone qui compte : celui d'une adresse de livraison (RR-3).
+   await base.appli.query(
+diff --git a/apps/api/test/telephone-schema.test.ts b/apps/api/test/telephone-schema.test.ts
+new file mode 100644
+index 0000000..070eae2
+--- /dev/null
++++ b/apps/api/test/telephone-schema.test.ts
+@@ -0,0 +1,43 @@
++/** F0.16 — app_user.phone : un seul format, pas de vérification sans numéro */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++
++let base: BaseDeTest;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++});
++
++afterAll(async () => {
++  await base?.arreter();
++});
++
++const compte = (phone: string | null, verifie = false) =>
++  base.appli.query(
++    `INSERT INTO app_user (id, email, phone, phone_verified_at)
++     VALUES (gen_random_uuid(), $1, $2, $3)`,
++    [`t-${crypto.randomUUID()}@jp.mg`, phone, verifie ? new Date() : null],
++  );
++
++describe('F0.16 — app_user.phone', () => {
++  it('D1 — le format national mobile passe', async () => {
++    await compte('0341234567', true);
++    await compte(null);
++  });
++
++  it.each([['+261341234567'], ['034 12 345 67'], ['0201234567'], ['034123456']])(
++    'refuse %s',
++    async (p) => {
++      await expect(compte(p)).rejects.toMatchObject({ code: '23514' });
++    },
++  );
++
++  it('RT-5 — vérifié sans numéro : refusé', async () => {
++    await expect(compte(null, true)).rejects.toMatchObject({ code: '23514' });
++  });
++
++  it('RT-4 — deux comptes, même numéro : permis', async () => {
++    await compte('0331234567');
++    await compte('0331234567');
++  });
++});
+diff --git a/docs/specs/F0.16-telephone.md b/docs/specs/F0.16-telephone.md
+index 658cf22..61a9834 100644
+--- a/docs/specs/F0.16-telephone.md
++++ b/docs/specs/F0.16-telephone.md
+@@ -119,3 +119,10 @@ pures, `phone.test.ts`) ; `apps/api/src/modules/identite/telephone.ts`
+ `telephoneVerifie`) et `apps/api/src/modules/notification/sms.ts`
+ (`FournisseurSms`, `envoyerSms`) — signatures. Erreur `TELEPHONE_ABSENT`,
+ texte du SMS `sms.phone_code` FR / EN / MG.
++
++**Base (#565).** Migration `20261007100000_f0_16_telephone` (+ `down.sql`) :
++numéros internationaux ramenés au format national, illisibles effacés ;
++`CHECK` du format (`03[2-9]` + 7 chiffres) ; `CHECK` « vérifié ⇒ un
++numéro ». Le contrat `auth.phone` (profil) suit le même motif — il acceptait
++`0201234567`, que la base refuse désormais. Tests :
++`test/telephone-schema.test.ts` (7).
+diff --git a/packages/contracts/src/auth.ts b/packages/contracts/src/auth.ts
+index 4a94b80..4644e63 100644
+--- a/packages/contracts/src/auth.ts
++++ b/packages/contracts/src/auth.ts
+@@ -40,9 +40,11 @@ export const gender = z.enum(['femme', 'homme', 'autre'], {
+ });
+ 
+ // ⬇️ Téléphone (contact de livraison, PAS un identifiant)
+-export const phone = z
+-  .string()
+-  .regex(/^0[0-9]{9}$/, { message: 'Le téléphone doit contenir 10 chiffres et commencer par 0.' });
++// F0.16 (D1) — le format stocké : national, préfixe mobile 032 à 039, le même
++// que `phone.normaliserTelephone` et que le CHECK `app_user_telephone_format`.
++export const phone = z.string().regex(/^03[2-9][0-9]{7}$/, {
++  message: 'Le téléphone doit être un numéro mobile malgache : 03X suivi de 7 chiffres.',
++});
+ 
+ // ⬇️ Date de naissance (obligatoire pour publier des vidéos — RB6)
+ export const birthDate = z.coerce
+diff --git a/prisma/migrations/20261007100000_f0_16_telephone/down.sql b/prisma/migrations/20261007100000_f0_16_telephone/down.sql
+new file mode 100644
+index 0000000..111512f
+--- /dev/null
++++ b/prisma/migrations/20261007100000_f0_16_telephone/down.sql
+@@ -0,0 +1,12 @@
++-- Inverse de 20261007100000_f0_16_telephone/migration.sql.
++-- La normalisation des numéros lisibles n'est pas défaite (même numéro,
++-- autre écriture) ; les numéros effacés sont restaurés depuis la sauvegarde.
++--   DELETE FROM _prisma_migrations WHERE migration_name = '20261007100000_f0_16_telephone';
++BEGIN;
++ALTER TABLE "app_user"
++  DROP CONSTRAINT "app_user_telephone_format",
++  DROP CONSTRAINT "app_user_telephone_verifie_a_un_numero";
++UPDATE "app_user" u SET "phone" = s."phone", "phone_verified_at" = s."phone_verified_at"
++  FROM "sauvegarde"."f0_16_telephones_effaces" s WHERE s."user_id" = u."id" AND u."phone" IS NULL;
++DROP TABLE "sauvegarde"."f0_16_telephones_effaces";
++COMMIT;
+diff --git a/prisma/migrations/20261007100000_f0_16_telephone/migration.sql b/prisma/migrations/20261007100000_f0_16_telephone/migration.sql
+new file mode 100644
+index 0000000..22e9450
+--- /dev/null
++++ b/prisma/migrations/20261007100000_f0_16_telephone/migration.sql
+@@ -0,0 +1,45 @@
++-- F0.16 — le téléphone en contact de livraison (issue #565).
++-- Spec : docs/specs/F0.16-telephone.md D1, D4, RT-5.
++--
++-- Aucune table nouvelle : le numéro et sa date de vérification existent
++-- depuis F0.1, `shipment.verified_phone` depuis le schéma de livraison.
++
++-- D1 — un seul format stocké, national. Toute écriture LISIBLE d'un mobile
++-- malgache est ramenée, sur ses seuls chiffres : 034 12 345 67, 034-12-…,
++-- +261…, 261…, 00261…, 341234567.
++UPDATE "app_user" SET "phone" = CASE
++    WHEN regexp_replace("phone", '\D', '', 'g') ~ '^03[2-9][0-9]{7}$'
++      THEN regexp_replace("phone", '\D', '', 'g')
++    WHEN regexp_replace("phone", '\D', '', 'g') ~ '^(00)?2613[2-9][0-9]{7}$'
++      THEN '0' || right(regexp_replace("phone", '\D', '', 'g'), 9)
++    WHEN regexp_replace("phone", '\D', '', 'g') ~ '^3[2-9][0-9]{7}$'
++      THEN '0' || regexp_replace("phone", '\D', '', 'g')
++    ELSE "phone" END
++  WHERE "phone" IS NOT NULL;
++
++-- Ce qui reste illisible (un fixe 020…, une faute) ne joint pas un mobile :
++-- effacé, avec sa vérification — mais GARDÉ ici, que `down.sql` restaure
++-- (revue : une migration qui perd en silence n'est pas réversible).
++-- Dans un schéma à part : hors du modèle Prisma, qui ne la gère pas.
++CREATE SCHEMA IF NOT EXISTS "sauvegarde";
++REVOKE ALL ON SCHEMA "sauvegarde" FROM PUBLIC;
++CREATE TABLE "sauvegarde"."f0_16_telephones_effaces" (
++  "user_id" UUID PRIMARY KEY,
++  "phone" TEXT NOT NULL,
++  "phone_verified_at" TIMESTAMPTZ(6)
++);
++INSERT INTO "sauvegarde"."f0_16_telephones_effaces" ("user_id", "phone", "phone_verified_at")
++  SELECT "id", "phone", "phone_verified_at" FROM "app_user"
++  WHERE "phone" IS NOT NULL AND "phone" !~ '^03[2-9][0-9]{7}$';
++
++UPDATE "app_user" SET "phone" = NULL, "phone_verified_at" = NULL
++  WHERE "phone" IS NOT NULL AND "phone" !~ '^03[2-9][0-9]{7}$';
++UPDATE "app_user" SET "phone_verified_at" = NULL WHERE "phone" IS NULL;
++
++ALTER TABLE "app_user"
++  ADD CONSTRAINT "app_user_telephone_format"
++    CHECK ("phone" IS NULL OR "phone" ~ '^03[2-9][0-9]{7}$'),
++  -- RT-5 — « vérifié » sans numéro n'a pas de sens. Effacer le numéro efface
++  -- la vérification : l'anonymisation (F0.11) le fait dans le même UPDATE.
++  ADD CONSTRAINT "app_user_telephone_verifie_a_un_numero"
++    CHECK ("phone_verified_at" IS NULL OR "phone" IS NOT NULL);
+-- 
+2.43.0
+

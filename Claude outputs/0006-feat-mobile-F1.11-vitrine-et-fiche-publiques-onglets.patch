@@ -1,0 +1,2260 @@
+From be34b34dafe35121bc3362dc757d7a6b9143bf47 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 15:08:00 +0300
+Subject: [PATCH 6/6] =?UTF-8?q?feat(mobile):=20F1.11=20=E2=80=94=20vitrine?=
+ =?UTF-8?q?=20et=20fiche=20publiques,=20onglets=20=C3=A0=20la=20demande,?=
+ =?UTF-8?q?=20partage=20(#68)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- features/vitrine : en-tête (logo ou initiale, badge, note, abonnés,
+  délai en jours, partage), grille à deux colonnes recyclée dans une seule
+  liste (écarté : un ScrollView contenant une FlatList, qui monterait
+  toutes les vignettes), onglets Directs / Avis / À propos chargés au
+  premier appui, fiche aux variantes épuisées barrées ;
+- hors ligne : la dernière vitrine lue, en mémoire (dix boutiques) et
+  marquée périmée — écarté le disque, une vitrine vieillit vite ;
+- client public : aucun jeton ni session envoyé ;
+- routes /b/[ref] et /article/[id] sans session ;
+- vendeuse : « Voir ma vitrine », « Partager le lien » (jp.mg/b/<slug>),
+  « Présentation » (500 caractères).
+
+Revue : garde synchrone de la page suivante et échec montré avec
+« Réessayer » (écarté : l'échec silencieux, onEndReached ne se redéclenche
+pas) ; table exhaustive des fins de liste ; « Présentation » ouverte
+seulement avec le texte lu (vide, un enregistrement l'effaçait) ; fiche
+hors ligne sur la dernière lecture ; position de la grille gardée entre
+onglets ; lecteur d'écran et économie de données sur la fiche.
+
+Closes #68
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/frontend-vitrine.md                |   9 +
+ apps/mobile/app/article/[id].tsx              |  36 +++
+ apps/mobile/app/b/[ref].tsx                   |  38 +++
+ apps/mobile/app/boutique/index.tsx            |  28 +-
+ apps/mobile/app/boutique/presentation.tsx     |  48 ++++
+ apps/mobile/src/features/catalogue/api.ts     |  17 +-
+ .../catalogue/ecrans/EcranMesArticles.tsx     |  37 +++
+ .../catalogue/ecrans/EcranPresentation.tsx    | 103 +++++++
+ apps/mobile/src/features/catalogue/index.ts   |   1 +
+ .../mobile/src/features/catalogue/libelles.ts |  20 ++
+ .../vitrine/composants/ContenusOnglets.tsx    | 198 +++++++++++++
+ .../vitrine/composants/EnteteBoutique.tsx     |  92 +++++++
+ .../vitrine/composants/OngletsVitrine.tsx     |  53 ++++
+ .../vitrine/composants/VignetteArticle.tsx    |  69 +++++
+ .../vitrine/ecrans/EcranFichePublique.tsx     | 211 ++++++++++++++
+ .../features/vitrine/ecrans/EcranVitrine.tsx  | 259 ++++++++++++++++++
+ .../src/features/vitrine/hooks/useVitrine.ts  | 214 +++++++++++++++
+ apps/mobile/src/features/vitrine/index.ts     |  21 ++
+ apps/mobile/src/features/vitrine/libelles.ts  | 178 ++++++++++++
+ .../src/features/vitrine/vitrine.test.ts      | 137 +++++++++
+ apps/mobile/src/features/vitrine/vue.ts       | 145 ++++++++++
+ docs/specs/F1.11-vitrine.md                   |  51 ++++
+ 22 files changed, 1961 insertions(+), 4 deletions(-)
+ create mode 100644 .changeset/frontend-vitrine.md
+ create mode 100644 apps/mobile/app/article/[id].tsx
+ create mode 100644 apps/mobile/app/b/[ref].tsx
+ create mode 100644 apps/mobile/app/boutique/presentation.tsx
+ create mode 100644 apps/mobile/src/features/catalogue/ecrans/EcranPresentation.tsx
+ create mode 100644 apps/mobile/src/features/vitrine/composants/ContenusOnglets.tsx
+ create mode 100644 apps/mobile/src/features/vitrine/composants/EnteteBoutique.tsx
+ create mode 100644 apps/mobile/src/features/vitrine/composants/OngletsVitrine.tsx
+ create mode 100644 apps/mobile/src/features/vitrine/composants/VignetteArticle.tsx
+ create mode 100644 apps/mobile/src/features/vitrine/ecrans/EcranFichePublique.tsx
+ create mode 100644 apps/mobile/src/features/vitrine/ecrans/EcranVitrine.tsx
+ create mode 100644 apps/mobile/src/features/vitrine/hooks/useVitrine.ts
+ create mode 100644 apps/mobile/src/features/vitrine/libelles.ts
+ create mode 100644 apps/mobile/src/features/vitrine/vitrine.test.ts
+ create mode 100644 apps/mobile/src/features/vitrine/vue.ts
+
+diff --git a/.changeset/frontend-vitrine.md b/.changeset/frontend-vitrine.md
+new file mode 100644
+index 0000000..9aacfc3
+--- /dev/null
++++ b/.changeset/frontend-vitrine.md
+@@ -0,0 +1,9 @@
++---
++'@jp/mobile': minor
++---
++
++# F1.11 — la vitrine publique
++
++Issue #68. Vitrine et fiche publiques (`/b/[ref]`, `/article/[id]`),
++onglets chargés au premier appui, dernière visite hors ligne ; « Voir ma
++vitrine », « Partager le lien », « Présentation » côté vendeuse.
+diff --git a/apps/mobile/app/article/[id].tsx b/apps/mobile/app/article/[id].tsx
+new file mode 100644
+index 0000000..2d14252
+--- /dev/null
++++ b/apps/mobile/app/article/[id].tsx
+@@ -0,0 +1,36 @@
++/** « /article/:id » — F1.11, la fiche publique d'un article. Sans compte. */
++import { useWindowDimensions } from 'react-native';
++import { router, useLocalSearchParams } from 'expo-router';
++import { screenLanguage } from '@jp/identite';
++
++import {
++  EcranFichePublique,
++  LIBELLES_VITRINE,
++  useClientVitrine,
++  useFiche,
++} from '../../src/features/vitrine/index.js';
++import { baseApi } from '../../src/noyau/config.js';
++import { useEconomie } from '../../src/noyau/EconomieContexte.js';
++import { useLangue } from '../../src/noyau/LangueContexte.js';
++
++const BASE = baseApi(process.env);
++
++export default function FichePublique() {
++  const { id } = useLocalSearchParams<{ id: string }>();
++  const { langue } = useLangue();
++  const client = useClientVitrine(BASE, langue);
++  const fiche = useFiche(client, String(id));
++  const ecran = screenLanguage(langue);
++  return (
++    <EcranFichePublique
++      l={LIBELLES_VITRINE[ecran]}
++      langue={ecran}
++      lecture={fiche.lecture}
++      largeur={useWindowDimensions().width}
++      economie={useEconomie().actif}
++      surReessayer={fiche.recharger}
++      surBoutique={(ref) => router.push({ pathname: '/b/[ref]', params: { ref } })}
++      surRetour={() => (router.canGoBack() ? router.back() : router.replace('/'))}
++    />
++  );
++}
+diff --git a/apps/mobile/app/b/[ref].tsx b/apps/mobile/app/b/[ref].tsx
+new file mode 100644
+index 0000000..bbd78eb
+--- /dev/null
++++ b/apps/mobile/app/b/[ref].tsx
+@@ -0,0 +1,38 @@
++/**
++ * « /b/:ref » — F1.11, la vitrine publique d'une boutique (identifiant ou
++ * slug). Sans compte : aucune session n'est lue ici.
++ */
++import { router, useLocalSearchParams } from 'expo-router';
++import { screenLanguage } from '@jp/identite';
++
++import {
++  EcranVitrine,
++  LIBELLES_VITRINE,
++  useClientVitrine,
++} from '../../src/features/vitrine/index.js';
++import { baseApi } from '../../src/noyau/config.js';
++import { useEconomie } from '../../src/noyau/EconomieContexte.js';
++import { useLangue } from '../../src/noyau/LangueContexte.js';
++
++const BASE = baseApi(process.env);
++
++export default function Vitrine() {
++  const { ref } = useLocalSearchParams<{ ref: string }>();
++  const { langue } = useLangue();
++  const client = useClientVitrine(BASE, langue);
++  const ecran = screenLanguage(langue);
++  return (
++    <EcranVitrine
++      // Revue — une autre boutique dans le même écran (`setParams`) repart
++      // de zéro : onglets, pages et position ne passent pas de l'une à l'autre.
++      key={String(ref)}
++      l={LIBELLES_VITRINE[ecran]}
++      langue={ecran}
++      client={client}
++      refBoutique={String(ref)}
++      economie={useEconomie().actif}
++      surOuvrirArticle={(id) => router.push({ pathname: '/article/[id]', params: { id } })}
++      surRetour={() => (router.canGoBack() ? router.back() : router.replace('/'))}
++    />
++  );
++}
+diff --git a/apps/mobile/app/boutique/index.tsx b/apps/mobile/app/boutique/index.tsx
+index 93b15c7..035fb71 100644
+--- a/apps/mobile/app/boutique/index.tsx
++++ b/apps/mobile/app/boutique/index.tsx
+@@ -3,7 +3,8 @@
+  * articles. La liste est relue à chaque retour sur l'écran.
+  */
+ import { useCallback, useRef } from 'react';
+-import { View } from 'react-native';
++import { Share, View } from 'react-native';
++import type { article } from '@jp/contracts';
+ import { router, useFocusEffect } from 'expo-router';
+ 
+ import {
+@@ -14,6 +15,7 @@ import {
+   useMesArticles,
+ } from '../../src/features/catalogue/index.js';
+ import { PALETTE } from '../../src/features/identite/theme.js';
++import { lienVitrine } from '../../src/features/vitrine/index.js';
+ 
+ export default function Boutique() {
+   const { client, l } = useCatalogue();
+@@ -32,11 +34,20 @@ export default function Boutique() {
+     );
+   }
+   return (
+-    <Liste titre={boutique.etat.etat === 'pret' ? boutique.etat.donnee!.name : l.mesArticles} />
++    <Liste
++      titre={boutique.etat.etat === 'pret' ? boutique.etat.donnee!.name : l.mesArticles}
++      boutique={boutique.etat.etat === 'pret' ? boutique.etat.donnee : null}
++    />
+   );
+ }
+ 
+-function Liste({ titre }: { readonly titre: string }) {
++function Liste({
++  titre,
++  boutique,
++}: {
++  readonly titre: string;
++  readonly boutique: article.ShopOwn | null;
++}) {
+   const { client, l } = useCatalogue();
+   const liste = useMesArticles(client);
+   const premier = useRef(true);
+@@ -61,6 +72,17 @@ function Liste({ titre }: { readonly titre: string }) {
+       surStock={() => router.push('/boutique/stock')}
+       surOuvrir={(id) => router.push({ pathname: '/boutique/[id]', params: { id } })}
+       surRetour={() => router.back()}
++      // F1.11 (RV-9) — la vitrine à un appui ; le lien lisible (slug).
++      {...(boutique
++        ? {
++            vitrine: {
++              surVoir: () => router.push({ pathname: '/b/[ref]', params: { ref: boutique.slug } }),
++              surPartager: () =>
++                void Share.share({ message: `${boutique.name} — ${lienVitrine(boutique.slug)}` }),
++              surPresentation: () => router.push('/boutique/presentation'),
++            },
++          }
++        : {})}
+     />
+   );
+ }
+diff --git a/apps/mobile/app/boutique/presentation.tsx b/apps/mobile/app/boutique/presentation.tsx
+new file mode 100644
+index 0000000..8a01eba
+--- /dev/null
++++ b/apps/mobile/app/boutique/presentation.tsx
+@@ -0,0 +1,48 @@
++/** « /boutique/presentation » — F1.11 (D3), le texte « À propos » de la vitrine. */
++import { Pressable, Text, View } from 'react-native';
++import { router } from 'expo-router';
++
++import {
++  EcranPresentation,
++  useBoutique,
++  useCatalogue,
++} from '../../src/features/catalogue/index.js';
++import { PALETTE } from '../../src/features/identite/theme.js';
++
++export default function Presentation() {
++  const { client, l } = useCatalogue();
++  const boutique = useBoutique(client);
++  if (boutique.etat.etat === 'chargement') {
++    return <View style={{ flex: 1, backgroundColor: PALETTE.fond }} />;
++  }
++  // Revue — l'éditeur ne s'ouvre QU'AVEC le texte enregistré : ouvert vide
++  // après un échec de lecture, un « Enregistrer » effacerait la présentation.
++  if (boutique.etat.etat !== 'pret') {
++    return (
++      <View
++        style={{ flex: 1, backgroundColor: PALETTE.fond, padding: 24, justifyContent: 'center' }}
++      >
++        <Text style={{ color: PALETTE.texte, fontSize: 16, textAlign: 'center' }}>
++          {boutique.etat.etat === 'horsLigne' ? l.horsLigne : l.erreur}
++        </Text>
++        <Pressable
++          onPress={boutique.recharger}
++          accessibilityRole="button"
++          style={{ minHeight: 48, justifyContent: 'center', alignItems: 'center' }}
++        >
++          <Text style={{ color: PALETTE.texte, fontSize: 16, textDecorationLine: 'underline' }}>
++            {l.reessayer}
++          </Text>
++        </Pressable>
++      </View>
++    );
++  }
++  return (
++    <EcranPresentation
++      l={l}
++      client={client}
++      initiale={boutique.etat.donnee?.description ?? null}
++      surRetour={() => router.back()}
++    />
++  );
++}
+diff --git a/apps/mobile/src/features/catalogue/api.ts b/apps/mobile/src/features/catalogue/api.ts
+index c113a67..0237069 100644
+--- a/apps/mobile/src/features/catalogue/api.ts
++++ b/apps/mobile/src/features/catalogue/api.ts
+@@ -9,7 +9,15 @@
+  *   rejoué après une coupure garde la sienne (RB10, `useEnvoiUnique`) ;
+  * - une photo part en **corps binaire**, pas en JSON.
+  */
+-import { article, category, HEADERS, stock, type ApiError, type Page } from '@jp/contracts';
++import {
++  article,
++  category,
++  HEADERS,
++  stock,
++  storefront,
++  type ApiError,
++  type Page,
++} from '@jp/contracts';
+ import { DEFAULT_LANGUAGE, type Language } from '@jp/i18n';
+ import { ApiRequestFailed, Offline } from '@jp/identite';
+ 
+@@ -88,6 +96,13 @@ export class ClientCatalogue {
+     );
+   }
+ 
++  /** F1.11 (D3) — « À propos » ; une chaîne vide efface. Rend la boutique. */
++  async fixerPresentation(description: string, cle?: string): Promise<article.ShopOwn> {
++    return article.ShopOwnSchema.parse(
++      await this.appeler('PATCH', storefront.PATHS.description, { json: { description } }, cle),
++    );
++  }
++
+   /** D2 — une photo, sous la clé de son premier essai. */
+   async televerserPhoto(octets: Blob, type: string, cle: string): Promise<article.PhotoUploaded> {
+     return article.PhotoUploadedSchema.parse(
+diff --git a/apps/mobile/src/features/catalogue/ecrans/EcranMesArticles.tsx b/apps/mobile/src/features/catalogue/ecrans/EcranMesArticles.tsx
+index 3c1dab4..f51cca0 100644
+--- a/apps/mobile/src/features/catalogue/ecrans/EcranMesArticles.tsx
++++ b/apps/mobile/src/features/catalogue/ecrans/EcranMesArticles.tsx
+@@ -24,6 +24,12 @@ export function EcranMesArticles(props: {
+   readonly surStock: () => void;
+   readonly surOuvrir: (id: string) => void;
+   readonly surRetour: () => void;
++  /** F1.11 (RV-9) — « Voir ma vitrine », « Partager le lien », « Présentation ». */
++  readonly vitrine?: {
++    readonly surVoir: () => void;
++    readonly surPartager: () => void;
++    readonly surPresentation: () => void;
++  };
+ }) {
+   const { l, liste } = props;
+   return (
+@@ -52,6 +58,26 @@ export function EcranMesArticles(props: {
+         </View>
+       }
+     >
++      {props.vitrine ? (
++        <View style={styles.vitrine}>
++          {[
++            { libelle: l.voirVitrine, surAppui: props.vitrine.surVoir },
++            { libelle: l.partagerLien, surAppui: props.vitrine.surPartager },
++            { libelle: l.presentation, surAppui: props.vitrine.surPresentation },
++          ].map((b) => (
++            <Pressable
++              key={b.libelle}
++              onPress={b.surAppui}
++              accessibilityRole="button"
++              style={styles.vitrineBouton}
++            >
++              <Text style={styles.vitrineTexte} numberOfLines={2}>
++                {b.libelle}
++              </Text>
++            </Pressable>
++          ))}
++        </View>
++      ) : null}
+       {liste.etat === 'chargement' ? <Text style={styles.gris}>{l.chargement}</Text> : null}
+       {liste.etat === 'erreur' || liste.etat === 'horsLigne' ? (
+         <Pressable onPress={props.surRecharger} accessibilityRole="button">
+@@ -102,6 +128,17 @@ export function EcranMesArticles(props: {
+ 
+ const styles = StyleSheet.create({
+   pied: { gap: 8 },
++  vitrine: { flexDirection: 'row', gap: 8, marginBottom: 8 },
++  vitrineBouton: {
++    flex: 1,
++    minHeight: 48,
++    paddingHorizontal: 8,
++    alignItems: 'center',
++    justifyContent: 'center',
++    borderRadius: RAYONS.carte,
++    backgroundColor: PALETTE.fondBandeau,
++  },
++  vitrineTexte: { fontSize: 14, fontWeight: '600', color: PALETTE.texte, textAlign: 'center' },
+   seconds: { flexDirection: 'row', justifyContent: 'space-around' },
+   second: { minHeight: 48, minWidth: 96, alignItems: 'center', justifyContent: 'center' },
+   secondTexte: { fontSize: 16, color: PALETTE.texte, fontWeight: '600' },
+diff --git a/apps/mobile/src/features/catalogue/ecrans/EcranPresentation.tsx b/apps/mobile/src/features/catalogue/ecrans/EcranPresentation.tsx
+new file mode 100644
+index 0000000..de7a5db
+--- /dev/null
++++ b/apps/mobile/src/features/catalogue/ecrans/EcranPresentation.tsx
+@@ -0,0 +1,103 @@
++/**
++ * F1.11 (D3) — « Présentation » : le texte de l'onglet « À propos » de la
++ * vitrine. 500 caractères au plus, compteur, « Enregistrer » (clé
++ * d'idempotence gardée si l'envoi est rejoué, `useEnvoiUnique`).
++ */
++import { useState } from 'react';
++import { StyleSheet, Text, TextInput, View } from 'react-native';
++import { storefront } from '@jp/contracts';
++import { Offline } from '@jp/identite';
++
++import { PageVerification } from '../../verification/composants/cadre.js';
++import { BoutonPrincipal } from '../../identite/composants/champs.js';
++import { PALETTE, RAYONS } from '../../identite/theme.js';
++import type { ClientCatalogue } from '../api.js';
++import { messageErreur } from '../erreur.js';
++import { useEnvoiUnique } from '../hooks/useEnvoiUnique.js';
++import type { LibellesArticle } from '../libelles.js';
++
++export function EcranPresentation(props: {
++  readonly l: LibellesArticle;
++  readonly client: ClientCatalogue;
++  readonly initiale: string | null;
++  readonly surRetour: () => void;
++}) {
++  const { l } = props;
++  const [texte, setTexte] = useState(props.initiale ?? '');
++  const [enCours, setEnCours] = useState(false);
++  const [message, setMessage] = useState<string | null>(null);
++  const [horsLigne, setHorsLigne] = useState(false);
++  const envoyer = useEnvoiUnique();
++
++  const enregistrer = async () => {
++    setEnCours(true);
++    setMessage(null);
++    try {
++      const r = await envoyer({ texte }, (cle) => props.client.fixerPresentation(texte, cle));
++      setHorsLigne(false);
++      if (r) setMessage(l.presentationEnregistree);
++    } catch (e) {
++      // Revue — le bandeau hors ligne suit l'état réel du dernier envoi.
++      setHorsLigne(e instanceof Offline);
++      setMessage(messageErreur(e, l));
++    } finally {
++      setEnCours(false);
++    }
++  };
++
++  return (
++    <PageVerification
++      titre={l.presentation}
++      horsLigne={horsLigne}
++      texteHorsLigne={l.horsLigne}
++      surRetour={props.surRetour}
++      pied={
++        <BoutonPrincipal
++          libelle={l.enregistrer}
++          libelleAttente={l.enregistrer}
++          enCours={enCours}
++          actif={!enCours}
++          surAppui={() => void enregistrer()}
++        />
++      }
++    >
++      <View style={styles.bloc}>
++        <TextInput
++          style={styles.saisie}
++          value={texte}
++          onChangeText={setTexte}
++          multiline
++          maxLength={storefront.SHOP_DESCRIPTION_MAX}
++          placeholder={l.presentationExemple}
++          placeholderTextColor={PALETTE.texteSecondaire}
++          accessibilityLabel={l.presentation}
++          textAlignVertical="top"
++        />
++        <Text style={styles.compteur}>
++          {l.presentationCompteur.replace('{n}', String(texte.length))}
++        </Text>
++        {message ? (
++          <Text style={styles.message} accessibilityLiveRegion="polite">
++            {message}
++          </Text>
++        ) : null}
++      </View>
++    </PageVerification>
++  );
++}
++
++const styles = StyleSheet.create({
++  bloc: { gap: 8 },
++  saisie: {
++    minHeight: 160,
++    padding: 12,
++    fontSize: 16,
++    lineHeight: 22,
++    color: PALETTE.texte,
++    borderWidth: 1,
++    borderColor: PALETTE.bordure,
++    borderRadius: RAYONS.champ,
++  },
++  compteur: { alignSelf: 'flex-end', fontSize: 13, color: PALETTE.texteSecondaire },
++  message: { fontSize: 15, color: PALETTE.texte },
++});
+diff --git a/apps/mobile/src/features/catalogue/index.ts b/apps/mobile/src/features/catalogue/index.ts
+index ff41a96..b60247b 100644
+--- a/apps/mobile/src/features/catalogue/index.ts
++++ b/apps/mobile/src/features/catalogue/index.ts
+@@ -15,5 +15,6 @@ export { EcranMesArticles } from './ecrans/EcranMesArticles.js';
+ export { EcranArticle } from './ecrans/EcranArticle.js';
+ export { EcranExpress } from './ecrans/EcranExpress.js';
+ export { EcranStock } from './ecrans/EcranStock.js';
++export { EcranPresentation } from './ecrans/EcranPresentation.js';
+ export { useBoutique, useClientCatalogue, useMesArticles } from './hooks/useCatalogue.js';
+ export { FournisseurCatalogue, useCatalogue } from './contexte.js';
+diff --git a/apps/mobile/src/features/catalogue/libelles.ts b/apps/mobile/src/features/catalogue/libelles.ts
+index 731883c..e54c3b4 100644
+--- a/apps/mobile/src/features/catalogue/libelles.ts
++++ b/apps/mobile/src/features/catalogue/libelles.ts
+@@ -15,6 +15,14 @@ export interface LibellesArticle {
+   readonly entreeVendre: string;
+   readonly entreeBoutique: string;
+   readonly mesArticles: string;
++  /** F1.11 (RV-9) — un appui depuis l'écran boutique. */
++  readonly voirVitrine: string;
++  readonly partagerLien: string;
++  readonly presentation: string;
++  readonly presentationExemple: string;
++  /** « {n}/500 » */
++  readonly presentationCompteur: string;
++  readonly presentationEnregistree: string;
+   readonly nouvel: string;
+   readonly modifier: string;
+   readonly express: string;
+@@ -129,6 +137,12 @@ export const LIBELLES_ARTICLE: Readonly<Record<ScreenLanguage, LibellesArticle>>
+     entreeVendre: 'Vendre sur JP',
+     entreeBoutique: 'Ma boutique',
+     mesArticles: 'Mes articles',
++    voirVitrine: 'Voir ma vitrine',
++    partagerLien: 'Partager le lien',
++    presentation: 'Présentation',
++    presentationExemple: 'Robes wax cousues à Tana, livrées en 48 h.',
++    presentationCompteur: '{n}/500',
++    presentationEnregistree: 'Présentation enregistrée.',
+     nouvel: 'Nouvel article',
+     modifier: 'Modifier l’article',
+     express: 'Express',
+@@ -241,6 +255,12 @@ export const LIBELLES_ARTICLE: Readonly<Record<ScreenLanguage, LibellesArticle>>
+     entreeVendre: 'Hivarotra amin’ny JP',
+     entreeBoutique: 'Ny fivarotako',
+     mesArticles: 'Ny entako',
++    voirVitrine: 'Jereo ny fivarotako',
++    partagerLien: 'Zarao ny rohy',
++    presentation: 'Fampahafantarana',
++    presentationExemple: 'Akanjo wax zaitra eto Tana, tonga ao anatin’ny 48 ora.',
++    presentationCompteur: '{n}/500',
++    presentationEnregistree: 'Voatahiry ny fampahafantarana.',
+     nouvel: 'Entana vaovao',
+     modifier: 'Hanova ny entana',
+     express: 'Haingana',
+diff --git a/apps/mobile/src/features/vitrine/composants/ContenusOnglets.tsx b/apps/mobile/src/features/vitrine/composants/ContenusOnglets.tsx
+new file mode 100644
+index 0000000..86f158f
+--- /dev/null
++++ b/apps/mobile/src/features/vitrine/composants/ContenusOnglets.tsx
+@@ -0,0 +1,198 @@
++/**
++ * F1.11 — le contenu des onglets Directs, Avis et À propos (design §2),
++ * et l'état d'une lecture (chargement, erreur, hors ligne, vide).
++ */
++import type { ReactNode } from 'react';
++import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
++import type { storefront } from '@jp/contracts';
++
++import { PALETTE, RAYONS } from '../../identite/theme.js';
++import type { Lecture } from '../hooks/useVitrine.js';
++import type { LibellesVitrine } from '../libelles.js';
++import { depuis, nombre } from '../vue.js';
++
++/** Chargement, erreur, hors ligne, vide ; sinon le contenu. */
++export function EtatLecture<T>(props: {
++  readonly l: LibellesVitrine;
++  readonly lecture: Lecture<T>;
++  readonly vide: (d: T) => boolean;
++  readonly texteVide: string;
++  readonly surReessayer: () => void;
++  readonly children: (d: T) => ReactNode;
++}) {
++  const { l, lecture } = props;
++  if (lecture.etat === 'chargement') {
++    return (
++      <View
++        style={styles.squelettes}
++        accessibilityRole="progressbar"
++        accessibilityLabel={l.chargement}
++      >
++        {[0, 1, 2].map((i) => (
++          <View key={i} style={styles.squelette} />
++        ))}
++      </View>
++    );
++  }
++  if (lecture.etat !== 'pret') {
++    return (
++      <View style={styles.centre}>
++        <Text style={styles.gris}>
++          {lecture.etat === 'horsLigne' ? l.pasDeConnexion : l.erreur}
++        </Text>
++        <Pressable onPress={props.surReessayer} accessibilityRole="button" style={styles.lien}>
++          <Text style={styles.lienTexte}>{l.reessayer}</Text>
++        </Pressable>
++      </View>
++    );
++  }
++  if (props.vide(lecture.donnee)) {
++    return (
++      <View style={styles.centre}>
++        <Text style={styles.gris}>{props.texteVide}</Text>
++      </View>
++    );
++  }
++  return <>{props.children(lecture.donnee)}</>;
++}
++
++const quand = (iso: string) => {
++  const d = new Date(iso);
++  const deux = (n: number) => String(n).padStart(2, '0');
++  return `${deux(d.getDate())}/${deux(d.getMonth() + 1)} · ${deux(d.getHours())}:${deux(d.getMinutes())}`;
++};
++
++function LigneDirect(props: {
++  readonly l: LibellesVitrine;
++  readonly d: storefront.StorefrontLive;
++}) {
++  const { d } = props;
++  const enDirect = d.status === 'ongoing' || d.status === 'paused';
++  return (
++    <View style={styles.ligne} accessible>
++      <Text style={styles.sousTitre}>
++        {enDirect ? props.l.enDirect : quand(d.scheduledStartAt)}
++      </Text>
++      <Text style={styles.texte}>{d.title}</Text>
++    </View>
++  );
++}
++
++export function ListeDirects(props: {
++  readonly l: LibellesVitrine;
++  readonly d: storefront.StorefrontLives;
++}) {
++  const { l, d } = props;
++  return (
++    <View style={styles.liste}>
++      {d.upcoming.length > 0 ? <Text style={styles.section}>{l.aVenir}</Text> : null}
++      {d.upcoming.map((x) => (
++        <LigneDirect key={x.id} l={l} d={x} />
++      ))}
++      {d.past.elements.length > 0 ? <Text style={styles.section}>{l.replays}</Text> : null}
++      {d.past.elements.map((x) => (
++        <LigneDirect key={x.id} l={l} d={x} />
++      ))}
++    </View>
++  );
++}
++
++/** Revue — en pied de liste : la page suivante en cours, ou son échec et « Réessayer ». */
++export function PiedSuite(props: {
++  readonly l: LibellesVitrine;
++  readonly enCours: boolean;
++  readonly echec: boolean;
++  readonly surReessayer: () => void;
++}) {
++  if (props.echec) {
++    return (
++      <View style={styles.centre}>
++        <Text style={styles.gris}>{props.l.suiteEchouee}</Text>
++        <Pressable onPress={props.surReessayer} accessibilityRole="button" style={styles.lien}>
++          <Text style={styles.lienTexte}>{props.l.reessayer}</Text>
++        </Pressable>
++      </View>
++    );
++  }
++  if (!props.enCours) return null;
++  return (
++    <View
++      style={styles.centre}
++      accessibilityRole="progressbar"
++      accessibilityLabel={props.l.chargement}
++    >
++      <ActivityIndicator color={PALETTE.texteSecondaire} />
++    </View>
++  );
++}
++
++export function ListeAvis(props: {
++  readonly l: LibellesVitrine;
++  readonly avis: readonly storefront.StorefrontReview[];
++}) {
++  const { l } = props;
++  return (
++    <View style={styles.liste}>
++      {props.avis.map((a) => (
++        <View key={a.id} style={styles.ligne} accessible>
++          <Text
++            style={styles.etoiles}
++            accessibilityLabel={l.surCinq.replace('{n}', String(a.note))}
++          >
++            {'★'.repeat(a.note)}
++            <Text style={styles.etoilesVides}>{'★'.repeat(5 - a.note)}</Text>
++          </Text>
++          {a.text ? <Text style={styles.texte}>{a.text}</Text> : null}
++          <Text style={styles.gris}>
++            {a.authorName ?? l.acheteuseJp} · {quand(a.createdAt).split(' · ')[0]}
++          </Text>
++          {a.reply ? (
++            <View style={styles.reponse}>
++              <Text style={styles.sousTitre}>{l.reponseBoutique}</Text>
++              <Text style={styles.texte}>{a.reply}</Text>
++            </View>
++          ) : null}
++        </View>
++      ))}
++    </View>
++  );
++}
++
++export function APropos(props: {
++  readonly l: LibellesVitrine;
++  readonly h: storefront.StorefrontHeader;
++}) {
++  const { l, h } = props;
++  return (
++    <View style={styles.liste}>
++      <Text style={styles.texte}>{h.description ?? l.sansPresentation}</Text>
++      <Text style={styles.gris}>{depuis(l, h.createdAt)}</Text>
++      {h.salesCount > 0 ? (
++        <Text style={styles.gris}>{l.ventesHonorees.replace('{n}', nombre(h.salesCount))}</Text>
++      ) : null}
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  liste: { gap: 12, padding: 16 },
++  section: { fontSize: 13, fontWeight: '700', color: PALETTE.texteSecondaire, marginTop: 8 },
++  ligne: { gap: 4, paddingVertical: 8, minHeight: 48 },
++  sousTitre: { fontSize: 14, fontWeight: '700', color: PALETTE.texte },
++  texte: { fontSize: 15, lineHeight: 21, color: PALETTE.texte },
++  gris: { fontSize: 14, color: PALETTE.texteSecondaire },
++  etoiles: { fontSize: 16, color: PALETTE.texte },
++  etoilesVides: { color: PALETTE.bordure },
++  reponse: {
++    marginLeft: 16,
++    padding: 12,
++    gap: 4,
++    borderRadius: RAYONS.carte,
++    backgroundColor: PALETTE.fondBandeau,
++  },
++  centre: { alignItems: 'center', gap: 8, padding: 32 },
++  lien: { minHeight: 48, justifyContent: 'center' },
++  lienTexte: { fontSize: 15, color: PALETTE.texte, textDecorationLine: 'underline' },
++  squelettes: { gap: 12, padding: 16 },
++  squelette: { height: 56, borderRadius: RAYONS.carte, backgroundColor: PALETTE.fondBandeau },
++});
+diff --git a/apps/mobile/src/features/vitrine/composants/EnteteBoutique.tsx b/apps/mobile/src/features/vitrine/composants/EnteteBoutique.tsx
+new file mode 100644
+index 0000000..39cbc63
+--- /dev/null
++++ b/apps/mobile/src/features/vitrine/composants/EnteteBoutique.tsx
+@@ -0,0 +1,92 @@
++/**
++ * F1.11 — l'en-tête de la vitrine (design §1) : logo ou initiale, nom,
++ * badge (seulement si vérifiée, RB-3), trois colonnes de chiffres, partage ;
++ * bandeau neutre si les ventes sont suspendues (RV-2).
++ */
++import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
++import type { storefront } from '@jp/contracts';
++import type { ScreenLanguage } from '@jp/identite';
++
++import { BadgeVerifie } from '../../../design/BadgeVerifie.js';
++import { PALETTE, RAYONS } from '../../identite/theme.js';
++import type { LibellesVitrine } from '../libelles.js';
++import { colonnes, initiale } from '../vue.js';
++
++export function EnteteBoutique(props: {
++  readonly l: LibellesVitrine;
++  readonly langue: ScreenLanguage;
++  readonly h: storefront.StorefrontHeader;
++  readonly surPartager: () => void;
++}) {
++  const { l, h } = props;
++  const b = h.boutique;
++  return (
++    <View style={styles.bloc}>
++      <View style={styles.ligne}>
++        {b.logoUrl ? (
++          <Image source={{ uri: b.logoUrl }} style={styles.logo} accessibilityIgnoresInvertColors />
++        ) : (
++          <View style={[styles.logo, styles.sansLogo]} importantForAccessibility="no">
++            <Text style={styles.initiale}>{initiale(b.nom)}</Text>
++          </View>
++        )}
++        <View style={styles.nomBloc}>
++          <Text style={styles.nom} accessibilityRole="header" numberOfLines={2}>
++            {b.nom}
++          </Text>
++          {b.verifiee ? (
++            <View style={styles.badge}>
++              <BadgeVerifie taille="petite" langue={props.langue} />
++            </View>
++          ) : null}
++        </View>
++        <Pressable
++          onPress={props.surPartager}
++          accessibilityRole="button"
++          accessibilityLabel={l.partager}
++          style={styles.partage}
++        >
++          <Text style={styles.partageIcone}>↗</Text>
++        </Pressable>
++      </View>
++      <View style={styles.chiffres}>
++        {colonnes(l, h).map((c) => (
++          <View key={c.legende} style={styles.colonne} accessible accessibilityLabel={c.lu}>
++            <Text style={styles.valeur}>{c.valeur}</Text>
++            <Text style={styles.legende} numberOfLines={2}>
++              {c.legende}
++            </Text>
++          </View>
++        ))}
++      </View>
++      {h.salesOpen ? null : (
++        <View style={styles.gel} accessibilityRole="alert">
++          <Text style={styles.gelTexte}>{l.ventesSuspendues}</Text>
++        </View>
++      )}
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  bloc: { gap: 16, paddingHorizontal: 16, paddingTop: 16 },
++  ligne: { flexDirection: 'row', alignItems: 'center', gap: 12 },
++  logo: { width: 56, height: 56, borderRadius: 28 },
++  sansLogo: {
++    backgroundColor: PALETTE.fondBandeau,
++    alignItems: 'center',
++    justifyContent: 'center',
++  },
++  initiale: { fontSize: 24, fontWeight: '700', color: PALETTE.texte },
++  nomBloc: { flex: 1, gap: 4 },
++  nom: { fontSize: 20, fontWeight: '700', color: PALETTE.texte },
++  badge: { minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start' },
++  partage: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
++  partageIcone: { fontSize: 22, color: PALETTE.texte },
++  chiffres: { flexDirection: 'row' },
++  colonne: { flex: 1, alignItems: 'center', gap: 2 },
++  valeur: { fontSize: 17, fontWeight: '700', color: PALETTE.texte },
++  legende: { fontSize: 13, color: PALETTE.texteSecondaire, textAlign: 'center' },
++  gel: { padding: 12, borderRadius: RAYONS.carte, backgroundColor: PALETTE.fondBandeau },
++  gelTexte: { fontSize: 15, color: PALETTE.texte },
++});
+diff --git a/apps/mobile/src/features/vitrine/composants/OngletsVitrine.tsx b/apps/mobile/src/features/vitrine/composants/OngletsVitrine.tsx
+new file mode 100644
+index 0000000..b917cbd
+--- /dev/null
++++ b/apps/mobile/src/features/vitrine/composants/OngletsVitrine.tsx
+@@ -0,0 +1,53 @@
++/** F1.11 — la barre d'onglets (design §2) : quatre onglets, l'actif souligné. */
++import { Pressable, StyleSheet, Text, View } from 'react-native';
++
++import { PALETTE } from '../../identite/theme.js';
++import type { LibellesVitrine } from '../libelles.js';
++import { ONGLETS, type Onglet } from '../vue.js';
++
++export function OngletsVitrine(props: {
++  readonly l: LibellesVitrine;
++  readonly actif: Onglet;
++  readonly surChoisir: (o: Onglet) => void;
++}) {
++  return (
++    <View style={styles.barre} accessibilityRole="tablist">
++      {ONGLETS.map((o) => {
++        const choisi = o === props.actif;
++        return (
++          <Pressable
++            key={o}
++            onPress={() => props.surChoisir(o)}
++            accessibilityRole="tab"
++            accessibilityState={{ selected: choisi }}
++            style={[styles.onglet, choisi && styles.choisi]}
++          >
++            <Text style={[styles.texte, choisi && styles.texteChoisi]} numberOfLines={1}>
++              {props.l.onglets[o]}
++            </Text>
++          </Pressable>
++        );
++      })}
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  barre: {
++    flexDirection: 'row',
++    borderBottomWidth: 1,
++    borderBottomColor: PALETTE.bordure,
++    marginTop: 8,
++  },
++  onglet: {
++    flex: 1,
++    minHeight: 48,
++    alignItems: 'center',
++    justifyContent: 'center',
++    borderBottomWidth: 3,
++    borderBottomColor: 'transparent',
++  },
++  choisi: { borderBottomColor: PALETTE.texte },
++  texte: { fontSize: 15, color: PALETTE.texteSecondaire },
++  texteChoisi: { color: PALETTE.texte, fontWeight: '700' },
++});
+diff --git a/apps/mobile/src/features/vitrine/composants/VignetteArticle.tsx b/apps/mobile/src/features/vitrine/composants/VignetteArticle.tsx
+new file mode 100644
+index 0000000..81d830b
+--- /dev/null
++++ b/apps/mobile/src/features/vitrine/composants/VignetteArticle.tsx
+@@ -0,0 +1,69 @@
++/**
++ * F1.11 — une vignette de la grille (design §1) : image carrée `list`
++ * (`thumb` en économie de données), nom sur deux lignes, prix. Épuisé :
++ * atténuée, pastille « Épuisé » — elle reste dans la grille (R-A3).
++ */
++import { memo } from 'react';
++import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
++import type { storefront } from '@jp/contracts';
++
++import { PALETTE, RAYONS } from '../../identite/theme.js';
++import type { LibellesVitrine } from '../libelles.js';
++import { nombre } from '../vue.js';
++
++export const VignetteArticle = memo(function VignetteArticle(props: {
++  readonly l: LibellesVitrine;
++  readonly t: storefront.StorefrontTile;
++  readonly economie: boolean;
++  readonly surOuvrir: (id: string) => void;
++}) {
++  const { l, t } = props;
++  const prix = `${nombre(t.priceAriary)} Ar`;
++  return (
++    <Pressable
++      onPress={() => props.surOuvrir(t.id)}
++      accessibilityRole="button"
++      accessibilityLabel={[t.name, prix, t.soldOut ? l.epuise : null].filter(Boolean).join(', ')}
++      style={styles.vignette}
++    >
++      <View>
++        {t.cover ? (
++          <Image
++            source={{ uri: props.economie ? t.cover.thumb : t.cover.list }}
++            style={[styles.image, t.soldOut && styles.attenuee]}
++          />
++        ) : (
++          <View style={[styles.image, styles.sansImage]} />
++        )}
++        {t.soldOut ? (
++          <View style={styles.pastille}>
++            <Text style={styles.pastilleTexte}>{l.epuise}</Text>
++          </View>
++        ) : null}
++      </View>
++      <Text style={styles.nom} numberOfLines={2}>
++        {t.name}
++      </Text>
++      <Text style={styles.prix}>{prix}</Text>
++    </Pressable>
++  );
++});
++
++const styles = StyleSheet.create({
++  vignette: { flex: 1, gap: 4, padding: 6, minHeight: 48 },
++  image: { width: '100%', aspectRatio: 1, borderRadius: RAYONS.carte },
++  attenuee: { opacity: 0.6 },
++  sansImage: { backgroundColor: PALETTE.fondBandeau },
++  pastille: {
++    position: 'absolute',
++    top: 8,
++    left: 8,
++    paddingHorizontal: 8,
++    paddingVertical: 2,
++    borderRadius: RAYONS.pilule,
++    backgroundColor: PALETTE.danger,
++  },
++  pastilleTexte: { fontSize: 12, fontWeight: '700', color: PALETTE.texteInverse },
++  nom: { fontSize: 15, color: PALETTE.texte },
++  prix: { fontSize: 15, fontWeight: '700', color: PALETTE.texte },
++});
+diff --git a/apps/mobile/src/features/vitrine/ecrans/EcranFichePublique.tsx b/apps/mobile/src/features/vitrine/ecrans/EcranFichePublique.tsx
+new file mode 100644
+index 0000000..095f12f
+--- /dev/null
++++ b/apps/mobile/src/features/vitrine/ecrans/EcranFichePublique.tsx
+@@ -0,0 +1,211 @@
++/**
++ * F1.11 — la fiche publique d'un article (design §3) : photos `detail`,
++ * nom, boutique (badge, appui → sa vitrine), prix, variantes — une épuisée
++ * est BARRÉE, jamais retirée (R-A3). Masqué : « n'est plus proposé ».
++ * « Je prends » arrive avec F1.15.
++ */
++import { useState } from 'react';
++import { FlatList, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
++import { SafeAreaView } from 'react-native-safe-area-context';
++import { article, type storefront } from '@jp/contracts';
++import type { ScreenLanguage } from '@jp/identite';
++
++import { BadgeVerifie } from '../../../design/BadgeVerifie.js';
++import { PALETTE, RAYONS } from '../../identite/theme.js';
++import type { Lecture } from '../hooks/useVitrine.js';
++import type { LibellesVitrine } from '../libelles.js';
++import { nombre } from '../vue.js';
++
++export function EcranFichePublique(props: {
++  readonly l: LibellesVitrine;
++  readonly langue: ScreenLanguage;
++  readonly lecture: Lecture<storefront.ArticlePublic>;
++  readonly largeur: number;
++  /** Revue (C1) — en économie de données, la taille `list` suffit. */
++  readonly economie: boolean;
++  readonly surReessayer: () => void;
++  readonly surBoutique: (ref: string) => void;
++  readonly surRetour: () => void;
++}) {
++  const { l, lecture } = props;
++  return (
++    <SafeAreaView style={styles.page} edges={['top', 'bottom']}>
++      <Pressable
++        onPress={props.surRetour}
++        accessibilityRole="button"
++        accessibilityLabel={l.retour}
++        style={styles.retour}
++      >
++        <Text style={styles.retourTexte}>‹</Text>
++      </Pressable>
++      {lecture.etat === 'chargement' ? (
++        <View style={styles.contenu}>
++          <View style={[styles.squelette, { width: props.largeur - 32, aspectRatio: 1 }]} />
++          <View style={[styles.squelette, { height: 20, width: '60%' }]} />
++          <View style={[styles.squelette, { height: 20, width: '30%' }]} />
++        </View>
++      ) : lecture.etat !== 'pret' ? (
++        <View style={styles.centre}>
++          <Text style={styles.titre}>
++            {lecture.etat === 'introuvable'
++              ? l.introuvableArticle
++              : lecture.etat === 'horsLigne'
++                ? l.pasDeConnexion
++                : l.erreur}
++          </Text>
++          {lecture.etat === 'introuvable' ? null : (
++            <Pressable onPress={props.surReessayer} accessibilityRole="button" style={styles.lien}>
++              <Text style={styles.lienTexte}>{l.reessayer}</Text>
++            </Pressable>
++          )}
++        </View>
++      ) : (
++        <Fiche {...props} f={lecture.donnee} perimee={lecture.perimee} />
++      )}
++    </SafeAreaView>
++  );
++}
++
++function Fiche(props: {
++  readonly l: LibellesVitrine;
++  readonly langue: ScreenLanguage;
++  readonly f: storefront.ArticlePublic;
++  readonly perimee: boolean;
++  readonly largeur: number;
++  readonly economie: boolean;
++  readonly surBoutique: (ref: string) => void;
++}) {
++  const { l, f } = props;
++  const [photo, setPhoto] = useState(0);
++  // Une seule variante sans taille ni couleur : rien à choisir, rien à montrer.
++  const uniques =
++    f.variants.length === 1 &&
++    article.libelleVariante(f.variants[0]!.size, f.variants[0]!.color) === '—';
++  return (
++    <ScrollView contentContainerStyle={styles.contenu}>
++      {props.perimee ? (
++        <View style={styles.bandeau} accessibilityRole="alert">
++          <Text style={styles.texte}>{l.horsLigne}</Text>
++        </View>
++      ) : null}
++      <View>
++        <FlatList
++          horizontal
++          pagingEnabled
++          data={f.photos}
++          keyExtractor={(p) => p.id}
++          renderItem={({ item, index }) => (
++            <Image
++              source={{ uri: props.economie ? item.urls.list : item.urls.detail }}
++              style={{ width: props.largeur, aspectRatio: 1 }}
++              accessibilityLabel={l.photo
++                .replace('{i}', String(index + 1))
++                .replace('{n}', String(f.photos.length))}
++              accessibilityIgnoresInvertColors
++            />
++          )}
++          onMomentumScrollEnd={(e) =>
++            setPhoto(Math.round(e.nativeEvent.contentOffset.x / Math.max(1, props.largeur)))
++          }
++          showsHorizontalScrollIndicator={false}
++          style={styles.photos}
++        />
++        {f.photos.length > 1 ? (
++          <View style={styles.compteur} importantForAccessibility="no-hide-descendants">
++            <Text style={styles.compteurTexte}>
++              {photo + 1}/{f.photos.length}
++            </Text>
++          </View>
++        ) : null}
++      </View>
++      {f.listed ? null : (
++        <View style={styles.bandeau} accessibilityRole="alert">
++          <Text style={styles.texte}>{l.plusPropose}</Text>
++        </View>
++      )}
++      <Text style={styles.titre} accessibilityRole="header">
++        {f.name}
++      </Text>
++      <Pressable
++        onPress={() => props.surBoutique(f.boutique.slug)}
++        accessibilityRole="link"
++        accessibilityLabel={l.voirBoutique.replace('{boutique}', f.boutique.nom)}
++        style={styles.boutique}
++      >
++        <Text style={styles.boutiqueNom}>{f.boutique.nom} ›</Text>
++        {f.boutique.verifiee ? (
++          <BadgeVerifie taille="petite" langue={props.langue} compact />
++        ) : null}
++      </Pressable>
++      <Text style={styles.prix}>{nombre(f.priceAriary)} Ar</Text>
++      {f.listed && !uniques ? (
++        <View style={styles.section}>
++          <Text style={styles.sectionTitre}>{l.variantes}</Text>
++          <View style={styles.variantes}>
++            {f.variants.map((v) => {
++              const libelle = article.libelleVariante(v.size, v.color);
++              return (
++                <View
++                  key={v.id}
++                  style={[styles.variante, v.soldOut && styles.varianteEpuisee]}
++                  accessible
++                  accessibilityLabel={
++                    v.soldOut ? l.varianteEpuisee.replace('{variante}', libelle) : libelle
++                  }
++                >
++                  <Text style={[styles.texte, v.soldOut && styles.barre]}>{libelle}</Text>
++                </View>
++              );
++            })}
++          </View>
++        </View>
++      ) : null}
++      {[f.brand, f.material].some(Boolean) ? (
++        <Text style={styles.gris}>{[f.brand, f.material].filter(Boolean).join(' · ')}</Text>
++      ) : null}
++      {f.description ? <Text style={styles.texte}>{f.description}</Text> : null}
++    </ScrollView>
++  );
++}
++
++const styles = StyleSheet.create({
++  page: { flex: 1, backgroundColor: PALETTE.fond },
++  retour: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
++  retourTexte: { fontSize: 28, color: PALETTE.texte },
++  contenu: { gap: 12, paddingHorizontal: 16, paddingBottom: 32 },
++  photos: { marginHorizontal: -16 },
++  compteur: {
++    position: 'absolute',
++    right: 0,
++    bottom: 12,
++    paddingHorizontal: 10,
++    paddingVertical: 4,
++    borderRadius: RAYONS.pilule,
++    backgroundColor: PALETTE.fond,
++  },
++  compteurTexte: { fontSize: 13, fontWeight: '600', color: PALETTE.texte },
++  bandeau: { padding: 12, borderRadius: RAYONS.carte, backgroundColor: PALETTE.fondBandeau },
++  titre: { fontSize: 20, fontWeight: '700', color: PALETTE.texte },
++  boutique: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48 },
++  boutiqueNom: { fontSize: 15, color: PALETTE.texte, textDecorationLine: 'underline' },
++  prix: { fontSize: 20, fontWeight: '700', color: PALETTE.texte },
++  section: { gap: 8 },
++  sectionTitre: { fontSize: 13, fontWeight: '700', color: PALETTE.texteSecondaire },
++  variantes: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
++  variante: {
++    minHeight: 48,
++    paddingHorizontal: 14,
++    justifyContent: 'center',
++    borderRadius: RAYONS.case,
++    borderWidth: 1,
++    borderColor: PALETTE.bordure,
++  },
++  varianteEpuisee: { backgroundColor: PALETTE.fondBandeau },
++  barre: { textDecorationLine: 'line-through', color: PALETTE.texteSecondaire },
++  texte: { fontSize: 15, lineHeight: 21, color: PALETTE.texte },
++  gris: { fontSize: 14, color: PALETTE.texteSecondaire },
++  centre: { alignItems: 'center', gap: 8, padding: 32 },
++  lien: { minHeight: 48, justifyContent: 'center' },
++  lienTexte: { fontSize: 15, color: PALETTE.texte, textDecorationLine: 'underline' },
++  squelette: { borderRadius: RAYONS.carte, backgroundColor: PALETTE.fondBandeau },
++});
+diff --git a/apps/mobile/src/features/vitrine/ecrans/EcranVitrine.tsx b/apps/mobile/src/features/vitrine/ecrans/EcranVitrine.tsx
+new file mode 100644
+index 0000000..058f167
+--- /dev/null
++++ b/apps/mobile/src/features/vitrine/ecrans/EcranVitrine.tsx
+@@ -0,0 +1,259 @@
++/**
++ * F1.11 — la vitrine publique (design §1 à §4). Une seule liste qui défile :
++ * l'en-tête et les onglets en tête de liste, puis la grille (deux colonnes)
++ * ou le contenu de l'onglet choisi.
++ *
++ * Cycle de vie :
++ *   1. montage → `useVitrine` lit l'en-tête et la première page ;
++ *   2. fin de défilement dans « Articles » → `suite()` ajoute la page suivante ;
++ *   3. appui sur un autre onglet → son `useOnglet` charge sa première page,
++ *      une seule fois ; revenir dessus ne recharge pas ;
++ *   4. appui sur une vignette → la fiche est POUSSÉE : la vitrine reste
++ *      montée, onglet et défilement sont intacts au retour.
++ */
++import { useCallback, useRef, useState } from 'react';
++import { FlatList, Pressable, Share, StyleSheet, Text, View } from 'react-native';
++import { SafeAreaView } from 'react-native-safe-area-context';
++import type { storefront } from '@jp/contracts';
++import type { ScreenLanguage } from '@jp/identite';
++
++import { PALETTE, RAYONS } from '../../identite/theme.js';
++import type { ClientVitrine } from '../api.js';
++import {
++  APropos,
++  EtatLecture,
++  ListeAvis,
++  ListeDirects,
++  PiedSuite,
++} from '../composants/ContenusOnglets.js';
++import { EnteteBoutique } from '../composants/EnteteBoutique.js';
++import { OngletsVitrine } from '../composants/OngletsVitrine.js';
++import { VignetteArticle } from '../composants/VignetteArticle.js';
++import { useOnglet, useVitrine } from '../hooks/useVitrine.js';
++import type { LibellesVitrine } from '../libelles.js';
++import { lienVitrine, type Onglet } from '../vue.js';
++
++export function EcranVitrine(props: {
++  readonly l: LibellesVitrine;
++  readonly langue: ScreenLanguage;
++  readonly client: ClientVitrine;
++  readonly refBoutique: string;
++  readonly economie: boolean;
++  readonly surOuvrirArticle: (id: string) => void;
++  readonly surRetour: () => void;
++}) {
++  const { l, client, refBoutique: ref } = props;
++  const v = useVitrine(client, ref);
++  const [onglet, setOnglet] = useState<Onglet>('articles');
++  const liste = useRef<FlatList<storefront.StorefrontTile>>(null);
++  const positionGrille = useRef(0);
++  const aReplacer = useRef(false);
++  const choisir = useCallback((o: Onglet) => {
++    if (o === 'articles') aReplacer.current = true;
++    setOnglet(o);
++  }, []);
++
++  const chargerAvis = useCallback((c?: string) => client.avis(ref, c), [client, ref]);
++  const avis = useOnglet(onglet === 'avis', chargerAvis);
++  // Les directs : une page « passés » ; « à venir » arrive avec chaque page.
++  const [directs, setDirects] = useState<storefront.StorefrontLives | null>(null);
++  const chargerDirects = useCallback(
++    async (c?: string) => {
++      const d = await client.directs(ref, c);
++      if (!c) setDirects(d);
++      return d.past;
++    },
++    [client, ref],
++  );
++  const passes = useOnglet(onglet === 'directs', chargerDirects);
++
++  const partager = useCallback(() => {
++    if (v.lecture.etat !== 'pret') return;
++    const b = v.lecture.donnee.boutique;
++    void Share.share({ message: `${b.nom} — ${lienVitrine(b.slug)}` });
++  }, [v.lecture]);
++
++  if (v.lecture.etat !== 'pret') {
++    return (
++      <SafeAreaView style={styles.page} edges={['top', 'bottom']}>
++        <Retour l={l} surRetour={props.surRetour} />
++        {v.lecture.etat === 'chargement' ? (
++          <View style={styles.squelettes}>
++            <View style={[styles.squelette, { height: 120 }]} />
++            <View style={styles.grilleSquelette}>
++              {[0, 1, 2, 3, 4, 5].map((i) => (
++                <View key={i} style={[styles.squelette, styles.tuileSquelette]} />
++              ))}
++            </View>
++          </View>
++        ) : (
++          <View style={styles.centre}>
++            <Text style={styles.titre}>
++              {v.lecture.etat === 'introuvable'
++                ? l.introuvableBoutique
++                : v.lecture.etat === 'horsLigne'
++                  ? l.pasDeConnexion
++                  : l.erreur}
++            </Text>
++            {v.lecture.etat === 'introuvable' ? null : (
++              <Pressable onPress={v.recharger} accessibilityRole="button" style={styles.bouton}>
++                <Text style={styles.boutonTexte}>{l.reessayer}</Text>
++              </Pressable>
++            )}
++          </View>
++        )}
++      </SafeAreaView>
++    );
++  }
++
++  const h = v.lecture.donnee;
++  const tete = (
++    <View>
++      {v.lecture.perimee ? (
++        <View style={styles.perime} accessibilityRole="alert">
++          <Text style={styles.perimeTexte}>{l.horsLigne}</Text>
++        </View>
++      ) : null}
++      <EnteteBoutique l={l} langue={props.langue} h={h} surPartager={partager} />
++      <OngletsVitrine l={l} actif={onglet} surChoisir={choisir} />
++    </View>
++  );
++
++  const pied =
++    onglet === 'articles' ? (
++      v.tuiles.length === 0 && !v.aUneSuite ? (
++        <View style={styles.centre}>
++          <Text style={styles.titre}>{l.videArticles}</Text>
++          <Text style={styles.gris}>
++            {l.videArticlesCorps.replace('{boutique}', h.boutique.nom)}
++          </Text>
++        </View>
++      ) : null
++    ) : onglet === 'avis' ? (
++      <EtatLecture
++        l={l}
++        lecture={avis.lecture}
++        vide={(d) => d.length === 0}
++        texteVide={l.videAvis}
++        surReessayer={avis.recharger}
++      >
++        {(d) => (
++          <>
++            <ListeAvis l={l} avis={d} />
++            <PiedSuite l={l} enCours={false} echec={avis.erreurSuite} surReessayer={avis.suite} />
++          </>
++        )}
++      </EtatLecture>
++    ) : onglet === 'directs' ? (
++      <EtatLecture
++        l={l}
++        lecture={passes.lecture}
++        vide={(d) => d.length === 0 && (directs?.upcoming.length ?? 0) === 0}
++        texteVide={l.videDirects}
++        surReessayer={passes.recharger}
++      >
++        {(d) =>
++          directs ? (
++            <>
++              <ListeDirects
++                l={l}
++                d={{ upcoming: directs.upcoming, past: { elements: [...d], curseurSuivant: null } }}
++              />
++              <PiedSuite
++                l={l}
++                enCours={false}
++                echec={passes.erreurSuite}
++                surReessayer={passes.suite}
++              />
++            </>
++          ) : null
++        }
++      </EtatLecture>
++    ) : (
++      <APropos l={l} h={h} />
++    );
++
++  // Revue — une table exhaustive : « À propos » n'a pas de suite, et un
++  // onglet ajouté sans sa ligne ne compile pas.
++  const FIN: Record<Onglet, (() => void) | undefined> = {
++    articles: v.suite,
++    avis: avis.suite,
++    directs: passes.suite,
++    apropos: undefined,
++  };
++
++  return (
++    <SafeAreaView style={styles.page} edges={['top', 'bottom']}>
++      <Retour l={l} surRetour={props.surRetour} />
++      <FlatList
++        // Deux colonnes pour la grille, une pour le reste : FlatList exige
++        // une clé différente quand `numColumns` change.
++        key={onglet === 'articles' ? 'grille' : 'liste'}
++        data={onglet === 'articles' ? v.tuiles : []}
++        numColumns={onglet === 'articles' ? 2 : 1}
++        keyExtractor={(t) => t.id}
++        renderItem={({ item }) => (
++          <VignetteArticle
++            l={l}
++            t={item}
++            economie={props.economie}
++            surOuvrir={props.surOuvrirArticle}
++          />
++        )}
++        ListHeaderComponent={tete}
++        ListFooterComponent={pied}
++        onEndReached={FIN[onglet]}
++        // Revue — la position de la grille gardée d'un onglet à l'autre :
++        // la liste est remontée (clé), on la replace une fois son contenu posé.
++        ref={liste}
++        onScroll={(e) => {
++          if (onglet === 'articles') positionGrille.current = e.nativeEvent.contentOffset.y;
++        }}
++        scrollEventThrottle={200}
++        onContentSizeChange={() => {
++          if (onglet === 'articles' && aReplacer.current) {
++            aReplacer.current = false;
++            liste.current?.scrollToOffset({ offset: positionGrille.current, animated: false });
++          }
++        }}
++        onEndReachedThreshold={0.5}
++        contentContainerStyle={styles.contenu}
++        // C1 — une grille recyclée : peu de vignettes montées à la fois.
++        initialNumToRender={6}
++        windowSize={5}
++        removeClippedSubviews
++      />
++    </SafeAreaView>
++  );
++}
++
++function Retour(props: { readonly l: LibellesVitrine; readonly surRetour: () => void }) {
++  return (
++    <Pressable
++      onPress={props.surRetour}
++      accessibilityRole="button"
++      accessibilityLabel={props.l.retour}
++      style={styles.retour}
++    >
++      <Text style={styles.retourTexte}>‹</Text>
++    </Pressable>
++  );
++}
++
++const styles = StyleSheet.create({
++  page: { flex: 1, backgroundColor: PALETTE.fond },
++  contenu: { paddingBottom: 24 },
++  retour: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
++  retourTexte: { fontSize: 28, color: PALETTE.texte },
++  centre: { alignItems: 'center', gap: 8, padding: 32 },
++  titre: { fontSize: 17, fontWeight: '700', color: PALETTE.texte, textAlign: 'center' },
++  gris: { fontSize: 15, color: PALETTE.texteSecondaire, textAlign: 'center' },
++  bouton: { minHeight: 48, paddingHorizontal: 24, justifyContent: 'center' },
++  boutonTexte: { fontSize: 16, color: PALETTE.texte, textDecorationLine: 'underline' },
++  perime: { padding: 12, backgroundColor: PALETTE.fondBandeau },
++  perimeTexte: { fontSize: 14, color: PALETTE.texte },
++  squelettes: { gap: 16, padding: 16 },
++  squelette: { borderRadius: RAYONS.carte, backgroundColor: PALETTE.fondBandeau },
++  grilleSquelette: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
++  tuileSquelette: { width: '47%', aspectRatio: 1 },
++});
+diff --git a/apps/mobile/src/features/vitrine/hooks/useVitrine.ts b/apps/mobile/src/features/vitrine/hooks/useVitrine.ts
+new file mode 100644
+index 0000000..1d93a43
+--- /dev/null
++++ b/apps/mobile/src/features/vitrine/hooks/useVitrine.ts
+@@ -0,0 +1,214 @@
++/**
++ * F1.11 — les adaptateurs mobiles de la vitrine : le client public, la
++ * vitrine (en-tête + grille paginée), un onglet chargé au premier appui,
++ * la fiche publique.
++ *
++ * Même règle que le catalogue : seule la réponse de la DERNIÈRE lecture
++ * écrit l'état (un « Réessayer » ne se fait pas écraser par une réponse
++ * lente d'avant).
++ */
++import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
++import type { Page, storefront } from '@jp/contracts';
++import type { Language } from '@jp/i18n';
++import { ApiRequestFailed, Offline } from '@jp/identite';
++
++import { useEconomie } from '../../../noyau/EconomieContexte.js';
++import { ClientVitrine } from '../api.js';
++import { ajouterPage, MEMOIRE, MEMOIRE_FICHES } from '../vue.js';
++
++export function useClientVitrine(base: string, language: Language): ClientVitrine {
++  const dataSaver = useEconomie().actif;
++  return useMemo(
++    () => new ClientVitrine({ base, language, dataSaver }),
++    [base, language, dataSaver],
++  );
++}
++
++/** Les états d'un écran public : les quatre du design, plus « introuvable » (404). */
++export type Lecture<T> =
++  | { readonly etat: 'chargement' }
++  | { readonly etat: 'pret'; readonly donnee: T; readonly perimee: boolean }
++  | { readonly etat: 'erreur' }
++  | { readonly etat: 'horsLigne' }
++  | { readonly etat: 'introuvable' };
++
++const echec = (e: unknown): 'horsLigne' | 'introuvable' | 'erreur' =>
++  e instanceof Offline
++    ? 'horsLigne'
++    : e instanceof ApiRequestFailed && e.status === 404
++      ? 'introuvable'
++      : 'erreur';
++
++/**
++ * La vitrine : l'en-tête et la grille, qui s'allonge page après page.
++ * Hors ligne, la dernière vitrine lue de cette boutique (`perimee: true`).
++ */
++export function useVitrine(client: ClientVitrine, ref: string) {
++  const [lecture, setLecture] = useState<Lecture<storefront.StorefrontHeader>>({
++    etat: 'chargement',
++  });
++  const [tuiles, setTuiles] = useState<readonly storefront.StorefrontTile[]>([]);
++  const [suivant, setSuivant] = useState<string | null>(null);
++  const [enSuite, setEnSuite] = useState(false);
++  const [erreurSuite, setErreurSuite] = useState(false);
++  const tour = useRef(0);
++  // Revue — le garde « une page à la fois » est une référence, lue et posée
++  // de façon synchrone : `onEndReached` peut tirer deux fois avant que React
++  // ait redessiné, et un état lu par les deux appels serait encore faux.
++  const enVol = useRef(false);
++
++  const recharger = useCallback(() => {
++    const moi = (tour.current += 1);
++    setLecture({ etat: 'chargement' });
++    client.vitrine(ref).then(
++      (v) => {
++        if (moi !== tour.current) return;
++        MEMOIRE.garder(ref, v);
++        setLecture({ etat: 'pret', donnee: v.header, perimee: false });
++        setTuiles(v.articles.elements);
++        setSuivant(v.articles.curseurSuivant);
++      },
++      (e: unknown) => {
++        if (moi !== tour.current) return;
++        const quoi = echec(e);
++        const ancienne = quoi === 'horsLigne' ? MEMOIRE.retrouver(ref) : null;
++        if (ancienne) {
++          setLecture({ etat: 'pret', donnee: ancienne.header, perimee: true });
++          setTuiles(ancienne.articles.elements);
++          // Pas de page suivante hors ligne : elle échouerait.
++          setSuivant(null);
++        } else {
++          setLecture({ etat: quoi });
++        }
++      },
++    );
++  }, [client, ref]);
++  useEffect(recharger, [recharger]);
++
++  /**
++   * La page suivante, en fin de défilement. Une à la fois. Revue : un échec
++   * est MONTRÉ (« Réessayer » en pied de liste) — `onEndReached` ne se
++   * redéclenche que si la hauteur change, un échec silencieux bloquerait la
++   * grille.
++   */
++  const suite = useCallback(() => {
++    if (!suivant || enVol.current) return;
++    const moi = tour.current;
++    enVol.current = true;
++    setEnSuite(true);
++    setErreurSuite(false);
++    client
++      .articles(ref, suivant)
++      .then(
++        (p) => {
++          if (moi !== tour.current) return;
++          setTuiles((deja) => ajouterPage(deja, p.elements));
++          setSuivant(p.curseurSuivant);
++        },
++        () => moi === tour.current && setErreurSuite(true),
++      )
++      .finally(() => {
++        enVol.current = false;
++        setEnSuite(false);
++      });
++  }, [client, ref, suivant]);
++
++  return {
++    lecture,
++    tuiles,
++    aUneSuite: suivant !== null,
++    enSuite,
++    erreurSuite,
++    suite,
++    recharger,
++  };
++}
++
++/**
++ * Un onglet paginé, chargé au PREMIER appui seulement (design §7 : pas
++ * quatre requêtes à l'ouverture sur un réseau lent). Ensuite gardé.
++ */
++export function useOnglet<T extends { readonly id: string }>(
++  actif: boolean,
++  charger: (curseur?: string) => Promise<Page<T>>,
++) {
++  const [lecture, setLecture] = useState<Lecture<readonly T[]> | null>(null);
++  const [suivant, setSuivant] = useState<string | null>(null);
++  const [erreurSuite, setErreurSuite] = useState(false);
++  const tour = useRef(0);
++  const enVol = useRef(false);
++
++  const recharger = useCallback(() => {
++    const moi = (tour.current += 1);
++    setLecture({ etat: 'chargement' });
++    setErreurSuite(false);
++    charger().then(
++      (p) => {
++        if (moi !== tour.current) return;
++        setLecture({ etat: 'pret', donnee: p.elements, perimee: false });
++        setSuivant(p.curseurSuivant);
++      },
++      (e: unknown) => moi === tour.current && setLecture({ etat: echec(e) }),
++    );
++  }, [charger]);
++
++  useEffect(() => {
++    if (actif && lecture === null) recharger();
++  }, [actif, lecture, recharger]);
++
++  /** Même garde synchrone, même échec montré que la grille (revue). */
++  const suite = useCallback(() => {
++    if (!suivant || enVol.current || lecture?.etat !== 'pret') return;
++    const moi = tour.current;
++    enVol.current = true;
++    setErreurSuite(false);
++    charger(suivant)
++      .then(
++        (p) => {
++          if (moi !== tour.current) return;
++          setLecture((l) =>
++            l?.etat === 'pret'
++              ? { etat: 'pret', donnee: ajouterPage(l.donnee, p.elements), perimee: false }
++              : l,
++          );
++          setSuivant(p.curseurSuivant);
++        },
++        () => moi === tour.current && setErreurSuite(true),
++      )
++      .finally(() => {
++        enVol.current = false;
++      });
++  }, [charger, suivant, lecture?.etat]);
++
++  return {
++    lecture: lecture ?? ({ etat: 'chargement' } as const),
++    erreurSuite,
++    suite,
++    recharger,
++  };
++}
++
++/** La fiche publique d'un article ; hors ligne, la dernière lue (revue, design §4). */
++export function useFiche(client: ClientVitrine, id: string) {
++  const [lecture, setLecture] = useState<Lecture<storefront.ArticlePublic>>({ etat: 'chargement' });
++  const tour = useRef(0);
++  const recharger = useCallback(() => {
++    const moi = (tour.current += 1);
++    setLecture({ etat: 'chargement' });
++    client.fiche(id).then(
++      (f) => {
++        if (moi !== tour.current) return;
++        MEMOIRE_FICHES.garder(f);
++        setLecture({ etat: 'pret', donnee: f, perimee: false });
++      },
++      (e: unknown) => {
++        if (moi !== tour.current) return;
++        const quoi = echec(e);
++        const ancienne = quoi === 'horsLigne' ? MEMOIRE_FICHES.retrouver(id) : null;
++        setLecture(ancienne ? { etat: 'pret', donnee: ancienne, perimee: true } : { etat: quoi });
++      },
++    );
++  }, [client, id]);
++  useEffect(recharger, [recharger]);
++  return { lecture, recharger };
++}
+diff --git a/apps/mobile/src/features/vitrine/index.ts b/apps/mobile/src/features/vitrine/index.ts
+index f65cf8b..d54f870 100644
+--- a/apps/mobile/src/features/vitrine/index.ts
++++ b/apps/mobile/src/features/vitrine/index.ts
+@@ -8,3 +8,24 @@
+ export const DOMAINE = 'vitrine' as const;
+ 
+ export { ClientVitrine, type OptionsVitrine } from './api.js';
++export { LIBELLES_VITRINE, type LibellesVitrine } from './libelles.js';
++export {
++  ajouterPage,
++  colonnes,
++  depuis,
++  initiale,
++  lienVitrine,
++  MEMOIRE,
++  MemoireVitrines,
++  ONGLETS,
++  type Onglet,
++} from './vue.js';
++export {
++  useClientVitrine,
++  useFiche,
++  useOnglet,
++  useVitrine,
++  type Lecture,
++} from './hooks/useVitrine.js';
++export { EcranVitrine } from './ecrans/EcranVitrine.js';
++export { EcranFichePublique } from './ecrans/EcranFichePublique.js';
+diff --git a/apps/mobile/src/features/vitrine/libelles.ts b/apps/mobile/src/features/vitrine/libelles.ts
+new file mode 100644
+index 0000000..bcd0ad3
+--- /dev/null
++++ b/apps/mobile/src/features/vitrine/libelles.ts
+@@ -0,0 +1,178 @@
++/** F1.11 — la microcopie de la vitrine. Source : `docs/design/F1.11-vitrine.md` §6. */
++import type { ScreenLanguage } from '@jp/identite';
++
++export interface LibellesVitrine {
++  readonly onglets: {
++    readonly articles: string;
++    readonly directs: string;
++    readonly avis: string;
++    readonly apropos: string;
++  };
++  /** « {n} avis » */
++  readonly avis: string;
++  readonly aucunAvis: string;
++  readonly abonnes: string;
++  readonly expedition: string;
++  /** « {n} jours » */
++  readonly jours: string;
++  readonly jour: string;
++  readonly nouvelle: string;
++  readonly ventesSuspendues: string;
++  readonly epuise: string;
++  readonly videArticles: string;
++  /** « {boutique} prépare sa collection. » */
++  readonly videArticlesCorps: string;
++  readonly videDirects: string;
++  readonly aVenir: string;
++  readonly replays: string;
++  readonly enDirect: string;
++  readonly videAvis: string;
++  readonly acheteuseJp: string;
++  readonly reponseBoutique: string;
++  /** « Sur JP depuis {mois} » */
++  readonly depuis: string;
++  /** « {n} ventes honorées » */
++  readonly ventesHonorees: string;
++  readonly sansPresentation: string;
++  readonly plusPropose: string;
++  readonly introuvableBoutique: string;
++  readonly introuvableArticle: string;
++  readonly erreur: string;
++  readonly horsLigne: string;
++  readonly pasDeConnexion: string;
++  readonly reessayer: string;
++  readonly voirVitrine: string;
++  readonly partager: string;
++  readonly presentation: string;
++  readonly enregistrer: string;
++  readonly variantes: string;
++  /** « {variante}, épuisée » (lecteur d'écran). */
++  readonly varianteEpuisee: string;
++  readonly retour: string;
++  readonly chargement: string;
++  /** « {n} sur 5 » (lecteur d'écran, note d'un avis ou moyenne). */
++  readonly surCinq: string;
++  /** « Photo {i} sur {n} » */
++  readonly photo: string;
++  /** « Voir la boutique {boutique} » */
++  readonly voirBoutique: string;
++  readonly suiteEchouee: string;
++  readonly mois: readonly string[];
++}
++
++export const LIBELLES_VITRINE: Readonly<Record<ScreenLanguage, LibellesVitrine>> = {
++  fr: {
++    onglets: { articles: 'Articles', directs: 'Directs', avis: 'Avis', apropos: 'À propos' },
++    avis: '{n} avis',
++    aucunAvis: 'Aucun avis',
++    abonnes: 'abonnés',
++    expedition: 'd’expédition',
++    jours: '{n} jours',
++    jour: '1 jour',
++    nouvelle: 'Nouvelle boutique',
++    ventesSuspendues: 'Ventes suspendues pour le moment',
++    epuise: 'Épuisé',
++    videArticles: 'Pas encore d’article en ligne',
++    videArticlesCorps: '{boutique} prépare sa collection.',
++    videDirects: 'Aucun direct pour l’instant',
++    aVenir: 'À venir',
++    replays: 'Replays',
++    enDirect: 'En direct',
++    videAvis: 'Aucun avis pour l’instant',
++    acheteuseJp: 'Acheteuse JP',
++    reponseBoutique: 'Réponse de la boutique',
++    depuis: 'Sur JP depuis {mois}',
++    ventesHonorees: '{n} ventes honorées',
++    sansPresentation: 'Cette boutique ne s’est pas encore présentée.',
++    plusPropose: 'Cet article n’est plus proposé.',
++    introuvableBoutique: 'Cette boutique n’existe plus.',
++    introuvableArticle: 'Cet article n’existe plus.',
++    erreur: 'Impossible d’afficher la boutique',
++    horsLigne: 'Hors ligne — affichage de la dernière visite',
++    pasDeConnexion: 'Pas de connexion',
++    reessayer: 'Réessayer',
++    voirVitrine: 'Voir ma vitrine',
++    partager: 'Partager le lien',
++    presentation: 'Présentation',
++    enregistrer: 'Enregistrer',
++    variantes: 'TAILLE / COULEUR',
++    varianteEpuisee: '{variante}, épuisée',
++    retour: 'Retour',
++    chargement: 'Chargement',
++    surCinq: '{n} sur 5',
++    photo: 'Photo {i} sur {n}',
++    voirBoutique: 'Voir la boutique {boutique}',
++    suiteEchouee: 'La suite n’a pas pu être chargée.',
++    mois: [
++      'janvier',
++      'février',
++      'mars',
++      'avril',
++      'mai',
++      'juin',
++      'juillet',
++      'août',
++      'septembre',
++      'octobre',
++      'novembre',
++      'décembre',
++    ],
++  },
++  mg: {
++    onglets: { articles: 'Entana', directs: 'Mivantana', avis: 'Hevitra', apropos: 'Momba' },
++    avis: 'Hevitra {n}',
++    aucunAvis: 'Tsy misy hevitra',
++    abonnes: 'mpanaraka',
++    expedition: 'handefasana',
++    jours: '{n} andro',
++    jour: '1 andro',
++    nouvelle: 'Fivarotana vaovao',
++    ventesSuspendues: 'Tsy mivarotra aloha',
++    epuise: 'Lany',
++    videArticles: 'Mbola tsy misy entana',
++    videArticlesCorps: 'Manomana ny entany {boutique}.',
++    videDirects: 'Tsy misy mivantana aloha',
++    aVenir: 'Ho avy',
++    replays: 'Averina',
++    enDirect: 'Mivantana',
++    videAvis: 'Tsy misy hevitra aloha',
++    acheteuseJp: 'Mpividy JP',
++    reponseBoutique: 'Valin’ny fivarotana',
++    depuis: 'Ao amin’ny JP hatramin’ny {mois}',
++    ventesHonorees: 'Varotra {n} vita',
++    sansPresentation: 'Mbola tsy nampahafantatra ny tenany.',
++    plusPropose: 'Tsy amidy intsony ity.',
++    introuvableBoutique: 'Tsy misy intsony ity fivarotana ity.',
++    introuvableArticle: 'Tsy misy intsony ity entana ity.',
++    erreur: 'Tsy hita ny fivarotana',
++    horsLigne: 'Tsy misy tambajotra — ny farany hita',
++    pasDeConnexion: 'Tsy misy tambajotra',
++    reessayer: 'Andramo indray',
++    voirVitrine: 'Jereo ny fivarotako',
++    partager: 'Zarao ny rohy',
++    presentation: 'Fampahafantarana',
++    enregistrer: 'Tehirizo',
++    variantes: 'HABE / LOKO',
++    varianteEpuisee: '{variante}, lany',
++    retour: 'Hiverina',
++    chargement: 'Mandefa',
++    surCinq: '{n} amin’ny 5',
++    photo: 'Sary {i} amin’ny {n}',
++    voirBoutique: 'Jereo ny fivarotana {boutique}',
++    suiteEchouee: 'Tsy tonga ny tohiny.',
++    mois: [
++      'janoary',
++      'febroary',
++      'martsa',
++      'aprily',
++      'mey',
++      'jona',
++      'jolay',
++      'aogositra',
++      'septambra',
++      'oktobra',
++      'novambra',
++      'desambra',
++    ],
++  },
++};
+diff --git a/apps/mobile/src/features/vitrine/vitrine.test.ts b/apps/mobile/src/features/vitrine/vitrine.test.ts
+new file mode 100644
+index 0000000..fabb09f
+--- /dev/null
++++ b/apps/mobile/src/features/vitrine/vitrine.test.ts
+@@ -0,0 +1,137 @@
++/** F1.11 — la vitrine côté écran : libellés, chiffres, mémoire, client public. */
++import { describe, expect, it } from 'vitest';
++import type { storefront } from '@jp/contracts';
++
++import { ClientVitrine } from './api.js';
++import { LIBELLES_VITRINE } from './libelles.js';
++import {
++  ajouterPage,
++  colonnes,
++  depuis,
++  initiale,
++  lienVitrine,
++  MemoireFiches,
++  MemoireVitrines,
++  uneDecimale,
++} from './vue.js';
++
++const fr = LIBELLES_VITRINE.fr;
++
++const entete = (o: Partial<storefront.StorefrontHeader> = {}): storefront.StorefrontHeader => ({
++  boutique: { id: 'b1', nom: 'Miora', slug: 'miora', logoUrl: null, verifiee: true },
++  description: null,
++  createdAt: '2026-09-12T10:00:00.000Z',
++  salesOpen: true,
++  trustScore: null,
++  salesCount: 0,
++  rating: { average: null, count: 0 },
++  followersCount: 1240,
++  averageShippingDelayH: 40,
++  ...o,
++});
++
++describe('F1.11 — libellés', () => {
++  it('le malgache a toutes les clés du français, et douze mois', () => {
++    const cles = (l: object) => Object.keys(l).sort();
++    expect(cles(LIBELLES_VITRINE.mg)).toEqual(cles(fr));
++    expect(cles(LIBELLES_VITRINE.mg.onglets)).toEqual(cles(fr.onglets));
++    expect(LIBELLES_VITRINE.mg.mois).toHaveLength(12);
++  });
++});
++
++describe('F1.11 — l’en-tête (design §1, RV-7)', () => {
++  it('sans vente ni avis : « Nouvelle boutique », jamais un score de 0', () => {
++    const [note, abonnes, delai] = colonnes(fr, entete());
++    expect(note).toMatchObject({ valeur: '—', legende: 'Nouvelle boutique' });
++    expect(abonnes?.valeur).toMatch(/^1\s?240$/);
++    expect(delai).toMatchObject({ valeur: '2 jours', legende: 'd’expédition' });
++  });
++
++  it('avec des avis : la moyenne à la virgule, le nombre ; un jour au singulier', () => {
++    const [note, , delai] = colonnes(
++      fr,
++      entete({ rating: { average: 4.8, count: 126 }, averageShippingDelayH: 5 }),
++    );
++    expect(note).toEqual({ valeur: '4,8 ★', legende: '126 avis', lu: '4,8 sur 5, 126 avis' });
++    expect(delai?.valeur).toBe('1 jour');
++    expect(colonnes(fr, entete({ averageShippingDelayH: null }))[2]?.valeur).toBe('—');
++  });
++
++  it('« Sur JP depuis septembre 2026 » ; l’initiale sans accent ; le lien lisible', () => {
++    expect(depuis(fr, '2026-09-12T10:00:00.000Z')).toBe('Sur JP depuis septembre 2026');
++    expect(initiale('  éclat de Tana')).toBe('E');
++    expect(initiale('***')).toBe('J');
++    expect(lienVitrine('miora-boutique')).toBe('https://jp.mg/b/miora-boutique');
++  });
++});
++
++describe('F1.11 — mémoire et pages', () => {
++  const v = (id: string, slug: string): storefront.Storefront => ({
++    header: entete({ boutique: { id, nom: 'M', slug, logoUrl: null, verifiee: false } }),
++    articles: { elements: [], curseurSuivant: null },
++  });
++
++  it('hors ligne : retrouvée par l’identifiant comme par le slug ; bornée', () => {
++    const m = new MemoireVitrines(2);
++    m.garder('miora', v('b1', 'miora'));
++    expect(m.retrouver('b1')?.header.boutique.slug).toBe('miora');
++    m.garder('b2', v('b2', 'deux'));
++    m.garder('b3', v('b3', 'trois'));
++    m.garder('b4', v('b4', 'quatre'));
++    expect(m.retrouver('miora')).toBeNull();
++    expect(m.retrouver('quatre')).not.toBeNull();
++  });
++
++  it('revue — une vitrine relue repasse en tête : ses deux adresses survivent', () => {
++    const m = new MemoireVitrines(2);
++    m.garder('miora', v('b1', 'miora'));
++    m.garder('b2', v('b2', 'deux'));
++    m.garder('b1', v('b1', 'miora'));
++    m.garder('b3', v('b3', 'trois'));
++    m.garder('b4', v('b4', 'quatre'));
++    // Trois adresses au plus par boutique (demandée, identifiant, slug) :
++    // la plus ancienne sortie est « deux », pas « miora » relue entre-temps.
++    expect(m.retrouver('miora')).not.toBeNull();
++    expect(m.retrouver('b1')).not.toBeNull();
++    expect(m.retrouver('deux')).toBeNull();
++  });
++
++  it('revue — les fiches hors ligne : bornées, la plus ancienne sort', () => {
++    const m = new MemoireFiches(1);
++    const f = (id: string) => ({ id }) as never;
++    m.garder(f('a'));
++    m.garder(f('b'));
++    expect(m.retrouver('a')).toBeNull();
++    expect(m.retrouver('b')).not.toBeNull();
++  });
++
++  it('une décimale à la virgule, sans flottant affiché', () => {
++    expect(uneDecimale(4.25)).toBe('4,3');
++    expect(uneDecimale(5)).toBe('5,0');
++  });
++
++  it('une page relue n’ajoute pas de doublon', () => {
++    const a = [{ id: '1' }, { id: '2' }];
++    expect(ajouterPage(a, [{ id: '2' }, { id: '3' }]).map((x) => x.id)).toEqual(['1', '2', '3']);
++  });
++});
++
++describe('F1.11 — ClientVitrine', () => {
++  it('n’envoie aucun jeton ni session : la réponse est la même pour tout le monde', async () => {
++    const appels: RequestInit[] = [];
++    const f = (async (_u: string, init: RequestInit) => {
++      appels.push(init);
++      return new Response(JSON.stringify({ elements: [], curseurSuivant: null }), { status: 200 });
++    }) as unknown as typeof fetch;
++    const urls: string[] = [];
++    const g = (async (u: string, init: RequestInit) => {
++      urls.push(u);
++      return f(u, init);
++    }) as unknown as typeof fetch;
++    await new ClientVitrine({ base: 'https://api', fetch: g }).avis('miora', 'abc');
++    const h = appels[0]!.headers as Record<string, string>;
++    expect(h['Authorization']).toBeUndefined();
++    expect(h['X-Guest-Session']).toBeUndefined();
++    expect(urls[0]).toBe('https://api/boutiques/miora/avis?curseur=abc');
++  });
++});
+diff --git a/apps/mobile/src/features/vitrine/vue.ts b/apps/mobile/src/features/vitrine/vue.ts
+new file mode 100644
+index 0000000..f93cb82
+--- /dev/null
++++ b/apps/mobile/src/features/vitrine/vue.ts
+@@ -0,0 +1,145 @@
++/**
++ * F1.11 — la vitrine vue de l'écran : ce qui se calcule sans React, éprouvé
++ * à part (`vitrine.test.ts`).
++ */
++import { storefront } from '@jp/contracts';
++import { formatBare, ariary } from '@jp/money';
++
++import type { LibellesVitrine } from './libelles.js';
++
++/** Le lien public d'une vitrine, celui qu'on partage (design §5). */
++export const BASE_PUBLIQUE = 'https://jp.mg';
++export const lienVitrine = (slug: string) => `${BASE_PUBLIQUE}/b/${encodeURIComponent(slug)}`;
++
++/** « 1 240 » : le groupement des milliers, comme les prix. */
++export const nombre = (n: number) => formatBare(ariary(n));
++
++/** « 4,8 » : une décimale, à la virgule, sans flottant affiché (4.8 → 48 dixièmes). */
++export function uneDecimale(x: number): string {
++  const dixiemes = Math.round(x * 10);
++  return `${Math.trunc(dixiemes / 10)},${Math.abs(dixiemes % 10)}`;
++}
++
++/** Une colonne de chiffres de l'en-tête : la valeur en gros, la légende dessous. */
++export interface Colonne {
++  readonly valeur: string;
++  readonly legende: string;
++  /** Revue — ce que lit le lecteur d'écran (« 4,8 sur 5 », pas « étoile noire »). */
++  readonly lu: string;
++}
++
++/**
++ * Design §1 — les trois colonnes : la note (ou « Nouvelle boutique » sans
++ * vente honorée — jamais un score de 0, RV-7), les abonnés, le délai.
++ */
++export function colonnes(l: LibellesVitrine, h: storefront.StorefrontHeader): readonly Colonne[] {
++  const legendeNote =
++    h.rating.count === 0 ? l.aucunAvis : l.avis.replace('{n}', nombre(h.rating.count));
++  const note: Colonne =
++    h.trustScore === null && h.rating.count === 0
++      ? { valeur: '—', legende: l.nouvelle, lu: l.nouvelle }
++      : h.rating.average === null
++        ? { valeur: '—', legende: legendeNote, lu: legendeNote }
++        : {
++            valeur: `${uneDecimale(h.rating.average)} ★`,
++            legende: legendeNote,
++            lu: `${l.surCinq.replace('{n}', uneDecimale(h.rating.average))}, ${legendeNote}`,
++          };
++  const jours =
++    h.averageShippingDelayH === null ? null : storefront.delaiEnJours(h.averageShippingDelayH);
++  const delai = jours === null ? '—' : jours === 1 ? l.jour : l.jours.replace('{n}', String(jours));
++  const abonnes = nombre(h.followersCount);
++  return [
++    note,
++    { valeur: abonnes, legende: l.abonnes, lu: `${abonnes} ${l.abonnes}` },
++    { valeur: delai, legende: l.expedition, lu: `${delai} ${l.expedition}` },
++  ];
++}
++
++/** « Sur JP depuis septembre 2026 » — sans `Intl` (absent de certains Hermes). */
++export function depuis(l: LibellesVitrine, iso: string): string {
++  const d = new Date(iso);
++  return l.depuis.replace('{mois}', `${l.mois[d.getUTCMonth()] ?? ''} ${d.getUTCFullYear()}`);
++}
++
++/** L'initiale du logo absent : la première lettre ou le premier chiffre du nom. */
++export function initiale(nom: string): string {
++  const c = [...nom.normalize('NFD').replace(/[̀-ͯ]/g, '')].find((x) => /[\p{L}\p{N}]/u.test(x));
++  return (c ?? 'J').toUpperCase();
++}
++
++/** Les onglets, dans l'ordre (design §2). */
++export const ONGLETS = ['articles', 'directs', 'avis', 'apropos'] as const;
++export type Onglet = (typeof ONGLETS)[number];
++
++/**
++ * Design §4 — hors ligne, la dernière vitrine lue. Une mémoire de l'écran,
++ * bornée : on garde les dix dernières boutiques, la plus ancienne sort.
++ * *Écarté* : le disque — une vitrine vieillit vite (prix, épuisé), et un
++ * affichage périmé reste marqué comme tel.
++ */
++export class MemoireVitrines {
++  private readonly lues = new Map<string, storefront.Storefront>();
++
++  constructor(private readonly max = 10) {}
++
++  garder(ref: string, v: storefront.Storefront): void {
++    // Revue — chaque adresse (celle demandée, l'identifiant, le slug) est
++    // retirée puis remise : une `Map` garde l'ordre d'insertion, et une
++    // clé seulement réécrite ne passerait pas en fin de liste.
++    for (const cle of new Set([ref, v.header.boutique.id, v.header.boutique.slug])) {
++      this.lues.delete(cle);
++      this.lues.set(cle, v);
++    }
++    while (this.lues.size > this.max * 3) {
++      const plusAncienne = this.lues.keys().next().value;
++      if (plusAncienne === undefined) break;
++      this.lues.delete(plusAncienne);
++    }
++  }
++
++  retrouver(ref: string): storefront.Storefront | null {
++    return this.lues.get(ref) ?? null;
++  }
++}
++
++/**
++ * Revue — la même mémoire pour les fiches (design §4 : « idem » hors ligne).
++ * Bornée à cinquante ; la plus ancienne sort.
++ */
++export class MemoireFiches {
++  private readonly lues = new Map<string, storefront.ArticlePublic>();
++
++  constructor(private readonly max = 50) {}
++
++  garder(f: storefront.ArticlePublic): void {
++    this.lues.delete(f.id);
++    this.lues.set(f.id, f);
++    while (this.lues.size > this.max) {
++      const plusAncienne = this.lues.keys().next().value;
++      if (plusAncienne === undefined) break;
++      this.lues.delete(plusAncienne);
++    }
++  }
++
++  retrouver(id: string): storefront.ArticlePublic | null {
++    return this.lues.get(id.toLowerCase()) ?? this.lues.get(id) ?? null;
++  }
++}
++
++export const MEMOIRE_FICHES = new MemoireFiches();
++
++/** Une mémoire pour toute l'application : l'écran se démonte, elle reste. */
++export const MEMOIRE = new MemoireVitrines();
++
++/**
++ * Ajoute une page à la grille déjà affichée, sans doublon : une page relue
++ * après un « Réessayer » ne répète pas ses vignettes.
++ */
++export function ajouterPage<T extends { readonly id: string }>(
++  deja: readonly T[],
++  page: readonly T[],
++): readonly T[] {
++  const vus = new Set(deja.map((x) => x.id));
++  return [...deja, ...page.filter((x) => !vus.has(x.id))];
++}
+diff --git a/docs/specs/F1.11-vitrine.md b/docs/specs/F1.11-vitrine.md
+index d2e2f96..ee55af1 100644
+--- a/docs/specs/F1.11-vitrine.md
++++ b/docs/specs/F1.11-vitrine.md
+@@ -194,3 +194,54 @@ visite), « Voir ma vitrine » et « Partager le lien » côté vendeuse.
+ - `boutique.ouvrir` : un nom en forme d'uuid reçoit un slug préfixé `b-`.
+ - Tests : `test/vitrine.test.ts` (14) ; la liste des routes ouvertes du
+   catalogue (`etats-article.test.ts`) s'allonge des cinq routes publiques.
++
++**Frontend (#68).** Mobile.
++- `features/vitrine` : `vue.ts` (pur — `colonnes` de l'en-tête, « Nouvelle
++  boutique » sans vente ni avis, `uneDecimale` sans flottant affiché,
++  `depuis` sans `Intl`, `initiale`, `lienVitrine`, `MemoireVitrines` des dix
++  dernières vitrines pour le hors-ligne, `ajouterPage` sans doublon) ;
++  `useVitrine` (en-tête + grille paginée, dernière lecture seule écrite,
++  vitrine périmée affichée hors ligne), `useOnglet` (chargé au premier
++  appui), `useFiche` ; `EnteteBoutique`, `VignetteArticle` (`list`, `thumb`
++  en économie de données ; épuisée atténuée), `OngletsVitrine`, contenus
++  Directs / Avis / À propos ; `EcranVitrine` (une seule liste : en-tête et
++  onglets en tête, grille à deux colonnes recyclée), `EcranFichePublique`
++  (photos `detail`, variantes épuisées barrées).
++- Routes `/b/[ref]` et `/article/[id]`, sans session.
++- Vendeuse : « Voir ma vitrine », « Partager le lien », « Présentation »
++  sur l'écran boutique ; `EcranPresentation` (`/boutique/presentation`,
++  500 caractères, compteur) ; `ClientCatalogue.fixerPresentation`.
++- Tests : `features/vitrine/vitrine.test.ts` (7).
++
++## 7. Revue
++
++Relecture du diff (agent `reviewer`). Aucun bloquant ; sept points à
++corriger, tous traités :
++
++| Constat | Correction |
++|---|---|
++| `cache-control: public` posé avant la lecture : une 404 ou une 500 partait en cache partagé 30 s | l'en-tête est posé après (`publique(reply, corps)`) ; test : une 404 n'est pas `public` |
++| Curseur forgé au 31 février ou en l'an 0000 : V8 l'accepte, Postgres non → 500 | aller-retour exact de la date et année ≥ 2020 exigés ; tests |
++| Débit par adresse IP brute (IPv6 : un abonné en tire des milliards) | par réseau (`reseauIp`, /64), déplacée de l'identité vers `plateforme/debit.ts` ; test du 429 |
++| Page suivante partie deux fois (garde en état), échec avalé et grille bloquée | garde synchrone (`useRef`) ; échec montré en pied de liste avec « Réessayer » ; même chose dans `useOnglet` |
++| Défiler « À propos » chargeait les directs | table exhaustive `Record<Onglet, …>` |
++| « Présentation » ouverte vide après un échec de lecture : « Enregistrer » effaçait le texte | l'éditeur ne s'ouvre qu'avec le texte lu ; sinon erreur et « Réessayer » ; bandeau hors ligne réel |
++| Fiche hors ligne sans dernière lecture (design §4) | `MemoireFiches` (cinquante), affichée périmée |
++
++Suggestions retenues : borne du curseur écrite seulement quand il y en a une
++(`Prisma.sql` / `Prisma.empty`, l'index sert aussi les pages suivantes) ;
++URL `https` bien formée seulement ; boutiques existantes au slug en forme
++d'uuid préfixées par la migration avant le `CHECK` ; forme d'uuid écrite une
++fois (`catalogue/uuid.ts`) ; position de la grille gardée d'un onglet à
++l'autre, indicateur de page en cours ; `key={ref}` sur la vitrine ; `list`
++au lieu de `detail` en économie de données sur la fiche ; lecteur d'écran
++(« 4,8 sur 5 », note d'un avis traduite, « Chargement », lien de la
++boutique nommé, « Photo 1 sur 4 ») et compteur de photos ; mémoire des
++vitrines replacée en fin à chaque lecture ; boutons de la vendeuse typés.
++Tests ajoutés : 404 des onglets, pagination des replays, jeton invalide sur
++une route publique, plafond de lecture.
++
++**Laissé ouvert.** Réseaux mobiles partagés (CGNAT) : 300 lectures par
++minute et par réseau peuvent gêner un partage massif — à revoir sur mesure ;
++l'identifiant de corrélation est servi tel quel depuis un cache partagé ;
++libellés malgaches à relire ; déployer l'API avant le mobile.
+-- 
+2.43.0
+

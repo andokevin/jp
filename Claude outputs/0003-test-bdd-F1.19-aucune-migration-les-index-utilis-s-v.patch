@@ -1,0 +1,95 @@
+From 07059eed69967d4e73df3b885e988b511dea4bda Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 20:42:59 +0300
+Subject: [PATCH 3/6] =?UTF-8?q?test(bdd):=20F1.19=20=E2=80=94=20aucune=20m?=
+ =?UTF-8?q?igration,=20les=20index=20utilis=C3=A9s=20v=C3=A9rifi=C3=A9s=20?=
+ =?UTF-8?q?(#89)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- le chiffre par origine lit order_line (shop_id, created_at), le
+  bandeau de direct live_stream (shop_id, scheduled_start_at) : ils
+  existent depuis le schéma complet ;
+- test par les colonnes et non par le nom (écarté : les noms, qui datent
+  de l'étape française et changeront).
+
+Closes #89
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/bdd-vitrine-catalogue.md           |  6 ++++
+ .../api/test/vitrine-catalogue-schema.test.ts | 33 +++++++++++++++++++
+ docs/specs/F1.19-vitrine-catalogue-dabord.md  |  5 +++
+ 3 files changed, 44 insertions(+)
+ create mode 100644 .changeset/bdd-vitrine-catalogue.md
+ create mode 100644 apps/api/test/vitrine-catalogue-schema.test.ts
+
+diff --git a/.changeset/bdd-vitrine-catalogue.md b/.changeset/bdd-vitrine-catalogue.md
+new file mode 100644
+index 0000000..d203d41
+--- /dev/null
++++ b/.changeset/bdd-vitrine-catalogue.md
+@@ -0,0 +1,6 @@
++---
++---
++
++# F1.19 — base
++
++Issue #89. Aucune migration ; les index utilisés sont vérifiés par un test.
+diff --git a/apps/api/test/vitrine-catalogue-schema.test.ts b/apps/api/test/vitrine-catalogue-schema.test.ts
+new file mode 100644
+index 0000000..761fbf0
+--- /dev/null
++++ b/apps/api/test/vitrine-catalogue-schema.test.ts
+@@ -0,0 +1,33 @@
++/** F1.19 (D5) — pas de migration : les index dont la vitrine et le tableau de bord dépendent existent. */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++
++let base: BaseDeTest;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++});
++
++afterAll(async () => {
++  await base?.arreter();
++});
++
++// Par les colonnes, pas par le nom : les noms datent de l'étape française
++// (`ligne_commande_…`), une migration de renommage ne doit pas casser ce test.
++const indexSur = async (table: string, colonnes: string) => {
++  const { rows } = await base.proprietaire.query<{ indexdef: string }>(
++    `SELECT indexdef FROM pg_indexes WHERE tablename = $1`,
++    [table],
++  );
++  return rows.some((r) => r.indexdef.includes(`(${colonnes})`));
++};
++
++describe('F1.19 — les index en place', () => {
++  it('RC-4 — le chiffre par boutique et par date : order_line (shop_id, created_at)', async () => {
++    expect(await indexSur('order_line', 'shop_id, created_at')).toBe(true);
++  });
++
++  it('RC-1, RC-2 — le direct en cours et le prochain : live_stream (shop_id, scheduled_start_at)', async () => {
++    expect(await indexSur('live_stream', 'shop_id, scheduled_start_at')).toBe(true);
++  });
++});
+diff --git a/docs/specs/F1.19-vitrine-catalogue-dabord.md b/docs/specs/F1.19-vitrine-catalogue-dabord.md
+index b027c43..71844b9 100644
+--- a/docs/specs/F1.19-vitrine-catalogue-dabord.md
++++ b/docs/specs/F1.19-vitrine-catalogue-dabord.md
+@@ -111,3 +111,8 @@ partHorsDirect(origines) → pour mille | null
+ pur et éprouvé dès ici (`echapper`, `resume`, `rendreApercu`) :
+ `test/apercu.test.ts` (3). `catalogue/tableau-de-bord.ts` (`lire`,
+ `STATUTS_VENDUS`) : signature.
++
++**Base (#89).** Aucune migration (D5) : les index existent,
++`order_line (shop_id, created_at)` et `live_stream (shop_id,
++scheduled_start_at)`. `test/vitrine-catalogue-schema.test.ts` (2) les
++vérifie par leurs colonnes — leurs noms datent de l'étape française.
+-- 
+2.43.0
+

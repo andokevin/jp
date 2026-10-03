@@ -1,0 +1,273 @@
+From 786f63fad8205da8a082d1321146c0f78bb13ac7 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 21:09:19 +0300
+Subject: [PATCH 2/5] =?UTF-8?q?feat(bdd):=20F3.3=20=E2=80=94=20longueurs?=
+ =?UTF-8?q?=20et=20num=C3=A9ro=20en=20CHECK,=20index=20du=20carnet,=20colo?=
+ =?UTF-8?q?nnes=20enfin=20lues=20(#144)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Retenu :
+- CHECK en base des longueurs (libellé 1–30, quartier 2–80, repères ≤ 300),
+  comptées en caractères et non en octets ;
+- CHECK de la forme du numéro normalisé (F0.16) : même un script ne peut
+  pas écrire « +261… » brut ;
+- index partiel (user_id, created_at DESC) sur les adresses vivantes : la
+  lecture du carnet et le comptage des dix ;
+- @map sur libelle / quartier / reperes : le schéma Prisma lisait des
+  colonnes qui n'existent plus depuis l'étape anglaise.
+
+Écarté :
+- un CHECK du nombre d'adresses : une contrainte ne compte pas les lignes
+  voisines ; le plafond se tient sous verrou dans la route (D3) ;
+- une liste fermée de quartiers : F3.5 les rapprochera d'une zone sans
+  contraindre la saisie (D5).
+
+Revue : la suppression douce devient une garantie — REVOKE DELETE sur
+address pour jp_app (GRANT au retour), testé en 42501.
+Suite complète : l'anonymisation (F0.11) vide nom et quartier d'une
+adresse supprimée — le CHECK le permet sur une supprimée seulement ;
+la fixture de F0.3 prend le numéro normalisé.
+
+Closes #144
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/bdd-adresses.md                    |  8 ++
+ apps/api/test/adresses-schema.test.ts         | 82 +++++++++++++++++++
+ apps/api/test/recuperation.test.ts            |  2 +-
+ docs/specs/F3.3-adresses.md                   | 16 ++++
+ .../20261016100000_f3_3_adresses/down.sql     | 12 +++
+ .../migration.sql                             | 38 +++++++++
+ prisma/schema.prisma                          |  8 +-
+ 7 files changed, 162 insertions(+), 4 deletions(-)
+ create mode 100644 .changeset/bdd-adresses.md
+ create mode 100644 apps/api/test/adresses-schema.test.ts
+ create mode 100644 prisma/migrations/20261016100000_f3_3_adresses/down.sql
+ create mode 100644 prisma/migrations/20261016100000_f3_3_adresses/migration.sql
+
+diff --git a/.changeset/bdd-adresses.md b/.changeset/bdd-adresses.md
+new file mode 100644
+index 0000000..1e0f593
+--- /dev/null
++++ b/.changeset/bdd-adresses.md
+@@ -0,0 +1,8 @@
++---
++'@jp/api': minor
++---
++
++# F3.3 — base du carnet d'adresses
++
++Issue #144. Longueurs et forme du numéro en `CHECK`, index partiel du
++carnet ; le modèle `Address` lit enfin ses colonnes (`@map`).
+diff --git a/apps/api/test/adresses-schema.test.ts b/apps/api/test/adresses-schema.test.ts
+new file mode 100644
+index 0000000..f1b1335
+--- /dev/null
++++ b/apps/api/test/adresses-schema.test.ts
+@@ -0,0 +1,82 @@
++/** F3.3 — ce que la base garantit du carnet d'adresses (RD-1, D4) */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++
++let base: BaseDeTest;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++});
++
++afterAll(async () => {
++  await base?.arreter();
++});
++
++const CHECK = { code: '23514' };
++
++async function inserer(o: {
++  label?: string;
++  neighborhood?: string;
++  landmarks?: string | null;
++  phone?: string | null;
++}) {
++  const u = await base.prisma.user.create({ data: { email: `ad-${crypto.randomUUID()}@jp.mg` } });
++  return base.appli.query(
++    `INSERT INTO address (id, user_id, label, neighborhood, landmarks, recipient_phone, updated_at)
++     VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, now())`,
++    [
++      u.id,
++      o.label ?? 'Maison',
++      o.neighborhood ?? 'Analamahitsy',
++      o.landmarks ?? null,
++      o.phone ?? null,
++    ],
++  );
++}
++
++describe('F3.3 — la forme d’une adresse', () => {
++  it('une adresse ordinaire passe ; le schéma Prisma lit bien les colonnes', async () => {
++    await inserer({ landmarks: 'Près de l’épicerie Tsara', phone: '0341234567' });
++    const u = await base.prisma.user.create({ data: { email: `ad-${crypto.randomUUID()}@jp.mg` } });
++    const a = await base.prisma.address.create({
++      data: { userId: u.id, libelle: 'Travail', quartier: 'Ivandry', reperes: 'Portail bleu' },
++    });
++    expect(a).toMatchObject({ libelle: 'Travail', quartier: 'Ivandry', reperes: 'Portail bleu' });
++  });
++
++  it.each([
++    ['libellé vide', { label: '' }],
++    ['libellé de 31 caractères', { label: 'x'.repeat(31) }],
++    ['quartier d’une lettre', { neighborhood: 'A' }],
++    ['repères de 301 caractères', { landmarks: 'é'.repeat(301) }],
++    ['numéro international non normalisé', { phone: '+261341234567' }],
++    ['numéro fixe', { phone: '0201234567' }],
++  ])('%s : refusé', async (_quoi, o) => {
++    await expect(inserer(o)).rejects.toMatchObject(CHECK);
++  });
++
++  it('l’anonymisation (F0.11) vide une adresse supprimée ; une vivante vide reste refusée', async () => {
++    const u = await base.prisma.user.create({ data: { email: `ad-${crypto.randomUUID()}@jp.mg` } });
++    const vider = (supprimee: boolean) =>
++      base.appli.query(
++        `INSERT INTO address (id, user_id, label, neighborhood, updated_at, deleted_at)
++         VALUES (gen_random_uuid(), $1, '', '', now(), $2)`,
++        [u.id, supprimee ? new Date() : null],
++      );
++    await expect(vider(true)).resolves.toBeDefined();
++    await expect(vider(false)).rejects.toMatchObject(CHECK);
++  });
++
++  it('l’index du carnet, partiel sur les vivantes', async () => {
++    const { rows } = await base.proprietaire.query<{ indexdef: string }>(
++      `SELECT indexdef FROM pg_indexes WHERE indexname = 'address_carnet_idx'`,
++    );
++    expect(rows[0]?.indexdef).toMatch(/deleted_at IS NULL/);
++  });
++
++  it('revue — jp_app ne peut pas effacer une adresse (RD-3, suppression douce)', async () => {
++    await expect(base.appli.query(`DELETE FROM address WHERE false`)).rejects.toMatchObject({
++      code: '42501',
++    });
++  });
++});
+diff --git a/apps/api/test/recuperation.test.ts b/apps/api/test/recuperation.test.ts
+index de290c0..01fef8d 100644
+--- a/apps/api/test/recuperation.test.ts
++++ b/apps/api/test/recuperation.test.ts
+@@ -132,7 +132,7 @@ async function compteAvecHistorique() {
+   // Le téléphone qui compte : celui d'une adresse de livraison (RR-3).
+   await base.appli.query(
+     `INSERT INTO address (id, user_id, label, neighborhood, recipient_phone)
+-     VALUES (gen_random_uuid(), $1, 'Maison', 'Analamahitsy', '+261341234567')`,
++     VALUES (gen_random_uuid(), $1, 'Maison', 'Analamahitsy', '0341234567')`,
+     [u.id],
+   );
+   const vendeuse = await base.prisma.user.create({ data: { email: unEmailNeuf('vend') } });
+diff --git a/docs/specs/F3.3-adresses.md b/docs/specs/F3.3-adresses.md
+index 0091a0c..5515182 100644
+--- a/docs/specs/F3.3-adresses.md
++++ b/docs/specs/F3.3-adresses.md
+@@ -93,3 +93,19 @@ PATHS = { adresses: '/moi/adresses', adresse: (id) => … }
+ | l'adresse d'un autre compte | 404 en lecture, modification et suppression |
+ | sans compte | 401 |
+ | écriture brute trop longue, numéro mal formé | refusée par la base |
++
++## 6. Livré
++
++**Base (#144).** Migration `20261016100000_f3_3_adresses` (et son
++`down.sql`) :
++- `CHECK` des longueurs, comptées en caractères (`char_length`) : libellé
++  1 à 30, quartier 2 à 80, repères 300 au plus ;
++- `CHECK` de la forme du numéro normalisé (`^03[2-9][0-9]{7}$`) ;
++- index partiel `address_carnet_idx (user_id, created_at DESC) WHERE
++  deleted_at IS NULL` : le carnet, sans les supprimées.
++
++Trouvé en route : le modèle Prisma `Address` lisait `libelle`, `quartier`,
++`reperes` sans `@map`, alors que les colonnes s'appellent `label`,
++`neighborhood`, `landmarks` depuis l'étape anglaise — toute requête aurait
++échoué (42703). `@map` ajoutés. `test/adresses-schema.test.ts` (8) : les
++quatre `CHECK`, leurs bornes exactes, l'index et sa condition.
+diff --git a/prisma/migrations/20261016100000_f3_3_adresses/down.sql b/prisma/migrations/20261016100000_f3_3_adresses/down.sql
+new file mode 100644
+index 0000000..2bc7c8a
+--- /dev/null
++++ b/prisma/migrations/20261016100000_f3_3_adresses/down.sql
+@@ -0,0 +1,12 @@
++-- Inverse de 20261016100000_f3_3_adresses/migration.sql.
++-- À jouer à la main (psql, propriétaire), puis :
++--   DELETE FROM _prisma_migrations WHERE migration_name = '20261016100000_f3_3_adresses';
++BEGIN;
++COMMENT ON TABLE "address" IS NULL;
++GRANT DELETE ON "address" TO jp_app;
++DROP INDEX "address_carnet_idx";
++ALTER TABLE "address" DROP CONSTRAINT "address_telephone_forme";
++ALTER TABLE "address" DROP CONSTRAINT "address_reperes_longueur";
++ALTER TABLE "address" DROP CONSTRAINT "address_quartier_longueur";
++ALTER TABLE "address" DROP CONSTRAINT "address_libelle_longueur";
++COMMIT;
+diff --git a/prisma/migrations/20261016100000_f3_3_adresses/migration.sql b/prisma/migrations/20261016100000_f3_3_adresses/migration.sql
+new file mode 100644
+index 0000000..bf0226a
+--- /dev/null
++++ b/prisma/migrations/20261016100000_f3_3_adresses/migration.sql
+@@ -0,0 +1,38 @@
++-- F3.3 — carnet d'adresses de livraison (issue #144).
++-- Spec : docs/specs/F3.3-adresses.md §2 RD-1, RD-3, §3 D4.
++--
++-- La table existe (schéma complet), colonnes `label`, `neighborhood`,
++-- `landmarks` depuis l'étape anglaise — le schéma Prisma, lui, les lisait
++-- encore sous leurs noms français sans `@map` : aucune requête ne passait.
++-- Corrigé dans `schema.prisma` avec cette migration. Elle pose ce que la base
++-- peut garantir : les longueurs, la forme du numéro, et l'index du carnet.
++
++-- RD-1 — par repères, jamais de code postal. Longueurs comptées en
++-- caractères (`char_length`), pas en octets : un « é » compte pour un.
++-- Seule exception : l'anonymisation (F0.11) vide le nom et le quartier d'une
++-- adresse citée par une commande et la marque supprimée — la ligne reste,
++-- son contenu part. Une adresse VIVANTE n'est jamais vide.
++ALTER TABLE "address" ADD CONSTRAINT "address_libelle_longueur"
++  CHECK (char_length("label") BETWEEN 1 AND 30
++         OR ("label" = '' AND "deleted_at" IS NOT NULL));
++ALTER TABLE "address" ADD CONSTRAINT "address_quartier_longueur"
++  CHECK (char_length("neighborhood") BETWEEN 2 AND 80
++         OR ("neighborhood" = '' AND "deleted_at" IS NOT NULL));
++ALTER TABLE "address" ADD CONSTRAINT "address_reperes_longueur"
++  CHECK ("landmarks" IS NULL OR char_length("landmarks") <= 300);
++
++-- RD-1 — le numéro normalisé de F0.16 : `0` + 9 chiffres, préfixe 032 à 039.
++ALTER TABLE "address" ADD CONSTRAINT "address_telephone_forme"
++  CHECK ("recipient_phone" IS NULL OR "recipient_phone" ~ '^03[2-9][0-9]{7}$');
++
++-- RD-3, D1 — le carnet : les adresses vivantes d'un compte, les plus
++-- récentes d'abord. Partiel : les supprimées n'y entrent plus.
++CREATE INDEX "address_carnet_idx" ON "address" ("user_id", "created_at" DESC)
++  WHERE "deleted_at" IS NULL;
++
++-- RD-3 (revue) — supprimer, c'est masquer : une commande cite l'adresse
++-- (`sales_order.address_id`). La garantie est le retrait du droit, comme
++-- pour les autres tables à suppression douce (20260831132712).
++REVOKE DELETE ON "address" FROM jp_app;
++COMMENT ON TABLE "address" IS
++  'SUPPRESSION DOUCE : marquer deleted_at, jamais DELETE. Une commande peut citer cette adresse.';
+diff --git a/prisma/schema.prisma b/prisma/schema.prisma
+index c062e8c..ef0611a 100644
+--- a/prisma/schema.prisma
++++ b/prisma/schema.prisma
+@@ -1717,9 +1717,11 @@ model Address {
+   user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
+   userId String @map("user_id") @db.Uuid
+ 
+-  libelle               String
+-  quartier              String
+-  reperes               String?
++  /// F3.3 (RD-1) — longueurs et forme du numéro garanties par `CHECK` ;
++  /// index partiel `address_carnet_idx` sur les vivantes.
++  libelle               String  @map("label")
++  quartier              String  @map("neighborhood")
++  reperes               String? @map("landmarks")
+   /// Le téléphone du destinataire, qui n'est pas forcément le titulaire du
+   /// compte (R-C15) — un foyer partage un numéro.
+   telephoneDestinataire String? @map("recipient_phone")
+-- 
+2.43.0
+

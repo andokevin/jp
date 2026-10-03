@@ -1,0 +1,186 @@
+From 0b6157440de0658694ba0410106354145aba27d5 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 11:05:16 +0300
+Subject: [PATCH 1/6] =?UTF-8?q?docs(spec):=20F1.10=20=E2=80=94=20conceptio?=
+ =?UTF-8?q?n=20de=20la=20r=C3=A9servation=20temporaire=20du=20stock=20(#57?=
+ =?UTF-8?q?)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Retenu :
+- RB1 tenue par un verrou de ligne sur la variante et le CHECK réservé ≤
+  stock ; la base est l'autorité, rien d'autre ne décide ;
+- écarté SERIALIZABLE (suggéré par le mini-plan) : le verrou suffit, et
+  n'oblige pas à rejouer les transactions en conflit ;
+- écarté un compteur Redis décrémenté : il divergerait de la base ;
+- durée lue du réglage à la création, figée dans expires_at ;
+- une réservation par porteur et par variante ; file d'attente quand des
+  pièces réservées peuvent revenir, 409 quand il n'y a rien à attendre ;
+- libérer puis servir la file dans la même transaction ;
+- expiration par un travail (5 s) et à la lecture ; suspension qui fige le
+  temps ; consommation qui sort le stock par un mouvement « sale » ;
+- le client décompte depuis un reste calculé par le serveur, jamais depuis
+  son horloge.
+
+Closes #57
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/conception-reservation.md |   8 ++
+ docs/specs/F1.10-reservation.md      | 127 +++++++++++++++++++++++++++
+ 2 files changed, 135 insertions(+)
+ create mode 100644 .changeset/conception-reservation.md
+ create mode 100644 docs/specs/F1.10-reservation.md
+
+diff --git a/.changeset/conception-reservation.md b/.changeset/conception-reservation.md
+new file mode 100644
+index 0000000..85e23f4
+--- /dev/null
++++ b/.changeset/conception-reservation.md
+@@ -0,0 +1,8 @@
++---
++---
++
++# F1.10 — conception de la réservation du stock
++
++Issue #57. `docs/specs/F1.10-reservation.md` : RB1 sous verrou de ligne,
++file d'attente servie à la libération, expiration par travail et à la
++lecture, suspension, consommation. Aucun code.
+diff --git a/docs/specs/F1.10-reservation.md b/docs/specs/F1.10-reservation.md
+new file mode 100644
+index 0000000..a391bb8
+--- /dev/null
++++ b/docs/specs/F1.10-reservation.md
+@@ -0,0 +1,127 @@
++# F1.10 — Réservation temporaire du stock · spécification
++
++> Fonctionnalité `F1.10` · épique 01. Mini-plan :
++> [plan/EP01-catalogue.md §F1.10](../../plan/EP01-catalogue.md#f110--réservation-temporaire-du-stock).
++> Règles : R-S1 à R-S8, R-H3. **Recette RB1** : jamais de survente. Ce
++> document tient lieu de conception *(issue #57)* ; chaque étape suivante y
++> ajoute sa section « livré ».
++
++## 1. Ce qui existe — et ce qui manque
++
++| Existe | Où |
++|---|---|
++| `reservation (variant, user XOR guest_session, quantity, status, origin, rank, expires_at, suspended_since)`, index partiel des actives par échéance | schéma, F0.10 |
++| `variant.reserved_quantity`, `CHECK` réservé ≥ 0 et ≤ stock — **le dernier filet de RB1** | schéma |
++| Accès `INVITE` (compte **ou** session invitée) | F0.10 |
++| `setting` : `duree_reservation_catalogue_s` = 1800, `duree_reservation_direct_s` = 600 | seed |
++| Le déclencheur des marques d'alerte suit `reserved_quantity` | F1.6 |
++| La file BullMQ `expiration-reservation` (déclarée, non consommée) | S4 |
++
++**Ce qui manque** : tout le moteur — réserver, attendre son tour, expirer,
++annuler, suspendre, consommer.
++
++## 2. Règles
++
++**RR-1 — RB1 : jamais de survente.** Une réservation active n'est posée
++que si `stock − réservé ≥ quantité`, sous `SELECT … FOR UPDATE` de la
++variante ; l'incrément du réservé est dans la même transaction. Le `CHECK`
++réservé ≤ stock refuse le reste, même en cas de bogue.
++
++**RR-2 — La base est l'autorité.** Aucun compteur ailleurs (Redis, client)
++ne décide ; il ne fait qu'afficher.
++
++**RR-3 — Deux durées, un seul moteur** *(R-H3)* : la durée vient de
++`setting` selon l'origine (`catalogue` 30 min, `direct` 10 min), lue **à la
++création** et figée dans `expires_at` : changer le réglage n'affecte pas les
++réservations en cours.
++
++**RR-4 — Une réservation par porteur et par variante.** Réappuyer rend la
++réservation en cours au lieu d'en créer une seconde.
++
++**RR-5 — La file** *(R-S7)* : si rien n'est disponible mais que des pièces
++sont réservées (elles peuvent revenir), la demande entre dans la file
++(`queued`, rang croissant, ordre du serveur). Si le stock physique ne suffit
++pas du tout, 409 `STOCK_INSUFFISANT` : il n'y a rien à attendre.
++
++**RR-6 — Libérer puis servir la file.** Une réservation active qui expire ou
++est annulée rend sa quantité ; dans la même transaction, la file de la
++variante est servie dans l'ordre : chaque demande qui tient devient active,
++avec sa propre durée pleine, et son porteur est prévenu.
++
++**RR-7 — Expiration par deux chemins** : un travail toutes les 5 secondes,
++et une **vérification paresseuse** — toute réservation échue lue ou croisée
++(lecture de la réservation, nouvelle demande sur la variante) est expirée
++sur-le-champ. Le disponible affiché n'est jamais faux entre deux passages.
++
++**RR-8 — Suspension** *(R-S5)* : pendant une attente opérateur de paiement
++ou une coupure, `suspended_since` fige le temps ; à la reprise,
++`expires_at` est repoussé de la durée exacte écoulée. Une réservation
++suspendue n'expire pas.
++
++**RR-9 — Consommer** (appelé par le paiement, F4) : la réservation active
++devient `consumed`, le réservé **et** le stock baissent de la quantité, avec
++un mouvement `sale`. C'est la seule sortie de stock d'une vente.
++
++**RR-10 — Le client ne compte pas le temps.** La réponse porte
++`remainingS` calculé par le serveur ; l'écran décompte depuis la réception
++et se recale à chaque réponse. L'horloge du téléphone n'entre jamais en
++compte.
++
++**RR-11 — Ce qui se réserve** : une variante active d'un article **en
++ligne**, d'une boutique non gelée et non supprimée. Quantité de 1 à 10.
++
++## 3. Décisions techniques
++
++**D1 — Routes** (accès `INVITE`) : `POST /reservations { variantId,
++quantity, origin, liveStreamId? }` (idempotente) → 201 active, 202 en file,
++200 celle qui existait (RR-4), 409 `STOCK_INSUFFISANT { available }` ;
++`GET /reservations/:id` ; `DELETE /reservations/:id` (annuler). Le porteur
++est toujours celui de la requête (compte ou session invitée) ; la
++réservation d'un autre : 404.
++
++**D2 — Le moteur vit dans `stock`** (`reservations.ts`) : `reserver`,
++`annuler`, `expirerEchues`, `suspendre`, `reprendre`, `consommer`, et
++`servirFile` (privée). Toute écriture de `reserved_quantity` passe par lui.
++*Écarté* : un compteur Redis décrémenté (RR-2) ; `SERIALIZABLE` (le mini-plan
++le suggère) — le verrou de ligne suffit à RB1 et n'impose pas de rejouer les
++transactions en conflit.
++
++**D3 — Le rang** est un numéro croissant par variante (`max + 1`, sous le
++verrou de la variante) ; la **position** affichée (« 2ᵉ ») se calcule : le
++nombre de demandes en file plus anciennes, plus un.
++
++**D4 — Le travail `expiration-reservation`**, toutes les 5 secondes :
++réservations actives échues non suspendues, `FOR UPDATE SKIP LOCKED`, par
++lots de 100 ; même chemin que l'expiration paresseuse.
++
++**D5 — Notifications** (in-app, compte seulement — l'invité n'a pas de
++boîte) : « Votre réservation a expiré » à l'expiration ; « C'est pour
++vous » quand la file la rend active.
++
++## 4. Contrat (`packages/contracts/src/reservation.ts`)
++
++```ts
++RESERVATION_QUANTITY_MAX = 10 · RESERVATION_ORIGINS = ['catalogue', 'direct']
++ReservationCreateSchema = { variantId, quantity = 1, origin, liveStreamId? }
++ReservationSchema = { id, variantId, quantity, status, origin,
++                      expiresAt | null, remainingS | null, position | null, suspended }
++etatMinuteur(remainingS, ecouleS, suspendu) → { texte, urgent, fini }
++```
++
++## 5. Tests prévus
++
++| Cas | Attendu |
++|---|---|
++| **RB1** : stock 1, 50 demandes parallèles | 1 active, les autres en file ; réservé = 1 |
++| **RB1 inter-canaux** : direct et catalogue simultanés sur stock 1 | une seule active |
++| somme des réservées actives ≤ stock | vrai sur une suite aléatoire concurrente |
++| écriture fautive `reserved = stock + 1` | refusée par la base |
++| durée : catalogue 30 min, direct 10 min ; réglage modifié après | les en-cours inchangées |
++| même porteur réappuie | 200, la même réservation |
++| stock physique insuffisant | 409, rien en file |
++| expiration par le travail, et paresseuse | stock rendu, file servie dans l'ordre, porteur notifié |
++| annuler | rendue, file servie |
++| suspendre puis reprendre | échéance repoussée de l'écart exact ; pas d'expiration pendant |
++| consommer | `consumed`, stock et réservé baissent, mouvement `sale` |
++| invité | réserve, lit, annule ; ne voit pas la réservation d'un autre |
++| article masqué, boutique gelée, variante archivée | refusé |
+-- 
+2.43.0
+

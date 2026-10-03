@@ -1,0 +1,523 @@
+From 74a41c2cf8fe0e632ffa7ac31501c5adc4c064c5 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Sun, 27 Sep 2026 22:01:45 +0300
+Subject: [PATCH 3/5] =?UTF-8?q?docs(design):=20F0.8=20=E2=80=94=20=C3=A9cr?=
+ =?UTF-8?q?an=20=C2=AB=20Langue=20=C2=BB=20et=20bascule=20de=20connexion?=
+ =?UTF-8?q?=20mobile=20(#538)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Livré par l'agent design.
+
+- Écran « Langue » : deux lignes radio, Malagasy toujours en premier, chaque
+  nom écrit DANS SA langue (quelqu'un qui ne lit pas la langue affichée
+  retrouve la sienne). Le choix s'applique dès l'appui, sans bouton
+  « Enregistrer » : le changement visible est la confirmation, et l'écran
+  ne dépend pas du réseau (RL-6) — l'envoi au compte part derrière.
+- Hors ligne ou envoi échoué : une ligne sombre, pas rouge (la langue a
+  bien changé sur le téléphone), et « Réessayer ».
+- Écran de connexion mobile : une rangée MG / FR de 48 dp au-dessus du
+  wordmark, comme sur le web ; l'actif se dit par la graisse et un
+  soulignement, pas par la couleur seule ; basculer ne perd pas l'étape.
+- Lecteur d'écran : l'annonce est lue dans la NOUVELLE langue.
+
+Closes #538
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/design-langue.md |   8 +
+ docs/design/F0.8-langue.md  | 465 ++++++++++++++++++++++++++++++++++++
+ 2 files changed, 473 insertions(+)
+ create mode 100644 .changeset/design-langue.md
+ create mode 100644 docs/design/F0.8-langue.md
+
+diff --git a/.changeset/design-langue.md b/.changeset/design-langue.md
+new file mode 100644
+index 0000000..dc6c7fd
+--- /dev/null
++++ b/.changeset/design-langue.md
+@@ -0,0 +1,8 @@
++---
++---
++
++# F0.8 — design du choix de langue
++
++Issue #538. `docs/design/F0.8-langue.md` : écran « Langue » à deux lignes radio,
++noms écrits dans leur propre langue, application immédiate sans bouton,
++bascule MG / FR sur l'écran de connexion mobile, microcopie `LANGUAGE_LABELS`.
+diff --git a/docs/design/F0.8-langue.md b/docs/design/F0.8-langue.md
+new file mode 100644
+index 0000000..7c59d72
+--- /dev/null
++++ b/docs/design/F0.8-langue.md
+@@ -0,0 +1,465 @@
++# F0.8 — Choix de la langue malgache / français · design
++
++> Issue #538 · étape `design` de F0.8. **La spec fait foi** :
++> [docs/specs/F0.8-langue.md](../specs/F0.8-langue.md) (règles RL-1 à RL-7,
++> §4 contrat `PUT /moi/langue`, §5 côté client). Ce document fixe ce que le
++> frontend (issue #540) écrit dans `packages/identite` (libellés
++> `LANGUAGE_LABELS`), `apps/mobile/app/langue.tsx` + l'écran « Langue », et la
++> bascule MG / FR de `apps/mobile/src/features/identite/composants/chrome.tsx`.
++>
++> **Ce qui change par rapport au mini-plan**
++> ([plan/EP00-identite.md §F0.8](../../plan/EP00-identite.md#f08--choix-de-la-langue-malgache--français)) :
++> le radio est **à gauche** (composant `LigneRadio` existant, comme « Mon
++> profil ») et non à droite ; la ligne muette **change** quand personne n'est
++> connecté (elle mentirait : il n'y a pas de compte) ; l'écran gagne deux
++> lignes d'état (hors ligne, échec d'envoi) que le prompt ne montrait pas ; et
++> l'écran de connexion **mobile** reçoit la bascule que seul le web avait.
++>
++> Toutes les valeurs sont en **dp**. Aucun jeton nouveau.
++
++---
++
++## 1. Parcours
++
++```
++ Accueil provisoire (connecté)                 Écran de connexion (non connecté)
++   ├─ « Mon compte »                             ┌──────────────────────────────┐
++   ├─ « Mon profil »                             │                    MG  FR    │ ← bascule (§3)
++   └─ « Langue · Fiteny » ──► /langue            │        JP — Je prends        │
++                               │                 │  …                           │
++        appui sur une ligne    │                 └──────────────────────────────┘
++               ▼               ▼                        appui sur MG / FR
++   ┌────────────────────────────────────┐                    │
++   │ 1. l'appareil mémorise (RL-3)      │ ◄──────────────────┘   (pas d'envoi : pas de compte)
++   │ 2. TOUT l'écran change (RL-5)      │
++   │ 3. annonce lecteur d'écran         │
++   │ 4. connecté → PUT /moi/langue      │── hors ligne ──► retenté au retour du réseau (RL-6)
++   │    (en arrière-plan, sans attendre)│── 4xx / 5xx ──► ligne d'échec + « Réessayer »
++   └────────────────────────────────────┘
++```
++
++L'ordre 1 → 2 → 4 est le cœur du design : **l'écran ne dépend jamais du
++réseau** (RL-6). Le choix vaut dès l'appui ; l'envoi au compte suit, sans rien
++bloquer.
++
++---
++
++## 2. L'écran « Langue » (`/langue`)
++
++**But** : choisir la langue de l'application — et, connecté, celle des
++notifications et des factures — en un seul appui.
++
++**Entrée** : un lien sur l'accueil provisoire, sous « Mon compte » et « Mon
++profil », même composant (`Pressable`, `accessibilityRole="link"`, `minHeight`
++48, texte 16 `action` souligné). Son libellé est **`languageEntry`, bilingue** :
++« Langue · Fiteny » en français, « Fiteny · Langue » en malgache. C'est la porte
++de sortie de quelqu'un qui est tombé dans une langue qu'il ne lit pas : elle doit
++se reconnaître dans les deux (D-6).
++
++### Contenu, dans l'ordre vertical
++
++Ossature : `PageVerification` (`verification/composants/cadre.tsx`) — bandeau
++hors ligne au-dessus de tout, retour 48 × 48, titre serif 27 / 34. **Pas de
++`pied`** : il n'y a pas de bouton.
++
++```
++┌────────────────────────────────────────┐
++│ ⌀ Pas de connexion                     │  bandeau (hors ligne seulement)
++│ ‹                                      │  retour 48 × 48
++│ Langue                                 │  titre, header
++│                                        │  SPACING.l 24
++│ (●) Malagasy                           │  LigneRadio 56, choisie : disque + 700
++│ ────────────────────────────────────── │  filet hairline border
++│ ( ) Français                           │  LigneRadio 56
++│ ────────────────────────────────────── │
++│                                        │  SPACING.m 16
++│ Appliqué sur ce téléphone. Votre       │  ligne d'état (hors ligne / échec seulement)
++│ compte sera mis à jour au retour…      │
++│                                        │  SPACING.s 8
++│ Les notifications et les factures      │  ligne muette
++│ utiliseront cette langue.              │
++└────────────────────────────────────────┘
++```
++
++| # | Élément | Détail |
++|---|---|---|
++| 1 | Bandeau hors ligne | celui de `PageVerification`, texte `LABELS.offline` |
++| 2 | Retour, titre | `languageTitle` |
++| 3 | Groupe radio | `View` `accessibilityRole="radiogroup"`, `accessibilityLabel` = `languageGroupA11y` ; marge haute `SPACING.l` 24 |
++| 4 | Ligne « Malagasy » | `LigneRadio` : `texte` = `languageNameOf.mg` (**« Malagasy »**, dans les deux langues), `choisie` si `langue = 'mg'` |
++| 5 | Ligne « Français » | `LigneRadio` : `texte` = `languageNameOf.fr` (**« Français »**, dans les deux langues) |
++| 6 | Ligne d'état | **montée seulement** si un envoi attend (hors ligne) ou a échoué — voir États. `TYPOGRAPHY.small` 13 / 18 ; marge haute `SPACING.m` 16 |
++| 7 | Ligne muette | connecté : `languageNote` ; non connecté : `languageNoteGuest`. `TYPOGRAPHY.small`, `textSecondary` ; marge haute `SPACING.s` 8 (ou `SPACING.m` 16 sans ligne d'état) |
++
++**Ordre des lignes fixe** : Malagasy **toujours en premier** (la langue par
++défaut, RL-2), Français ensuite, quelle que soit la langue choisie. Une ligne
++ne bouge jamais sous le doigt qui vient de la toucher.
++
++**`LigneRadio` telle quelle** : anneau 20 dp `textSecondary` → `text` avec
++disque 10 dp quand choisie, libellé body 16 → **700** quand choisi, hauteur
++`HAUTEUR_CONTROLE` 56, filet bas `border`. Le choisi se reconnaît au disque
++**et** à la graisse, jamais à la couleur seule (R-Z1). Seul ajout demandé à
++#540 : une prop optionnelle `langue?: 'mg' | 'fr'` posée en
++`accessibilityLanguage` sur le `Pressable` (voir §5).
++
++### Pourquoi chaque nom est écrit dans sa propre langue
++
++Le nom de langue est un **repère**, pas une traduction. Une personne qui a
++atterri sur l'écran français sans lire le français cherche le mot qu'elle
++connaît : « Malagasy », pas « Malgache ». Écrit dans la langue courante, le
++seul mot qui pourrait la sauver serait justement dans la langue qu'elle ne lit
++pas. Conséquence : **les deux libellés sont identiques dans les deux
++catalogues**, et ne changent pas à la bascule — rien ne saute dans la liste
++quand l'écran change de langue. Le test de libellés vérifie cette identité
++(§4).
++
++### Comportement : à chaud, sans « Enregistrer »
++
++| Moment | Ce qui se passe |
++|---|---|
++| Appui sur la ligne **non** choisie | `choisir(l)` du fournisseur de langue : mémorisé sur l'appareil, **tous** les écrans montés re-rendus dans `l` au même instant (RL-5) — titre, ligne muette, libellé de retour, lien de l'accueil derrière |
++| Même instant | annonce `languageChangedA11y` **de la nouvelle langue** (§5) ; le focus du lecteur d'écran **reste** sur la ligne touchée |
++| Juste après, connecté | `PUT /moi/langue { langue: l }` en arrière-plan. **Rien d'affiché** pendant l'envoi ni à son succès : le choix est déjà visible, un « Enregistré » ne dirait rien de neuf |
++| Appui sur la ligne **déjà** choisie | rien (pas d'envoi, pas d'annonce) |
++| Appuis rapides MG → FR → MG | chaque appui rebascule l'écran ; seule la **dernière** valeur doit finir sur le compte (`PUT` idempotent : rejouer la dernière suffit). Une réponse arrivée pour une valeur dépassée est ignorée |
++| Retour | retour à l'accueil, déjà dans la nouvelle langue |
++
++**Pourquoi pas de bouton « Enregistrer »** : le choix d'une langue se
++**voit** — l'écran entier change sous les yeux, c'est lui la confirmation. Un
++bouton ajouterait un état « choisi mais pas appliqué » où l'écran parlerait
++encore l'ancienne langue alors que le radio montre la nouvelle ; et il
++ferait dépendre l'application du réseau, ce que RL-6 interdit. Se tromper
++coûte un appui pour revenir, sans aucune perte (D-2).
++
++### États
++
++| État | Rendu |
++|---|---|
++| Chargement | **n'existe pas** : la langue courante est connue avant le premier écran (le fournisseur la lit au montage de `_layout.tsx`, magasin ordinaire). L'écran s'affiche plein, jamais de squelette |
++| Vide | sans objet : il y a toujours une langue choisie |
++| Contenu, connecté, en ligne | lignes 2–5 et 7 (`languageNote`) ; pas de ligne d'état |
++| **Hors ligne** (au moment du choix, ou envoi encore en attente à l'ouverture) | bandeau hors ligne ; les lignes restent **actives** (le choix vaut sur l'appareil) ; ligne d'état `languagePendingOffline` en `textSecondary`. Au retour du réseau, l'envoi part seul ; succès → la ligne d'état disparaît, sans annonce |
++| **Échec d'envoi** (4xx hors 401, 5xx) | ligne d'état `languageErrorSendFailed` en `text` + lien `languageRetry` (`action`, 700, souligné, `minHeight` 48) à la suite. L'écran **reste** dans la langue choisie. L'envoi reste en attente : il est aussi retenté au prochain lancement |
++| **Non connecté** | aucun envoi, jamais de ligne d'état ; ligne muette `languageNoteGuest`. (Aujourd'hui `/langue` n'est ouvert que depuis l'accueil connecté ; le cas vaut pour la consultation en invité F0.10) |
++
++**Pourquoi l'échec n'est pas en rouge** : la moitié qui compte a réussi — la
++langue a changé. Un texte `danger` ferait croire que le choix n'a pas pris et
++pousserait à ré-appuyer. Le texte dit exactement ce qui est fait et ce qui ne
++l'est pas, et le lien propose la suite (D-4).
++
++### Cas limites
++
++| Cas | Réaction |
++|---|---|
++| **401** pendant l'envoi (session expirée) | l'envoi en attente est **abandonné** ; aucune ligne d'erreur ; la langue reste sur l'appareil. À la prochaine connexion, la langue du compte n'est pas écrasée (spec §2, « un téléphone prêté ») — *à confirmer par #540, voir points ouverts* |
++| Application tuée avec un envoi en attente | l'attente survit (elle est mémorisée avec le choix) ; à la réouverture de `/langue` hors ligne, la ligne d'état réapparaît |
++| La langue du compte a été changée sur un autre appareil | cet appareil garde **son** choix (spec §2, contrepartie assumée) ; l'écran ne l'annonce pas |
++| Taille de police système au maximum | les lignes grandissent (`minHeight`, pas `height`) ; les textes passent à la ligne, rien ne se tronque |
++
++---
++
++## 3. La bascule MG / FR sur l'écran de connexion mobile
++
++Aujourd'hui `PageAuth` mobile n'en a pas (le commentaire de
++`identite/theme.ts` dit « l'application suit la langue de l'appareil » —
++c'est précisément ce qui fait tomber un téléphone réglé en anglais sur le
++français). #540 l'ajoute **dans `PageAuth`**, donc sur les trois étapes
++(adresse, code, prénom), comme sur le web.
++
++### Place
++
++```
++┌────────────────────────────────────────┐
++│ ⌀ Pas de connexion                     │  bandeau (si hors ligne) — reste au-dessus de tout
++│                             MG    FR   │  rangée bascule : 48 de haut, alignée à droite
++│            JP — Je prends              │  rangée wordmark : 52 → 40
++│ Entrez votre email                     │
++│ …                                      │
++```
++
++- **Une rangée à part, au-dessus du wordmark, alignée à droite** — la même
++  structure que `.jp-entete` du web. Le coin haut droit est l'endroit où l'on
++  cherche une langue, sur le web comme sur les applications.
++- **Pourquoi pas dans la rangée du wordmark** : sur un écran de 320 dp, la
++  zone utile fait 288 ; le wordmark centré (~120) occupe 84 → 204, la bascule
++  (2 × 48 + 4 = 100) occuperait 188 → 288 — **chevauchement**. Décentrer le
++  wordmark casserait la même page sur le web (D-8).
++- **Coût vertical compensé** : la rangée du wordmark passe de 52 à 40 (un
++  texte de 17 y tient avec 11 de marge de chaque côté). Coût net **+36 dp**,
++  absorbé par le ressort : le bouton reste collé en bas.
++- Marge droite : aucune en plus — la rangée est dans `contenu`
++  (`paddingHorizontal` `SPACING.m` 16), le dernier bouton affleure le bord
++  du contenu comme le bouton principal.
++
++### Taille et état courant
++
++| | Inactif | Actif |
++|---|---|---|
++| Cible | `minWidth` / `minHeight` **48** (`MIN_TAP_TARGET`), écart `SPACING.xs` 4 | idem |
++| Texte | `LABELS.languageOf[l]` (« MG » / « FR »), body 16, **400**, `textSecondary` | body 16, **700**, `text` |
++| Marque | aucune | **soulignement 2 dp `text`** sous le texte (bordure basse de la boîte du texte, largeur du texte) |
++
++L'actif se distingue par **trois signes** : graisse, soulignement, couleur. Ni
++framboise ni violet (D-22) : c'est un réglage, pas l'action principale de
++l'écran, et le framboise est réservé au bouton « Continuer ».
++
++**Pourquoi 16 et pas 14 comme le web** : le web écrit 14 en dur ; les jetons
++n'ont que 13 / 16 / 22. 13 est trop petit pour le seul moyen de sortir d'une
++langue qu'on ne lit pas ; 16 est le jeton `body`. Écart assumé, même sens que
++les autres écarts natifs de `theme.ts` (plus grand pour le pouce).
++
++### Comportement
++
++- Appui sur la langue **non** active : mémorisée sur l'appareil (RL-3), tout
++  l'écran change **sans perdre l'étape en cours** — adresse saisie, cases du
++  code, minuteur, prénom restent. Pas d'envoi au compte (il n'y en a pas).
++- Appui sur l'active : rien.
++- Annonce : `languageChangedA11y` de la nouvelle langue, focus laissé sur le
++  bouton touché.
++- Une erreur **déjà affichée** venue du serveur est dans l'ancienne langue :
++  voir point ouvert (b).
++
++### Cohérence avec le web
++
++| | Web (existant) | Mobile (nouveau) |
++|---|---|---|
++| Place | en-tête, haut droit, au-dessus du wordmark | idem |
++| Texte | « MG » / « FR » (`LABELS.languageOf`) | idem |
++| Actif | 600, `text`, soulignement 2 px | 700, `text`, soulignement 2 dp |
++| Inactif | 400, `textSecondary` | idem |
++| Cible | `--jp-cible` (48) | 48 |
++| Mémorisée | **non** aujourd'hui → `localStorage` par #540 | magasin ordinaire `jp.preference.langue` |
++| Sémantique | `button` + `aria-current`, `lang={l}` | `radiogroup` / `radio` + `checked`, `accessibilityLanguage` |
++
++Recommandation pour #540 côté web : ajouter `aria-label` = `languageNameOf[l]`
++à chaque bouton, pour qu'un lecteur d'écran dise « Malagasy » et non « M G ».
++Le reste du web ne change pas.
++
++---
++
++## 4. Microcopie
++
++À placer dans `packages/identite/src/language-labels.ts` : objet
++`LANGUAGE_LABELS: Readonly<Record<ScreenLanguage, LanguageLabels>>`, même
++forme que `ACCOUNT_LABELS` et `PROFILE_LABELS`. **Le malgache est proposé, à
++faire relire par un locuteur** (même statut que F0.1, F0.6, F0.11).
++Apostrophes typographiques `’`, comme dans les fichiers existants. Aucune
++variable `{…}`.
++
++**Réutilisés, pas dupliqués** : `LABELS[l].languageOf` (« MG » / « FR », les
++textes visibles de la bascule) et `LABELS[l].offline` (le bandeau).
++
++| Clé | FR | MG *(à faire relire)* | Long. FR / MG | Rapport |
++|---|---|---|---|---|
++| `languageTitle` | Langue | Fiteny | 6 / 6 | 1,00 ✅ |
++| `languageEntry` | Langue · Fiteny | Fiteny · Langue | 15 / 15 | 1,00 ✅ |
++| `languageNameOf.mg` | Malagasy | Malagasy | 8 / 8 | 1,00 ✅ (identique, voulu) |
++| `languageNameOf.fr` | Français | Français | 8 / 8 | 1,00 ✅ (identique, voulu) |
++| `languageGroupA11y` | Langue de l’application | Fitenin’ny rindranasa | 23 / 21 | 0,91 ✅ |
++| `languageSwitchA11y` | Langue de l’écran | Fitenin’ny efijery | 17 / 18 | 1,06 ✅ |
++| `languageRetry` | Réessayer | Avereno | 9 / 7 | 0,78 ✅ |
++| `languageNote` | Les notifications et les factures utiliseront cette langue. | Io fiteny io no hampiasaina amin’ny fampandrenesana sy ny faktiora. | 59 / 67 | 1,14 (long) |
++| `languageNoteGuest` | Ce choix vaut pour ce téléphone. | Ho an’ity finday ity io safidy io. | 32 / 34 | 1,06 (long) |
++| `languagePendingOffline` | Appliqué sur ce téléphone. Votre compte sera mis à jour au retour du réseau. | Efa miasa amin’ity finday ity. Havaozina ny kaontinao rehefa tafaverina ny fifandraisana. | 76 / 89 | 1,17 (long) |
++| `languageErrorSendFailed` | Appliqué sur ce téléphone, mais pas encore sur votre compte. | Efa miasa amin’ity finday ity, fa mbola tsy voaova ao amin’ny kaontinao. | 60 / 72 | 1,20 (long) |
++| `languageChangedA11y` | L’application est maintenant en français. | Amin’ny teny malagasy izao ny rindranasa. | 41 / 41 | 1,00 (long) |
++
++Notes :
++
++- `languageNameOf` est un `Record<ScreenLanguage, string>` (même forme que
++  `languageOf`) ; le test ajoute `LANGUAGE_LABELS.mg.languageNameOf` **égal à**
++  `LANGUAGE_LABELS.fr.languageNameOf` — l'identité est une règle, pas un
++  hasard.
++- `languageEntry` met **la langue courante en premier** ; les deux mots y sont
++  toujours.
++- `languageChangedA11y` : chaque catalogue nomme **sa propre** langue — c'est le
++  texte de la langue qu'on vient de choisir qui est lu.
++- `languageRetry` : « Andramo indray » (le `errorButton` de
++  `VERIFICATION_LABELS`) ferait 14 / 9 = **1,56**, au-dessus de la règle ; d'où
++  « Avereno » (« refaites »). *Signalé hors périmètre* : `errorButton` de
++  F0.6 dépasse déjà 1,3.
++- Mots choisis pour rester cohérents avec l'existant : « finday » (téléphone),
++  « kaonty » (`accountTitle`), « fifandraisana » (`LABELS.offline`),
++  « rindranasa » (application), « faktiora » (facture).
++
++---
++
++## 5. Accessibilité
++
++**Rôles et libellés**
++
++| Élément | Rôle | Libellé / état | Langue de l'élément |
++|---|---|---|---|
++| Titre | `header` | `languageTitle` | langue de l'écran |
++| Groupe de l'écran | `radiogroup` | `languageGroupA11y` | langue de l'écran |
++| Ligne Malagasy / Français | `radio` | `languageNameOf[l]` ; `accessibilityState={{ checked }}` | **`accessibilityLanguage` = `l`** (la langue du **nom**) |
++| Ligne d'état | texte (pas de région vivante, voir annonces) | le texte | langue de l'écran |
++| Lien « Réessayer » | `button` | `languageRetry` | langue de l'écran |
++| Bascule de connexion | `radiogroup`, libellé `languageSwitchA11y` | chaque bouton `radio`, libellé `languageNameOf[l]` (pas « MG »), `checked` | `accessibilityLanguage` = `l` |
++| Lien d'entrée (accueil) | `link` | `languageEntry` | langue de l'écran |
++
++**L'attribut de langue** : chaque nom de langue porte **sa** langue, pas celle
++de l'écran — un lecteur d'écran qui dispose d'une voix malgache lira
++« Malagasy » avec elle. Limites connues, assumées : `accessibilityLanguage` est
++**iOS seulement** en React Native (TalkBack lit avec la voix du système) ; et
++peu d'appareils ont une voix malgache installée — « Malagasy » sera souvent lu
++par la voix française, ce qui reste compréhensible. Sur le web, `lang={l}` est
++déjà posé sur chaque bouton, et `lang={language}` sur la racine.
++
++**Annonces**
++
++| Moment | Annonce | Moyen |
++|---|---|---|
++| Bascule (écran « Langue » ou connexion), en ligne | `languageChangedA11y` **de la nouvelle langue** | `AccessibilityInfo.announceForAccessibility`, **après** le rendu dans la nouvelle langue (effet déclenché par le choix, pas au montage) |
++| Bascule hors ligne | `languageChangedA11y` + « » + `languagePendingOffline`, **en un seul appel** | idem — la ligne d'état n'est pas une région vivante, pour ne pas être lue deux fois |
++| Échec d'envoi (arrive plus tard, de façon asynchrone) | `languageErrorSendFailed` | `announceForAccessibility`, poli |
++| Succès d'envoi | rien | — |
++
++**Pourquoi dans la nouvelle langue** : la personne qui choisit « Malagasy »
++veut entendre qu'elle l'a obtenu, en malgache ; tout ce qu'elle entendra
++ensuite sera en malgache. Annoncer dans l'ancienne langue lui ferait entendre
++une dernière phrase dans la langue qu'elle vient justement de quitter (D-5).
++
++**Focus** : jamais déplacé par la bascule. Le libellé de la ligne touchée
++(le nom de langue) ne change pas, donc rien n'est relu en double.
++
++**Ordre de lecture** : écran « Langue » — bandeau → retour → titre → Malagasy
++→ Français → ligne d'état → lien Réessayer → ligne muette. Connexion —
++bandeau → **bascule** → wordmark → titre → champ… : la bascule vient avant le
++formulaire, c'est ce qu'une personne qui ne comprend pas l'écran doit trouver
++d'abord.
++
++**Cibles** : lignes 56, boutons de bascule 48 × 48, lien Réessayer et lien
++d'entrée `minHeight` 48, retour 48 × 48. Tout ≥ `MIN_TAP_TARGET`.
++
++**Mouvement** : aucune animation à la bascule (pas de fondu) : le texte change
++en une image.
++
++---
++
++## 6. Couleurs et contrastes
++
++Jetons existants seulement. Contrastes calculés avec la formule de
++`contrast()` de `packages/ui/src/tokens.ts`, reproduite en `node -e`.
++
++### Texte (seuil 4,5:1)
++
++| Couple | Où | Contraste | |
++|---|---|---|---|
++| `text` sur `background` | noms de langue, titre, ligne d'échec, bascule active | **17,72:1** | ✅ |
++| `text` sur `backgroundSecondary` | ligne pressée (`presse` de `LigneRadio`), bandeau hors ligne | **16,12:1** | ✅ |
++| `textSecondary` sur `background` | ligne muette, ligne hors ligne, bascule inactive | **7,73:1** | ✅ |
++| `action` sur `background` | lien « Réessayer », lien d'entrée de l'accueil | **7,35:1** | ✅ |
++
++### Non textuel (seuil 3:1)
++
++| Élément | Couple | Contraste | |
++|---|---|---|---|
++| Anneau radio non choisi (2 dp) | `textSecondary` sur `background` | **7,73:1** | ✅ |
++| Anneau + disque choisis | `text` sur `background` | **17,72:1** | ✅ |
++| Soulignement de la bascule active (2 dp) | `text` sur `background` | **17,72:1** | ✅ |
++| Filet entre les lignes | `border` sur `background` | 1,48:1 | décoratif : la ligne se repère par son texte et son anneau |
++
++**Ce que la couleur ne porte jamais seule** : choisi / non choisi (disque +
++graisse), bascule active / inactive (graisse + soulignement), échec / attente
++(le texte dit lequel). `textSecondary` contre `text` = 2,29:1 : insuffisant
++comme seul signe, d'où la graisse et le soulignement en plus.
++
++---
++
++## 7. Prompt Stitch corrigé
++
++**Préambule** : le bloc commun de
++[plan/PLAN_SOCLE.md §8](../../plan/PLAN_SOCLE.md#8-préambule-stitch-commun),
++copié tel quel, puis les corps ci-dessous. Ils remplacent celui du mini-plan.
++
++### Écran « Langue »
++
++```
++Screen — "Langue" (language settings). No violet, no raspberry button.
++Show FOUR frames.
++
++Frame 1 "French selected, online", vertical order:
++- back arrow (48dp target), title "Langue" (serif, 27sp).
++- 24dp gap, then two full-width rows, each 56dp tall, separated by a hairline
++  light grey #D4D4D8 line. Each row: a 20dp radio ring on the LEFT, 16dp gap,
++  then the language name written IN ITS OWN LANGUAGE:
++  row 1 "Malagasy" (ring grey #52525B, empty, regular weight),
++  row 2 "Français" (ring dark #18181B with a 10dp dark dot, BOLD text).
++  Text dark #18181B. No flags, no icons.
++- 16dp gap, a small (13sp) muted grey #52525B line:
++  "Les notifications et les factures utiliseront cette langue."
++- nothing else: NO save button.
++
++Frame 2 "Malagasy selected": the SAME screen entirely in Malagasy: title
++"Fiteny", row 1 "Malagasy" bold with the filled radio, row 2 "Français"
++regular, muted line "Io fiteny io no hampiasaina amin’ny fampandrenesana sy
++ny faktiora." Rows keep the same order and position.
++
++Frame 3 "offline": frame 1 plus a slim light grey #F4F4F5 banner on top with a
++no-wifi icon and "Pas de connexion"; between the rows and the muted line, a
++small grey line "Appliqué sur ce téléphone. Votre compte sera mis à jour au
++retour du réseau." The rows stay fully enabled.
++
++Frame 4 "send failed": frame 1 with, between the rows and the muted line, a
++small DARK (not red) line "Appliqué sur ce téléphone, mais pas encore sur
++votre compte." followed by an underlined bold raspberry #A31A5B text link
++"Réessayer" (48dp tall).
++```
++
++### Écran de connexion mobile, avec bascule
++
++```
++Mobile sign-in screen "Entrez votre email", unchanged, with ONE addition:
++above the "JP — Je prends" wordmark, a 48dp-tall row aligned RIGHT holding
++two text buttons "MG" and "FR", each 48×48dp, 4dp apart, 16sp.
++Active "FR": bold, dark #18181B, with a 2dp dark underline under the letters.
++Inactive "MG": regular, grey #52525B, no underline. No pill, no background,
++no raspberry, no violet. The wordmark stays centered below.
++Second frame: same screen after tapping "MG" — everything in Malagasy
++("Ampidiro ny mailakao", button "Tohizana"), "MG" now bold and underlined,
++the typed email still in the field.
++```
++
++---
++
++## 8. Décisions — retenu / écarté / pourquoi
++
++| # | Sujet | Retenu | Écarté | Pourquoi |
++|---|---|---|---|---|
++| D-1 | Nom des langues | **Endonyme** (« Malagasy », « Français ») dans les deux langues | Nom traduit dans la langue courante (« Malgache ») ; drapeaux | Le repère doit être lisible par qui ne lit pas la langue courante. Un drapeau désigne un pays, pas une langue : le français de Madagascar n'est pas le drapeau de la France |
++| D-2 | Validation | **À l'appui, à chaud, sans bouton** | Bouton « Enregistrer » (comme « Mon profil ») | Le changement se voit sur tout l'écran : c'est la confirmation. Un bouton créerait un état « choisi mais pas appliqué » et lierait l'écran au réseau (RL-6). « Mon profil » a un bouton parce que ses choix ne se voient pas et qu'on en fait dix d'affilée |
++| D-3 | Composant | **`LigneRadio` existant, radio à gauche** | Radio à droite (mini-plan) ; interrupteur MG/FR segmenté | Même contrôle que le budget de « Mon profil » : une seule façon de choisir un parmi plusieurs dans l'application. Le segmenté sert la bascule compacte de connexion, pas un réglage à deux grandes lignes |
++| D-4 | Échec d'envoi | **Texte sombre qui dit ce qui est fait et ce qui ne l'est pas, + « Réessayer »** | Texte `danger` ; annuler le choix (revenir à l'ancienne langue) | La langue a bien changé sur l'appareil ; le rouge ferait croire le contraire. Revenir en arrière punirait la personne d'une panne du serveur |
++| D-5 | Langue de l'annonce | **Nouvelle langue** | Ancienne langue ; les deux | On confirme dans la langue obtenue, celle de tout ce qui suit. Les deux doubleraient la durée pour rien |
++| D-6 | Entrée vers l'écran | **Libellé bilingue « Langue · Fiteny »** | Libellé dans la seule langue courante ; icône globe seule | C'est la sortie de secours de qui est perdu dans une langue : elle doit se lire dans les deux. Un globe seul est ambigu (web ? région ?) et n'a pas de libellé visible |
++| D-7 | Hors ligne | **Choix actif, ligne d'attente discrète** | Lignes désactivées hors ligne | RL-6 : la langue d'un écran ne dépend jamais du réseau. Désactiver interdirait précisément ce qui marche |
++| D-8 | Place de la bascule mobile | **Rangée à droite au-dessus du wordmark ; wordmark 52 → 40** | Dans la rangée du wordmark ; en bas de l'écran | Chevauchement sur 320 dp (§3) ; le bas est la zone du bouton principal, un réglage n'a rien à y faire ; même structure que le web |
++| D-9 | Marque de l'actif (bascule) | **Graisse + soulignement + couleur** | Pastille framboise pleine | Le framboise est « ce sur quoi on appuie » (D-22), réservé à « Continuer » ; la graisse et le soulignement suffisent et tiennent sans couleur (R-Z1) |
++| D-10 | Ligne muette non connecté | **`languageNoteGuest`** | Même phrase que connecté | Sans compte, rien n'arrive aux notifications ni aux factures : la phrase mentirait |
++
++**Points ouverts pour #540**
++
++- (a) **401 pendant un envoi en attente** : abandonner l'envoi (proposé ici,
++  cohérent avec « se connecter n'écrase pas la langue du compte »), ou le
++  rejouer après la prochaine connexion ? À trancher avec la spec §2.
++- (b) **Erreur serveur déjà affichée au moment de la bascule** : elle est dans
++  l'ancienne langue, et c'est justement le cas de quelqu'un qui bascule pour la
++  comprendre. Recommandation : si l'erreur porte son code stable, la
++  retraduire avec le catalogue de `@jp/i18n` (celui-là même que le serveur
++  utilise) ; sinon la laisser telle quelle jusqu'à la prochaine requête.
++- (c) `PageVerification` écrit `accessibilityLabel="Retour"` en dur : en
++  malgache, le retour serait lu en français. Hors périmètre de F0.8, signalé.
++- (d) Mettre à jour le tableau de `apps/mobile/src/features/identite/theme.ts`
++  (« bascule de langue : absente ») une fois la bascule posée.
++
++---
++
++_Sources lues_ : spec F0.8, mini-plan EP00 §F0.8, `docs/design/F0.11-suppression.md`
++(modèle), `packages/ui/src/tokens.ts`, `packages/identite/src/labels.ts`
++(`languageOf`, `offline`), `profile-labels.ts`, `verification-labels.ts`,
++`apps/mobile/app/index.tsx`, `_layout.tsx`,
++`apps/mobile/src/features/verification/composants/cadre.tsx`,
++`profil/composants/choix.tsx`, `identite/composants/chrome.tsx`,
++`identite/ecrans/EcranConnexion.tsx`, `identite/theme.ts`,
++`apps/web/src/features/identite/components/chrome.tsx`, `auth.css`.
+-- 
+2.43.0
+

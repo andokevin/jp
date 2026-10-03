@@ -1,0 +1,1429 @@
+From a0a3dfec4dd277272a9aa9fab65008d59c3aaac8 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 15:40:29 +0300
+Subject: [PATCH 6/6] =?UTF-8?q?feat(mobile):=20F1.15=20=E2=80=94=20feuille?=
+ =?UTF-8?q?=20=C2=AB=20Je=20prends=20=C2=BB=20partag=C3=A9e,=20invit=C3=A9?=
+ =?UTF-8?q?e=20qui=20revient=20feuille=20ouverte=20(#74)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- FeuilleJePrends : affiche l'étape de feuille.ts, sans rien connaître du
+  direct (test : aucun import du domaine direct) ; sous-total et frais
+  annoncés pour l'étape suivante, avant tout paiement ; rupture avec les
+  tailles relues ;
+- BarreJePrends fixé en bas, remplacé par le motif quand la boutique
+  n'encaisse pas ou que l'achat est réservé au direct ; délai d'expédition
+  avant la description ;
+- useAchatFiche : jeton invité créé au premier « Je prends », intention
+  rangée, retour /article/:id?variante&quantite qui renvoie la même
+  demande (RR-4 rend la réservation rattachée) — écarté une lecture
+  « ma réservation sur cette variante », une route de plus pour ce que
+  POST sait déjà rendre ;
+- /?connexion=1 ouvre la connexion depuis une fiche.
+
+Revue : fiche relue sans écran de chargement après une rupture (il
+démontait la feuille, le message n'apparaissait jamais) ; « Voir ma
+réservation » avant tout motif ; paramètre connexion consommé une fois ;
+« Je prends » en attente de la lecture de la session ; garde synchrone du
+double appui ; boutons radio « cochés ».
+
+Closes #74
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/frontend-achat-immediat.md         |   8 +
+ apps/mobile/app/article/[id].tsx              | 104 +++-
+ apps/mobile/app/index.tsx                     |  18 +-
+ .../src/features/achat/achat-fiche.test.ts    |  66 +++
+ .../achat/composants/BarreJePrends.tsx        |  68 +++
+ .../achat/composants/FeuilleJePrends.tsx      | 452 ++++++++++++++++++
+ apps/mobile/src/features/achat/fiche.ts       |  39 ++
+ .../src/features/achat/hooks/useAchatFiche.ts | 151 ++++++
+ .../features/achat/hooks/useReservation.ts    |  15 +-
+ apps/mobile/src/features/achat/index.ts       |   6 +-
+ apps/mobile/src/features/achat/libelles.ts    | 102 ++++
+ .../vitrine/ecrans/EcranFichePublique.tsx     |  23 +-
+ .../src/features/vitrine/hooks/useVitrine.ts  |  20 +-
+ docs/specs/F1.15-achat-immediat.md            |  66 ++-
+ 14 files changed, 1113 insertions(+), 25 deletions(-)
+ create mode 100644 .changeset/frontend-achat-immediat.md
+ create mode 100644 apps/mobile/src/features/achat/achat-fiche.test.ts
+ create mode 100644 apps/mobile/src/features/achat/composants/BarreJePrends.tsx
+ create mode 100644 apps/mobile/src/features/achat/composants/FeuilleJePrends.tsx
+ create mode 100644 apps/mobile/src/features/achat/fiche.ts
+ create mode 100644 apps/mobile/src/features/achat/hooks/useAchatFiche.ts
+
+diff --git a/.changeset/frontend-achat-immediat.md b/.changeset/frontend-achat-immediat.md
+new file mode 100644
+index 0000000..52fedb9
+--- /dev/null
++++ b/.changeset/frontend-achat-immediat.md
+@@ -0,0 +1,8 @@
++---
++'@jp/mobile': minor
++---
++
++# F1.15 — « Je prends » depuis la fiche
++
++Issue #74. Feuille d'achat partagée, bas de fiche fixé, délai
++d'expédition, parcours de l'invitée jusqu'au retour feuille ouverte.
+diff --git a/apps/mobile/app/article/[id].tsx b/apps/mobile/app/article/[id].tsx
+index 2d14252..dab19c8 100644
+--- a/apps/mobile/app/article/[id].tsx
++++ b/apps/mobile/app/article/[id].tsx
+@@ -1,8 +1,22 @@
+-/** « /article/:id » — F1.11, la fiche publique d'un article. Sans compte. */
++/**
++ * « /article/:id » — F1.11, la fiche publique d'un article, et F1.15 : le
++ * « Je prends » hors direct. Sans compte possible (l'invitée réserve avant
++ * de s'inscrire). `?variante&quantite` : le retour après inscription (D4).
++ */
++import { useMemo } from 'react';
+ import { useWindowDimensions } from 'react-native';
+ import { router, useLocalSearchParams } from 'expo-router';
+ import { screenLanguage } from '@jp/identite';
+ 
++import {
++  BarreJePrends,
++  feuille,
++  FeuilleJePrends,
++  LIBELLES_ACHAT,
++  lireReprise,
++  texteDelai,
++  useAchatFiche,
++} from '../../src/features/achat/index.js';
+ import {
+   EcranFichePublique,
+   LIBELLES_VITRINE,
+@@ -14,23 +28,87 @@ import { useEconomie } from '../../src/noyau/EconomieContexte.js';
+ import { useLangue } from '../../src/noyau/LangueContexte.js';
+ 
+ const BASE = baseApi(process.env);
++/** RR-3 — la durée d'une réservation hors direct (réglage par défaut, F1.10). */
++const DUREE_CATALOGUE_MIN = 30;
+ 
+ export default function FichePublique() {
+-  const { id } = useLocalSearchParams<{ id: string }>();
++  const params = useLocalSearchParams<{ id: string; variante?: string; quantite?: string }>();
++  const id = String(params.id);
+   const { langue } = useLangue();
+   const client = useClientVitrine(BASE, langue);
+-  const fiche = useFiche(client, String(id));
++  const fiche = useFiche(client, id);
+   const ecran = screenLanguage(langue);
++  const la = LIBELLES_ACHAT[ecran];
++  const reprise = useMemo(
++    () => lireReprise(params),
++    // Les paramètres de retour ne comptent qu'à l'arrivée sur l'écran.
++    [params.variante, params.quantite],
++  );
++  const achat = useAchatFiche({ base: BASE, langue, articleId: id, reprise });
++  const f = fiche.lecture.etat === 'pret' ? fiche.lecture.donnee : null;
++  const preferee = useMemo(
++    () => (f ? feuille.taillePreferee(f.variants, achat.profil) : null),
++    [f, achat.profil],
++  );
++
+   return (
+-    <EcranFichePublique
+-      l={LIBELLES_VITRINE[ecran]}
+-      langue={ecran}
+-      lecture={fiche.lecture}
+-      largeur={useWindowDimensions().width}
+-      economie={useEconomie().actif}
+-      surReessayer={fiche.recharger}
+-      surBoutique={(ref) => router.push({ pathname: '/b/[ref]', params: { ref } })}
+-      surRetour={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+-    />
++    <>
++      <EcranFichePublique
++        l={LIBELLES_VITRINE[ecran]}
++        langue={ecran}
++        lecture={fiche.lecture}
++        largeur={useWindowDimensions().width}
++        economie={useEconomie().actif}
++        delai={(x) => texteDelai(la, x.averageShippingDelayH)}
++        pied={(x) => (
++          <BarreJePrends
++            l={la}
++            langue={ecran}
++            fiche={x}
++            invitee={achat.session === 'invitee'}
++            pret={achat.session !== 'lecture'}
++            reservationVivante={
++              achat.reservation?.status === 'active' || achat.reservation?.status === 'queued'
++            }
++            surJePrends={achat.ouvrir}
++          />
++        )}
++        surReessayer={fiche.recharger}
++        surBoutique={(ref) => router.push({ pathname: '/b/[ref]', params: { ref } })}
++        surRetour={() => (router.canGoBack() ? router.back() : router.replace('/'))}
++      />
++      {f ? (
++        <FeuilleJePrends
++          l={la}
++          visible={achat.ouverte}
++          article={{
++            id: f.id,
++            name: f.name,
++            priceAriary: f.priceAriary,
++            vignette: f.photos[0]?.urls.thumb ?? null,
++          }}
++          variantes={f.variants}
++          origine="catalogue"
++          preferee={preferee}
++          {...(reprise ? { reprise } : {})}
++          envoyerAuto={achat.envoyerAuto}
++          reservationCourante={achat.reservation}
++          recuMs={achat.recuMs}
++          surReserver={achat.surReserver}
++          surAnnuler={achat.annuler}
++          // RA-6 — la fiche relue : le disponible affiché se recale.
++          surRupture={fiche.rafraichir}
++          surFermer={achat.fermer}
++          surVoirBoutique={() => {
++            achat.fermer();
++            router.push({ pathname: '/b/[ref]', params: { ref: f.boutique.slug } });
++          }}
++          {...(achat.session === 'invitee'
++            ? { suite: { libelle: la.creerComptePayer, surAppui: () => void achat.creerCompte() } }
++            : {})}
++          dureeMinutes={DUREE_CATALOGUE_MIN}
++        />
++      ) : null}
++    </>
+   );
+ }
+diff --git a/apps/mobile/app/index.tsx b/apps/mobile/app/index.tsx
+index aa7c1f4..3bcdede 100644
+--- a/apps/mobile/app/index.tsx
++++ b/apps/mobile/app/index.tsx
+@@ -13,7 +13,7 @@
+ import { useCallback, useEffect, useRef, useState } from 'react';
+ import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
+ import { SafeAreaView } from 'react-native-safe-area-context';
+-import { router, useFocusEffect } from 'expo-router';
++import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+ import type { auth } from '@jp/contracts';
+ import {
+   ACCOUNT_LABELS,
+@@ -177,6 +177,22 @@ export default function Accueil() {
+     setDepart({ quoi: 'connexion-invite' });
+   }, []);
+ 
++  /*
++   * F1.15 (D5) — `/?connexion=1` : une invitée qui vient de réserver depuis
++   * une fiche (« Créer mon compte pour payer ») arrive directement sur
++   * l'écran de connexion, pas sur l'accueil invité. Lu aussi quand l'écran
++   * était déjà monté sous la fiche : la navigation ne le remonte pas, elle
++   * change ses paramètres.
++   */
++  const { connexion } = useLocalSearchParams<{ connexion?: string }>();
++  useEffect(() => {
++    if (connexion !== '1' || depart.quoi !== 'invite') return;
++    // Revue — consommé une fois : « Retour » depuis la connexion revient à
++    // l'accueil invité ; sans ceci, le paramètre resté la rouvrirait aussitôt.
++    router.setParams({ connexion: undefined });
++    ouvrirConnexionDepuisInvite();
++  }, [connexion, depart.quoi, ouvrirConnexionDepuisInvite]);
++
+   if (depart.quoi === 'lecture') return <Attente />;
+   if (depart.quoi === 'accueil') return <AccueilProvisoire token={depart.token} />;
+   if (depart.quoi === 'invite') {
+diff --git a/apps/mobile/src/features/achat/achat-fiche.test.ts b/apps/mobile/src/features/achat/achat-fiche.test.ts
+new file mode 100644
+index 0000000..3eb905a
+--- /dev/null
++++ b/apps/mobile/src/features/achat/achat-fiche.test.ts
+@@ -0,0 +1,66 @@
++/** F1.15 — le bas de fiche, le délai, la reprise, et la feuille sans direct (RA-1). */
++import { readFileSync } from 'node:fs';
++import { fileURLToPath } from 'node:url';
++import { describe, expect, it } from 'vitest';
++
++import { basDeFiche, lireReprise } from './fiche.js';
++import { LIBELLES_ACHAT, texteDelai } from './libelles.js';
++
++const ouverte = {
++  buyable: true,
++  listed: true,
++  soldOut: false,
++  salesOpen: true,
++  directPurchase: true,
++  paymentOpen: true,
++};
++
++describe('F1.15 — le bas de fiche (design §1)', () => {
++  it('le bouton, ou le motif qui le remplace', () => {
++    expect(basDeFiche(ouverte)).toBe('bouton');
++    expect(basDeFiche({ ...ouverte, paymentOpen: false })).toBe('encaissement');
++    expect(basDeFiche({ ...ouverte, directPurchase: false, buyable: false })).toBe('direct');
++  });
++
++  it('épuisé, masqué, gelé : rien de plus que ce que la fiche dit déjà', () => {
++    expect(basDeFiche({ ...ouverte, soldOut: true, buyable: false })).toBe('rien');
++    expect(basDeFiche({ ...ouverte, listed: false, buyable: false })).toBe('rien');
++    expect(basDeFiche({ ...ouverte, buyable: false })).toBe('rien');
++    // Revue — gelée ET coupée : pas « s'achète pendant les directs ».
++    expect(
++      basDeFiche({ ...ouverte, salesOpen: false, directPurchase: false, buyable: false }),
++    ).toBe('rien');
++  });
++});
++
++describe('F1.15 — RA-7, le délai', () => {
++  it('en jours, au singulier à 1, « pas encore connu » sans valeur', () => {
++    const fr = LIBELLES_ACHAT.fr;
++    expect(texteDelai(fr, 50)).toBe('Expédié en 3 jours');
++    expect(texteDelai(fr, 3)).toBe('Expédié en 1 jour');
++    expect(texteDelai(fr, null)).toBe('Délai d’expédition pas encore connu');
++  });
++});
++
++describe('F1.15 — D4, la reprise après inscription', () => {
++  it('lue des paramètres de retour ; rien sans quantité valable', () => {
++    expect(lireReprise({ variante: 'v1', quantite: '2' })).toEqual({
++      variantId: 'v1',
++      quantite: 2,
++    });
++    expect(lireReprise({ quantite: '1' })).toEqual({ variantId: null, quantite: 1 });
++    expect(lireReprise({ variante: 'v1' })).toBeNull();
++    expect(lireReprise({ variante: 'v1', quantite: '0' })).toBeNull();
++    expect(lireReprise({ variante: 'v1', quantite: 'abc' })).toBeNull();
++  });
++});
++
++describe('F1.15 — RA-1 : la feuille ne connaît rien du direct', () => {
++  it('aucun import du domaine direct dans la feuille ni dans sa machine à états', () => {
++    for (const f of ['./composants/FeuilleJePrends.tsx', './feuille.ts']) {
++      const source = readFileSync(fileURLToPath(new URL(f, import.meta.url)), 'utf8');
++      expect(source, f).not.toMatch(/from '[^']*\/direct\//);
++      expect(source, f).not.toMatch(/liveStream|LiveStream/);
++    }
++  });
++});
+diff --git a/apps/mobile/src/features/achat/composants/BarreJePrends.tsx b/apps/mobile/src/features/achat/composants/BarreJePrends.tsx
+new file mode 100644
+index 0000000..b28ffc8
+--- /dev/null
++++ b/apps/mobile/src/features/achat/composants/BarreJePrends.tsx
+@@ -0,0 +1,68 @@
++/**
++ * F1.15 — le bas de la fiche (design §1) : « Je prends », fixé et toujours
++ * visible, ou le motif qui le remplace quand l'achat est fermé. Sous le
++ * bouton, pour l'invitée seulement, la ligne de F0.10.
++ */
++import { StyleSheet, Text, View } from 'react-native';
++import type { storefront } from '@jp/contracts';
++import type { ScreenLanguage } from '@jp/identite';
++
++import { BoutonPrincipal } from '../../identite/composants/champs.js';
++import { PALETTE, RAYONS } from '../../identite/theme.js';
++import { IndicationJePrends } from '../../invite/composants/IndicationJePrends.js';
++import { basDeFiche } from '../fiche.js';
++import type { LibellesAchat } from '../libelles.js';
++
++export function BarreJePrends(props: {
++  readonly l: LibellesAchat;
++  readonly langue: ScreenLanguage;
++  readonly fiche: storefront.ArticlePublic;
++  readonly invitee: boolean;
++  /** Revue — la session pas encore lue : le bouton attend (compte ou invitée ?). */
++  readonly pret: boolean;
++  /**
++   * Revue — une réservation vivante sur cet article : la retrouver passe
++   * AVANT tout le reste. Sa propre réservation rend la fiche « épuisée ».
++   */
++  readonly reservationVivante: boolean;
++  readonly surJePrends: () => void;
++}) {
++  const { l } = props;
++  const quoi = props.reservationVivante ? 'reservation' : basDeFiche(props.fiche);
++  if (quoi === 'rien') return null;
++  return (
++    <View style={styles.barre}>
++      {quoi === 'bouton' || quoi === 'reservation' ? (
++        <>
++          <BoutonPrincipal
++            libelle={quoi === 'reservation' ? l.voirMaReservation : l.jePrends}
++            libelleAttente={l.unInstant}
++            enCours={!props.pret}
++            actif={props.pret}
++            surAppui={props.surJePrends}
++          />
++          <IndicationJePrends invite={props.invitee} langue={props.langue} />
++        </>
++      ) : (
++        <View style={styles.motif} accessibilityRole="text">
++          <Text style={styles.texte}>
++            {quoi === 'direct' ? l.enDirectSeulement : l.encaissementFermeFiche}
++          </Text>
++        </View>
++      )}
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  barre: {
++    paddingHorizontal: 16,
++    paddingTop: 12,
++    paddingBottom: 8,
++    borderTopWidth: 1,
++    borderTopColor: PALETTE.bordure,
++    backgroundColor: PALETTE.fond,
++  },
++  motif: { padding: 12, borderRadius: RAYONS.carte, backgroundColor: PALETTE.fondBandeau },
++  texte: { fontSize: 15, lineHeight: 21, color: PALETTE.texte },
++});
+diff --git a/apps/mobile/src/features/achat/composants/FeuilleJePrends.tsx b/apps/mobile/src/features/achat/composants/FeuilleJePrends.tsx
+new file mode 100644
+index 0000000..c433f5c
+--- /dev/null
++++ b/apps/mobile/src/features/achat/composants/FeuilleJePrends.tsx
+@@ -0,0 +1,452 @@
++/**
++ * F1.15 — la feuille « Je prends » (design §2, §3). **Partagée direct et
++ * catalogue** (RA-1) : elle reçoit l'article, ses variantes et l'origine,
++ * et ne connaît rien d'un direct. Toutes les décisions sont dans
++ * `feuille.ts` ; ce composant affiche l'étape et relaie les appuis.
++ *
++ * Cycle de vie :
++ *   1. ouverture → `etatInitial` (reprise, sinon taille préférée) ;
++ *   2. « Je prends » → `envoyer`, puis `surReserver(...)` rend l'issue →
++ *      `issue` choisit l'étape ;
++ *   3. rupture → `surRupture()` : l'appelant relit la fiche, les variantes
++ *      reçues ici changent, `autresDisponibles` montre ce qui reste ;
++ *   4. fermeture → rien n'est annulé d'office : une réservation posée court
++ *      jusqu'à son terme (l'acheteuse peut rouvrir la feuille).
++ */
++import { useEffect, useRef, useState, type ReactNode } from 'react';
++import { Image, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
++import { SafeAreaView } from 'react-native-safe-area-context';
++import { article, type reservation } from '@jp/contracts';
++import { ariary, formatBare, multiply } from '@jp/money';
++
++import { BoutonPrincipal } from '../../identite/composants/champs.js';
++import { PALETTE, RAYONS } from '../../identite/theme.js';
++import * as f from '../feuille.js';
++import type { Issue } from '../hooks/useReservation.js';
++import type { LibellesAchat } from '../libelles.js';
++import { CarteFile } from './CartesReservation.js';
++import { MinuteurReservation } from './MinuteurReservation.js';
++
++export interface ArticleFeuille {
++  readonly id: string;
++  readonly name: string;
++  readonly priceAriary: number;
++  /** La vignette (`thumb`), ou rien. */
++  readonly vignette: string | null;
++}
++
++export function FeuilleJePrends(props: {
++  readonly l: LibellesAchat;
++  readonly visible: boolean;
++  readonly article: ArticleFeuille;
++  readonly variantes: readonly f.VarianteFeuille[];
++  readonly origine: reservation.ReservationOrigin;
++  readonly preferee: string | null;
++  readonly reprise?: { readonly variantId: string | null; readonly quantite: number };
++  /** La réservation en cours, et l'instant de sa réception (minuteur). */
++  readonly reservationCourante: reservation.Reservation | null;
++  readonly recuMs: number;
++  readonly surReserver: (saisie: reservation.ReservationCreate) => Promise<Issue>;
++  readonly surAnnuler: () => void;
++  readonly surRupture: () => void;
++  readonly surFermer: () => void;
++  readonly surVoirBoutique: () => void;
++  /** L'étape suivante une fois réservée (invitée : l'inscription ; plus tard : le paiement). */
++  readonly suite?: { readonly libelle: string; readonly surAppui: () => void };
++  /** La durée annoncée une fois réservée (« Il est à vous pendant 30 minutes »). */
++  readonly dureeMinutes: number;
++  /** D4 — au retour après inscription : la demande repart d'elle-même à l'ouverture. */
++  readonly envoyerAuto?: boolean;
++}) {
++  const { l, variantes } = props;
++  const [etat, setEtat] = useState<f.EtatFeuille>(() =>
++    f.etatInitial(variantes, props.preferee, props.reprise),
++  );
++  const ouverte = useRef(false);
++
++  // Rouverte : on repart de la réservation en cours, sinon du choix.
++  useEffect(() => {
++    if (props.visible && !ouverte.current) {
++      const r = props.reservationCourante;
++      setEtat(
++        r && (r.status === 'active' || r.status === 'queued')
++          ? { etape: r.status === 'active' ? 'reservee' : 'enFile', reservation: r }
++          : f.etatInitial(variantes, props.preferee, props.reprise),
++      );
++    }
++    ouverte.current = props.visible;
++  }, [props.visible, props.reservationCourante, props.preferee, props.reprise, variantes]);
++
++  // D4 — la même demande, renvoyée une fois l'état initial posé (reprise).
++  // Revue : pas si une réservation vivante est déjà affichée.
++  const auto = useRef(false);
++  useEffect(() => {
++    if (!props.visible || !props.envoyerAuto || auto.current) return;
++    const r = props.reservationCourante;
++    if (r && (r.status === 'active' || r.status === 'queued')) return;
++    if (etat.etape !== 'choix' || !f.peutEnvoyer(etat, variantes)) return;
++    auto.current = true;
++    void envoyer();
++    // `envoyer` lit l'état courant ; le relancer à chaque rendu renverrait.
++  }, [props.visible, props.envoyerAuto, props.reservationCourante, etat, variantes]);
++
++  // Revue — la taille du profil, arrivée après l'ouverture, s'applique encore.
++  useEffect(() => {
++    setEtat((e) => f.appliquerPreferee(e, variantes, props.preferee));
++  }, [props.preferee, variantes]);
++
++  // La réservation relue (minuteur, file servie, expirée) fait avancer l'étape.
++  useEffect(() => {
++    const r = props.reservationCourante;
++    setEtat((e) => {
++      if (e.etape !== 'reservee' && e.etape !== 'enFile') return e;
++      if (!r || r.id !== e.reservation.id) return e;
++      if (r.status === 'active') return { etape: 'reservee', reservation: r };
++      if (r.status === 'queued') return { etape: 'enFile', reservation: r };
++      return f.etatInitial(variantes, props.preferee);
++    });
++  }, [props.reservationCourante, variantes, props.preferee]);
++
++  // Revue — le garde du double appui est une référence, posée de façon
++  // synchrone : deux appuis avant le rendu suivant liraient le même état.
++  const enVol = useRef(false);
++  const envoyer = async () => {
++    const e = f.envoyer(etat, variantes);
++    if (e.etape !== 'envoi' || enVol.current) return;
++    enVol.current = true;
++    setEtat(e);
++    try {
++      const r = await props.surReserver({
++        variantId: e.variantId,
++        quantity: e.quantite,
++        origin: props.origine,
++      });
++      const suivant = f.issue(e, r);
++      setEtat(suivant);
++      if (suivant.etape === 'rupture') props.surRupture();
++    } finally {
++      enVol.current = false;
++    }
++  };
++  const reste = f.resteApresRupture(etat, variantes);
++
++  const choisie =
++    etat.etape === 'choix' ? variantes.find((v) => v.id === etat.variantId) : undefined;
++
++  return (
++    <Modal
++      visible={props.visible}
++      transparent
++      animationType="slide"
++      onRequestClose={props.surFermer}
++    >
++      <Pressable
++        style={styles.voile}
++        onPress={props.surFermer}
++        accessibilityRole="button"
++        accessibilityLabel={l.fermer}
++      />
++      <SafeAreaView edges={['bottom']} style={styles.feuille}>
++        <View style={styles.poignee} importantForAccessibility="no" />
++        <EnTete l={l} a={props.article} />
++        {etat.etape === 'choix' || etat.etape === 'envoi' || etat.etape === 'erreur' ? (
++          <>
++            <Variantes
++              l={l}
++              variantes={variantes}
++              choisie={etat.variantId}
++              surChoisir={(id) => setEtat((e) => f.choisir(e, variantes, id))}
++            />
++            {etat.etape === 'choix' && f.quantiteDemandee(choisie) ? (
++              <Quantite
++                l={l}
++                valeur={etat.quantite}
++                max={f.quantiteMax(choisie)}
++                surChanger={(q) => setEtat((e) => f.changerQuantite(e, variantes, q))}
++              />
++            ) : null}
++            <Total l={l} prix={props.article.priceAriary} quantite={etat.quantite} />
++            {etat.etape === 'erreur' ? (
++              <Text style={styles.alerte} accessibilityRole="alert">
++                {etat.horsLigne ? l.pasDeConnexion : l.erreurReserver}
++              </Text>
++            ) : null}
++            <BoutonPrincipal
++              libelle={etat.etape === 'erreur' ? l.reessayer : l.jePrends}
++              libelleAttente={l.unInstant}
++              enCours={etat.etape === 'envoi'}
++              actif={f.peutEnvoyer(etat, variantes)}
++              surAppui={() => void envoyer()}
++            />
++          </>
++        ) : null}
++        {etat.etape === 'reservee' ? (
++          <View style={styles.bloc}>
++            <MinuteurReservation l={l} reservation={etat.reservation} recuMs={props.recuMs} />
++            <Text style={styles.texte}>
++              {l.aVous.replace('{minutes}', String(props.dureeMinutes))}
++            </Text>
++            {props.suite ? (
++              <BoutonPrincipal
++                libelle={props.suite.libelle}
++                libelleAttente={props.suite.libelle}
++                enCours={false}
++                actif
++                surAppui={props.suite.surAppui}
++              />
++            ) : null}
++            <Lien texte={l.annulerReservation} surAppui={props.surAnnuler} />
++          </View>
++        ) : null}
++        {etat.etape === 'enFile' ? (
++          <CarteFile
++            l={l}
++            position={etat.reservation.position ?? 1}
++            surQuitter={props.surAnnuler}
++          />
++        ) : null}
++        {etat.etape === 'rupture' ? (
++          <View style={styles.bloc} accessibilityLiveRegion="polite">
++            <Text style={styles.titre} accessibilityRole="header">
++              {reste > 0 ? l.resteSeulement.replace('{n}', String(reste)) : l.ruptureTitre}
++            </Text>
++            {reste > 0 ? null : <Text style={styles.texte}>{l.ruptureCorps}</Text>}
++            {f.autresDisponibles(etat, variantes).length > 0 ? (
++              <>
++                <Text style={styles.section}>{l.encoreDisponible}</Text>
++                <Variantes
++                  l={l}
++                  variantes={f.autresDisponibles(etat, variantes)}
++                  choisie={null}
++                  surChoisir={(id) => setEtat((e) => f.choisir(e, variantes, id))}
++                />
++              </>
++            ) : (
++              <BoutonPrincipal
++                libelle={l.voirBoutique}
++                libelleAttente={l.voirBoutique}
++                enCours={false}
++                actif
++                surAppui={props.surVoirBoutique}
++              />
++            )}
++          </View>
++        ) : null}
++        {etat.etape === 'indisponible' ? (
++          <View style={styles.bloc}>
++            <Text style={styles.texte} accessibilityRole="alert">
++              {etat.motif === 'encaissement' ? l.encaissementFerme : l.plusPropose}
++            </Text>
++            <Lien texte={l.fermer} surAppui={props.surFermer} />
++          </View>
++        ) : null}
++      </SafeAreaView>
++    </Modal>
++  );
++}
++
++function EnTete(props: { readonly l: LibellesAchat; readonly a: ArticleFeuille }) {
++  return (
++    <View style={styles.entete}>
++      {props.a.vignette ? (
++        <Image source={{ uri: props.a.vignette }} style={styles.vignette} />
++      ) : (
++        <View style={[styles.vignette, styles.sansImage]} />
++      )}
++      <View style={styles.enteteTexte}>
++        <Text style={styles.nom} numberOfLines={2}>
++          {props.a.name}
++        </Text>
++        <Text style={styles.prix}>{formatBare(ariary(props.a.priceAriary))} Ar</Text>
++      </View>
++    </View>
++  );
++}
++
++function Variantes(props: {
++  readonly l: LibellesAchat;
++  readonly variantes: readonly f.VarianteFeuille[];
++  readonly choisie: string | null;
++  readonly surChoisir: (id: string) => void;
++}) {
++  // Une seule variante sans taille ni couleur : rien à choisir, rien à montrer.
++  const seule = props.variantes.length === 1 ? props.variantes[0]! : null;
++  if (seule && article.libelleVariante(seule.size, seule.color) === '—') return null;
++  return (
++    <View style={styles.bloc}>
++      <Text style={styles.section}>{props.l.variantes}</Text>
++      <View style={styles.pastilles} accessibilityRole="radiogroup">
++        {props.variantes.map((v) => {
++          const libelle = article.libelleVariante(v.size, v.color);
++          const choisie = v.id === props.choisie;
++          return (
++            <Pressable
++              key={v.id}
++              onPress={() => props.surChoisir(v.id)}
++              disabled={v.soldOut}
++              accessibilityRole="radio"
++              // Revue — un bouton radio s'annonce « coché », pas « sélectionné ».
++              accessibilityState={{ checked: choisie, disabled: v.soldOut }}
++              accessibilityLabel={
++                v.soldOut ? props.l.varianteEpuisee.replace('{variante}', libelle) : libelle
++              }
++              style={[styles.pastille, choisie && styles.choisie, v.soldOut && styles.epuisee]}
++            >
++              <Text style={[styles.texte, v.soldOut && styles.barre]}>
++                {libelle}
++                {choisie ? ' ✓' : ''}
++              </Text>
++            </Pressable>
++          );
++        })}
++      </View>
++    </View>
++  );
++}
++
++function Quantite(props: {
++  readonly l: LibellesAchat;
++  readonly valeur: number;
++  readonly max: number;
++  readonly surChanger: (q: number) => void;
++}) {
++  return (
++    <View style={styles.ligne}>
++      <Text style={styles.section}>{props.l.quantite}</Text>
++      <View style={styles.compteur}>
++        <Rond
++          texte="−"
++          libelle={props.l.moins}
++          actif={props.valeur > 1}
++          surAppui={() => props.surChanger(props.valeur - 1)}
++        />
++        <Text style={styles.valeur} accessibilityLiveRegion="polite">
++          {props.valeur}
++        </Text>
++        <Rond
++          texte="+"
++          libelle={props.l.plus}
++          actif={props.valeur < props.max}
++          surAppui={() => props.surChanger(props.valeur + 1)}
++        />
++      </View>
++    </View>
++  );
++}
++
++function Rond(props: {
++  readonly texte: string;
++  readonly libelle: string;
++  readonly actif: boolean;
++  readonly surAppui: () => void;
++}) {
++  return (
++    <Pressable
++      onPress={props.surAppui}
++      disabled={!props.actif}
++      accessibilityRole="button"
++      accessibilityLabel={props.libelle}
++      accessibilityState={{ disabled: !props.actif }}
++      style={[styles.rond, !props.actif && styles.eteint]}
++    >
++      <Text style={styles.rondTexte}>{props.texte}</Text>
++    </Pressable>
++  );
++}
++
++/**
++ * RB7 — le sous-total, et la phrase qui dit que les frais viennent AVANT tout
++ * paiement. F3.2 / F3.5 remplaceront ce bloc par le récapitulatif complet.
++ */
++function Total(props: {
++  readonly l: LibellesAchat;
++  readonly prix: number;
++  readonly quantite: number;
++}) {
++  return (
++    <View style={styles.bloc}>
++      <View style={styles.ligne}>
++        <Text style={styles.texte}>{props.l.sousTotal}</Text>
++        <Text style={styles.prix}>
++          {formatBare(multiply(ariary(props.prix), props.quantite))} Ar
++        </Text>
++      </View>
++      <Text style={styles.gris}>{props.l.fraisPlusTard}</Text>
++    </View>
++  );
++}
++
++function Lien(props: { readonly texte: string; readonly surAppui: () => void }): ReactNode {
++  return (
++    <Pressable onPress={props.surAppui} accessibilityRole="button" style={styles.lien}>
++      <Text style={styles.lienTexte}>{props.texte}</Text>
++    </Pressable>
++  );
++}
++
++const styles = StyleSheet.create({
++  voile: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' },
++  feuille: {
++    gap: 16,
++    paddingHorizontal: 16,
++    paddingBottom: 16,
++    borderTopLeftRadius: RAYONS.champ,
++    borderTopRightRadius: RAYONS.champ,
++    backgroundColor: PALETTE.fond,
++  },
++  poignee: {
++    alignSelf: 'center',
++    width: 40,
++    height: 4,
++    marginTop: 8,
++    borderRadius: 2,
++    backgroundColor: PALETTE.bordure,
++  },
++  entete: { flexDirection: 'row', gap: 12, alignItems: 'center' },
++  vignette: { width: 56, height: 56, borderRadius: RAYONS.carte },
++  sansImage: { backgroundColor: PALETTE.fondBandeau },
++  enteteTexte: { flex: 1, gap: 2 },
++  nom: { fontSize: 16, fontWeight: '600', color: PALETTE.texte },
++  prix: { fontSize: 16, fontWeight: '700', color: PALETTE.texte },
++  bloc: { gap: 8 },
++  section: { fontSize: 13, fontWeight: '700', color: PALETTE.texteSecondaire },
++  pastilles: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
++  pastille: {
++    minHeight: 48,
++    minWidth: 48,
++    paddingHorizontal: 14,
++    justifyContent: 'center',
++    borderRadius: RAYONS.case,
++    borderWidth: 1,
++    borderColor: PALETTE.bordure,
++  },
++  choisie: { borderWidth: 2, borderColor: PALETTE.texte },
++  epuisee: { backgroundColor: PALETTE.fondBandeau },
++  barre: { textDecorationLine: 'line-through', color: PALETTE.texteSecondaire },
++  ligne: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
++  compteur: { flexDirection: 'row', alignItems: 'center', gap: 12 },
++  rond: {
++    width: 48,
++    height: 48,
++    borderRadius: 24,
++    borderWidth: 1,
++    borderColor: PALETTE.bordure,
++    alignItems: 'center',
++    justifyContent: 'center',
++  },
++  eteint: { opacity: 0.4 },
++  rondTexte: { fontSize: 22, color: PALETTE.texte },
++  valeur: {
++    minWidth: 24,
++    textAlign: 'center',
++    fontSize: 17,
++    fontWeight: '700',
++    color: PALETTE.texte,
++  },
++  titre: { fontSize: 18, fontWeight: '700', color: PALETTE.texte },
++  texte: { fontSize: 15, lineHeight: 21, color: PALETTE.texte },
++  gris: { fontSize: 13, lineHeight: 18, color: PALETTE.texteSecondaire },
++  alerte: { fontSize: 15, color: PALETTE.danger },
++  lien: { minHeight: 48, justifyContent: 'center', alignSelf: 'center' },
++  lienTexte: { fontSize: 15, color: PALETTE.texte, textDecorationLine: 'underline' },
++});
+diff --git a/apps/mobile/src/features/achat/fiche.ts b/apps/mobile/src/features/achat/fiche.ts
+new file mode 100644
+index 0000000..046a246
+--- /dev/null
++++ b/apps/mobile/src/features/achat/fiche.ts
+@@ -0,0 +1,39 @@
++/**
++ * F1.15 — ce que la fiche décide pour l'achat, en fonctions pures (sans
++ * React Native : éprouvées à part, `achat-fiche.test.ts`).
++ */
++import type { storefront } from '@jp/contracts';
++
++/**
++ * Ce que le bas de fiche montre, décidé une fois (pur) : le bouton, un motif,
++ * ou rien (épuisé, masqué, gelé — la fiche le dit déjà, F1.11).
++ */
++export function basDeFiche(
++  f: Pick<
++    storefront.ArticlePublic,
++    'buyable' | 'listed' | 'soldOut' | 'salesOpen' | 'directPurchase' | 'paymentOpen'
++  >,
++): 'bouton' | 'encaissement' | 'direct' | 'rien' {
++  // Revue — le gel d'abord : une boutique gelée ne s'achète ni en direct
++  // ni hors direct, « s'achète pendant les directs » serait faux.
++  if (!f.listed || f.soldOut || !f.salesOpen) return 'rien';
++  if (!f.directPurchase) return 'direct';
++  if (!f.paymentOpen) return 'encaissement';
++  return f.buyable ? 'bouton' : 'rien';
++}
++
++/** Les paramètres de retour (forme de `resumeTarget`, F0.10). */
++export interface RepriseFiche {
++  readonly variantId: string | null;
++  readonly quantite: number;
++}
++
++export function lireReprise(params: {
++  readonly variante?: string | string[];
++  readonly quantite?: string | string[];
++}): RepriseFiche | null {
++  const q = Number(Array.isArray(params.quantite) ? params.quantite[0] : params.quantite);
++  if (!Number.isInteger(q) || q < 1) return null;
++  const v = Array.isArray(params.variante) ? params.variante[0] : params.variante;
++  return { variantId: v ?? null, quantite: q };
++}
+diff --git a/apps/mobile/src/features/achat/hooks/useAchatFiche.ts b/apps/mobile/src/features/achat/hooks/useAchatFiche.ts
+new file mode 100644
+index 0000000..452e585
+--- /dev/null
++++ b/apps/mobile/src/features/achat/hooks/useAchatFiche.ts
+@@ -0,0 +1,151 @@
++/**
++ * F1.15 — l'achat depuis une fiche : qui achète (compte ou invitée), la
++ * taille préférée, la réservation, la feuille, et le retour après
++ * inscription (RA-4, RA-8, D4).
++ *
++ * Ordre d'exécution :
++ *   1. montage → la session est lue ; avec un compte, le profil (tailles) ;
++ *   2. « Je prends » (feuille) → `surReserver` : sans compte, le jeton invité
++ *      est créé MAINTENANT (RI-2, `jetonPourReserver`), puis
++ *      `POST /reservations` ;
++ *   3. invitée réservée → « Créer mon compte pour payer » : l'intention est
++ *      rangée (`memoriserIntention`), l'écran de connexion s'ouvre ;
++ *   4. inscription faite → retour sur `/article/:id?variante&quantite` : la
++ *      feuille se rouvre et renvoie la même demande — RR-4 rend la
++ *      réservation rattachée au compte (200), sans en créer une seconde.
++ */
++import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
++import { router } from 'expo-router';
++import type { reservation } from '@jp/contracts';
++import type { Language } from '@jp/i18n';
++import { GuestClient, ProfileClient } from '@jp/identite';
++
++import { jetonPourReserver, memoriserIntention } from '../../../noyau/invite.js';
++import { etatSession } from '../../../noyau/session.js';
++import { ordinaire, secret } from '../../../noyau/stockage.js';
++import { ClientReservation } from '../api.js';
++import type { TaillesProfil } from '../feuille.js';
++import type { RepriseFiche } from '../fiche.js';
++import { useReservation, type Issue } from './useReservation.js';
++
++export function useAchatFiche(o: {
++  readonly base: string;
++  readonly langue: Language;
++  readonly articleId: string;
++  readonly reprise: RepriseFiche | null;
++}) {
++  const jeton = useRef<string | null>(null);
++  const invite = useRef<string | null>(null);
++  const [session, setSession] = useState<'lecture' | 'compte' | 'invitee'>('lecture');
++  const [profil, setProfil] = useState<TaillesProfil | null>(null);
++  const [ouverte, setOuverte] = useState(false);
++  const [envoyerAuto, setEnvoyerAuto] = useState(false);
++  // Revue — la lecture de la session, attendue par `surReserver` : un appui
++  // arrivé avant elle réserverait en invitée alors qu'un compte existe.
++  const lue = useRef<Promise<void> | null>(null);
++
++  const client = useMemo(
++    () =>
++      new ClientReservation({
++        base: o.base,
++        language: o.langue,
++        token: () => jeton.current,
++        guestToken: () => invite.current,
++      }),
++    [o.base, o.langue],
++  );
++  const r = useReservation(client);
++
++  useEffect(() => {
++    let vivant = true;
++    lue.current = etatSession(secret).then((s) => {
++      if (!vivant) return;
++      if (s.quoi !== 'ouverte') {
++        setSession('invitee');
++        return;
++      }
++      jeton.current = s.token;
++      setSession('compte');
++      // Le profil (tailles) suit, sans retenir un « Je prends » qui l'attendrait.
++      new ProfileClient({ base: o.base, language: o.langue, token: () => jeton.current })
++        .status()
++        .then(
++          (p) =>
++            vivant &&
++            setProfil({
++              haut: p.profil.tailleHaut,
++              bas: p.profil.tailleBas,
++              pointure: p.profil.pointure,
++            }),
++          // Sans profil lisible, pas de présélection : l'acheteuse choisit.
++          () => undefined,
++        );
++    });
++    return () => {
++      vivant = false;
++    };
++  }, [o.base, o.langue]);
++
++  // D4 — retour après inscription : la feuille se rouvre et renvoie la demande.
++  // Une fois par arrivée sur l'écran.
++  const repris = useRef(false);
++  useEffect(() => {
++    if (session === 'compte' && o.reprise && !repris.current) {
++      repris.current = true;
++      setOuverte(true);
++      setEnvoyerAuto(true);
++    }
++  }, [session, o.reprise]);
++
++  const surReserver = useCallback(
++    async (saisie: reservation.ReservationCreate): Promise<Issue> => {
++      setEnvoyerAuto(false);
++      await lue.current;
++      if (!jeton.current && !invite.current) {
++        try {
++          invite.current = await jetonPourReserver(
++            secret,
++            new GuestClient({ base: o.base, language: o.langue }),
++            Date.now(),
++          );
++        } catch (erreur) {
++          return { ok: false, erreur };
++        }
++      }
++      return r.prendre(saisie);
++    },
++    [o.base, o.langue, r],
++  );
++
++  /** RA-8 — l'invitée réservée va s'inscrire ; elle reviendra ici. */
++  const creerCompte = useCallback(async () => {
++    const courante = r.reservation;
++    if (!courante) return;
++    await memoriserIntention(
++      ordinaire,
++      {
++        path: `/article/${o.articleId}`,
++        articleId: o.articleId,
++        variantId: courante.variantId,
++        quantity: courante.quantity,
++      },
++      Date.now(),
++    );
++    setOuverte(false);
++    router.navigate({ pathname: '/', params: { connexion: '1' } });
++  }, [r.reservation, o.articleId]);
++
++  return {
++    session,
++    profil,
++    ouverte,
++    ouvrir: () => setOuverte(true),
++    fermer: () => setOuverte(false),
++    envoyerAuto,
++    reservation: r.reservation,
++    recuMs: r.recuMs,
++    surReserver,
++    annuler: r.annuler,
++    creerCompte,
++  };
++}
+diff --git a/apps/mobile/src/features/achat/hooks/useReservation.ts b/apps/mobile/src/features/achat/hooks/useReservation.ts
+index 25348bc..680bea8 100644
+--- a/apps/mobile/src/features/achat/hooks/useReservation.ts
++++ b/apps/mobile/src/features/achat/hooks/useReservation.ts
+@@ -20,6 +20,11 @@ import { horlogeMs } from './useMinuteur.js';
+ 
+ export const RELECTURE_MS = 15_000;
+ 
++/** L'issue d'une demande, telle que la feuille la lit (`feuille.issue`). */
++export type Issue =
++  | { readonly ok: true; readonly reservation: reservation.Reservation }
++  | { readonly ok: false; readonly erreur: unknown };
++
+ interface Vue {
+   readonly r: reservation.Reservation;
+   readonly recuMs: number;
+@@ -31,9 +36,13 @@ export function useReservation(client: ClientReservation) {
+   const [erreur, setErreur] = useState<unknown>(null);
+   const suivi = useRef(new SuiviReponses());
+ 
+-  /** Une requête ; sa réponse n'est appliquée que si elle est la dernière. */
++  /**
++   * Une requête ; sa réponse n'est appliquée que si elle est la dernière.
++   * F1.15 — rend aussi l'issue à l'appelant : la feuille « Je prends » en
++   * tire son étape (réservée, file, rupture…), la réponse du serveur décide.
++   */
+   const demander = useCallback(
+-    async (f: () => Promise<reservation.Reservation>, visible: boolean) => {
++    async (f: () => Promise<reservation.Reservation>, visible: boolean): Promise<Issue> => {
+       const n = suivi.current.demander();
+       if (visible) {
+         setEnCours(true);
+@@ -42,8 +51,10 @@ export function useReservation(client: ClientReservation) {
+       try {
+         const r = await f();
+         if (suivi.current.accepter(n)) setVue({ r, recuMs: horlogeMs() });
++        return { ok: true, reservation: r };
+       } catch (e) {
+         if (visible && suivi.current.accepter(n)) setErreur(e);
++        return { ok: false, erreur: e };
+       } finally {
+         if (visible) setEnCours(false);
+       }
+diff --git a/apps/mobile/src/features/achat/index.ts b/apps/mobile/src/features/achat/index.ts
+index d9ed4ce..7db8693 100644
+--- a/apps/mobile/src/features/achat/index.ts
++++ b/apps/mobile/src/features/achat/index.ts
+@@ -8,10 +8,14 @@
+ export const DOMAINE = 'achat' as const;
+ 
+ export { ClientReservation } from './api.js';
+-export { LIBELLES_ACHAT, annonce, texteFile, type LibellesAchat } from './libelles.js';
++export { LIBELLES_ACHAT, annonce, texteDelai, texteFile, type LibellesAchat } from './libelles.js';
+ export { SuiviReponses, delaiAvantRelecture } from './suivi.js';
+ export { MinuteurReservation } from './composants/MinuteurReservation.js';
+ export { CarteExpiree, CarteFile } from './composants/CartesReservation.js';
++export { FeuilleJePrends, type ArticleFeuille } from './composants/FeuilleJePrends.js';
++export { BarreJePrends } from './composants/BarreJePrends.js';
++export { basDeFiche, lireReprise, type RepriseFiche } from './fiche.js';
++export { useAchatFiche } from './hooks/useAchatFiche.js';
+ export { useMinuteur } from './hooks/useMinuteur.js';
+ export { useReservation } from './hooks/useReservation.js';
+ export * as feuille from './feuille.js';
+diff --git a/apps/mobile/src/features/achat/libelles.ts b/apps/mobile/src/features/achat/libelles.ts
+index d8783e2..e82878b 100644
+--- a/apps/mobile/src/features/achat/libelles.ts
++++ b/apps/mobile/src/features/achat/libelles.ts
+@@ -1,4 +1,5 @@
+ /** F1.10 — la microcopie de la réservation. Source : `docs/design/F1.10-reservation.md` §4. */
++import { storefront } from '@jp/contracts';
+ import type { ScreenLanguage } from '@jp/identite';
+ 
+ export interface LibellesAchat {
+@@ -16,6 +17,40 @@ export interface LibellesAchat {
+   readonly quitterFile: string;
+   /** « Plus que {minutes} min {secondes} s » */
+   readonly lecteurReste: string;
++  // ── F1.15 — la feuille « Je prends » (design §5) ─────────────────────────
++  readonly jePrends: string;
++  readonly unInstant: string;
++  readonly variantes: string;
++  readonly quantite: string;
++  readonly moins: string;
++  readonly plus: string;
++  readonly sousTotal: string;
++  readonly fraisPlusTard: string;
++  /** « Il est à vous pendant {minutes} minutes. » */
++  readonly aVous: string;
++  readonly creerComptePayer: string;
++  readonly annulerReservation: string;
++  readonly ruptureTitre: string;
++  readonly ruptureCorps: string;
++  /** « Il n'en reste que {n}. » — revue : la quantité voulue dépassait le stock. */
++  readonly resteSeulement: string;
++  readonly voirMaReservation: string;
++  readonly encoreDisponible: string;
++  readonly voirBoutique: string;
++  readonly encaissementFerme: string;
++  readonly encaissementFermeFiche: string;
++  readonly enDirectSeulement: string;
++  readonly plusPropose: string;
++  readonly erreurReserver: string;
++  readonly pasDeConnexion: string;
++  readonly reessayer: string;
++  readonly fermer: string;
++  /** « Expédié en {n} jours » */
++  readonly expedieEn: string;
++  readonly expedieEn1: string;
++  readonly delaiInconnu: string;
++  /** « {variante}, épuisée » (lecteur d'écran). */
++  readonly varianteEpuisee: string;
+ }
+ 
+ export const LIBELLES_ACHAT: Readonly<Record<ScreenLanguage, LibellesAchat>> = {
+@@ -29,6 +64,36 @@ export const LIBELLES_ACHAT: Readonly<Record<ScreenLanguage, LibellesAchat>> = {
+     fileTete: 'Vous êtes la prochaine sur la liste — si la réservation expire, c’est pour vous.',
+     quitterFile: 'Quitter la liste',
+     lecteurReste: 'Plus que {minutes} min {secondes} s',
++    jePrends: 'Je prends',
++    unInstant: 'Un instant…',
++    variantes: 'TAILLE / COULEUR',
++    quantite: 'QUANTITÉ',
++    moins: 'Une de moins',
++    plus: 'Une de plus',
++    sousTotal: 'Sous-total',
++    fraisPlusTard: 'Les frais de livraison s’affichent à l’étape suivante, avant tout paiement.',
++    aVous: 'Il est à vous pendant {minutes} minutes.',
++    creerComptePayer: 'Créer mon compte pour payer',
++    annulerReservation: 'Annuler ma réservation',
++    ruptureTitre: 'Désolé, le dernier vient de partir',
++    ruptureCorps: 'Quelqu’un l’a réservé pendant que vous choisissiez.',
++    resteSeulement: 'Il n’en reste que {n}.',
++    voirMaReservation: 'Voir ma réservation',
++    encoreDisponible: 'Encore disponible :',
++    voirBoutique: 'Voir la boutique',
++    encaissementFerme: 'Cette boutique ne peut pas encore encaisser.',
++    encaissementFermeFiche:
++      'Cette boutique ne peut pas encore encaisser : l’achat est fermé pour l’instant.',
++    enDirectSeulement: 'Cet article s’achète pendant les directs de la boutique.',
++    plusPropose: 'Cet article n’est plus proposé.',
++    erreurReserver: 'Impossible de réserver pour l’instant.',
++    pasDeConnexion: 'Pas de connexion',
++    reessayer: 'Réessayer',
++    fermer: 'Fermer',
++    expedieEn: 'Expédié en {n} jours',
++    expedieEn1: 'Expédié en 1 jour',
++    delaiInconnu: 'Délai d’expédition pas encore connu',
++    varianteEpuisee: '{variante}, épuisée',
+   },
+   mg: {
+     reserve: 'Voatokana {temps}',
+@@ -40,6 +105,36 @@ export const LIBELLES_ACHAT: Readonly<Record<ScreenLanguage, LibellesAchat>> = {
+     fileTete: 'Ianao no manaraka — raha lany ny fotoana dia anao izy.',
+     quitterFile: 'Hiala amin’ny lisitra',
+     lecteurReste: '{minutes} min {secondes} s sisa',
++    jePrends: 'Haka aho',
++    unInstant: 'Kely monja…',
++    variantes: 'HABE / LOKO',
++    quantite: 'ISA',
++    moins: 'Iray latsaka',
++    plus: 'Iray fanampiny',
++    sousTotal: 'Vidiny',
++    fraisPlusTard: 'Aseho amin’ny dingana manaraka ny saran’ny fandefasana, alohan’ny fandoavana.',
++    aVous: 'Anao mandritra ny {minutes} minitra.',
++    creerComptePayer: 'Hanokatra kaonty handoavana',
++    annulerReservation: 'Foano ny fitahirizana',
++    ruptureTitre: 'Miala tsiny, lany ny farany',
++    ruptureCorps: 'Nisy naka azy teo am-pisafidiananao.',
++    resteSeulement: '{n} sisa no misy.',
++    voirMaReservation: 'Jereo ny fitahirizako',
++    encoreDisponible: 'Mbola misy :',
++    voirBoutique: 'Jereo ny fivarotana',
++    encaissementFerme: 'Tsy mbola mandray vola ity fivarotana ity.',
++    encaissementFermeFiche:
++      'Tsy mbola mandray vola ity fivarotana ity : mbola mihidy ny fividianana.',
++    enDirectSeulement: 'Mandritra ny mivantana ihany no amidy ity.',
++    plusPropose: 'Tsy amidy intsony ity.',
++    erreurReserver: 'Tsy azo tehirizina aloha.',
++    pasDeConnexion: 'Tsy misy tambajotra',
++    reessayer: 'Andramo indray',
++    fermer: 'Hidio',
++    expedieEn: 'Alefa ao anatin’ny {n} andro',
++    expedieEn1: 'Alefa ao anatin’ny 1 andro',
++    delaiInconnu: 'Mbola tsy fantatra ny faharetan’ny fandefasana',
++    varianteEpuisee: '{variante}, lany',
+   },
+ };
+ 
+@@ -58,3 +153,10 @@ export function annonce(l: LibellesAchat, resteS: number): string | null {
+ export function texteFile(l: LibellesAchat, position: number): string {
+   return position <= 1 ? l.fileTete : l.file.replace('{n}', String(position));
+ }
++
++/** RA-7 — la ligne du délai d'expédition, en jours (arrondi au-dessus). */
++export function texteDelai(l: LibellesAchat, heures: number | null): string {
++  if (heures === null) return l.delaiInconnu;
++  const n = storefront.delaiEnJours(heures);
++  return n === 1 ? l.expedieEn1 : l.expedieEn.replace('{n}', String(n));
++}
+diff --git a/apps/mobile/src/features/vitrine/ecrans/EcranFichePublique.tsx b/apps/mobile/src/features/vitrine/ecrans/EcranFichePublique.tsx
+index 095f12f..a7aced9 100644
+--- a/apps/mobile/src/features/vitrine/ecrans/EcranFichePublique.tsx
++++ b/apps/mobile/src/features/vitrine/ecrans/EcranFichePublique.tsx
+@@ -4,7 +4,7 @@
+  * est BARRÉE, jamais retirée (R-A3). Masqué : « n'est plus proposé ».
+  * « Je prends » arrive avec F1.15.
+  */
+-import { useState } from 'react';
++import { useState, type ReactNode } from 'react';
+ import { FlatList, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+ import { SafeAreaView } from 'react-native-safe-area-context';
+ import { article, type storefront } from '@jp/contracts';
+@@ -23,6 +23,10 @@ export function EcranFichePublique(props: {
+   readonly largeur: number;
+   /** Revue (C1) — en économie de données, la taille `list` suffit. */
+   readonly economie: boolean;
++  /** F1.15 (RA-7) — la ligne du délai d'expédition, AVANT le bouton. */
++  readonly delai?: (f: storefront.ArticlePublic) => string;
++  /** F1.15 — le bas de fiche fixé (« Je prends » ou son motif). */
++  readonly pied?: (f: storefront.ArticlePublic) => ReactNode;
+   readonly surReessayer: () => void;
+   readonly surBoutique: (ref: string) => void;
+   readonly surRetour: () => void;
+@@ -60,7 +64,10 @@ export function EcranFichePublique(props: {
+           )}
+         </View>
+       ) : (
+-        <Fiche {...props} f={lecture.donnee} perimee={lecture.perimee} />
++        <>
++          <Fiche {...props} f={lecture.donnee} perimee={lecture.perimee} />
++          {props.pied?.(lecture.donnee)}
++        </>
+       )}
+     </SafeAreaView>
+   );
+@@ -73,6 +80,7 @@ function Fiche(props: {
+   readonly perimee: boolean;
+   readonly largeur: number;
+   readonly economie: boolean;
++  readonly delai?: (f: storefront.ArticlePublic) => string;
+   readonly surBoutique: (ref: string) => void;
+ }) {
+   const { l, f } = props;
+@@ -160,6 +168,16 @@ function Fiche(props: {
+           </View>
+         </View>
+       ) : null}
++      {props.delai ? (
++        <View style={styles.delai}>
++          <Text style={styles.texte}>
++            <Text importantForAccessibility="no" accessibilityElementsHidden>
++              🚚{' '}
++            </Text>
++            {props.delai(f)}
++          </Text>
++        </View>
++      ) : null}
+       {[f.brand, f.material].some(Boolean) ? (
+         <Text style={styles.gris}>{[f.brand, f.material].filter(Boolean).join(' · ')}</Text>
+       ) : null}
+@@ -174,6 +192,7 @@ const styles = StyleSheet.create({
+   retourTexte: { fontSize: 28, color: PALETTE.texte },
+   contenu: { gap: 12, paddingHorizontal: 16, paddingBottom: 32 },
+   photos: { marginHorizontal: -16 },
++  delai: { padding: 12, borderRadius: RAYONS.carte, backgroundColor: PALETTE.fondBandeau },
+   compteur: {
+     position: 'absolute',
+     right: 0,
+diff --git a/apps/mobile/src/features/vitrine/hooks/useVitrine.ts b/apps/mobile/src/features/vitrine/hooks/useVitrine.ts
+index 1d93a43..7dc084d 100644
+--- a/apps/mobile/src/features/vitrine/hooks/useVitrine.ts
++++ b/apps/mobile/src/features/vitrine/hooks/useVitrine.ts
+@@ -210,5 +210,23 @@ export function useFiche(client: ClientVitrine, id: string) {
+     );
+   }, [client, id]);
+   useEffect(recharger, [recharger]);
+-  return { lecture, recharger };
++
++  /**
++   * Revue F1.15 — relire SANS repasser par « chargement » : après une
++   * rupture, la feuille d'achat reste montée au-dessus de la fiche (elle en
++   * dépend) ; un écran de chargement la démonterait et effacerait son étape.
++   * Un échec garde l'ancienne fiche.
++   */
++  const rafraichir = useCallback(() => {
++    const moi = (tour.current += 1);
++    client.fiche(id).then(
++      (f) => {
++        if (moi !== tour.current) return;
++        MEMOIRE_FICHES.garder(f);
++        setLecture({ etat: 'pret', donnee: f, perimee: false });
++      },
++      () => undefined,
++    );
++  }, [client, id]);
++  return { lecture, recharger, rafraichir };
+ }
+diff --git a/docs/specs/F1.15-achat-immediat.md b/docs/specs/F1.15-achat-immediat.md
+index de1533e..9a3d72f 100644
+--- a/docs/specs/F1.15-achat-immediat.md
++++ b/docs/specs/F1.15-achat-immediat.md
+@@ -123,7 +123,7 @@ ArticlePublic += { directPurchase, paymentOpen, averageShippingDelayH | null }
+ ArticlePatch += { directPurchase? } ; ArticleOwn += { directPurchase }
+ // achat (mobile, pur) : feuille.ts — etatInitial, choisirVariante, changerQuantite,
+ //   issueReservation(reponse | erreur), taillePreferee(variantes, profil)
+-// exploitation.ts : delai_acceptation_direct_s (3600), delai_acceptation_catalogue_s (86400)
++// exploitation.ts : delai_acceptation_direct_s (1800), delai_acceptation_catalogue_s (86400)
+ ```
+ 
+ ## 5. Tests prévus
+@@ -153,10 +153,13 @@ jamais plus long que le plus court délai hors direct) à côté de
+ — `feuille.test.ts` (9).
+ 
+ **Base (#71).** Migration `20261014100000_f1_15_achat_immediat` (+
+-`down.sql`) : `article.direct_purchase_enabled`, vrai par défaut, jamais
+-nul. L'origine d'une commande et d'une réservation existait déjà ; les
+-délais d'acceptation sont des réglages semés. Tests :
+-`test/achat-schema.test.ts` (1).
++`down.sql`) : la colonne existait — l'`achat_direct_actif` du mini-plan,
++renommée à tort `live_purchase_enabled` à l'étape 2b4 (« achat direct » lu
++« live ») et lue par aucun code ; elle devient
++`article.direct_purchase_enabled` (vrai par défaut, jamais nul). L'origine
++d'une commande et d'une réservation existait déjà ; les délais
++d'acceptation sont des réglages semés. Tests : `test/achat-schema.test.ts`
++(1).
+ 
+ **Design (#72).** `docs/design/F1.15-achat-immediat.md` : délai
+ d'expédition avant le bouton, « Je prends » fixé en bas (remplacé par le
+@@ -178,3 +181,56 @@ parcours de l'invitée jusqu'au retour feuille ouverte.
+   `PATCH /boutique/articles/:id { directPurchase }`.
+ - Tests : `test/achat.test.ts` (6) ; la boutique des tests de réservation
+   encaisse désormais.
++
++**Frontend (#74).** Mobile.
++- `features/achat` : `FeuilleJePrends` (feuille du bas ; affiche l'étape
++  de `feuille.ts` ; variantes barrées, quantité, sous-total et phrase des
++  frais à l'étape suivante ; réservée avec minuteur, en file, rupture avec
++  les tailles relues, indisponible, erreur réessayable ; renvoi
++  automatique au retour d'inscription) ; `BarreJePrends` (« Je prends »
++  fixé, ou le motif ; ligne de l'invitée) ; `fiche.ts` pur (`basDeFiche`,
++  `lireReprise`) ; `useAchatFiche` (session, profil pour la taille, jeton
++  invité créé au premier « Je prends », intention rangée, retour
++  `/article/:id?variante&quantite`) ; `useReservation.prendre` rend
++  désormais l'issue ; `texteDelai`.
++- Fiche publique : ligne du délai d'expédition avant la description, bas de
++  fiche fixé ; `/?connexion=1` ouvre la connexion pour une invitée.
++- Tests : `feuille.test.ts` (9, squelette) et `achat-fiche.test.ts` (5),
++  dont la feuille sans aucun import du domaine direct.
++- Non fait ici : l'interrupteur « achat depuis la fiche » dans l'écran de
++  la vendeuse (l'API l'accepte, D6) ; il rejoindra la fiche enrichie
++  (F1.18).
++
++## 7. Revue
++
++Relecture du diff (agent `reviewer`). **Deux bloquants**, traités :
++
++| Constat | Correction |
++|---|---|
++| Rupture (RA-6) : la fiche relue repassait par « chargement », la feuille était démontée et revenait au choix — le message n'apparaissait jamais | `useFiche.rafraichir` relit sans écran de chargement ; la feuille garde son étape |
++| Reprise (RA-8) sur la dernière pièce : la propre réservation de l'invitée rendait la variante « épuisée », la demande ne repartait pas ; un compte ayant fermé la feuille ne pouvait plus la rouvrir | la variante reprise est gardée même « épuisée » (`reprise: true`, le serveur tranche) ; « Voir ma réservation » passe avant tout motif du bas de fiche |
++
++Cinq points à corriger, traités :
++
++| Constat | Correction |
++|---|---|
++| Les refus F1.15 passaient avant RR-4 : une demande rejouée prenait 409 alors que sa réservation existait | refus déplacés après la réservation existante ; test « n'encaisse plus → la même demande rend l'existante, une autre est refusée » |
++| `/?connexion=1` rouvrait la connexion après « Retour » | paramètre consommé une fois (`setParams`) |
++| Un appui avant la lecture de la session réservait en invitée | `surReserver` attend la lecture ; bouton en attente tant qu'elle n'est pas faite ; le profil ne la retient plus |
++| RA-8 : reprise sans motif si la réservation a disparu | la demande renvoyée tranche : réservée à nouveau si la pièce est là, rupture ou indisponible sinon — le motif affiché est celui de la situation réelle |
++| Pastilles de variante : `selected` au lieu de `checked` | `checked` et `radiogroup` |
++
++Suggestions retenues : `STOCK_INSUFFISANT` avec encore du stock → « Il n'en
++reste que n », la variante demandée proposée d'abord ; pas de renvoi
++automatique par-dessus une réservation affichée ; garde synchrone du double
++appui ; taille du profil appliquée même arrivée tard (`appliquerPreferee`) ;
++`useReservation.oublier` retiré (inutilisé) ; test du numéro de mobile
++money jamais renvoyé ; émoji du délai masqué au lecteur d'écran ;
++`salesOpen` dans la fiche publique, le gel passe avant « s'achète pendant
++les directs ».
++
++**Laissé ouvert.** La règle d'encaissement est écrite deux fois (SQL du
++moteur, TypeScript de la fiche) — éprouvées ensemble par `achat.test.ts` ;
++une ancienne fiche restée dans la pile relit une réservation rattachée
++depuis (404 muet) ; libellés malgaches à relire ; l'interrupteur vendeuse
++de l'achat depuis la fiche (F1.18).
+-- 
+2.43.0
+

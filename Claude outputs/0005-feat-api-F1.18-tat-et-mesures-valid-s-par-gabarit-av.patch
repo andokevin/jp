@@ -1,0 +1,658 @@
+From fc72cd2fff5bd3e1178b15b54e0f39d143477dae Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 20:21:21 +0300
+Subject: [PATCH 5/6] =?UTF-8?q?feat(api):=20F1.18=20=E2=80=94=20=C3=A9tat?=
+ =?UTF-8?q?=20et=20mesures=20valid=C3=A9s=20par=20gabarit,=20avertissement?=
+ =?UTF-8?q?=20photos,=20fiche=20publique=20enrichie=20(#85)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- création et modification acceptent condition et measurements ; la
+  paire finale (catégorie, mesures) est revalidée dès que l'une change —
+  une nouvelle catégorie peut refuser les mesures en place ;
+- 400 MESURES_INVALIDES, chaque point fautif nommé dans champs ;
+- mesures relues par le schéma à la sortie (mesuresDe) ;
+- publishWarnings : few_photos sous 3 photos, sans bloquer ;
+- fiche publique et vignettes : état, mesures, « mesuré » — la
+  comparaison au profil reste sur l'appareil (écarté : la calculer ici,
+  la fiche est en cache partagé).
+
+Revue : un refus venu d'un changement de catégorie nomme aussi
+categoryId ; normaliser à la place de trois tests écrits à la main.
+
+Closes #85
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/backend-fiche-enrichie.md       |  10 ++
+ apps/api/src/modules/catalogue/articles.ts |  68 +++++++-
+ apps/api/src/modules/catalogue/erreurs.ts  |   8 +
+ apps/api/src/modules/catalogue/vitrine.ts  |   9 +
+ apps/api/test/fiche-enrichie.test.ts       | 186 +++++++++++++++++++++
+ apps/api/test/identite-erreurs.test.ts     |   1 +
+ docs/specs/F1.18-fiche-enrichie.md         |  15 ++
+ packages/contracts/src/article.ts          |  50 ++++--
+ packages/contracts/src/storefront.test.ts  |   1 +
+ packages/contracts/src/storefront.ts       |   9 +-
+ packages/i18n/src/messages.ts              |   3 +
+ 11 files changed, 337 insertions(+), 23 deletions(-)
+ create mode 100644 .changeset/backend-fiche-enrichie.md
+ create mode 100644 apps/api/test/fiche-enrichie.test.ts
+
+diff --git a/.changeset/backend-fiche-enrichie.md b/.changeset/backend-fiche-enrichie.md
+new file mode 100644
+index 0000000..a68d6e5
+--- /dev/null
++++ b/.changeset/backend-fiche-enrichie.md
+@@ -0,0 +1,10 @@
++---
++'@jp/api': minor
++'@jp/contracts': minor
++'@jp/i18n': minor
++---
++
++# F1.18 — fiche enrichie, côté serveur
++
++Issue #85. État et mesures à la création et à la modification, bornés par
++gabarit ; `publishWarnings` ; fiche publique et grille enrichies.
+diff --git a/apps/api/src/modules/catalogue/articles.ts b/apps/api/src/modules/catalogue/articles.ts
+index 2e345a6..a4591ff 100644
+--- a/apps/api/src/modules/catalogue/articles.ts
++++ b/apps/api/src/modules/catalogue/articles.ts
+@@ -5,9 +5,9 @@
+  * mouvement d'entrée de sa quantité (stock). Ses photos, téléversées avant,
+  * lui sont rattachées dans l'ordre reçu.
+  */
+-import { article as contrat, category, decodeCursor, type Page } from '@jp/contracts';
++import { article as contrat, category, decodeCursor, measure, type Page } from '@jp/contracts';
+ import { translate, type Language } from '@jp/i18n';
+-import type { Prisma, PrismaClient } from '../../genere/prisma/client.js';
++import { Prisma, type PrismaClient } from '../../genere/prisma/client.js';
+ import { erreurs } from '../../plateforme/erreurs.js';
+ import { enPage } from '../../plateforme/pagination.js';
+ import type { Stockage } from '../../plateforme/stockage.js';
+@@ -31,6 +31,9 @@ const SELECTION = {
+   createdAt: true,
+   publishedAt: true,
+   directPurchaseEnabled: true,
++  clothingCondition: true,
++  measurements: true,
++  hasMeasurements: true,
+   photos: { select: { id: true }, orderBy: { position: 'asc' } },
+   // F1.2 — les actives seulement : une archivée n'est plus dans la grille (RV-6).
+   variantes: {
+@@ -85,6 +88,10 @@ function versFiche(stockage: Stockage, l: Ligne): contrat.ArticleOwn {
+     soldOut: epuiseDe(l),
+     publishedAt: l.publishedAt?.toISOString() ?? null,
+     directPurchase: l.directPurchaseEnabled,
++    condition: l.clothingCondition,
++    measurements: mesuresDe(l.measurements),
++    measured: l.hasMeasurements,
++    publishWarnings: [...contrat.avertissementsPublication({ photoCount: l.photos.length })],
+     missingToPublish: manqueDe(l),
+     createdAt: l.createdAt.toISOString(),
+   };
+@@ -106,6 +113,34 @@ function versLigneListe(stockage: Stockage, l: Ligne): contrat.ArticleListItem {
+   };
+ }
+ 
++/**
++ * F1.18 — les mesures lues en base, relues par le schéma : le `CHECK` en
++ * garantit la forme, cette lecture en garantit le TYPE côté TypeScript. Une
++ * valeur qui ne le passerait pas (impossible par la base) ne sort pas.
++ */
++export function mesuresDe(brut: unknown): measure.Measurements | null {
++  const r = measure.MeasurementsSchema.safeParse(brut);
++  return r.success ? measure.normaliser(r.data) : null;
++}
++
++/** F1.18 (RF-2) — les mesures conviennent au gabarit de la catégorie, sinon 400. */
++function exigerMesures(
++  categoryId: string | null,
++  mesures: measure.Measurements | null,
++  categorieChangee = false,
++) {
++  const probleme = measure.validerMesures(categoryId, mesures);
++  if (probleme === null) return;
++  const champs: Record<string, string> =
++    probleme === 'sans_categorie'
++      ? { measurements: 'sans_categorie' }
++      : Object.fromEntries(Object.entries(probleme).map(([k, v]) => [`measurements.${k}`, v]));
++  // Revue — refus venu d'un changement de catégorie : la catégorie est nommée
++  // aussi, qu'un client sache quel champ corriger.
++  if (categorieChangee) champs['categoryId'] = 'incompatible';
++  throw ERREURS.MESURES_INVALIDES(champs);
++}
++
+ /** R-Y1 — un univers fermé ne reçoit pas d'article. Lu en base : il s'ouvre sans déploiement. */
+ async function exigerUniversOuvert(db: Prisma.TransactionClient, cle: string) {
+   const u = await db.universe.findUnique({ where: { key: cle }, select: { isOpen: true } });
+@@ -209,6 +244,7 @@ export const articles = {
+     const ligne = await db.$transaction(async (tx) => {
+       await exigerUniversOuvert(tx, saisie.universeKey);
+       await exigerCategorie(tx, saisie.categoryId, saisie.universeKey);
++      exigerMesures(saisie.categoryId ?? null, saisie.measurements ?? null);
+       await verrouillerPhotos(tx, shopId, saisie.photoIds, null);
+       const a = await tx.article.create({
+         data: {
+@@ -220,6 +256,10 @@ export const articles = {
+           categoryId: saisie.categoryId ?? null,
+           brand: saisie.brand ?? null,
+           material: saisie.material ?? null,
++          clothingCondition: saisie.condition ?? null,
++          ...(measure.normaliser(saisie.measurements)
++            ? { measurements: measure.normaliser(saisie.measurements)! }
++            : {}),
+         },
+         select: { id: true },
+       });
+@@ -393,9 +433,14 @@ export const articles = {
+     if (!estUuid(articleId)) throw erreurs.introuvable();
+     const ligne = await db.$transaction(async (tx) => {
+       const trouve = await tx.$queryRaw<
+-        { universe_key: string; status: string; category_id: string | null }[]
++        {
++          universe_key: string;
++          status: string;
++          category_id: string | null;
++          measurements: unknown;
++        }[]
+       >`
+-        SELECT universe_key, status, category_id FROM article
++        SELECT universe_key, status, category_id, measurements FROM article
+          WHERE id = ${articleId}::uuid AND shop_id = ${shopId}::uuid AND deleted_at IS NULL
+          FOR UPDATE`;
+       const actuel = trouve[0];
+@@ -405,6 +450,16 @@ export const articles = {
+       if (patch.categoryId !== undefined && patch.categoryId !== actuel.category_id) {
+         await exigerCategorie(tx, patch.categoryId, actuel.universe_key);
+       }
++      // F1.18 (RF-2) — la paire FINALE (catégorie, mesures) est revalidée dès
++      // que l'une des deux change : une nouvelle catégorie peut ne plus
++      // accepter les mesures en place.
++      if (patch.categoryId !== undefined || patch.measurements !== undefined) {
++        exigerMesures(
++          patch.categoryId !== undefined ? patch.categoryId : actuel.category_id,
++          patch.measurements !== undefined ? patch.measurements : mesuresDe(actuel.measurements),
++          patch.categoryId !== undefined && patch.categoryId !== actuel.category_id,
++        );
++      }
+       if (patch.photoIds) {
+         await verrouillerPhotos(tx, shopId, patch.photoIds, articleId);
+         await poserPhotos(tx, articleId, patch.photoIds);
+@@ -418,6 +473,11 @@ export const articles = {
+       if (patch.brand !== undefined) data.brand = patch.brand;
+       if (patch.material !== undefined) data.material = patch.material;
+       if (patch.directPurchase !== undefined) data.directPurchaseEnabled = patch.directPurchase;
++      if (patch.condition !== undefined) data.clothingCondition = patch.condition;
++      if (patch.measurements !== undefined) {
++        // `{}` ou `null` efface ; `has_measurements` suit (déclencheur).
++        data.measurements = measure.normaliser(patch.measurements) ?? Prisma.DbNull;
++      }
+       if (Object.keys(data).length > 0) {
+         await tx.article.update({ where: { id: articleId }, data });
+       }
+diff --git a/apps/api/src/modules/catalogue/erreurs.ts b/apps/api/src/modules/catalogue/erreurs.ts
+index 1cb0015..3a0497d 100644
+--- a/apps/api/src/modules/catalogue/erreurs.ts
++++ b/apps/api/src/modules/catalogue/erreurs.ts
+@@ -60,6 +60,14 @@ export const ERREURS = {
+       champs: Object.fromEntries(manque.map((m) => [m, 'manquant'])),
+     }),
+ 
++  /**
++   * F1.18 (RF-2) — des mesures hors bornes, d'un point que le gabarit n'a
++   * pas, ou sans catégorie qui se mesure. `champs` : `measurements.<point>`
++   * → `hors_bornes` | `non_applicable`, ou `measurements` → `sans_categorie`.
++   */
++  MESURES_INVALIDES: (champs: Readonly<Record<string, string>>) =>
++    new ErreurMetier('MESURES_INVALIDES', 400, 'error.measurements_invalid', { champs }),
++
+   /** RE-4 — R-T8 : ventes gelées ; masquer reste permis. */
+   BOUTIQUE_GELEE: () => new ErreurMetier('BOUTIQUE_GELEE', 409, 'error.shop_frozen'),
+ 
+diff --git a/apps/api/src/modules/catalogue/vitrine.ts b/apps/api/src/modules/catalogue/vitrine.ts
+index 82f7799..bd144fd 100644
+--- a/apps/api/src/modules/catalogue/vitrine.ts
++++ b/apps/api/src/modules/catalogue/vitrine.ts
+@@ -11,6 +11,7 @@ import { erreurs } from '../../plateforme/erreurs.js';
+ import { depuisCurseur, enPage } from '../../plateforme/pagination.js';
+ import type { Stockage } from '../../plateforme/stockage.js';
+ import { resumeBoutique, SELECT_RESUME_BOUTIQUE } from '../identite/index.js';
++import { mesuresDe } from './articles.js';
+ import { ERREURS } from './erreurs.js';
+ import { urlsPhoto } from './photos.js';
+ import { estUuid } from './uuid.js';
+@@ -146,6 +147,7 @@ async function grille(
+       shopId: true,
+       name: true,
+       priceAriary: true,
++      hasMeasurements: true,
+       photos: { select: { id: true }, orderBy: { position: 'asc' }, take: 1 },
+       variantes: {
+         where: { archivedAt: null },
+@@ -168,6 +170,7 @@ async function grille(
+           // RV-8 — jamais `detail` dans une vignette.
+           cover: urls ? { thumb: urls.thumb, list: urls.list } : null,
+           soldOut: l.variantes.reduce((s, v) => s + v.stockQuantity - v.reservedQuantity, 0) <= 0,
++          measured: l.hasMeasurements,
+         },
+       ];
+     }),
+@@ -355,6 +358,9 @@ export async function fiche(
+       material: true,
+       status: true,
+       directPurchaseEnabled: true,
++      clothingCondition: true,
++      measurements: true,
++      hasMeasurements: true,
+       shop: {
+         select: {
+           ...SELECT_RESUME_BOUTIQUE,
+@@ -403,6 +409,9 @@ export async function fiche(
+     categoryId: l.categoryId,
+     brand: l.brand,
+     material: l.material,
++    condition: l.clothingCondition,
++    measurements: mesuresDe(l.measurements),
++    measured: l.hasMeasurements,
+     photos: l.photos.map((p) => ({ id: p.id, urls: urlsPhoto(stockage, l.shopId, p.id) })),
+     variants,
+     soldOut,
+diff --git a/apps/api/test/fiche-enrichie.test.ts b/apps/api/test/fiche-enrichie.test.ts
+new file mode 100644
+index 0000000..97c61c7
+--- /dev/null
++++ b/apps/api/test/fiche-enrichie.test.ts
+@@ -0,0 +1,186 @@
++/** F1.18 — fiche enrichie : état, mesures, photos. Spec : docs/specs/F1.18-fiche-enrichie.md */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import type { FastifyInstance } from 'fastify';
++import sharp from 'sharp';
++import { article as contrat, storefront } from '@jp/contracts';
++import { creerServeur } from '../src/plateforme/serveur.js';
++import { Limiteur } from '../src/plateforme/debit.js';
++import { stockageMemoire } from '../src/plateforme/stockage.js';
++import { enregistrerRoutesCatalogue } from '../src/modules/catalogue/routes.js';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++import { enTeteBearer, ouvrirUneSession, unEmailNeuf } from './fixtures.js';
++
++let base: BaseDeTest;
++let app: FastifyInstance;
++let jpeg: Buffer;
++const ROBES = '01920000-0000-7000-8000-000000000102';
++const SACS = '01920000-0000-7000-8000-000000000142';
++
++beforeAll(async () => {
++  base = await demarrerBase();
++  app = await creerServeur({
++    db: base.prisma,
++    journaux: false,
++    modules: (f, db) => enregistrerRoutesCatalogue(f, db, stockageMemoire(), new Limiteur()),
++  });
++  await app.ready();
++  jpeg = await sharp({ create: { width: 300, height: 300, channels: 3, background: '#a33' } })
++    .jpeg()
++    .toBuffer();
++});
++
++afterAll(async () => {
++  await app?.close();
++  await base?.arreter();
++});
++
++const cle = () => ({ 'idempotency-key': crypto.randomUUID() });
++
++async function vendeuse() {
++  const u = await base.prisma.user.create({ data: { email: unEmailNeuf('fe') } });
++  const s = await ouvrirUneSession(base.prisma, u.id);
++  const entetes = enTeteBearer(s.jetonAcces);
++  await app.inject({
++    method: 'POST',
++    url: contrat.PATHS.shop,
++    headers: { ...entetes, ...cle() },
++    payload: { name: `F ${crypto.randomUUID().slice(0, 6)}` },
++  });
++  return entetes;
++}
++
++async function creer(entetes: Record<string, string>, extra: Record<string, unknown>) {
++  const photo = await app.inject({
++    method: 'POST',
++    url: contrat.PATHS.photos,
++    headers: { ...entetes, ...cle(), 'content-type': 'image/jpeg' },
++    payload: jpeg,
++  });
++  return app.inject({
++    method: 'POST',
++    url: contrat.PATHS.articles,
++    headers: { ...entetes, ...cle() },
++    payload: {
++      universeKey: 'mode',
++      name: 'Robe wax',
++      priceAriary: 50_000,
++      quantity: 2,
++      photoIds: [photo.json().id],
++      categoryId: ROBES,
++      ...extra,
++    },
++  });
++}
++
++const patch = (entetes: Record<string, string>, id: string, corps: Record<string, unknown>) =>
++  app.inject({
++    method: 'PATCH',
++    url: contrat.PATHS.article(id),
++    headers: { ...entetes, ...cle() },
++    payload: corps,
++  });
++
++describe('F1.18 — état et mesures à la création (RF-1, RF-2)', () => {
++  it('robe très bon état, quatre mesures : écrites, « mesuré »', async () => {
++    const v = await vendeuse();
++    const r = await creer(v, {
++      condition: 'excellent',
++      measurements: { shoulders: 38, chest: 92, waist: 74, length: 108 },
++    });
++    expect(r.statusCode).toBe(201);
++    expect(contrat.ArticleOwnSchema.parse(r.json())).toMatchObject({
++      condition: 'excellent',
++      measurements: { shoulders: 38, chest: 92, waist: 74, length: 108 },
++      measured: true,
++    });
++  });
++
++  it('CA5 — longueur de 5 cm, poitrine de 300 cm : 400, les points fautifs nommés', async () => {
++    const v = await vendeuse();
++    const r = await creer(v, { measurements: { length: 5, chest: 300 } });
++    expect(r.statusCode).toBe(400);
++    expect(r.json()).toMatchObject({
++      code: 'MESURES_INVALIDES',
++      champs: { 'measurements.length': 'hors_bornes', 'measurements.chest': 'hors_bornes' },
++    });
++  });
++
++  it('des mesures sans catégorie qui se mesure : 400 sans_categorie', async () => {
++    const v = await vendeuse();
++    const r = await creer(v, { categoryId: SACS, measurements: { length: 30 } });
++    expect(r.json()).toMatchObject({ champs: { measurements: 'sans_categorie' } });
++  });
++
++  it('CA6 — sans mesure : créé et publiable', async () => {
++    const v = await vendeuse();
++    const r = await creer(v, {});
++    expect(r.json().measured).toBe(false);
++    const p = await app.inject({
++      method: 'PATCH',
++      url: contrat.PATHS.statut(r.json().id),
++      headers: { ...v, ...cle() },
++      payload: { status: 'online' },
++    });
++    expect(p.json().status).toBe('online');
++  });
++});
++
++describe('F1.18 — modifier (D4)', () => {
++  it('une catégorie qui n’accepte plus les mesures en place : 400 ; effacer puis changer : permis', async () => {
++    const v = await vendeuse();
++    const id = (await creer(v, { measurements: { chest: 92 } })).json().id;
++    expect((await patch(v, id, { categoryId: SACS })).json()).toMatchObject({
++      code: 'MESURES_INVALIDES',
++      champs: { measurements: 'sans_categorie', categoryId: 'incompatible' },
++    });
++    const r = await patch(v, id, { categoryId: SACS, measurements: null });
++    expect([r.statusCode, r.json().measured, r.json().measurements]).toEqual([200, false, null]);
++  });
++
++  it('état effacé par null ; mesures remplacées', async () => {
++    const v = await vendeuse();
++    const id = (await creer(v, { condition: 'good', measurements: { chest: 92 } })).json().id;
++    const r = await patch(v, id, { condition: null, measurements: { waist: 70 } });
++    expect(r.json()).toMatchObject({ condition: null, measurements: { waist: 70 } });
++  });
++});
++
++describe('F1.18 — RF-4 : moins de 3 photos', () => {
++  it('un avertissement, pas un refus', async () => {
++    const v = await vendeuse();
++    const r = await creer(v, {});
++    expect(r.json().publishWarnings).toEqual(['few_photos']);
++    expect(r.json().missingToPublish).toEqual([]);
++  });
++});
++
++describe('F1.18 — la fiche publique et la grille', () => {
++  it('état, mesures et « mesuré » ; même réponse avec ou sans jeton (D2)', async () => {
++    const v = await vendeuse();
++    const id = (
++      await creer(v, { condition: 'new_with_tags', measurements: { chest: 92, waist: 74 } })
++    ).json().id;
++    await app.inject({
++      method: 'PATCH',
++      url: contrat.PATHS.statut(id),
++      headers: { ...v, ...cle() },
++      payload: { status: 'online' },
++    });
++    const sans = await app.inject({ method: 'GET', url: storefront.PATHS.article(id) });
++    const avec = await app.inject({ method: 'GET', url: storefront.PATHS.article(id), headers: v });
++    expect(avec.body).toBe(sans.body);
++    expect(storefront.ArticlePublicSchema.parse(sans.json())).toMatchObject({
++      condition: 'new_with_tags',
++      measurements: { chest: 92, waist: 74 },
++      measured: true,
++    });
++    const a = await base.prisma.article.findUniqueOrThrow({
++      where: { id },
++      select: { shop: { select: { slug: true } } },
++    });
++    const grille = (
++      await app.inject({ method: 'GET', url: storefront.PATHS.articles(a.shop.slug) })
++    ).json();
++    expect(grille.elements[0]).toMatchObject({ id, measured: true });
++  });
++});
+diff --git a/apps/api/test/identite-erreurs.test.ts b/apps/api/test/identite-erreurs.test.ts
+index f4eb7f5..15676b8 100644
+--- a/apps/api/test/identite-erreurs.test.ts
++++ b/apps/api/test/identite-erreurs.test.ts
+@@ -42,6 +42,7 @@ const TOUTES: readonly (readonly [string, ErreurMetier])[] = [
+   ...Object.entries({
+     ...CATALOGUE,
+     ARTICLE_INCOMPLET: () => CATALOGUE.ARTICLE_INCOMPLET(['category']),
++    MESURES_INVALIDES: () => CATALOGUE.MESURES_INVALIDES({ 'measurements.chest': 'hors_bornes' }),
+   } satisfies Record<keyof typeof CATALOGUE, () => ErreurMetier>).map(
+     ([nom, fabrique]) => [nom, fabrique()] as const,
+   ),
+diff --git a/docs/specs/F1.18-fiche-enrichie.md b/docs/specs/F1.18-fiche-enrichie.md
+index 4123ffb..28c9d5a 100644
+--- a/docs/specs/F1.18-fiche-enrichie.md
++++ b/docs/specs/F1.18-fiche-enrichie.md
+@@ -144,3 +144,18 @@ d'état désélectionnables, mesures du gabarit avec dessin numéroté et refus
+ à la frappe, avertissement sous 3 photos, case « achetable depuis la
+ fiche », bloc « Mesures » dépliable avec bande de comparaison, puce
+ « Mesuré » dans la grille.
++
++**Backend (#85).**
++- Contrat : `ArticleCreate` / `ArticlePatch` += `condition`, `measurements`
++  (`null` efface) ; `ArticleOwn` += `condition`, `measurements`, `measured`,
++  `publishWarnings` (défauts pour un serveur plus ancien) ; `ArticlePublic`
++  += `condition`, `measurements`, `measured` ; `StorefrontTile` +=
++  `measured`.
++- `articles.ts` : `mesuresDe` (lecture relue par le schéma),
++  `exigerMesures` (400 `MESURES_INVALIDES`, les points fautifs dans
++  `champs`) ; à la création, et à la modification sur la paire FINALE
++  (catégorie, mesures) dès que l'une change ; `{}` ou `null` efface
++  (`has_measurements` suit par le déclencheur).
++- Vitrine : fiche et grille portent l'état, les mesures, « mesuré ». La
++  réponse ne dépend pas de l'appelant (D2).
++- Tests : `test/fiche-enrichie.test.ts` (9).
+diff --git a/packages/contracts/src/article.ts b/packages/contracts/src/article.ts
+index 7e20849..dfa2192 100644
+--- a/packages/contracts/src/article.ts
++++ b/packages/contracts/src/article.ts
+@@ -11,8 +11,27 @@
+  */
+ import { z } from 'zod';
+ import { pageSchema } from './common.js';
++import { MeasurementsSchema } from './measure.js';
+ import { UNIVERSES, type UniverseKey } from './universes.js';
+ 
++// ── F1.18 — état et avertissements (RF-1, RF-4) ────────────────────────────
++
++/** RF-1 — quatre valeurs, pas douze (`clothing_condition` en base). */
++export const CLOTHING_CONDITIONS = ['new_with_tags', 'excellent', 'good', 'fair'] as const;
++export type ClothingCondition = (typeof CLOTHING_CONDITIONS)[number];
++
++/** RF-4 — sous ce nombre de photos, un avertissement (jamais un refus). */
++export const PHOTOS_RECOMMANDEES = 3;
++export const PUBLISH_WARNINGS = ['few_photos'] as const;
++export type PublishWarning = (typeof PUBLISH_WARNINGS)[number];
++
++/** RF-4 — ce que la publication signale sans l'empêcher. */
++export function avertissementsPublication(fiche: {
++  readonly photoCount: number;
++}): readonly PublishWarning[] {
++  return fiche.photoCount < PHOTOS_RECOMMANDEES ? ['few_photos'] : [];
++}
++
+ // ── Bornes (RA-3, RA-6) ─────────────────────────────────────────────────────
+ 
+ /** RA-3 — au-delà, c'est une faute de frappe (un zéro de trop), pas un prix. */
+@@ -229,6 +248,10 @@ export const ArticleCreateSchema = z
+     categoryId: z.uuid().optional(),
+     brand: texteCourt.optional(),
+     material: texteCourt.optional(),
++    /** F1.18 (RF-1) — facultatif. */
++    condition: z.enum(CLOTHING_CONDITIONS).optional(),
++    /** F1.18 (RF-2) — la forme ici ; les bornes du gabarit : `measure.validerMesures`. */
++    measurements: MeasurementsSchema.optional(),
+   })
+   .strict()
+   .refine((a) => (a.quantity === undefined) !== (a.variants === undefined), {
+@@ -258,6 +281,9 @@ export const ArticlePatchSchema = z
+     material: texteCourt.nullable(),
+     /** F1.15 (RA-2, D6) — l'achat depuis la fiche, hors direct. */
+     directPurchase: z.boolean(),
++    /** F1.18 — `null` efface. */
++    condition: z.enum(CLOTHING_CONDITIONS).nullable(),
++    measurements: MeasurementsSchema.nullable(),
+   })
+   .partial()
+   .strict()
+@@ -298,24 +324,6 @@ export const ArticleStatusChangeSchema = z
+ export type ArticleStatusChange = z.infer<typeof ArticleStatusChangeSchema>;
+ 
+ /** RA-2 — ce qui manque pour publier (R-A1), dans l'ordre de la fiche. */
+-// ── F1.18 — état et avertissements (RF-1, RF-4) ────────────────────────────
+-
+-/** RF-1 — quatre valeurs, pas douze (`clothing_condition` en base). */
+-export const CLOTHING_CONDITIONS = ['new_with_tags', 'excellent', 'good', 'fair'] as const;
+-export type ClothingCondition = (typeof CLOTHING_CONDITIONS)[number];
+-
+-/** RF-4 — sous ce nombre de photos, un avertissement (jamais un refus). */
+-export const PHOTOS_RECOMMANDEES = 3;
+-export const PUBLISH_WARNINGS = ['few_photos'] as const;
+-export type PublishWarning = (typeof PUBLISH_WARNINGS)[number];
+-
+-/** RF-4 — ce que la publication signale sans l'empêcher. */
+-export function avertissementsPublication(fiche: {
+-  readonly photoCount: number;
+-}): readonly PublishWarning[] {
+-  return fiche.photoCount < PHOTOS_RECOMMANDEES ? ['few_photos'] : [];
+-}
+-
+ export const MISSING_FIELDS = ['photo', 'name', 'price', 'category'] as const;
+ export type MissingField = (typeof MISSING_FIELDS)[number];
+ 
+@@ -358,6 +366,12 @@ export const ArticleOwnSchema = z.object({
+   publishedAt: z.iso.datetime({ offset: true }).nullable(),
+   /** F1.15 (RA-2) — l'achat depuis la fiche. Défaut `true` : un serveur plus ancien ne l'envoie pas. */
+   directPurchase: z.boolean().default(true),
++  /** F1.18 — défauts : un serveur plus ancien ne les envoie pas. */
++  condition: z.enum(CLOTHING_CONDITIONS).nullable().default(null),
++  measurements: MeasurementsSchema.nullable().default(null),
++  measured: z.boolean().default(false),
++  /** RF-4 — ce que la publication signale sans l'empêcher (moins de 3 photos). */
++  publishWarnings: z.array(z.enum(PUBLISH_WARNINGS)).default([]),
+   missingToPublish: z.array(z.enum(MISSING_FIELDS)),
+   createdAt: z.iso.datetime({ offset: true }),
+ });
+diff --git a/packages/contracts/src/storefront.test.ts b/packages/contracts/src/storefront.test.ts
+index 70a0438..10ed5b9 100644
+--- a/packages/contracts/src/storefront.test.ts
++++ b/packages/contracts/src/storefront.test.ts
+@@ -23,6 +23,7 @@ describe('F1.11 — contrat de la vitrine', () => {
+       name: 'Robe',
+       priceAriary: 50_000,
+       soldOut: false,
++      measured: false,
+     };
+     const u = 'https://m.jp.mg/x.webp';
+     expect(
+diff --git a/packages/contracts/src/storefront.ts b/packages/contracts/src/storefront.ts
+index dec70b7..3dba4d8 100644
+--- a/packages/contracts/src/storefront.ts
++++ b/packages/contracts/src/storefront.ts
+@@ -9,7 +9,8 @@
+  * (seul le badge, via `ShopSummary`), ni le numéro de mobile money.
+  */
+ import { z } from 'zod';
+-import { PhotoUploadedSchema, universeKey } from './article.js';
++import { CLOTHING_CONDITIONS, PhotoUploadedSchema, universeKey } from './article.js';
++import { MeasurementsSchema } from './measure.js';
+ import { pageSchema } from './common.js';
+ import { ShopSummarySchema } from './shop.js';
+ 
+@@ -51,6 +52,8 @@ export const StorefrontTileSchema = z.object({
+   priceAriary: z.number().int(),
+   cover: z.object({ thumb: z.url(), list: z.url() }).strict().nullable(),
+   soldOut: z.boolean(),
++  /** F1.18 (RF-3) — la puce « Mesuré ». */
++  measured: z.boolean(),
+ });
+ export type StorefrontTile = z.infer<typeof StorefrontTileSchema>;
+ 
+@@ -123,6 +126,10 @@ export const ArticlePublicSchema = z.object({
+   categoryId: z.string().nullable(),
+   brand: z.string().nullable(),
+   material: z.string().nullable(),
++  /** F1.18 (RF-1, RF-2) — la comparaison au profil se calcule sur l'appareil (D2). */
++  condition: z.enum(CLOTHING_CONDITIONS).nullable(),
++  measurements: MeasurementsSchema.nullable(),
++  measured: z.boolean(),
+   photos: z.array(PhotoUploadedSchema),
+   variants: z.array(PublicVariantSchema),
+   soldOut: z.boolean(),
+diff --git a/packages/i18n/src/messages.ts b/packages/i18n/src/messages.ts
+index dbc7a45..7ebcd0b 100644
+--- a/packages/i18n/src/messages.ts
++++ b/packages/i18n/src/messages.ts
+@@ -73,6 +73,7 @@ const EN = {
+   'error.reservation_over': 'This reservation is already over.',
+   'error.reservation_paying': 'A payment is under way: cannot cancel.',
+   'error.payment_unavailable': 'This shop cannot take payments yet.',
++  'error.measurements_invalid': 'Check the measurements.',
+   'notification.reservation_expired.title': 'Your reservation has expired',
+   'notification.reservation_expired.body': '{article} may still be available.',
+   'notification.reservation_yours.title': 'It is yours',
+@@ -186,6 +187,7 @@ const FR: Messages = {
+   'error.reservation_over': 'Cette réservation est terminée.',
+   'error.reservation_paying': 'Paiement en cours : pas d’annulation.',
+   'error.payment_unavailable': 'Cette boutique n’encaisse pas encore.',
++  'error.measurements_invalid': 'Vérifiez les mesures.',
+   'notification.reservation_expired.title': 'Réservation expirée',
+   'notification.reservation_expired.body': '{article} est peut-être encore là.',
+   'notification.reservation_yours.title': 'C’est pour vous',
+@@ -296,6 +298,7 @@ const MG: Messages = {
+   'error.reservation_over': 'Tapitra ity fitehirizana ity.',
+   'error.reservation_paying': 'Eo am-pandoavana : tsy foanana.',
+   'error.payment_unavailable': 'Tsy mandray vola mbola ity.',
++  'error.measurements_invalid': 'Hamarino ny refy.',
+   'notification.reservation_expired.title': 'Lany fotoana',
+   'notification.reservation_expired.body': 'Mety mbola misy {article}.',
+   'notification.reservation_yours.title': 'Anao io',
+-- 
+2.43.0
+

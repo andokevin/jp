@@ -40,6 +40,10 @@ const RACINES_A_SUPPRIMER = [
   'motdepasse',
   'authorization',
   'cookie',
+  // F0.6 (spec §10) : `x-signature`, `x-signature-v2`, `signatureHeader` ;
+  // `portrait_image`, `front_image`, `back_image`.
+  'signature',
+  'image',
 ];
 
 /**
@@ -61,6 +65,17 @@ const EXACTS_A_SUPPRIMER = new Set([
   'telephone',
   'phone',
   'adresse',
+  // F0.6 (spec §10). `url` n'est PAS ici : il emporterait `logoUrl` et rendrait
+  // les journaux d'erreur HTTP muets — l'URL de session, elle, ne circule
+  // jamais dans un objet journalisable.
+  'session_url',
+  'document_number',
+  'personal_number',
+  'date_of_birth',
+  'full_name',
+  'first_name',
+  'last_name',
+  'decision',
 ]);
 
 /** Une clé porte-t-elle un secret ? Exact d'abord, sous-chaîne ensuite. */

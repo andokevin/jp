@@ -1,0 +1,205 @@
+From 80dfde7045384185c9eb5be8792091f845f5c2b5 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 11:08:42 +0300
+Subject: [PATCH 3/6] =?UTF-8?q?feat(bdd):=20F1.10=20=E2=80=94=20file=20san?=
+ =?UTF-8?q?s=20=C3=A9ch=C3=A9ance,=20suspension=20des=20seules=20actives,?=
+ =?UTF-8?q?=20index=20de=20la=20file=20(#59)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- expires_at nullable, CHECK active ⇒ datée : une demande en file n'a pas
+  d'échéance, son temps ne court qu'une fois servie ;
+- CHECK seule une réservation active se suspend ; rang ≥ 0 ;
+- index partiel de la file (variant_id, rank) WHERE status = 'queued' ;
+- écarté un index unique « une réservation vivante par porteur » : le
+  rattachement d'une session invitée à un compte (F0.10) réunirait deux
+  réservations légitimes et échouerait ; le service la tient sous le
+  verrou de la variante ;
+- le dernier filet de RB1 (réservé ≤ stock) existait déjà : un test le
+  prouve.
+
+Closes #59
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/bdd-reservation.md                 |  8 +++
+ apps/api/test/reservation-schema.test.ts      | 60 +++++++++++++++++++
+ docs/specs/F1.10-reservation.md               |  9 +++
+ .../20261012100000_f1_10_reservation/down.sql | 11 ++++
+ .../migration.sql                             | 29 +++++++++
+ prisma/schema.prisma                          |  4 +-
+ 6 files changed, 120 insertions(+), 1 deletion(-)
+ create mode 100644 .changeset/bdd-reservation.md
+ create mode 100644 apps/api/test/reservation-schema.test.ts
+ create mode 100644 prisma/migrations/20261012100000_f1_10_reservation/down.sql
+ create mode 100644 prisma/migrations/20261012100000_f1_10_reservation/migration.sql
+
+diff --git a/.changeset/bdd-reservation.md b/.changeset/bdd-reservation.md
+new file mode 100644
+index 0000000..93055ad
+--- /dev/null
++++ b/.changeset/bdd-reservation.md
+@@ -0,0 +1,8 @@
++---
++'@jp/api': minor
++---
++
++# F1.10 — base de la réservation
++
++Issue #59. Échéance nulle en file, active ⇒ datée, suspension réservée aux
++actives, index de la file.
+diff --git a/apps/api/test/reservation-schema.test.ts b/apps/api/test/reservation-schema.test.ts
+new file mode 100644
+index 0000000..38db403
+--- /dev/null
++++ b/apps/api/test/reservation-schema.test.ts
+@@ -0,0 +1,60 @@
++/** F1.10 — ce que la base garantit de la réservation (RB1, RR-5, RR-8) */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++
++let base: BaseDeTest;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++});
++
++afterAll(async () => {
++  await base?.arreter();
++});
++
++async function uneVariante(stock: number) {
++  const u = await base.prisma.user.create({ data: { email: `r-${crypto.randomUUID()}@jp.mg` } });
++  const s = await base.prisma.shop.create({
++    data: { userId: u.id, name: 'B', slug: `r-${crypto.randomUUID()}` },
++  });
++  const a = await base.prisma.article.create({
++    data: { shopId: s.id, universeKey: 'mode', name: 'Robe', priceAriary: 1000 },
++  });
++  const v = await base.prisma.variant.create({ data: { articleId: a.id, stockQuantity: stock } });
++  return { u, v };
++}
++
++const reservation = (variantId: string, userId: string, status: string, echeance: Date | null) =>
++  base.appli.query(
++    `INSERT INTO reservation (id, variant_id, user_id, status, expires_at, updated_at)
++     VALUES (gen_random_uuid(), $1, $2, $3::reservation_status, $4, now())`,
++    [variantId, userId, status, echeance],
++  );
++
++describe('F1.10 — RB1, le dernier filet', () => {
++  it('réservé au-delà du stock : refusé par la base, même écrit à la main', async () => {
++    const { v } = await uneVariante(1);
++    await expect(
++      base.appli.query(`UPDATE variant SET reserved_quantity = 2 WHERE id = $1`, [v.id]),
++    ).rejects.toMatchObject({ code: '23514' });
++    await base.appli.query(`UPDATE variant SET reserved_quantity = 1 WHERE id = $1`, [v.id]);
++  });
++});
++
++describe('F1.10 — la file et la suspension', () => {
++  it('RR-5 — en file sans échéance : permis ; active sans échéance : refusé', async () => {
++    const { u, v } = await uneVariante(1);
++    await reservation(v.id, u.id, 'queued', null);
++    await expect(reservation(v.id, u.id, 'active', null)).rejects.toMatchObject({ code: '23514' });
++  });
++
++  it('RR-8 — seule une active se suspend', async () => {
++    const { u, v } = await uneVariante(1);
++    await reservation(v.id, u.id, 'queued', null);
++    await expect(
++      base.appli.query(`UPDATE reservation SET suspended_since = now() WHERE variant_id = $1`, [
++        v.id,
++      ]),
++    ).rejects.toMatchObject({ code: '23514' });
++  });
++});
+diff --git a/docs/specs/F1.10-reservation.md b/docs/specs/F1.10-reservation.md
+index ed67010..7497442 100644
+--- a/docs/specs/F1.10-reservation.md
++++ b/docs/specs/F1.10-reservation.md
+@@ -135,3 +135,12 @@ etatMinuteur(remainingS, ecouleS, suspendu) → { texte, urgent, fini }
+ `jobs/expiration-reservation.ts` — signatures. Erreurs `STOCK_INSUFFISANT`,
+ `RESERVATION_IMPOSSIBLE`, `RESERVATION_TERMINEE` ; notifications
+ « expirée » et « c'est pour vous » en trois langues.
++
++**Base (#59).** Migration `20261012100000_f1_10_reservation` (+ `down.sql`) :
++`expires_at` nullable et `CHECK` active ⇒ datée (une demande en file n'a
++pas d'échéance) ; `CHECK` seule une active se suspend ; `CHECK` rang ≥ 0 ;
++index partiel de la file `(variant_id, rank) WHERE status = 'queued'`.
++**Pas** d'index unique « une réservation vivante par porteur » : le
++rattachement d'une session invitée à un compte (F0.10) réunirait deux
++réservations légitimes — le service tient RR-4 sous le verrou de la
++variante. Tests : `test/reservation-schema.test.ts` (3).
+diff --git a/prisma/migrations/20261012100000_f1_10_reservation/down.sql b/prisma/migrations/20261012100000_f1_10_reservation/down.sql
+new file mode 100644
+index 0000000..73d394b
+--- /dev/null
++++ b/prisma/migrations/20261012100000_f1_10_reservation/down.sql
+@@ -0,0 +1,11 @@
++-- Inverse de 20261012100000_f1_10_reservation/migration.sql.
++-- À jouer à la main (psql, propriétaire), puis :
++--   DELETE FROM _prisma_migrations WHERE migration_name = '20261012100000_f1_10_reservation';
++-- Échoue si des demandes en file (sans échéance) existent : les annuler d'abord.
++BEGIN;
++DROP INDEX "reservation_file_idx";
++ALTER TABLE "reservation" DROP CONSTRAINT "reservation_rang_positif";
++ALTER TABLE "reservation" DROP CONSTRAINT "reservation_suspension_active";
++ALTER TABLE "reservation" DROP CONSTRAINT "reservation_active_datee";
++ALTER TABLE "reservation" ALTER COLUMN "expires_at" SET NOT NULL;
++COMMIT;
+diff --git a/prisma/migrations/20261012100000_f1_10_reservation/migration.sql b/prisma/migrations/20261012100000_f1_10_reservation/migration.sql
+new file mode 100644
+index 0000000..ef0ac31
+--- /dev/null
++++ b/prisma/migrations/20261012100000_f1_10_reservation/migration.sql
+@@ -0,0 +1,29 @@
++-- F1.10 — réservation temporaire du stock (issue #59).
++-- Spec : docs/specs/F1.10-reservation.md §2 RR-5, RR-8, §3 D3.
++--
++-- Le dernier filet de RB1 existe depuis l'étape 8 : CHECK réservé ≥ 0 et
++-- réservé ≤ stock sur `variant`. Cette migration ajoute ce que la file et la
++-- suspension exigent.
++
++-- RR-5 — une demande en file n'a pas d'échéance : son temps ne court qu'une
++-- fois servie. Active ⇒ datée.
++ALTER TABLE "reservation" ALTER COLUMN "expires_at" DROP NOT NULL;
++ALTER TABLE "reservation" ADD CONSTRAINT "reservation_active_datee"
++  CHECK ("status" <> 'active' OR "expires_at" IS NOT NULL);
++
++-- RR-8 — seule une réservation active se suspend.
++ALTER TABLE "reservation" ADD CONSTRAINT "reservation_suspension_active"
++  CHECK ("suspended_since" IS NULL OR "status" = 'active');
++
++-- D3 — le rang est un numéro croissant par variante.
++ALTER TABLE "reservation" ADD CONSTRAINT "reservation_rang_positif" CHECK ("rank" >= 0);
++
++-- RR-6 — « servir la file » lit les demandes en file d'une variante, dans
++-- l'ordre du rang. Partiel : la file est courte, l'historique long.
++CREATE INDEX "reservation_file_idx" ON "reservation" ("variant_id", "rank")
++  WHERE "status" = 'queued';
++
++-- RR-4 (une réservation vivante par porteur et par variante) n'est PAS un
++-- index unique : le rattachement d'une session invitée à un compte (F0.10)
++-- réunirait deux réservations légitimes et échouerait. Le service la tient,
++-- sous le verrou de la variante.
+diff --git a/prisma/schema.prisma b/prisma/schema.prisma
+index ceabd24..5e2e2f8 100644
+--- a/prisma/schema.prisma
++++ b/prisma/schema.prisma
+@@ -2182,7 +2182,9 @@ model Reservation {
+   /// le suivant qui est prévenu — pas tout le monde en même temps.
+   rank Int @default(0)
+ 
+-  expiresAt       DateTime  @map("expires_at") @db.Timestamptz(6)
++  /// F1.10 (RR-5) — `NULL` en file : le temps ne court qu'une fois servie.
++  /// `CHECK` : active ⇒ datée.
++  expiresAt       DateTime? @map("expires_at") @db.Timestamptz(6)
+   /// Suspension pendant un incident réseau (R-S5) : le temps ne court plus.
+   suspendedSince  DateTime? @map("suspended_since") @db.Timestamptz(6)
+ 
+-- 
+2.43.0
+

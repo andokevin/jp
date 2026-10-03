@@ -1,0 +1,1219 @@
+From 339c633a94add356af1c4c8cb57194efcf44a3ce Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 07:10:44 +0300
+Subject: [PATCH 4/4] =?UTF-8?q?feat(clients):=20F0.12=20=E2=80=94=20=C2=AB?=
+ =?UTF-8?q?=20Personnes=20bloqu=C3=A9es=20=C2=BB=20:=20liste,=20d=C3=A9blo?=
+ =?UTF-8?q?cage,=20libell=C3=A9s=20du=20blocage=20(#1090)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Construit :
+- @jp/identite : BlockClient ; reduceBlockList, canUnblock, canLoadMore ;
+  useBlockList ; BLOCK_LABELS FR / MG (confirmation de blocage comprise),
+  blockedName, blockedSince ;
+- mobile : useBlocages, EcranBlocages, route /blocages, entrée depuis
+  l'accueil connecté.
+
+Pourquoi :
+- déblocage immédiat ; un échec remet la ligne à sa place dans l'ordre
+  du serveur (date, id), pas à un index mémorisé qui pointerait dans une
+  liste qui a changé ;
+- une lecture tardive ne fait revenir ni une ligne en cours de
+  déblocage, ni une ligne déjà débloquée ;
+- hors ligne, « Débloquer » est désactivé mais reste lu par le lecteur
+  d'écran, avec le nom de la personne dans son libellé ;
+- la date écrite à la main : Hermes ne connaît pas le malagasy, Intl
+  retomberait sur l'anglais ;
+- « Compte sans prénom » distinct de « Compte supprimé » : ne pas dire
+  supprimé un compte qui existe ;
+- le bouton « Bloquer » attend un écran de profil d'un tiers (tranche 1) :
+  les libellés et BlockClient.block sont prêts.
+
+Revue : lecture revenue après un déblocage réussi → ligne réapparue ;
+deux échecs croisés → places inversées ; double appui → deux DELETE
+(déblocages en vol tenus hors de l'état) ; message d'échec persistant ;
+« Réessayer » / « Afficher plus » en rôle bouton ; état vide affiché
+avec une suite ; libellés « averti·e », « 1er », malagasy.
+
+Closes #1090
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/frontend-blocage.md                |   9 +
+ apps/mobile/app/blocages.tsx                  |  56 +++++
+ apps/mobile/app/index.tsx                     |  15 ++
+ .../features/reglages/composants/blocs.tsx    |  12 +-
+ .../reglages/ecrans/EcranBlocages.tsx         | 133 ++++++++++++
+ .../features/reglages/hooks/useBlocages.ts    |  34 +++
+ apps/mobile/src/features/reglages/index.ts    |   2 +
+ .../src/features/reglages/reglages.test.ts    |  30 ++-
+ docs/specs/F0.12-blocage.md                   |  43 +++-
+ packages/identite/src/block-api.ts            |  29 +++
+ packages/identite/src/block-flow.ts           | 152 +++++++++++++
+ packages/identite/src/block-hook.ts           | 120 ++++++++++
+ packages/identite/src/block-labels.ts         | 129 +++++++++++
+ packages/identite/src/block.test.ts           | 205 ++++++++++++++++++
+ packages/identite/src/index.ts                |   6 +
+ 15 files changed, 968 insertions(+), 7 deletions(-)
+ create mode 100644 .changeset/frontend-blocage.md
+ create mode 100644 apps/mobile/app/blocages.tsx
+ create mode 100644 apps/mobile/src/features/reglages/ecrans/EcranBlocages.tsx
+ create mode 100644 apps/mobile/src/features/reglages/hooks/useBlocages.ts
+ create mode 100644 packages/identite/src/block-api.ts
+ create mode 100644 packages/identite/src/block-flow.ts
+ create mode 100644 packages/identite/src/block-hook.ts
+ create mode 100644 packages/identite/src/block-labels.ts
+ create mode 100644 packages/identite/src/block.test.ts
+
+diff --git a/.changeset/frontend-blocage.md b/.changeset/frontend-blocage.md
+new file mode 100644
+index 0000000..e9d68d3
+--- /dev/null
++++ b/.changeset/frontend-blocage.md
+@@ -0,0 +1,9 @@
++---
++'@jp/identite': minor
++'@jp/mobile': minor
++---
++
++# F0.12 — frontend : personnes bloquées
++
++Issue #1090. `BlockClient`, la logique de la liste (déblocage immédiat avec
++retour arrière), les libellés FR / MG et l'écran mobile « Personnes bloquées ».
+diff --git a/apps/mobile/app/blocages.tsx b/apps/mobile/app/blocages.tsx
+new file mode 100644
+index 0000000..13094b2
+--- /dev/null
++++ b/apps/mobile/app/blocages.tsx
+@@ -0,0 +1,56 @@
++/**
++ * La route « /blocages » — F0.12. Même câblage que « /profil » : la session
++ * est relue au trousseau ; sans session, retour à « / ».
++ */
++import { useEffect, useRef, useState } from 'react';
++import { View } from 'react-native';
++import { router } from 'expo-router';
++import { screenLanguage } from '@jp/identite';
++
++import { EcranBlocages, useBlocages } from '../src/features/reglages/index.js';
++import { useLangue } from '../src/noyau/LangueContexte.js';
++import { PALETTE } from '../src/features/identite/theme.js';
++import { baseApi } from '../src/noyau/config.js';
++import { etatSession } from '../src/noyau/session.js';
++import { secret } from '../src/noyau/stockage.js';
++
++const BASE = baseApi(process.env);
++
++export default function Blocages() {
++  const jeton = useRef<string | null>(null);
++  const [pret, setPret] = useState(false);
++
++  useEffect(() => {
++    let vivant = true;
++    void etatSession(secret).then((session) => {
++      if (!vivant) return;
++      if (session.quoi !== 'ouverte') {
++        router.replace('/');
++        return;
++      }
++      jeton.current = session.token;
++      setPret(true);
++    });
++    return () => {
++      vivant = false;
++    };
++  }, []);
++
++  if (!pret) return <View style={{ flex: 1, backgroundColor: PALETTE.fond }} />;
++  return <Liste lireJeton={() => jeton.current} />;
++}
++
++/**
++ * Monté seulement une fois la session lue : `useBlocages` charge au montage,
++ * et un chargement sans jeton rendrait un 401 affiché comme une erreur.
++ */
++function Liste({ lireJeton }: { readonly lireJeton: () => string | null }) {
++  const { langue } = useLangue();
++  // Une référence stable : `useBlocages` reconstruit son client quand
++  // `token` change d'identité.
++  const token = useRef(lireJeton).current;
++  const liste = useBlocages({ base: BASE, language: langue, token });
++  return (
++    <EcranBlocages langue={screenLanguage(langue)} liste={liste} surRetour={() => router.back()} />
++  );
++}
+diff --git a/apps/mobile/app/index.tsx b/apps/mobile/app/index.tsx
+index e36cc8a..6760159 100644
+--- a/apps/mobile/app/index.tsx
++++ b/apps/mobile/app/index.tsx
+@@ -17,6 +17,7 @@ import { router, useFocusEffect } from 'expo-router';
+ import type { auth } from '@jp/contracts';
+ import {
+   ACCOUNT_LABELS,
++  BLOCK_LABELS,
+   DATA_SAVER_LABELS,
+   GUEST_LABELS,
+   guestTokenToAttach,
+@@ -252,6 +253,7 @@ function AccueilProvisoire({ token }: { readonly token: string }) {
+           <LienProfil langue={langue} />
+           <LienLangue langue={langue} />
+           <LienEconomie langue={langue} />
++          <LienBlocages langue={langue} />
+         </View>
+       </SafeAreaView>
+     </FournisseurCompte>
+@@ -317,6 +319,19 @@ function LienEconomie({ langue }: { readonly langue: Language }) {
+   );
+ }
+ 
++/** L'entrée vers « Personnes bloquées » (F0.12), en attendant l'écran Réglages. */
++function LienBlocages({ langue }: { readonly langue: Language }) {
++  return (
++    <Pressable
++      onPress={() => router.push('/blocages')}
++      accessibilityRole="link"
++      style={styles.lienCompte}
++    >
++      <Text style={styles.lienCompteTexte}>{BLOCK_LABELS[screenLanguage(langue)].title}</Text>
++    </Pressable>
++  );
++}
++
+ /** L'entrée vers « Mon profil » (F0.5), en attendant l'écran Réglages. */
+ function LienProfil({ langue }: { readonly langue: Language }) {
+   return (
+diff --git a/apps/mobile/src/features/reglages/composants/blocs.tsx b/apps/mobile/src/features/reglages/composants/blocs.tsx
+index c39573c..482b318 100644
+--- a/apps/mobile/src/features/reglages/composants/blocs.tsx
++++ b/apps/mobile/src/features/reglages/composants/blocs.tsx
+@@ -164,20 +164,28 @@ export function CarteBlocage({
+   );
+ }
+ 
+-/** Un lien texte framboise souligné, cible 48 de haut. */
++/**
++ * Un lien texte framboise souligné, cible 48 de haut.
++ *
++ * `role` : `'link'` quand il MÈNE ailleurs, `'button'` quand il AGIT sur
++ * l'écran (« Réessayer », « Afficher plus ») — le lecteur d'écran annonce
++ * l'un ou l'autre, et la personne s'attend à changer d'écran ou non.
++ */
+ export function Lien({
+   texte,
+   surAppui,
+   centre,
++  role = 'link',
+ }: {
+   readonly texte: string;
+   readonly surAppui: () => void;
+   readonly centre?: boolean;
++  readonly role?: 'link' | 'button';
+ }) {
+   return (
+     <Pressable
+       onPress={surAppui}
+-      accessibilityRole="link"
++      accessibilityRole={role}
+       style={[styles.lien, centre && styles.lienCentre]}
+     >
+       <Text style={styles.lienTexte}>{texte}</Text>
+diff --git a/apps/mobile/src/features/reglages/ecrans/EcranBlocages.tsx b/apps/mobile/src/features/reglages/ecrans/EcranBlocages.tsx
+new file mode 100644
+index 0000000..6d22e0b
+--- /dev/null
++++ b/apps/mobile/src/features/reglages/ecrans/EcranBlocages.tsx
+@@ -0,0 +1,133 @@
++/**
++ * F0.12 — « Personnes bloquées » (spec §6, qui tient lieu de design)
++ *
++ * Quatre états : chargement (du texte, pas de tourniquet : la liste arrive
++ * vite, une animation clignoterait), vide, erreur avec « Réessayer », hors
++ * ligne (la liste déjà chargée reste, « Débloquer » est désactivé).
++ * Débloquer retire la ligne tout de suite ; la logique qui la remet à sa
++ * place en cas d'échec est dans `@jp/identite` (`reduceBlockList`).
++ */
++import { Pressable, StyleSheet, Text, View } from 'react-native';
++import { COLORS, MIN_TAP_TARGET, SPACING, TYPOGRAPHY } from '@jp/ui';
++import {
++  BLOCK_LABELS,
++  blockedName,
++  blockedSince,
++  canLoadMore,
++  canUnblock,
++  isEmpty,
++  type ScreenLanguage,
++  type UseBlockList,
++} from '@jp/identite';
++
++import { PageVerification } from '../../verification/composants/cadre.js';
++import { Lien, MessageSous } from '../composants/blocs.js';
++
++export function EcranBlocages(props: {
++  readonly langue: ScreenLanguage;
++  readonly liste: UseBlockList;
++  readonly surRetour: () => void;
++}) {
++  const t = BLOCK_LABELS[props.langue];
++  const { state } = props.liste;
++  const actif = canUnblock(state);
++
++  return (
++    <PageVerification
++      titre={t.title}
++      horsLigne={state.offline}
++      texteHorsLigne={t.offline}
++      surRetour={props.surRetour}
++    >
++      <Text style={styles.explication}>{t.explanation}</Text>
++
++      {state.status === 'loading' ? <Text style={styles.etat}>{t.loading}</Text> : null}
++
++      {state.status === 'failed' ? (
++        <View>
++          <MessageSous texte={t.loadFailed} />
++          <Lien texte={t.retry} role="button" surAppui={() => void props.liste.reload()} />
++        </View>
++      ) : null}
++
++      {isEmpty(state) ? <Text style={styles.etat}>{t.empty}</Text> : null}
++
++      {state.items.map((item) => {
++        const nom = blockedName(item, t);
++        return (
++          <View key={item.userId} style={styles.ligne}>
++            <View style={styles.identite}>
++              <Text style={[styles.nom, item.deleted && styles.nomEfface]}>{nom}</Text>
++              <Text style={styles.date}>{blockedSince(item.blockedAt, t)}</Text>
++            </View>
++            <Pressable
++              onPress={() => void props.liste.unblock(item.userId)}
++              disabled={!actif}
++              accessibilityRole="button"
++              // Le nom dans le libellé : dix boutons « Débloquer » lus à la
++              // suite ne disent pas lequel est lequel.
++              accessibilityLabel={`${t.unblock} — ${nom}`}
++              accessibilityState={{ disabled: !actif }}
++              hitSlop={8}
++              style={styles.bouton}
++            >
++              <Text style={[styles.boutonTexte, !actif && styles.boutonEteint]}>{t.unblock}</Text>
++            </Pressable>
++          </View>
++        );
++      })}
++
++      {state.notice === 'unblock-failed' ? <MessageSous texte={t.unblockFailed} /> : null}
++      {state.notice === 'more-failed' ? <MessageSous texte={t.moreFailed} /> : null}
++
++      {state.loadingMore ? <Text style={styles.etat}>{t.loading}</Text> : null}
++      {canLoadMore(state) ? (
++        <Lien texte={t.more} centre role="button" surAppui={() => void props.liste.loadMore()} />
++      ) : null}
++    </PageVerification>
++  );
++}
++
++const styles = StyleSheet.create({
++  explication: {
++    fontSize: TYPOGRAPHY.body.size,
++    lineHeight: TYPOGRAPHY.body.lineHeight,
++    color: COLORS.textSecondary,
++    marginBottom: SPACING.m,
++  },
++  etat: {
++    fontSize: TYPOGRAPHY.body.size,
++    lineHeight: TYPOGRAPHY.body.lineHeight,
++    color: COLORS.textSecondary,
++    marginTop: SPACING.m,
++  },
++  ligne: {
++    minHeight: 64,
++    flexDirection: 'row',
++    alignItems: 'center',
++    gap: SPACING.m,
++    borderBottomWidth: 1,
++    borderBottomColor: COLORS.border,
++    paddingVertical: SPACING.s,
++  },
++  identite: { flex: 1, flexShrink: 1 },
++  nom: {
++    fontSize: TYPOGRAPHY.body.size,
++    lineHeight: TYPOGRAPHY.body.lineHeight,
++    color: COLORS.text,
++  },
++  nomEfface: { color: COLORS.textSecondary },
++  date: {
++    fontSize: TYPOGRAPHY.small.size,
++    lineHeight: TYPOGRAPHY.small.lineHeight,
++    color: COLORS.textSecondary,
++  },
++  bouton: { minHeight: MIN_TAP_TARGET, minWidth: MIN_TAP_TARGET, justifyContent: 'center' },
++  boutonTexte: {
++    fontSize: TYPOGRAPHY.body.size,
++    fontWeight: '600',
++    color: COLORS.action,
++    textDecorationLine: 'underline',
++  },
++  boutonEteint: { color: COLORS.textSecondary, textDecorationLine: 'none' },
++});
+diff --git a/apps/mobile/src/features/reglages/hooks/useBlocages.ts b/apps/mobile/src/features/reglages/hooks/useBlocages.ts
+new file mode 100644
+index 0000000..adcbefd
+--- /dev/null
++++ b/apps/mobile/src/features/reglages/hooks/useBlocages.ts
+@@ -0,0 +1,34 @@
++/**
++ * F0.12 — l'adaptateur mobile de `useBlockList` : le client, l'en-tête
++ * d'économie de données, l'écoute du réseau. Même forme que `useProfil`.
++ */
++import { useMemo } from 'react';
++import { BlockClient, useBlockList, type NetworkSubscription } from '@jp/identite';
++import type { Language } from '@jp/i18n';
++
++import { useEconomie } from '../../../noyau/EconomieContexte.js';
++import { ecouterReseau } from '../../../noyau/abonnements.js';
++
++export interface OptionsBlocages {
++  readonly base: string;
++  readonly language: Language;
++  readonly token: () => string | null;
++  readonly fetch?: typeof fetch;
++  readonly subscribeNetwork?: NetworkSubscription;
++}
++
++export function useBlocages(options: OptionsBlocages) {
++  const dataSaver = useEconomie().actif;
++  const client = useMemo(
++    () =>
++      new BlockClient({
++        base: options.base,
++        language: options.language,
++        token: options.token,
++        dataSaver,
++        ...(options.fetch ? { fetch: options.fetch } : {}),
++      }),
++    [options.base, options.language, options.token, options.fetch, dataSaver],
++  );
++  return useBlockList({ client, subscribeNetwork: options.subscribeNetwork ?? ecouterReseau });
++}
+diff --git a/apps/mobile/src/features/reglages/index.ts b/apps/mobile/src/features/reglages/index.ts
+index 6bf86b4..6187a6d 100644
+--- a/apps/mobile/src/features/reglages/index.ts
++++ b/apps/mobile/src/features/reglages/index.ts
+@@ -16,3 +16,5 @@ export { EcranSuppressionProgrammee } from './ecrans/EcranSuppressionProgrammee.
+ export { EcranLangue } from './ecrans/EcranLangue.js';
+ export { EcranEconomie } from './ecrans/EcranEconomie.js';
+ export { BandeauEconomie } from './composants/BandeauEconomie.js';
++export { EcranBlocages } from './ecrans/EcranBlocages.js';
++export { useBlocages } from './hooks/useBlocages.js';
+diff --git a/apps/mobile/src/features/reglages/reglages.test.ts b/apps/mobile/src/features/reglages/reglages.test.ts
+index 8736d96..aced152 100644
+--- a/apps/mobile/src/features/reglages/reglages.test.ts
++++ b/apps/mobile/src/features/reglages/reglages.test.ts
+@@ -10,7 +10,7 @@ import { readdirSync, readFileSync } from 'node:fs';
+ import { join } from 'node:path';
+ import { fileURLToPath } from 'node:url';
+ import { describe, expect, it } from 'vitest';
+-import { ACCOUNT_LABELS } from '@jp/identite';
++import { ACCOUNT_LABELS, BLOCK_LABELS } from '@jp/identite';
+ 
+ const ICI = fileURLToPath(new URL('.', import.meta.url));
+ const lire = (chemin: string) => readFileSync(join(ICI, chemin), 'utf8');
+@@ -108,3 +108,31 @@ describe('F0.9 — l’économie de données', () => {
+     expect(accueil.indexOf('<BandeauCompte')).toBeLessThan(accueil.indexOf('<BandeauEconomie'));
+   });
+ });
++
++describe('F0.12 — « Personnes bloquées »', () => {
++  it('aucun libellé du blocage n’est écrit en dur dans l’écran', () => {
++    const c = code('ecrans/EcranBlocages.tsx');
++    for (const l of ['fr', 'mg'] as const) {
++      for (const v of Object.values(BLOCK_LABELS[l])) {
++        if (typeof v === 'string') expect(c).not.toContain(v);
++      }
++    }
++  });
++
++  it('chaque « Débloquer » dit QUI il débloque au lecteur d’écran', () => {
++    expect(code('ecrans/EcranBlocages.tsx')).toContain(
++      'accessibilityLabel={`${t.unblock} — ${nom}`}',
++    );
++  });
++
++  it('hors ligne, « Débloquer » est désactivé, pas caché (spec §6)', () => {
++    const c = code('ecrans/EcranBlocages.tsx');
++    expect(c).toContain('accessibilityState={{ disabled: !actif }}');
++    expect(c).toContain('canUnblock(state)');
++  });
++
++  it('la route existe et l’accueil connecté y mène', () => {
++    expect(lire('../../../app/blocages.tsx')).toContain('<EcranBlocages');
++    expect(code('../../../app/index.tsx')).toContain("router.push('/blocages')");
++  });
++});
+diff --git a/docs/specs/F0.12-blocage.md b/docs/specs/F0.12-blocage.md
+index c8c081e..765675d 100644
+--- a/docs/specs/F0.12-blocage.md
++++ b/docs/specs/F0.12-blocage.md
+@@ -77,6 +77,10 @@ l'autre n'est appelée par un module commercial (RB-2).
+ **D3 — La liste se lit du plus récent au plus ancien**, paginée par curseur
+ `(created_at, blocked_id)` : un index `(blocker_id, created_at DESC)` la sert.
+ Chaque ligne : `userId`, `firstName` (ou `null`), `deleted` (RB-7), `blockedAt`.
++`created_at` passe à la **milliseconde** (`TIMESTAMPTZ(3)`) : le curseur l'est
++(JavaScript n'a pas mieux), et une colonne à la microseconde ferait sauter à la
++page suivante deux blocages tombés dans la même milliseconde. Fixé en base,
++toute écriture future le respecte.
+ 
+ **D4 — Pas de plafond de nombre.** Bloquer beaucoup ne nuit à personne ; le
+ débit d'écriture ordinaire (`REGLES.ecriture`) suffit à empêcher un script de
+@@ -119,7 +123,7 @@ RB-6 interdit) devient impossible en base.
+   ligne (bandeau, liste déjà chargée conservée, « Débloquer » désactivé).
+ - Confirmation de blocage (pour la tranche 1) : « Bloquer {prénom} ? » ·
+   « Vous ne verrez plus ses contenus et {prénom} ne verra plus les vôtres.
+-  {prénom} n'en sera pas averti·e. Vos commandes en cours continuent. » ·
++  Nous ne préviendrons pas {prénom}. Vos commandes en cours continuent. » ·
+   « Bloquer » / « Annuler ».
+ 
+ ## 7. Hors périmètre
+@@ -143,7 +147,7 @@ RB-6 interdit) devient impossible en base.
+ ## 9. Livré — base de données *(issue #1088)*
+ 
+ Migration `20261002100000_f0_12_blocage` (+ `down.sql`) : CHECK
+-`user_block_pas_soi_meme` ; index `user_block_blocker_id_created_at_idx
++`user_block_pas_soi_meme` ; `created_at` en `TIMESTAMPTZ(3)` ; index `user_block_blocker_id_created_at_idx
+ (blocker_id, created_at DESC)` (Prisma `@@index([blockerId, createdAt(sort:
+ Desc)])`) ; `REVOKE UPDATE ON user_block FROM jp_app`. Tests :
+ `apps/api/test/blocage-schema.test.ts`.
+@@ -155,8 +159,7 @@ Desc)])`) ; `REVOKE UPDATE ON user_block FROM jp_app`. Tests :
+ - `modules/identite/blocages.ts` (exporté par la façade) :
+   - `bloquer(db, blocker, blocked)` : soi-même → 400 ; inexistant ou
+     supprimé → 404 ; `INSERT … ON CONFLICT DO NOTHING` puis relecture (la date
+-    d'origine) ; `created_at` posé par l'application à la milliseconde, pour que
+-    le curseur (milliseconde) ne saute aucune ligne ;
++    d'origine), deux tours si un `DELETE` concurrent passe entre les deux ;
+   - `debloquer` : `DELETE` des seuls blocages posés par l'appelant ;
+   - `lister` : curseur `(t, id)`, un élément de plus que la taille pour savoir
+     s'il y a une suite ;
+@@ -164,6 +167,38 @@ Desc)])`) ; `REVOKE UPDATE ON user_block FROM jp_app`. Tests :
+ - Routes `PUT` / `DELETE /moi/blocages/:userId`, `GET /moi/blocages` : fermées
+   par la liste blanche (F0.10), débit d'écriture / de lecture par compte.
+ - Événements `blocage.pose`, `blocage.retire` — sans identifiant.
++- `BlockParamsSchema` met l'identifiant en minuscules.
+ 
+ Tests : `apps/api/test/blocage-routes.test.ts`, dont RB-2 vérifié sur les
+ sources des modules `commande`, `paiement`, `sequestre`, `livraison`, `litige`.
++
++## 11. Livré — frontend *(issue #1090)*
++
++- `@jp/identite` :
++  - `BlockClient` : `block`, `unblock`, `list(cursor)` ;
++  - `reduceBlockList` : chargement (la liste affichée reste pendant un
++    rechargement), page suivante sans doublon, déblocage immédiat avec la
++    ligne remise à sa place dans l'ordre du serveur (`byServerOrder`) en cas
++    d'échec, lectures tardives filtrées (en cours ET déjà débloquées) ;
++    `canUnblock`, `canLoadMore`, `isEmpty` (vide seulement sans suite) ;
++  - `useBlockList` : options par référence, garde `vivant`, rechargement au
++    retour du réseau, déblocages en vol tenus hors de l'état ;
++  - `BLOCK_LABELS` FR / MG (dont la confirmation de blocage pour la tranche 1),
++    `blockedName` (prénom / « Compte supprimé » / « Compte sans prénom »),
++    `blockedSince` (date écrite sans `Intl`, que Hermes ne connaît pas en
++    malagasy).
++- Mobile : `useBlocages` (adaptateur), `EcranBlocages`, route `/blocages`
++  (montée après lecture de la session), entrée « Personnes bloquées » sur
++  l'accueil connecté ; `Lien` gagne `role` (« Réessayer », « Afficher plus »
++  sont des boutons).
++
++**Revue** (agent reviewer, aucun bloquant) — traités : son propre UUID en
++majuscules passait le test « soi-même » (500) → identifiant en minuscules ;
++une lecture revenue après un déblocage réussi refaisait apparaître la ligne ;
++le retour arrière par index se trompait de place après deux échecs croisés →
++ordre du serveur ; double appui → deux `DELETE` ; message d'échec persistant ;
++rôles « lien » sur des actions ; relecture P2025 sous `DELETE` concurrent ;
++colonne à la microseconde → `TIMESTAMPTZ(3)` et test d'égalité de dates ;
++état vide affiché avec une suite ; libellés (« averti·e », « 1er », malagasy).
++Laissé : au retour du réseau, la liste repart de la page 1 ; le jeton d'accès
++lu une fois par écran (même câblage que `/profil`, à traiter globalement).
+diff --git a/packages/identite/src/block-api.ts b/packages/identite/src/block-api.ts
+new file mode 100644
+index 0000000..2ee616f
+--- /dev/null
++++ b/packages/identite/src/block-api.ts
+@@ -0,0 +1,29 @@
++/**
++ * F0.12 — le client des blocages. Spec : `docs/specs/F0.12-blocage.md` §4.
++ */
++import { block } from '@jp/contracts';
++
++import { createCaller, type ClientOptions } from './http.js';
++
++export class BlockClient {
++  private readonly call: ReturnType<typeof createCaller>;
++
++  constructor(options: ClientOptions) {
++    this.call = createCaller(options);
++  }
++
++  /** Idempotent (RB-6) : rappeler rend le blocage d'origine. */
++  async block(userId: string): Promise<block.BlockResponse> {
++    return block.BlockResponseSchema.parse(await this.call('PUT', block.blockPath(userId)));
++  }
++
++  /** Idempotent : 204 même si rien n'était bloqué. */
++  async unblock(userId: string): Promise<void> {
++    await this.call('DELETE', block.blockPath(userId));
++  }
++
++  async list(cursor: string | null = null): Promise<block.BlockList> {
++    const query = cursor ? `?curseur=${encodeURIComponent(cursor)}` : '';
++    return block.BlockListSchema.parse(await this.call('GET', `${block.PATHS.blocages}${query}`));
++  }
++}
+diff --git a/packages/identite/src/block-flow.ts b/packages/identite/src/block-flow.ts
+new file mode 100644
+index 0000000..21808e1
+--- /dev/null
++++ b/packages/identite/src/block-flow.ts
+@@ -0,0 +1,152 @@
++/**
++ * F0.12 — l'écran « Personnes bloquées », sans écran
++ *
++ * Spec : `docs/specs/F0.12-blocage.md` §6. Un réducteur pur : charger, la
++ * page suivante, débloquer tout de suite avec retour de la ligne si le
++ * serveur refuse, hors ligne.
++ */
++import type { block } from '@jp/contracts';
++
++export interface BlockListState {
++  readonly status: 'loading' | 'ready' | 'failed';
++  readonly items: readonly block.BlockedUser[];
++  readonly next: string | null;
++  readonly loadingMore: boolean;
++  readonly offline: boolean;
++  /**
++   * Les lignes retirées en attendant la réponse du serveur : un échec les
++   * remet, à leur place dans l'ordre du serveur (`byServerOrder`).
++   */
++  readonly removed: ReadonlyMap<string, block.BlockedUser>;
++  /**
++   * Les personnes débloquées avec succès depuis l'ouverture de l'écran. Une
++   * lecture partie AVANT le `DELETE` et revenue APRÈS sa réponse les
++   * porterait encore : on les filtre (défaut trouvé en revue). Gardé tant que
++   * l'écran vit — on ne rebloque pas depuis cet écran.
++   */
++  readonly unblocked: ReadonlySet<string>;
++  readonly notice: 'unblock-failed' | 'more-failed' | null;
++}
++
++export type BlockListAction =
++  | { readonly type: 'load-start' }
++  | { readonly type: 'load-ok'; readonly page: block.BlockList }
++  | { readonly type: 'load-failed' }
++  | { readonly type: 'more-start' }
++  | { readonly type: 'more-ok'; readonly page: block.BlockList }
++  | { readonly type: 'more-failed' }
++  | { readonly type: 'unblock-start'; readonly userId: string }
++  | { readonly type: 'unblock-ok'; readonly userId: string }
++  | { readonly type: 'unblock-failed'; readonly userId: string }
++  | { readonly type: 'offline' }
++  | { readonly type: 'online' }
++  | { readonly type: 'read-notice' };
++
++export const initialBlockListState: BlockListState = {
++  status: 'loading',
++  items: [],
++  next: null,
++  loadingMore: false,
++  offline: false,
++  removed: new Map(),
++  unblocked: new Set(),
++  notice: null,
++};
++
++/**
++ * L'ordre du serveur (spec D3) : du plus récent au plus ancien, puis
++ * l'identifiant décroissant. Une ligne remise après un échec y retrouve SA
++ * place, même si d'autres lignes sont parties ou arrivées entre-temps — un
++ * index mémorisé au moment de l'appui pointerait dans une liste qui n'existe
++ * plus (défaut trouvé en revue).
++ */
++export function byServerOrder(a: block.BlockedUser, b: block.BlockedUser): number {
++  if (a.blockedAt !== b.blockedAt) return b.blockedAt - a.blockedAt;
++  return a.userId < b.userId ? 1 : a.userId > b.userId ? -1 : 0;
++}
++
++/** Ni en cours de déblocage, ni débloquée : la ligne peut s'afficher. */
++function affichable(state: BlockListState) {
++  return (e: block.BlockedUser) => !state.removed.has(e.userId) && !state.unblocked.has(e.userId);
++}
++
++export function reduceBlockList(state: BlockListState, action: BlockListAction): BlockListState {
++  switch (action.type) {
++    case 'load-start':
++      // La liste déjà affichée reste pendant un rechargement : l'effacer ferait
++      // clignoter l'écran à chaque retour de réseau.
++      return { ...state, status: state.items.length > 0 ? 'ready' : 'loading', notice: null };
++    case 'load-ok':
++      return {
++        ...state,
++        status: 'ready',
++        items: action.page.elements.filter(affichable(state)),
++        next: action.page.curseurSuivant,
++      };
++    case 'load-failed':
++      return state.items.length > 0 ? state : { ...state, status: 'failed' };
++    case 'more-start':
++      return { ...state, loadingMore: true, notice: null };
++    case 'more-ok': {
++      const deja = new Set(state.items.map((e) => e.userId));
++      const peutAfficher = affichable(state);
++      const suite = action.page.elements.filter((e) => !deja.has(e.userId) && peutAfficher(e));
++      return {
++        ...state,
++        loadingMore: false,
++        items: [...state.items, ...suite],
++        next: action.page.curseurSuivant,
++      };
++    }
++    case 'more-failed':
++      return { ...state, loadingMore: false, notice: 'more-failed' };
++    case 'unblock-start': {
++      const item = state.items.find((e) => e.userId === action.userId);
++      if (item === undefined) return state;
++      const removed = new Map(state.removed);
++      removed.set(action.userId, item);
++      return {
++        ...state,
++        items: state.items.filter((e) => e.userId !== action.userId),
++        removed,
++        notice: null,
++      };
++    }
++    case 'unblock-ok': {
++      if (!state.removed.has(action.userId)) return state;
++      const removed = new Map(state.removed);
++      removed.delete(action.userId);
++      const unblocked = new Set(state.unblocked);
++      unblocked.add(action.userId);
++      return { ...state, removed, unblocked };
++    }
++    case 'unblock-failed': {
++      const retire = state.removed.get(action.userId);
++      if (retire === undefined) return state;
++      const removed = new Map(state.removed);
++      removed.delete(action.userId);
++      const items = [...state.items, retire].sort(byServerOrder);
++      return { ...state, items, removed, notice: 'unblock-failed' };
++    }
++    case 'offline':
++      return { ...state, offline: true };
++    case 'online':
++      return { ...state, offline: false };
++    case 'read-notice':
++      return { ...state, notice: null };
++  }
++}
++
++/** Débloquer demande le réseau : hors ligne, le bouton est désactivé (§6). */
++export function canUnblock(state: BlockListState): boolean {
++  return !state.offline;
++}
++
++export function canLoadMore(state: BlockListState): boolean {
++  return state.next !== null && !state.loadingMore && !state.offline;
++}
++
++/** L'état vide n'en est un que s'il n'y a plus rien à charger derrière. */
++export function isEmpty(state: BlockListState): boolean {
++  return state.status === 'ready' && state.items.length === 0 && state.next === null;
++}
+diff --git a/packages/identite/src/block-hook.ts b/packages/identite/src/block-hook.ts
+new file mode 100644
+index 0000000..abb17a6
+--- /dev/null
++++ b/packages/identite/src/block-hook.ts
+@@ -0,0 +1,120 @@
++/**
++ * F0.12 — le hook de l'écran « Personnes bloquées »
++ *
++ * Même forme que `useProfile` : options lues par une référence (un objet
++ * neuf à chaque rendu ne relance rien), garde `vivant` contre une écriture
++ * après démontage, rechargement au retour du réseau.
++ */
++import { useCallback, useEffect, useReducer, useRef } from 'react';
++
++import type { BlockClient } from './block-api.js';
++import {
++  canLoadMore,
++  canUnblock,
++  initialBlockListState,
++  reduceBlockList,
++  type BlockListState,
++} from './block-flow.js';
++import type { NetworkSubscription } from './hook.js';
++
++export interface BlockListOptions {
++  readonly client: Pick<BlockClient, 'list' | 'unblock'>;
++  readonly subscribeNetwork?: NetworkSubscription;
++}
++
++export interface UseBlockList {
++  readonly state: BlockListState;
++  readonly reload: () => Promise<void>;
++  readonly loadMore: () => Promise<void>;
++  readonly unblock: (userId: string) => Promise<void>;
++  readonly readNotice: () => void;
++}
++
++export function useBlockList(options: BlockListOptions): UseBlockList {
++  const [state, dispatch] = useReducer(reduceBlockList, initialBlockListState);
++  const opts = useRef(options);
++  opts.current = options;
++  const courant = useRef(state);
++  courant.current = state;
++
++  const vivant = useRef(true);
++  useEffect(() => {
++    vivant.current = true;
++    return () => {
++      vivant.current = false;
++    };
++  }, []);
++
++  const reload = useCallback(async () => {
++    dispatch({ type: 'load-start' });
++    try {
++      const page = await opts.current.client.list(null);
++      if (vivant.current) dispatch({ type: 'load-ok', page });
++    } catch {
++      if (vivant.current) dispatch({ type: 'load-failed' });
++    }
++  }, []);
++
++  useEffect(() => {
++    void reload();
++  }, [reload]);
++
++  useEffect(() => {
++    const abonner = opts.current.subscribeNetwork;
++    if (!abonner) return undefined;
++    let etaitHorsLigne = false;
++    return abonner({
++      onOffline: () => {
++        etaitHorsLigne = true;
++        dispatch({ type: 'offline' });
++      },
++      onOnline: () => {
++        dispatch({ type: 'online' });
++        if (etaitHorsLigne) void reload();
++        etaitHorsLigne = false;
++      },
++    });
++  }, [reload]);
++
++  const loadMore = useCallback(async () => {
++    const s = courant.current;
++    if (!canLoadMore(s)) return;
++    dispatch({ type: 'more-start' });
++    try {
++      const page = await opts.current.client.list(s.next);
++      if (vivant.current) dispatch({ type: 'more-ok', page });
++    } catch {
++      if (vivant.current) dispatch({ type: 'more-failed' });
++    }
++  }, []);
++
++  /*
++   * Les déblocages en vol, tenus HORS de l'état : `courant.current` n'est mis
++   * à jour qu'au rendu suivant, et deux appuis dans la même image passeraient
++   * tous les deux — deux `DELETE`, et un premier échec qui ferait revenir une
++   * ligne que le second a débloquée (défaut trouvé en revue).
++   */
++  const enVol = useRef(new Set<string>());
++
++  const unblock = useCallback(async (userId: string) => {
++    if (!canUnblock(courant.current) || enVol.current.has(userId)) return;
++    enVol.current.add(userId);
++    dispatch({ type: 'unblock-start', userId });
++    try {
++      await opts.current.client.unblock(userId);
++      if (vivant.current) dispatch({ type: 'unblock-ok', userId });
++    } catch {
++      if (vivant.current) dispatch({ type: 'unblock-failed', userId });
++    } finally {
++      enVol.current.delete(userId);
++    }
++  }, []);
++
++  return {
++    state,
++    reload,
++    loadMore,
++    unblock,
++    readNotice: useCallback(() => dispatch({ type: 'read-notice' }), []),
++  };
++}
+diff --git a/packages/identite/src/block-labels.ts b/packages/identite/src/block-labels.ts
+new file mode 100644
+index 0000000..b9f9463
+--- /dev/null
++++ b/packages/identite/src/block-labels.ts
+@@ -0,0 +1,129 @@
++/**
++ * F0.12 — la microcopie du blocage. Source : `docs/specs/F0.12-blocage.md` §6.
++ * Malagasy à faire relire : « voasakana », « fanesorana ny fanakanana ».
++ */
++import type { ScreenLanguage } from './labels.js';
++
++export interface BlockLabels {
++  readonly title: string;
++  readonly explanation: string;
++  readonly empty: string;
++  readonly loading: string;
++  readonly loadFailed: string;
++  readonly retry: string;
++  readonly unblock: string;
++  readonly unblockFailed: string;
++  readonly moreFailed: string;
++  readonly more: string;
++  readonly offline: string;
++  readonly deletedAccount: string;
++  readonly noName: string;
++  readonly since: (date: string) => string;
++  /** Le jour du mois : « 1er » en français, « 1 » en malagasy. */
++  readonly day: (d: number) => string;
++  readonly months: readonly string[];
++  readonly confirmTitle: (name: string) => string;
++  readonly confirmBody: (name: string) => string;
++  readonly confirmBlock: string;
++  readonly cancel: string;
++}
++
++export const BLOCK_LABELS: Readonly<Record<ScreenLanguage, BlockLabels>> = {
++  fr: {
++    title: 'Personnes bloquées',
++    explanation:
++      'Elles ne voient plus vos contenus, et vous ne voyez plus les leurs. Vos commandes en cours continuent.',
++    empty: 'Vous n’avez bloqué personne.',
++    loading: 'Chargement…',
++    loadFailed: 'La liste n’a pas pu être chargée.',
++    retry: 'Réessayer',
++    unblock: 'Débloquer',
++    unblockFailed: 'Le déblocage n’a pas abouti. Réessayez.',
++    moreFailed: 'La suite n’a pas pu être chargée.',
++    more: 'Afficher plus',
++    offline: 'Hors ligne.',
++    deletedAccount: 'Compte supprimé',
++    noName: 'Compte sans prénom',
++    since: (date) => `Depuis le ${date}`,
++    day: (d) => (d === 1 ? '1er' : String(d)),
++    months: [
++      'janv.',
++      'févr.',
++      'mars',
++      'avr.',
++      'mai',
++      'juin',
++      'juil.',
++      'août',
++      'sept.',
++      'oct.',
++      'nov.',
++      'déc.',
++    ],
++    confirmTitle: (name) => `Bloquer ${name} ?`,
++    confirmBody: (name) =>
++      `Vous ne verrez plus ses contenus et ${name} ne verra plus les vôtres. Nous ne préviendrons pas ${name}. Vos commandes en cours continuent.`,
++    confirmBlock: 'Bloquer',
++    cancel: 'Annuler',
++  },
++  mg: {
++    title: 'Olona voasakana',
++    explanation:
++      'Tsy mahita ny votoatinao intsony izy ireo, ary tsy hitanao intsony ny azy. Mitohy ihany ny kaomandinao efa natomboka.',
++    empty: 'Tsy nisy olona nosakananao.',
++    loading: 'Andraso kely…',
++    loadFailed: 'Tsy voaray ny lisitra.',
++    retry: 'Andramo indray',
++    unblock: 'Esory ny fanakanana',
++    unblockFailed: 'Tsy vita ny fanesorana ny fanakanana. Andramo indray.',
++    moreFailed: 'Tsy voaray ny tohiny.',
++    more: 'Hijery bebe kokoa',
++    offline: 'Tsy misy tambajotra.',
++    deletedAccount: 'Kaonty voafafa',
++    noName: 'Kaonty tsy misy anarana',
++    since: (date) => `Hatramin'ny ${date}`,
++    day: (d) => String(d),
++    months: [
++      'Jan.',
++      'Feb.',
++      'Mar.',
++      'Apr.',
++      'Mey',
++      'Jon.',
++      'Jol.',
++      'Aog.',
++      'Sep.',
++      'Okt.',
++      'Nov.',
++      'Des.',
++    ],
++    confirmTitle: (name) => `Hanakana an'i ${name} ve?`,
++    confirmBody: (name) =>
++      `Tsy ho hitanao intsony ny votoatiny ary tsy ho hitan'i ${name} intsony ny anao. Tsy ho ampahafantarina izany i ${name}. Mitohy ihany ny kaomandinao efa natomboka.`,
++    confirmBlock: 'Sakanana',
++    cancel: 'Aoka ihany',
++  },
++};
++
++/**
++ * Le nom d'une ligne : le prénom ; « Compte supprimé » pour un compte
++ * anonymisé (RB-7) ; « Compte sans prénom » pour un compte qui ne l'a jamais
++ * donné — plutôt qu'une ligne vide, et sans le dire supprimé à tort.
++ */
++export function blockedName(
++  item: { readonly firstName: string | null; readonly deleted: boolean },
++  t: BlockLabels,
++): string {
++  if (item.deleted) return t.deletedAccount;
++  return item.firstName || t.noName;
++}
++
++/**
++ * « Depuis le 3 oct. 2026 ». Écrit à la main et non par `Intl` : Hermes
++ * (le moteur JavaScript d'Android) ne connaît pas le malagasy, et `Intl`
++ * retomberait sur l'anglais. En heure LOCALE de l'appareil.
++ */
++export function blockedSince(ms: number, t: BlockLabels): string {
++  const d = new Date(ms);
++  return t.since(`${t.day(d.getDate())} ${t.months[d.getMonth()] ?? ''} ${d.getFullYear()}`);
++}
+diff --git a/packages/identite/src/block.test.ts b/packages/identite/src/block.test.ts
+new file mode 100644
+index 0000000..b2aecfa
+--- /dev/null
++++ b/packages/identite/src/block.test.ts
+@@ -0,0 +1,205 @@
++/** F0.12 — l'écran « Personnes bloquées », sans écran */
++import { describe, expect, it } from 'vitest';
++import type { block } from '@jp/contracts';
++
++import { BlockClient } from './block-api.js';
++import {
++  canLoadMore,
++  canUnblock,
++  isEmpty,
++  initialBlockListState,
++  reduceBlockList,
++  type BlockListAction,
++  type BlockListState,
++} from './block-flow.js';
++import { BLOCK_LABELS, blockedName, blockedSince } from './block-labels.js';
++
++const u = (n: number): block.BlockedUser => ({
++  userId: `00000000-0000-4000-8000-00000000000${n}`,
++  firstName: `P${n}`,
++  deleted: false,
++  blockedAt: 1_800_000_000_000 - n,
++});
++const page = (els: block.BlockedUser[], suite: string | null = null): block.BlockList => ({
++  elements: els,
++  curseurSuivant: suite,
++});
++const suite = (s: BlockListState, ...a: BlockListAction[]) => a.reduce(reduceBlockList, s);
++const ids = (s: BlockListState) => s.items.map((e) => e.userId);
++
++describe('F0.12 — chargement', () => {
++  it('chargement → prêt, avec le curseur de suite', () => {
++    const s = suite(
++      initialBlockListState,
++      { type: 'load-start' },
++      {
++        type: 'load-ok',
++        page: page([u(1), u(2)], 'c'),
++      },
++    );
++    expect(s.status).toBe('ready');
++    expect(ids(s)).toEqual([u(1).userId, u(2).userId]);
++    expect(canLoadMore(s)).toBe(true);
++  });
++
++  it('un échec sans rien d’affiché → erreur ; avec une liste → elle reste', () => {
++    expect(suite(initialBlockListState, { type: 'load-failed' }).status).toBe('failed');
++    const prete = suite(initialBlockListState, { type: 'load-ok', page: page([u(1)]) });
++    expect(suite(prete, { type: 'load-start' }, { type: 'load-failed' })).toMatchObject({
++      status: 'ready',
++      items: [u(1)],
++    });
++  });
++
++  it('la page suivante s’ajoute sans doublon', () => {
++    const s = suite(
++      initialBlockListState,
++      { type: 'load-ok', page: page([u(1), u(2)], 'c') },
++      { type: 'more-start' },
++      { type: 'more-ok', page: page([u(2), u(3)]) },
++    );
++    expect(ids(s)).toEqual([u(1), u(2), u(3)].map((e) => e.userId));
++    expect(canLoadMore(s)).toBe(false);
++  });
++
++  it('hors ligne : ni page suivante, ni déblocage', () => {
++    const s = suite(
++      initialBlockListState,
++      { type: 'load-ok', page: page([u(1)], 'c') },
++      { type: 'offline' },
++    );
++    expect(canLoadMore(s)).toBe(false);
++    expect(canUnblock(s)).toBe(false);
++    expect(canUnblock(suite(s, { type: 'online' }))).toBe(true);
++  });
++});
++
++describe('F0.12 — débloquer', () => {
++  const prete = suite(initialBlockListState, {
++    type: 'load-ok',
++    page: page([u(1), u(2), u(3)]),
++  });
++
++  it('la ligne part tout de suite, et ne revient pas après succès', () => {
++    const s = suite(prete, { type: 'unblock-start', userId: u(2).userId });
++    expect(ids(s)).toEqual([u(1).userId, u(3).userId]);
++    const fini = suite(s, { type: 'unblock-ok', userId: u(2).userId });
++    expect(ids(fini)).toEqual([u(1).userId, u(3).userId]);
++    expect(fini.removed.size).toBe(0);
++  });
++
++  it('un échec la remet à SA place, avec un message', () => {
++    const s = suite(
++      prete,
++      { type: 'unblock-start', userId: u(2).userId },
++      { type: 'unblock-failed', userId: u(2).userId },
++    );
++    expect(ids(s)).toEqual([u(1), u(2), u(3)].map((e) => e.userId));
++    expect(s.notice).toBe('unblock-failed');
++  });
++
++  it('deux échecs croisés : chaque ligne revient à SA place (ordre du serveur)', () => {
++    const s = suite(
++      prete,
++      { type: 'unblock-start', userId: u(1).userId },
++      { type: 'unblock-start', userId: u(2).userId },
++      { type: 'unblock-failed', userId: u(1).userId },
++      { type: 'unblock-failed', userId: u(2).userId },
++    );
++    expect(ids(s)).toEqual([u(1), u(2), u(3)].map((e) => e.userId));
++  });
++
++  it('une lecture revenue APRÈS le succès du déblocage ne fait pas revenir la ligne', () => {
++    const s = suite(
++      prete,
++      { type: 'load-start' },
++      { type: 'unblock-start', userId: u(2).userId },
++      { type: 'unblock-ok', userId: u(2).userId },
++      { type: 'load-ok', page: page([u(1), u(2), u(3)]) },
++    );
++    expect(ids(s)).toEqual([u(1).userId, u(3).userId]);
++  });
++
++  it('une lecture partie avant le déblocage ne fait pas revenir la ligne', () => {
++    const s = suite(
++      prete,
++      { type: 'unblock-start', userId: u(2).userId },
++      { type: 'load-ok', page: page([u(1), u(2), u(3)]) },
++    );
++    expect(ids(s)).toEqual([u(1).userId, u(3).userId]);
++  });
++});
++
++describe('F0.12 — messages et état vide', () => {
++  it('le message d’échec de la suite part à la tentative suivante', () => {
++    const s = suite(
++      initialBlockListState,
++      { type: 'load-ok', page: page([u(1)], 'c') },
++      { type: 'more-start' },
++      { type: 'more-failed' },
++    );
++    expect(s.notice).toBe('more-failed');
++    expect(suite(s, { type: 'more-start' }).notice).toBeNull();
++  });
++
++  it('vide seulement s’il n’y a plus rien derrière', () => {
++    const avecSuite = suite(initialBlockListState, { type: 'load-ok', page: page([], 'c') });
++    expect(isEmpty(avecSuite)).toBe(false);
++    expect(isEmpty(suite(initialBlockListState, { type: 'load-ok', page: page([]) }))).toBe(true);
++  });
++});
++
++describe('F0.12 — libellés', () => {
++  const t = BLOCK_LABELS.fr;
++
++  it('prénom, compte supprimé, compte sans prénom', () => {
++    expect(blockedName({ firstName: 'Hanta', deleted: false }, t)).toBe('Hanta');
++    expect(blockedName({ firstName: null, deleted: true }, t)).toBe('Compte supprimé');
++    expect(blockedName({ firstName: null, deleted: false }, t)).toBe('Compte sans prénom');
++  });
++
++  it('la date, dans les deux langues, sans Intl', () => {
++    const ms = new Date(2026, 9, 3, 12).getTime();
++    expect(blockedSince(ms, BLOCK_LABELS.fr)).toBe('Depuis le 3 oct. 2026');
++    expect(blockedSince(ms, BLOCK_LABELS.mg)).toBe("Hatramin'ny 3 Okt. 2026");
++    const premier = new Date(2026, 0, 1, 12).getTime();
++    expect(blockedSince(premier, BLOCK_LABELS.fr)).toBe('Depuis le 1er janv. 2026');
++    expect(blockedSince(premier, BLOCK_LABELS.mg)).toBe("Hatramin'ny 1 Jan. 2026");
++  });
++
++  it('les deux langues ont les mêmes clés, douze mois chacune', () => {
++    expect(Object.keys(BLOCK_LABELS.mg).sort()).toEqual(Object.keys(BLOCK_LABELS.fr).sort());
++    expect(BLOCK_LABELS.fr.months).toHaveLength(12);
++    expect(BLOCK_LABELS.mg.months).toHaveLength(12);
++  });
++
++  it('la confirmation dit que le commerce continue (RB-2)', () => {
++    expect(t.confirmBody('Rivo')).toContain('commandes en cours continuent');
++  });
++});
++
++describe('F0.12 — BlockClient', () => {
++  function fauxFetch(statut: number, corps: unknown) {
++    const appels: { url: string; method: string | undefined }[] = [];
++    const f = (async (url: string, init?: RequestInit) => {
++      appels.push({ url, method: init?.method });
++      return { ok: statut < 300, status: statut, json: async () => corps };
++    }) as unknown as typeof fetch;
++    return { f, appels };
++  }
++
++  it('PUT / DELETE sur l’adresse du blocage, GET avec le curseur', async () => {
++    const id = u(1).userId;
++    const a = fauxFetch(200, { userId: id, blockedAt: 1 });
++    await new BlockClient({ base: '', fetch: a.f }).block(id);
++    expect(a.appels[0]).toEqual({ url: `/moi/blocages/${id}`, method: 'PUT' });
++
++    const b = fauxFetch(204, null);
++    await new BlockClient({ base: '', fetch: b.f }).unblock(id);
++    expect(b.appels[0]).toEqual({ url: `/moi/blocages/${id}`, method: 'DELETE' });
++
++    const c = fauxFetch(200, { elements: [], curseurSuivant: null });
++    await new BlockClient({ base: '', fetch: c.f }).list('a+b');
++    expect(c.appels[0]).toEqual({ url: '/moi/blocages?curseur=a%2Bb', method: 'GET' });
++  });
++});
+diff --git a/packages/identite/src/index.ts b/packages/identite/src/index.ts
+index c4c45a8..d3e00bf 100644
+--- a/packages/identite/src/index.ts
++++ b/packages/identite/src/index.ts
+@@ -70,3 +70,9 @@ export * from './data-saver.js';
+ // F0.10 — consultation en invité
+ export * from './guest-labels.js';
+ export * from './guest.js';
++
++// F0.12 — blocage d'un utilisateur
++export * from './block-api.js';
++export * from './block-flow.js';
++export * from './block-hook.js';
++export * from './block-labels.js';
+-- 
+2.43.0
+

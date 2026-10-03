@@ -1,0 +1,713 @@
+From 40d46c5775fd27393fb5f548bb1b976632b517bf Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 07:06:36 +0300
+Subject: [PATCH 3/4] =?UTF-8?q?feat(api):=20F0.12=20=E2=80=94=20PUT/DELETE?=
+ =?UTF-8?q?/GET=20/moi/blocages,=20fa=C3=A7ade=20blocages.relation=20/=20e?=
+ =?UTF-8?q?xclus=20(#1089)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Construit :
+- contracts block : BlockParams, BlockResponse, BlockedUser, BlockList,
+  PATHS, blockPath ;
+- modules/identite/blocages.ts : bloquer (soi-même 400, inexistant ou
+  supprimé 404 identique), debloquer, lister (curseur (t, id)),
+  relation(a, b), exclus(userId) — exportés par la façade ;
+- routes fermées par la liste blanche F0.10, débit par compte ;
+- événements blocage.pose / blocage.retire, sans identifiant.
+
+Pourquoi :
+- createMany skipDuplicates (INSERT … ON CONFLICT DO NOTHING) et non
+  upsert : pas d'UPDATE (le rôle n'en a plus), et bloquer deux fois rend
+  le blocage d'origine, non redaté ;
+- curseur (date, id) : la date seule n'est pas un ordre total ;
+- relation en une requête, servie par la clé primaire dans les deux
+  sens ; exclus pour les NOT IN du fil et des abonnés à venir ;
+- RB-2 vérifié par un test sur les sources des cinq modules commerciaux.
+
+Revue (aucun bloquant) : son propre UUID en majuscules passait le test
+« soi-même » et heurtait le CHECK (500) → BlockParamsSchema met
+l'identifiant en minuscules ; un DELETE concurrent entre insertion et
+relecture donnait P2025 (500) → deux tours ; tests d'égalité de dates
+et de la précision de la colonne.
+
+Closes #1089
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/backend-blocage.md             |   9 +
+ apps/api/src/modules/identite/blocages.ts | 152 +++++++++++++
+ apps/api/src/modules/identite/index.ts    |   5 +
+ apps/api/src/modules/identite/routes.ts   |  53 +++++
+ apps/api/src/observabilite/index.ts       |   4 +
+ apps/api/test/blocage-routes.test.ts      | 256 ++++++++++++++++++++++
+ docs/specs/F0.12-blocage.md               |  20 ++
+ packages/contracts/src/block.ts           |  57 +++++
+ packages/contracts/src/index.ts           |   1 +
+ 9 files changed, 557 insertions(+)
+ create mode 100644 .changeset/backend-blocage.md
+ create mode 100644 apps/api/src/modules/identite/blocages.ts
+ create mode 100644 apps/api/test/blocage-routes.test.ts
+ create mode 100644 packages/contracts/src/block.ts
+
+diff --git a/.changeset/backend-blocage.md b/.changeset/backend-blocage.md
+new file mode 100644
+index 0000000..3498f70
+--- /dev/null
++++ b/.changeset/backend-blocage.md
+@@ -0,0 +1,9 @@
++---
++'@jp/contracts': minor
++'@jp/api': minor
++---
++
++# F0.12 — backend : blocage
++
++Issue #1089. `PUT` / `DELETE /moi/blocages/:userId`, `GET /moi/blocages`, et la
++façade `blocages.relation` / `blocages.exclus` pour les modules sociaux.
+diff --git a/apps/api/src/modules/identite/blocages.ts b/apps/api/src/modules/identite/blocages.ts
+new file mode 100644
+index 0000000..77a3e9c
+--- /dev/null
++++ b/apps/api/src/modules/identite/blocages.ts
+@@ -0,0 +1,152 @@
++/**
++ * Le blocage d'un utilisateur — F0.12
++ *
++ * Spec : `docs/specs/F0.12-blocage.md`. Stocké dans un sens (qui l'a posé),
++ * appliqué dans les deux (RB-1).
++ *
++ * ⛔ **RB-2 — jamais appelé par un module commercial.** `commande`,
++ * `paiement`, `sequestre`, `livraison` et `litige` n'importent pas ceci : un
++ * blocage ne doit pas servir à fuir une obligation. `blocage-routes.test.ts`
++ * le vérifie sur les sources.
++ */
++import type { block, Page } from '@jp/contracts';
++import type { PrismaClient } from '../../genere/prisma/client.js';
++import { erreurs as erreursPlateforme } from '../../plateforme/erreurs.js';
++import { depuisCurseur, enPage } from '../../plateforme/pagination.js';
++
++export const blocages = {
++  /**
++   * Pose le blocage, ou rend celui qui existe déjà — SANS le redater (RB-6).
++   *
++   * `createMany({ skipDuplicates })` et non `upsert` : c'est un
++   * `INSERT … ON CONFLICT DO NOTHING`, sans `UPDATE` — que le rôle applicatif
++   * n'a d'ailleurs plus sur cette table (D5). La relecture qui suit donne la
++   * date d'origine dans les deux cas.
++   */
++  async bloquer(
++    db: PrismaClient,
++    blockerId: string,
++    blockedId: string,
++  ): Promise<block.BlockResponse> {
++    if (blockerId === blockedId) throw erreursPlateforme.requeteInvalide({ userId: 'soi-même' });
++    const cible = await db.user.findUnique({ where: { id: blockedId }, select: { status: true } });
++    // Inexistant et supprimé : la même réponse (RB-5). Distinguer dirait
++    // qu'un identifiant a existé.
++    if (!cible || cible.status === 'deleted') throw erreursPlateforme.introuvable();
++
++    // Deux tours au plus : un `DELETE` de la même paire (autre appareil) peut
++    // passer entre l'insertion et la relecture. Le second tour repose le
++    // blocage — c'est le dernier geste reçu, un `PUT`, qui l'emporte.
++    for (let tour = 0; tour < 2; tour += 1) {
++      await db.userBlock.createMany({ data: [{ blockerId, blockedId }], skipDuplicates: true });
++      const ligne = await db.userBlock.findUnique({
++        where: { blockerId_blockedId: { blockerId, blockedId } },
++        select: { createdAt: true },
++      });
++      if (ligne) return { userId: blockedId, blockedAt: ligne.createdAt.getTime() };
++    }
++    throw erreursPlateforme.conflit();
++  },
++
++  /** Retire le blocage. Rien à retirer n'est pas une erreur (RB-6). */
++  async debloquer(db: PrismaClient, blockerId: string, blockedId: string): Promise<void> {
++    await db.userBlock.deleteMany({ where: { blockerId, blockedId } });
++  },
++
++  /**
++   * Les blocages POSÉS par `blockerId`, du plus récent au plus ancien (D3).
++   * Jamais ceux qu'il a subis (RB-4).
++   *
++   * Curseur `(t, id)` : la date seule ne suffit pas, deux blocages peuvent
++   * tomber dans la même microseconde (un script, un double appui) ; l'id les
++   * départage et rend l'ordre total, donc la pagination sans doublon ni trou.
++   */
++  async lister(
++    db: PrismaClient,
++    blockerId: string,
++    pagination: { readonly curseur?: string | undefined; readonly taille: number },
++  ): Promise<Page<block.BlockedUser>> {
++    const apres = lirePosition(depuisCurseur(pagination.curseur));
++    const lignes = await db.userBlock.findMany({
++      where: {
++        blockerId,
++        ...(apres
++          ? {
++              OR: [
++                { createdAt: { lt: apres.t } },
++                { createdAt: apres.t, blockedId: { lt: apres.id } },
++              ],
++            }
++          : {}),
++      },
++      orderBy: [{ createdAt: 'desc' }, { blockedId: 'desc' }],
++      // Un de plus que demandé : c'est lui qui dit s'il existe une suite.
++      take: pagination.taille + 1,
++      select: {
++        blockedId: true,
++        createdAt: true,
++        blocked: { select: { firstName: true, status: true } },
++      },
++    });
++    const page = enPage(lignes, pagination.taille, (l) => ({
++      t: l.createdAt.getTime(),
++      id: l.blockedId,
++    }));
++    return {
++      elements: page.elements.map((l) => {
++        const supprime = l.blocked.status === 'deleted';
++        return {
++          userId: l.blockedId,
++          // La base garantit déjà `first_name IS NULL` pour un supprimé
++          // (`app_user_supprime_anonyme`, F0.11) ; `deleted` dit à l'écran
++          // d'écrire « Compte supprimé » plutôt qu'un blanc (RB-7).
++          firstName: l.blocked.firstName,
++          deleted: supprime,
++          blockedAt: l.createdAt.getTime(),
++        };
++      }),
++      curseurSuivant: page.curseurSuivant,
++    };
++  },
++
++  /**
++   * D2 — l'un des deux a-t-il bloqué l'autre ? Une requête, servie par la clé
++   * primaire dans les deux sens. La porte des futurs commentaires, questions
++   * et chat de direct.
++   */
++  async relation(db: PrismaClient, a: string, b: string): Promise<boolean> {
++    if (a === b) return false;
++    const n = await db.userBlock.count({
++      where: {
++        OR: [
++          { blockerId: a, blockedId: b },
++          { blockerId: b, blockedId: a },
++        ],
++      },
++    });
++    return n > 0;
++  },
++
++  /**
++   * D2 — tous ceux que `userId` ne doit plus voir, et qui ne doivent plus le
++   * voir : bloqués PAR lui ou l'ayant bloqué. Pour une clause `NOT IN` des
++   * listes à venir (fil, abonnés).
++   */
++  async exclus(db: PrismaClient, userId: string): Promise<ReadonlySet<string>> {
++    const lignes = await db.userBlock.findMany({
++      where: { OR: [{ blockerId: userId }, { blockedId: userId }] },
++      select: { blockerId: true, blockedId: true },
++    });
++    return new Set(lignes.map((l) => (l.blockerId === userId ? l.blockedId : l.blockerId)));
++  },
++};
++
++/** Un curseur illisible ou trafiqué rend la première page, pas une erreur. */
++function lirePosition(
++  brut: Record<string, string | number> | null,
++): { readonly t: Date; readonly id: string } | null {
++  if (!brut) return null;
++  const { t, id } = brut;
++  if (typeof t !== 'number' || !Number.isFinite(t) || typeof id !== 'string') return null;
++  return { t: new Date(t), id };
++}
+diff --git a/apps/api/src/modules/identite/index.ts b/apps/api/src/modules/identite/index.ts
+index 25e39dd..236e3fa 100644
+--- a/apps/api/src/modules/identite/index.ts
++++ b/apps/api/src/modules/identite/index.ts
+@@ -54,3 +54,8 @@ export { langueCompte } from './langue.js';
+ 
+ // ── F0.9 — le mode économie de données du compte ────────────────────────────
+ export { economieCompte } from './economie.js';
++
++// ── F0.12 — le blocage : `relation` et `exclus` pour les modules SOCIAUX ────
++// (commentaires, questions, chat de direct, abonnés, fil). ⛔ Jamais les
++// modules commerciaux — RB-2 : un blocage n'arrête pas une commande.
++export { blocages } from './blocages.js';
+diff --git a/apps/api/src/modules/identite/routes.ts b/apps/api/src/modules/identite/routes.ts
+index d1f8216..030be4f 100644
+--- a/apps/api/src/modules/identite/routes.ts
++++ b/apps/api/src/modules/identite/routes.ts
+@@ -14,9 +14,11 @@ import type { PrismaClient } from '../../genere/prisma/client.js';
+ import {
+   account,
+   auth,
++  block,
+   HEADERS,
+   idempotencyKeySchema,
+   guest,
++  paginationSchema,
+   profile,
+   settings,
+   verification as contratVerification,
+@@ -34,11 +36,19 @@ import { compte, SuppressionBloquee } from './compte.js';
+ import { profilAcheteur } from './profilAcheteur.js';
+ import { langueCompte } from './langue.js';
+ import { economieCompte } from './economie.js';
++import { blocages } from './blocages.js';
+ import { recevoirWebhook } from './webhook-didit.js';
+ import { PRESTATAIRE_ABSENT } from './prestataire/didit.js';
+ import { EVENEMENTS, journal, mesurer, mesures } from '../../observabilite/index.js';
+ 
+ export const routes = [
++  { methode: 'PUT', chemin: '/moi/blocages/:userId', quoi: 'Bloquer une personne (F0.12)' },
++  {
++    methode: 'DELETE',
++    chemin: '/moi/blocages/:userId',
++    quoi: 'Débloquer une personne (F0.12)',
++  },
++  { methode: 'GET', chemin: '/moi/blocages', quoi: 'Les personnes que j’ai bloquées (F0.12)' },
+   {
+     methode: 'POST',
+     chemin: '/invites',
+@@ -194,6 +204,7 @@ export function enregistrerRoutes(
+   enregistrerRoutesProfil(app, db, limiteur);
+   enregistrerRoutesReglages(app, db, limiteur);
+   enregistrerRoutesInvite(app, db, limiteur);
++  enregistrerRoutesBlocages(app, db, limiteur);
+ 
+   // 1. Send an OTP
+   app.post('/identite/otp/emettre', PUBLIQUE, async (req, reply) => {
+@@ -626,6 +637,48 @@ function enregistrerRoutesReglages(app: FastifyInstance, db: PrismaClient, limit
+   });
+ }
+ 
++/**
++ * F0.12 — `/moi/blocages`. Le `blocker_id` vient TOUJOURS de la session
++ * (D1) : l'adresse ne porte que la personne bloquée.
++ *
++ * Aucune n'est déclarée ouverte : la liste blanche (F0.10) les ferme sans
++ * rien écrire ; `exigerIdentite` donne l'identité typée.
++ */
++function enregistrerRoutesBlocages(app: FastifyInstance, db: PrismaClient, limiteur: Limiteur) {
++  const cible = (req: FastifyRequest) => {
++    const parse = block.BlockParamsSchema.safeParse(req.params);
++    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
++    return parse.data.userId;
++  };
++
++  app.put(block.PATHS.blocage, async (req, reply) => {
++    const identite = exigerIdentite(req.identite);
++    const verdict = await limiteur.verifier(`blocage:${identite.userId}`, REGLES.ecriture);
++    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
++    const corps = await blocages.bloquer(db, identite.userId, cible(req));
++    mesurer(EVENEMENTS.blocagePose);
++    return reply.code(200).send(corps);
++  });
++
++  app.delete(block.PATHS.blocage, async (req, reply) => {
++    const identite = exigerIdentite(req.identite);
++    const verdict = await limiteur.verifier(`blocage:${identite.userId}`, REGLES.ecriture);
++    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
++    await blocages.debloquer(db, identite.userId, cible(req));
++    mesurer(EVENEMENTS.blocageRetire);
++    return reply.code(204).send();
++  });
++
++  app.get(block.PATHS.blocages, async (req, reply) => {
++    const identite = exigerIdentite(req.identite);
++    const verdict = await limiteur.verifier(`blocages:${identite.userId}`, REGLES.lecture);
++    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
++    const parse = paginationSchema.safeParse(req.query);
++    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
++    return reply.code(200).send(await blocages.lister(db, identite.userId, parse.data));
++  });
++}
++
+ /** F0.10 (D7) — les plafonds de `POST /invites`, par heure. */
+ export const PLAFOND_INVITE_IP = { max: 300, fenetreMs: 3_600_000 } as const;
+ export const PLAFOND_INVITE_GLOBAL = { max: 5_000, fenetreMs: 3_600_000 } as const;
+diff --git a/apps/api/src/observabilite/index.ts b/apps/api/src/observabilite/index.ts
+index 669aab0..1a6fc62 100644
+--- a/apps/api/src/observabilite/index.ts
++++ b/apps/api/src/observabilite/index.ts
+@@ -239,6 +239,10 @@ export const EVENEMENTS = {
+   inviteRattachee: 'invite.rattachee',
+   inviteJetonRefuse: 'invite.jeton_refuse',
+   inviteRattachementEchoue: 'invite.rattachement_echoue',
++
++  // ── Blocage (F0.12) — le nombre, jamais qui a bloqué qui ─────────────────
++  blocagePose: 'blocage.pose',
++  blocageRetire: 'blocage.retire',
+ } as const;
+ 
+ export type NomEvenement = (typeof EVENEMENTS)[keyof typeof EVENEMENTS];
+diff --git a/apps/api/test/blocage-routes.test.ts b/apps/api/test/blocage-routes.test.ts
+new file mode 100644
+index 0000000..233f1b1
+--- /dev/null
++++ b/apps/api/test/blocage-routes.test.ts
+@@ -0,0 +1,256 @@
++/**
++ * F0.12 — /moi/blocages et la façade `blocages`.
++ *
++ * Spec : docs/specs/F0.12-blocage.md RB-1 à RB-7, D1 à D3.
++ */
++import { readdirSync, readFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import type { FastifyInstance } from 'fastify';
++import { block } from '@jp/contracts';
++import { creerServeur } from '../src/plateforme/serveur.js';
++import { enregistrerRoutes } from '../src/modules/identite/routes.js';
++import { blocages } from '../src/modules/identite/index.js';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++import { creerUtilisateur, enTeteBearer, ouvrirUneSession, unEmailNeuf } from './fixtures.js';
++
++let base: BaseDeTest;
++let app: FastifyInstance;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++  app = await creerServeur({
++    db: base.prisma,
++    journaux: false,
++    modules: (fastify, db) => enregistrerRoutes(fastify, db),
++  });
++  await app.ready();
++});
++
++afterAll(async () => {
++  await app?.close();
++  await base?.arreter();
++});
++
++async function personne(prenom: string | null = null) {
++  const u = await base.prisma.user.create({
++    data: { email: unEmailNeuf('blocage'), firstName: prenom },
++  });
++  const s = await ouvrirUneSession(base.prisma, u.id);
++  return { id: u.id, entetes: enTeteBearer(s.jetonAcces) };
++}
++
++/** Anonymise comme F0.11 : la base refuse un « supprimé » qui garde son nom. */
++async function supprimer(id: string) {
++  await base.prisma.user.update({
++    where: { id },
++    data: {
++      status: 'deleted',
++      email: `supprime+${crypto.randomUUID()}@jp.invalid`,
++      firstName: null,
++      deletedAt: new Date(),
++    },
++  });
++}
++
++const bloquer = (entetes: Record<string, string>, userId: string) =>
++  app.inject({ method: 'PUT', url: block.blockPath(userId), headers: entetes });
++const debloquer = (entetes: Record<string, string>, userId: string) =>
++  app.inject({ method: 'DELETE', url: block.blockPath(userId), headers: entetes });
++const lister = (entetes: Record<string, string>, query = '') =>
++  app.inject({ method: 'GET', url: `${block.PATHS.blocages}${query}`, headers: entetes });
++
++describe('PUT /moi/blocages/:userId', () => {
++  it('bloque, et rend la paire datée', async () => {
++    const [a, b] = [await personne(), await personne()];
++    const r = await bloquer(a.entetes, b.id);
++    expect(r.statusCode).toBe(200);
++    const corps = block.BlockResponseSchema.parse(r.json());
++    expect(corps.userId).toBe(b.id);
++  });
++
++  it('RB-6 — bloquer deux fois rend le MÊME blocage, pas redaté', async () => {
++    const [a, b] = [await personne(), await personne()];
++    const premier = block.BlockResponseSchema.parse((await bloquer(a.entetes, b.id)).json());
++    await new Promise((r) => setTimeout(r, 5));
++    const second = await bloquer(a.entetes, b.id);
++    expect(second.statusCode).toBe(200);
++    expect(second.json()).toEqual(premier);
++  });
++
++  it('RB-5 — soi-même : 400', async () => {
++    const a = await personne();
++    const r = await bloquer(a.entetes, a.id);
++    expect(r.statusCode).toBe(400);
++  });
++
++  it('RB-5 — un compte inexistant ou supprimé : le même 404', async () => {
++    const a = await personne();
++    const supprime = await creerUtilisateur(base.prisma, unEmailNeuf('suppr'));
++    await supprimer(supprime.id);
++    const inexistant = await bloquer(a.entetes, crypto.randomUUID());
++    const disparu = await bloquer(a.entetes, supprime.id);
++    expect(inexistant.statusCode).toBe(404);
++    expect(disparu.statusCode).toBe(404);
++    expect(disparu.json().code).toBe(inexistant.json().code);
++  });
++
++  it('RB-5 — soi-même en MAJUSCULES : 400 aussi, et une cible rendue en minuscules', async () => {
++    const [a, b] = [await personne(), await personne()];
++    expect((await bloquer(a.entetes, a.id.toUpperCase())).statusCode).toBe(400);
++    const r = await bloquer(a.entetes, b.id.toUpperCase());
++    expect(r.json()).toMatchObject({ userId: b.id });
++  });
++
++  it('un identifiant mal formé : 400', async () => {
++    const a = await personne();
++    const r = await bloquer(a.entetes, 'pas-un-uuid');
++    expect(r.statusCode).toBe(400);
++  });
++
++  it('sans session : 401, par la liste blanche', async () => {
++    const b = await personne();
++    const r = await bloquer({}, b.id);
++    expect(r.statusCode).toBe(401);
++  });
++});
++
++describe('DELETE /moi/blocages/:userId', () => {
++  it('débloque ; débloquer ce qui ne l’est pas rend aussi 204 (RB-6)', async () => {
++    const [a, b] = [await personne(), await personne()];
++    await bloquer(a.entetes, b.id);
++    expect((await debloquer(a.entetes, b.id)).statusCode).toBe(204);
++    expect((await debloquer(a.entetes, b.id)).statusCode).toBe(204);
++    expect(await blocages.relation(base.prisma, a.id, b.id)).toBe(false);
++  });
++
++  it('on ne retire que SES blocages : B ne défait pas le blocage posé par A', async () => {
++    const [a, b] = [await personne(), await personne()];
++    await bloquer(a.entetes, b.id);
++    expect((await debloquer(b.entetes, a.id)).statusCode).toBe(204);
++    expect(await blocages.relation(base.prisma, a.id, b.id)).toBe(true);
++  });
++});
++
++describe('GET /moi/blocages', () => {
++  it('RB-4 — ne liste que les blocages posés, jamais ceux subis', async () => {
++    const [a, b, c] = [await personne('Hanta'), await personne('Rivo'), await personne('Soa')];
++    await bloquer(a.entetes, b.id);
++    await bloquer(c.entetes, a.id);
++    const page = block.BlockListSchema.parse((await lister(a.entetes)).json());
++    expect(page.elements.map((e) => e.userId)).toEqual([b.id]);
++    expect(page.elements[0]).toMatchObject({ firstName: 'Rivo', deleted: false });
++  });
++
++  it('du plus récent au plus ancien, paginé sans doublon ni trou', async () => {
++    const a = await personne();
++    const cibles: string[] = [];
++    for (let i = 0; i < 5; i += 1) {
++      const c = await personne(`P${i}`);
++      cibles.push(c.id);
++      await bloquer(a.entetes, c.id);
++    }
++    const vus: string[] = [];
++    let curseur: string | null = null;
++    do {
++      const q: string = `?taille=2${curseur ? `&curseur=${encodeURIComponent(curseur)}` : ''}`;
++      const page = block.BlockListSchema.parse((await lister(a.entetes, q)).json());
++      expect(page.elements.length).toBeLessThanOrEqual(2);
++      vus.push(...page.elements.map((e) => e.userId));
++      curseur = page.curseurSuivant;
++    } while (curseur);
++    expect(vus).toEqual([...cibles].reverse());
++  });
++
++  it('deux blocages à la même milliseconde : départagés par l’identifiant, aucun sauté', async () => {
++    const a = await personne();
++    const meme = new Date('2026-10-01T10:00:00.123Z');
++    const cibles = [await personne(), await personne(), await personne()];
++    for (const c of cibles) {
++      await base.prisma.userBlock.create({
++        data: { blockerId: a.id, blockedId: c.id, createdAt: meme },
++      });
++    }
++    const vus: string[] = [];
++    let curseur: string | null = null;
++    do {
++      const q: string = `?taille=1${curseur ? `&curseur=${encodeURIComponent(curseur)}` : ''}`;
++      const page = block.BlockListSchema.parse((await lister(a.entetes, q)).json());
++      vus.push(...page.elements.map((e) => e.userId));
++      curseur = page.curseurSuivant;
++    } while (curseur);
++    expect(vus).toEqual(
++      cibles
++        .map((c) => c.id)
++        .sort()
++        .reverse(),
++    );
++  });
++
++  it('D3 — la colonne est à la milliseconde : now() n’y laisse pas de microsecondes', async () => {
++    const [a, b] = [await personne(), await personne()];
++    await base.appli.query(`INSERT INTO user_block (blocker_id, blocked_id) VALUES ($1, $2)`, [
++      a.id,
++      b.id,
++    ]);
++    const { rows } = await base.appli.query<{ us: string }>(
++      `SELECT extract(microseconds FROM created_at)::bigint % 1000 AS us FROM user_block WHERE blocker_id = $1`,
++      [a.id],
++    );
++    expect(rows[0]!.us).toBe('0');
++  });
++
++  it('RB-7 — un compte supprimé depuis reste listé, sans prénom', async () => {
++    const [a, b] = [await personne(), await personne('Tiana')];
++    await bloquer(a.entetes, b.id);
++    await supprimer(b.id);
++    const page = block.BlockListSchema.parse((await lister(a.entetes)).json());
++    expect(page.elements[0]).toMatchObject({ userId: b.id, firstName: null, deleted: true });
++  });
++
++  it('un curseur trafiqué rend la première page', async () => {
++    const [a, b] = [await personne(), await personne()];
++    await bloquer(a.entetes, b.id);
++    const r = await lister(a.entetes, '?curseur=nimportequoi');
++    expect(r.statusCode).toBe(200);
++    expect(block.BlockListSchema.parse(r.json()).elements).toHaveLength(1);
++  });
++
++  it('une taille hors bornes : 400', async () => {
++    const a = await personne();
++    expect((await lister(a.entetes, '?taille=500')).statusCode).toBe(400);
++  });
++});
++
++describe('la façade — RB-1, D2', () => {
++  it('relation : vraie dans les deux sens, fausse pour soi-même', async () => {
++    const [a, b, c] = [await personne(), await personne(), await personne()];
++    await bloquer(a.entetes, b.id);
++    expect(await blocages.relation(base.prisma, a.id, b.id)).toBe(true);
++    expect(await blocages.relation(base.prisma, b.id, a.id)).toBe(true);
++    expect(await blocages.relation(base.prisma, a.id, c.id)).toBe(false);
++    expect(await blocages.relation(base.prisma, a.id, a.id)).toBe(false);
++  });
++
++  it('exclus : les bloqués PAR moi et ceux qui M’ont bloqué', async () => {
++    const [a, b, c, d] = [await personne(), await personne(), await personne(), await personne()];
++    await bloquer(a.entetes, b.id);
++    await bloquer(c.entetes, a.id);
++    const ex = await blocages.exclus(base.prisma, a.id);
++    expect([...ex].sort()).toEqual([b.id, c.id].sort());
++    expect(ex.has(d.id)).toBe(false);
++  });
++});
++
++describe('RB-2 — un blocage n’arrête pas le commerce', () => {
++  it('aucun module commercial n’interroge les blocages', () => {
++    const modules = fileURLToPath(new URL('../src/modules/', import.meta.url));
++    for (const m of ['commande', 'paiement', 'sequestre', 'livraison', 'litige']) {
++      for (const f of readdirSync(join(modules, m))) {
++        const source = readFileSync(join(modules, m, f), 'utf8');
++        expect(source, `${m}/${f}`).not.toMatch(/blocages|userBlock|user_block/);
++      }
++    }
++  });
++});
+diff --git a/docs/specs/F0.12-blocage.md b/docs/specs/F0.12-blocage.md
+index 4f56677..c8c081e 100644
+--- a/docs/specs/F0.12-blocage.md
++++ b/docs/specs/F0.12-blocage.md
+@@ -147,3 +147,23 @@ Migration `20261002100000_f0_12_blocage` (+ `down.sql`) : CHECK
+ (blocker_id, created_at DESC)` (Prisma `@@index([blockerId, createdAt(sort:
+ Desc)])`) ; `REVOKE UPDATE ON user_block FROM jp_app`. Tests :
+ `apps/api/test/blocage-schema.test.ts`.
++
++## 10. Livré — backend *(issue #1089)*
++
++- Contrat `block` : `BlockParamsSchema`, `BlockResponseSchema`,
++  `BlockedUserSchema`, `BlockListSchema`, `PATHS`, `blockPath(userId)`.
++- `modules/identite/blocages.ts` (exporté par la façade) :
++  - `bloquer(db, blocker, blocked)` : soi-même → 400 ; inexistant ou
++    supprimé → 404 ; `INSERT … ON CONFLICT DO NOTHING` puis relecture (la date
++    d'origine) ; `created_at` posé par l'application à la milliseconde, pour que
++    le curseur (milliseconde) ne saute aucune ligne ;
++  - `debloquer` : `DELETE` des seuls blocages posés par l'appelant ;
++  - `lister` : curseur `(t, id)`, un élément de plus que la taille pour savoir
++    s'il y a une suite ;
++  - `relation(a, b)` et `exclus(userId)` pour les modules sociaux à venir.
++- Routes `PUT` / `DELETE /moi/blocages/:userId`, `GET /moi/blocages` : fermées
++  par la liste blanche (F0.10), débit d'écriture / de lecture par compte.
++- Événements `blocage.pose`, `blocage.retire` — sans identifiant.
++
++Tests : `apps/api/test/blocage-routes.test.ts`, dont RB-2 vérifié sur les
++sources des modules `commande`, `paiement`, `sequestre`, `livraison`, `litige`.
+diff --git a/packages/contracts/src/block.ts b/packages/contracts/src/block.ts
+new file mode 100644
+index 0000000..721eb93
+--- /dev/null
++++ b/packages/contracts/src/block.ts
+@@ -0,0 +1,57 @@
++/**
++ * Contrat — le blocage d'un utilisateur (F0.12)
++ *
++ * Spec : `docs/specs/F0.12-blocage.md` §4. La ressource est la PAIRE (moi,
++ * cette personne) : `PUT` pour bloquer, `DELETE` pour débloquer, tous deux
++ * idempotents (RB-6, D1).
++ */
++import { z } from 'zod';
++
++import { pageSchema } from './common.js';
++
++/**
++ * `:userId` de `/moi/blocages/:userId` — l'identifiant de la personne bloquée.
++ *
++ * Mis en minuscules : PostgreSQL lit un UUID sans égard à la casse, JavaScript
++ * non. Sans cela, son propre identifiant en majuscules passait le test
++ * « soi-même » et heurtait le CHECK (500), et la réponse rendait un `userId`
++ * que `GET` écrit autrement (défaut trouvé en revue).
++ */
++export const BlockParamsSchema = z
++  .object({
++    userId: z
++      .string()
++      .uuid()
++      .transform((s) => s.toLowerCase()),
++  })
++  .strict();
++export type BlockParams = z.infer<typeof BlockParamsSchema>;
++
++/** `PUT /moi/blocages/:userId` → 200. `blockedAt` en millisecondes epoch. */
++export const BlockResponseSchema = z.object({
++  userId: z.string().uuid(),
++  blockedAt: z.number(),
++});
++export type BlockResponse = z.infer<typeof BlockResponseSchema>;
++
++/** Une ligne de `GET /moi/blocages`. `deleted` : compte anonymisé depuis (RB-7). */
++export const BlockedUserSchema = z.object({
++  userId: z.string().uuid(),
++  firstName: z.string().nullable(),
++  deleted: z.boolean(),
++  blockedAt: z.number(),
++});
++export type BlockedUser = z.infer<typeof BlockedUserSchema>;
++
++export const BlockListSchema = pageSchema(BlockedUserSchema);
++export type BlockList = z.infer<typeof BlockListSchema>;
++
++export const PATHS = {
++  blocages: '/moi/blocages',
++  blocage: '/moi/blocages/:userId',
++} as const;
++
++/** L'adresse d'UN blocage — écrite une fois, pour que client et serveur ne divergent pas. */
++export function blockPath(userId: string): string {
++  return `${PATHS.blocages}/${encodeURIComponent(userId)}`;
++}
+diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
+index 0857cbe..f68a1d8 100644
+--- a/packages/contracts/src/index.ts
++++ b/packages/contracts/src/index.ts
+@@ -41,3 +41,4 @@ export * as account from './account.js';
+ export * as profile from './profile.js';
+ export * as settings from './settings.js';
+ export * as guest from './guest.js';
++export * as block from './block.js';
+-- 
+2.43.0
+

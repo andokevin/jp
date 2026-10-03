@@ -1,0 +1,436 @@
+From 6e7bd86fc553a6104433936df8a28e2c0b457d25 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 06:11:01 +0300
+Subject: [PATCH 4/5] =?UTF-8?q?feat(api):=20F0.9=20=E2=80=94=20PUT=20/moi/?=
+ =?UTF-8?q?economie-donnees,=20Vary=20sur=20toute=20r=C3=A9ponse=20(#544)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Construit :
+- settings.DataSaverRequestSchema ({ actif: boolean }, strict) et sa
+  réponse, PATHS.economie ;
+- modules/identite/economie : economieCompte.lire / definir, même forme
+  que la langue (une instruction conditionnée au statut) ;
+- la route, regroupée avec la langue dans enregistrerRoutesReglages ;
+- plateforme/serveur : Vary: Accept-Language, X-Data-Saver sur toute
+  réponse.
+
+Pourquoi :
+- Vary posé une fois pour toutes les réponses : une route qui l'oublierait
+  ne se verrait qu'en production derrière un cache d'opérateur ; et la
+  langue y est aussi — les messages d'erreur en dépendaient déjà, le
+  défaut précédait F0.9 ;
+- pas de GET : l'appareil est la source (RE-6), un téléphone ne recopie
+  pas le réglage pris sur un autre réseau.
+
+Revue (bloquant) : `reply.header('Vary')` en onRequest ÉCRASAIT le
+`Vary: Origin` de @fastify/cors — un cache aurait servi l'Allow-Origin d'une
+origine à une autre — et une erreur levée avant la pose n'avait aucun
+Vary. Désormais un hook onSend FUSIONNE (fusionnerVary, sans doublon,
+casse ignorée) : erreurs, 404 et Vary de route compris.
+
+Closes #544
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/backend-economie.md            |   9 ++
+ apps/api/src/modules/identite/economie.ts |  39 ++++++++
+ apps/api/src/modules/identite/index.ts    |   3 +
+ apps/api/src/modules/identite/routes.ts   |  23 ++++-
+ apps/api/src/plateforme/serveur.ts        |  40 ++++++++
+ apps/api/test/economie-routes.test.ts     | 114 ++++++++++++++++++++++
+ docs/specs/F0.9-economie-donnees.md       |  14 +++
+ packages/contracts/src/settings.test.ts   |  11 ++-
+ packages/contracts/src/settings.ts        |  11 ++-
+ 9 files changed, 258 insertions(+), 6 deletions(-)
+ create mode 100644 .changeset/backend-economie.md
+ create mode 100644 apps/api/src/modules/identite/economie.ts
+ create mode 100644 apps/api/test/economie-routes.test.ts
+
+diff --git a/.changeset/backend-economie.md b/.changeset/backend-economie.md
+new file mode 100644
+index 0000000..af39eb6
+--- /dev/null
++++ b/.changeset/backend-economie.md
+@@ -0,0 +1,9 @@
++---
++'@jp/contracts': minor
++'@jp/api': minor
++---
++
++# F0.9 — backend : économie de données
++
++Issue #544. `PUT /moi/economie-donnees`, la façade `economieCompte`, et
++`Vary: Accept-Language, X-Data-Saver` sur toutes les réponses.
+diff --git a/apps/api/src/modules/identite/economie.ts b/apps/api/src/modules/identite/economie.ts
+new file mode 100644
+index 0000000..dc17177
+--- /dev/null
++++ b/apps/api/src/modules/identite/economie.ts
+@@ -0,0 +1,39 @@
++/**
++ * Le mode économie de données, copié sur le compte — F0.9
++ *
++ * Spec : `docs/specs/F0.9-economie-donnees.md` RE-6. **L'appareil est la
++ * source** : cette valeur ne sert qu'aux autres appareils et aux futures
++ * notifications (pas d'image riche dans une notification poussée). Aucune
++ * route ne la renvoie vers un téléphone pour qu'il s'y aligne.
++ *
++ * Même forme que `langue.ts` : une instruction conditionnée au statut, pas
++ * d'idempotence stockée, pas de journal.
++ */
++import type { settings } from '@jp/contracts';
++import type { PrismaClient } from '../../genere/prisma/client.js';
++import { erreurs as erreursPlateforme } from '../../plateforme/erreurs.js';
++
++export const economieCompte = {
++  /** La porte du futur module `notification`. */
++  async lire(db: PrismaClient, userId: string): Promise<boolean> {
++    const u = await db.user.findUnique({
++      where: { id: userId },
++      select: { economieDonnees: true, status: true },
++    });
++    if (!u || u.status === 'deleted') throw erreursPlateforme.nonAuthentifie();
++    return u.economieDonnees;
++  },
++
++  async definir(
++    db: PrismaClient,
++    userId: string,
++    actif: boolean,
++  ): Promise<settings.DataSaverResponse> {
++    const { count } = await db.user.updateMany({
++      where: { id: userId, status: { not: 'deleted' } },
++      data: { economieDonnees: actif },
++    });
++    if (count === 0) throw erreursPlateforme.nonAuthentifie();
++    return { actif };
++  },
++};
+diff --git a/apps/api/src/modules/identite/index.ts b/apps/api/src/modules/identite/index.ts
+index 9e2cc9d..25e39dd 100644
+--- a/apps/api/src/modules/identite/index.ts
++++ b/apps/api/src/modules/identite/index.ts
+@@ -51,3 +51,6 @@ export { profilAcheteur } from './profilAcheteur.js';
+ 
+ // ── F0.8 — la langue du compte, pour le futur module notification ──────────
+ export { langueCompte } from './langue.js';
++
++// ── F0.9 — le mode économie de données du compte ────────────────────────────
++export { economieCompte } from './economie.js';
+diff --git a/apps/api/src/modules/identite/routes.ts b/apps/api/src/modules/identite/routes.ts
+index b1de5fd..40a1990 100644
+--- a/apps/api/src/modules/identite/routes.ts
++++ b/apps/api/src/modules/identite/routes.ts
+@@ -30,6 +30,7 @@ import { verification, type DependancesVerification } from './verification.js';
+ import { compte, SuppressionBloquee } from './compte.js';
+ import { profilAcheteur } from './profilAcheteur.js';
+ import { langueCompte } from './langue.js';
++import { economieCompte } from './economie.js';
+ import { recevoirWebhook } from './webhook-didit.js';
+ import { PRESTATAIRE_ABSENT } from './prestataire/didit.js';
+ import { journal, mesures } from '../../observabilite/index.js';
+@@ -119,6 +120,11 @@ export const routes = [
+     chemin: settings.PATHS.langue,
+     quoi: 'Choisir la langue du compte — notifications, factures (F0.8)',
+   },
++  {
++    methode: 'PUT',
++    chemin: settings.PATHS.economie,
++    quoi: 'Copier sur le compte le mode économie de données de l’appareil (F0.9)',
++  },
+   {
+     methode: 'POST',
+     chemin: '/prestataires/didit/webhook',
+@@ -178,7 +184,7 @@ export function enregistrerRoutes(
+   enregistrerRoutesVerification(app, db, limiteur, optionsVerification);
+   enregistrerRoutesCompte(app, db, limiteur);
+   enregistrerRoutesProfil(app, db, limiteur);
+-  enregistrerRoutesLangue(app, db, limiteur);
++  enregistrerRoutesReglages(app, db, limiteur);
+ 
+   // 1. Send an OTP
+   app.post('/identite/otp/emettre', async (req, reply) => {
+@@ -586,10 +592,10 @@ function enregistrerRoutesProfil(app: FastifyInstance, db: PrismaClient, limiteu
+ }
+ 
+ // ═══════════════════════════════════════════════════════════════════════════
+-// F0.8 — la langue du compte
++// F0.8, F0.9 — les réglages du compte : langue, économie de données
+ // ═══════════════════════════════════════════════════════════════════════════
+ 
+-function enregistrerRoutesLangue(app: FastifyInstance, db: PrismaClient, limiteur: Limiteur) {
++function enregistrerRoutesReglages(app: FastifyInstance, db: PrismaClient, limiteur: Limiteur) {
+   app.put(settings.PATHS.langue, async (req, reply) => {
+     const identite = exigerIdentite(req.identite);
+     const verdict = await limiteur.verifier(`langue:${identite.userId}`, REGLES.ecriture);
+@@ -598,6 +604,17 @@ function enregistrerRoutesLangue(app: FastifyInstance, db: PrismaClient, limiteu
+     if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+     return reply.code(200).send(await langueCompte.definir(db, identite.userId, parse.data.langue));
+   });
++  // F0.9 — même câblage que la langue : identité, débit, schéma strict.
++  app.put(settings.PATHS.economie, async (req, reply) => {
++    const identite = exigerIdentite(req.identite);
++    const verdict = await limiteur.verifier(`economie:${identite.userId}`, REGLES.ecriture);
++    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
++    const parse = settings.DataSaverRequestSchema.safeParse(req.body);
++    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
++    return reply
++      .code(200)
++      .send(await economieCompte.definir(db, identite.userId, parse.data.actif));
++  });
+ }
+ 
+ /**
+diff --git a/apps/api/src/plateforme/serveur.ts b/apps/api/src/plateforme/serveur.ts
+index e16ed8f..e673be1 100644
+--- a/apps/api/src/plateforme/serveur.ts
++++ b/apps/api/src/plateforme/serveur.ts
+@@ -146,6 +146,27 @@ export async function creerServeur(options: OptionsServeur): Promise<FastifyInst
+     reply.header(HEADERS.correlation, contexte.correlation);
+   });
+ 
++  // ── F0.9 (RE-7) — `Vary`, sur TOUTE réponse, erreurs et 404 compris ──────
++  //
++  // Toute réponse peut dépendre de deux en-têtes : la langue (messages
++  // d'erreur traduits) et l'économie de données. Sans `Vary`, un cache
++  // intermédiaire — opérateur, CDN — servirait la version malgache à un
++  // francophone, ou la version légère à qui ne l'a pas demandée.
++  //
++  // `onSend` et non `onRequest`, et une FUSION et non un `reply.header` :
++  // `reply.header` REMPLACE la valeur, or `@fastify/cors` pose déjà
++  // `Vary: Origin`, et une route peut poser le sien. Écraser `Origin`
++  // laisserait un cache servir l'`Access-Control-Allow-Origin` d'une origine à
++  // une autre (défaut trouvé en revue). `onSend` passe aussi après une erreur
++  // levée dans `onRequest`, que le hook d'entrée n'aurait jamais atteinte.
++  app.addHook('onSend', async (_req, reply, payload) => {
++    reply.header(
++      'vary',
++      fusionnerVary(reply.getHeader('vary'), [HEADERS.language, HEADERS.dataSaver]),
++    );
++    return payload;
++  });
++
+   // `AsyncLocalStorage` doit envelopper le TRAITEMENT, pas seulement le hook :
+   // sans ça, le contexte serait perdu au premier `await` du gestionnaire.
+   app.addHook('preHandler', (req, _reply, suite) => {
+@@ -234,3 +255,22 @@ export function arretPropre(app: FastifyInstance, fermerDb: () => Promise<void>)
+     });
+   }
+ }
++
++/**
++ * Ajoute des noms à un `Vary` existant, sans doublon et sans casse différente
++ * (`Origin` et `origin` sont le même en-tête). Exportée pour le test.
++ */
++export function fusionnerVary(
++  existant: string | number | readonly string[] | undefined,
++  ajouts: readonly string[],
++): string {
++  const brut = Array.isArray(existant) ? existant.join(',') : String(existant ?? '');
++  const noms = brut
++    .split(',')
++    .map((n) => n.trim())
++    .filter((n) => n !== '');
++  for (const a of ajouts) {
++    if (!noms.some((n) => n.toLowerCase() === a.toLowerCase())) noms.push(a);
++  }
++  return noms.join(', ');
++}
+diff --git a/apps/api/test/economie-routes.test.ts b/apps/api/test/economie-routes.test.ts
+new file mode 100644
+index 0000000..610acfc
+--- /dev/null
++++ b/apps/api/test/economie-routes.test.ts
+@@ -0,0 +1,114 @@
++/** economie-routes.test.ts — `PUT /moi/economie-donnees` et `Vary` (F0.9) */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import type { FastifyInstance } from 'fastify';
++import { settings } from '@jp/contracts';
++import { creerServeur, fusionnerVary } from '../src/plateforme/serveur.js';
++import { enregistrerRoutes } from '../src/modules/identite/routes.js';
++import { economieCompte } from '../src/modules/identite/economie.js';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++import { creerUtilisateur, enTeteBearer, ouvrirUneSession, unEmailNeuf } from './fixtures.js';
++
++let base: BaseDeTest;
++let app: FastifyInstance;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++  app = await creerServeur({
++    db: base.prisma,
++    journaux: false,
++    origines: ['https://jp.mg'],
++    modules: (fastify, db) => {
++      enregistrerRoutes(fastify, db);
++    },
++  });
++  await app.ready();
++});
++
++afterAll(async () => {
++  await app?.close();
++  await base?.arreter();
++});
++
++async function unCompteConnecte() {
++  const utilisateur = await creerUtilisateur(base.prisma, unEmailNeuf('eco'));
++  const session = await ouvrirUneSession(base.prisma, utilisateur.id);
++  return { utilisateur, entetes: enTeteBearer(session.jetonAcces) };
++}
++
++const poser = (entetes: Record<string, string> | undefined, payload: unknown) =>
++  app.inject({
++    method: 'PUT',
++    url: settings.PATHS.economie,
++    ...(entetes ? { headers: entetes } : {}),
++    payload: payload as Record<string, unknown>,
++  });
++
++describe('F0.9 — PUT /moi/economie-donnees', () => {
++  it('sans jeton : 401', async () => {
++    expect((await poser(undefined, { actif: true })).statusCode).toBe(401);
++  });
++
++  it('pose la copie du compte, dans les deux sens', async () => {
++    const { utilisateur, entetes } = await unCompteConnecte();
++    expect((await poser(entetes, { actif: true })).json()).toEqual({ actif: true });
++    expect(await economieCompte.lire(base.prisma, utilisateur.id)).toBe(true);
++    await poser(entetes, { actif: false });
++    expect(await economieCompte.lire(base.prisma, utilisateur.id)).toBe(false);
++  });
++
++  it.each([[{ actif: 'oui' }], [{}], [{ actif: true, x: 1 }]])('%j : 400', async (corps) => {
++    const { entetes } = await unCompteConnecte();
++    expect((await poser(entetes, corps)).statusCode).toBe(400);
++  });
++
++  it('un compte anonymisé n’est pas réécrit', async () => {
++    const { utilisateur, entetes } = await unCompteConnecte();
++    await base.proprietaire.query(
++      `UPDATE app_user SET status = 'deleted', email = 'supprime+' || id || '@jp.invalid',
++         first_name = NULL, last_name = NULL, phone = NULL, photo_url = NULL, birth_date = NULL,
++         gender = NULL, password_fingerprint = NULL, deleted_at = now()
++       WHERE id = $1`,
++      [utilisateur.id],
++    );
++    expect((await poser(entetes, { actif: true })).statusCode).toBe(401);
++  });
++});
++
++describe('F0.9 — RE-7 : les réponses déclarent ce dont elles dépendent', () => {
++  it('Vary porte la langue et l’économie de données, succès comme erreur', async () => {
++    const { entetes } = await unCompteConnecte();
++    for (const r of [await poser(entetes, { actif: true }), await poser(undefined, {})]) {
++      const vary = String(r.headers['vary']);
++      expect(vary).toContain('Accept-Language');
++      expect(vary).toContain('X-Data-Saver');
++    }
++  });
++});
++
++describe('F0.9 — Vary se FUSIONNE, il n’écrase pas celui de CORS (revue)', () => {
++  it('une réponse à une origine autorisée garde Origin ET ajoute les deux en-têtes', async () => {
++    const { entetes } = await unCompteConnecte();
++    const r = await app.inject({
++      method: 'PUT',
++      url: settings.PATHS.economie,
++      headers: { ...entetes, origin: 'https://jp.mg' },
++      payload: { actif: true },
++    });
++    const vary = String(r.headers['vary']).toLowerCase();
++    for (const n of ['origin', 'accept-language', 'x-data-saver']) expect(vary).toContain(n);
++  });
++
++  it('une route inconnue aussi', async () => {
++    const r = await app.inject({ method: 'GET', url: '/nulle-part' });
++    expect(String(r.headers['vary'])).toContain('X-Data-Saver');
++  });
++
++  it('fusionnerVary : sans doublon, casse ignorée, tableaux acceptés', () => {
++    expect(fusionnerVary('Origin', ['Accept-Language'])).toBe('Origin, Accept-Language');
++    expect(fusionnerVary('origin, accept-language', ['Accept-Language'])).toBe(
++      'origin, accept-language',
++    );
++    expect(fusionnerVary(undefined, ['A', 'B'])).toBe('A, B');
++    expect(fusionnerVary(['Origin', 'Accept-Encoding'], ['A'])).toBe('Origin, Accept-Encoding, A');
++  });
++});
+diff --git a/docs/specs/F0.9-economie-donnees.md b/docs/specs/F0.9-economie-donnees.md
+index 4bf7402..6e3abf6 100644
+--- a/docs/specs/F0.9-economie-donnees.md
++++ b/docs/specs/F0.9-economie-donnees.md
+@@ -121,3 +121,17 @@ Migration `20260930100000_f0_9_economie_donnees` (+ `down.sql`) :
+ `economieDonnees Boolean @default(false) @map("data_saver")`. Test :
+ `economie-schema.test.ts` — défaut `false`, `NULL` refusé. Dictionnaire mis à
+ jour.
++
++## 9. Livré — backend *(issue #544)*
++
++| Fichier | Ce qu'il porte | Appelé par |
++|---|---|---|
++| `packages/contracts/src/settings.ts` | `DataSaverRequestSchema` (strict, `{ actif: boolean }`), `DataSaverResponseSchema`, `PATHS.economie` | la route, les clients |
++| `modules/identite/economie.ts` | `economieCompte.lire(db, userId) → boolean`, `economieCompte.definir(db, userId, actif)` | la route ; la façade, pour le futur module `notification` |
++| `modules/identite/routes.ts` | `PUT /moi/economie-donnees` (dans `enregistrerRoutesReglages`, avec la langue) | `main.ts` |
++| `plateforme/serveur.ts` | `Vary: Accept-Language, X-Data-Saver` sur **toute** réponse | chaque requête |
++
++| Retenu | Écarté | Pourquoi |
++|---|---|---|
++| **`Vary` posé une fois, pour toutes les réponses**, avec `Accept-Language` aussi | route par route, et seulement `X-Data-Saver` | une route qui l'oublierait ne se verrait qu'en production, derrière un cache ; et les messages d'erreur dépendent déjà de la langue — le défaut existait avant F0.9 |
++| **Pas de `GET`** de la valeur du compte | un `GET` pour aligner un nouvel appareil | l'appareil est la source (RE-6) ; un téléphone qui recopierait le compte recevrait le réglage d'un autre appareil, sur un autre réseau |
+diff --git a/packages/contracts/src/settings.test.ts b/packages/contracts/src/settings.test.ts
+index 7f0b184..84bb183 100644
+--- a/packages/contracts/src/settings.test.ts
++++ b/packages/contracts/src/settings.test.ts
+@@ -2,7 +2,7 @@
+ import { describe, expect, it } from 'vitest';
+ import { LANGUAGES } from '@jp/i18n';
+ 
+-import { APP_LANGUAGES, LanguageRequestSchema } from './settings.js';
++import { APP_LANGUAGES, DataSaverRequestSchema, LanguageRequestSchema } from './settings.js';
+ import { verifyOtpSchema } from './auth.js';
+ 
+ describe('F0.8 — la langue', () => {
+@@ -22,3 +22,12 @@ describe('F0.8 — la langue', () => {
+     expect(verifyOtpSchema.parse({ email: 'a@jp.mg', code: '123456' }).language).toBe('mg');
+   });
+ });
++
++describe('F0.9 — l’économie de données', () => {
++  it('un booléen strict, rien d’autre', () => {
++    expect(DataSaverRequestSchema.safeParse({ actif: false }).success).toBe(true);
++    for (const corps of [{ actif: 'true' }, { actif: 1 }, {}, { actif: true, auto: true }]) {
++      expect(DataSaverRequestSchema.safeParse(corps).success).toBe(false);
++    }
++  });
++});
+diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
+index 1e48046..174c0e4 100644
+--- a/packages/contracts/src/settings.ts
++++ b/packages/contracts/src/settings.ts
+@@ -1,5 +1,5 @@
+ /**
+- * Contrat — les réglages du compte (F0.8 : la langue)
++ * Contrat — les réglages du compte (F0.8 : la langue ; F0.9 : l'économie de données)
+  *
+  * Spec : `docs/specs/F0.8-langue.md` §4. Clés JSON en français, identifiants de
+  * schéma en anglais — la convention du dépôt.
+@@ -22,4 +22,11 @@ export type LanguageRequest = z.infer<typeof LanguageRequestSchema>;
+ export const LanguageResponseSchema = z.object({ langue: z.enum(APP_LANGUAGES) });
+ export type LanguageResponse = z.infer<typeof LanguageResponseSchema>;
+ 
+-export const PATHS = { langue: '/moi/langue' } as const;
++/** `PUT /moi/economie-donnees` (F0.9). */
++export const DataSaverRequestSchema = z.object({ actif: z.boolean() }).strict();
++export type DataSaverRequest = z.infer<typeof DataSaverRequestSchema>;
++
++export const DataSaverResponseSchema = z.object({ actif: z.boolean() });
++export type DataSaverResponse = z.infer<typeof DataSaverResponseSchema>;
++
++export const PATHS = { langue: '/moi/langue', economie: '/moi/economie-donnees' } as const;
+-- 
+2.43.0
+

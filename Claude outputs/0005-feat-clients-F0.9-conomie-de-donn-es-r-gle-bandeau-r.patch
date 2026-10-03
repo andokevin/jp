@@ -1,0 +1,1764 @@
+From 3ee110bd29b8f42a3932a9b5f09c929a6ab7189f Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 06:15:31 +0300
+Subject: [PATCH 5/5] =?UTF-8?q?feat(clients):=20F0.9=20=E2=80=94=20=C3=A9c?=
+ =?UTF-8?q?onomie=20de=20donn=C3=A9es=20:=20r=C3=A8gle,=20bandeau,=20r?=
+ =?UTF-8?q?=C3=A9glage,=20image=20adapt=C3=A9e=20(#545)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Construit :
+- @jp/ui : dataSaverPolicy(actif) — vignette ou placeholder, vidéo basse,
+  lecture auto, préchargement : la règle unique de CDC §10.2 ;
+- @jp/identite : isSlowNetwork (2g/3g), bannerVisible (silence de 24 h),
+  syncStamp / needsSync (copie sur le compte liée à l'adresse),
+  DataSaverClient, DATA_SAVER_LABELS ;
+- mobile : FournisseurEconomie à la racine (sous la langue) ; écran
+  « Économie de données » à ligne-bascule ; bandeau « Connexion lente »
+  sous celui du compte ; ImageAdaptee (placeholder, nette au toucher) ;
+  IconeCroix partagée.
+
+Pourquoi :
+- la marque de la dernière copie réussie, liée au compte, plutôt qu'un
+  drapeau d'attente : elle dit seule s'il reste à envoyer et pour qui ;
+- le bandeau reste une fois montré, jusqu'à un geste : sinon il clignote
+  au gré d'un réseau qui oscille ;
+- « Activer » le change en « Économie de données activée. — Modifier » :
+  le lien entre « mode léger » et le nom du réglage ;
+- ECONOMIE_DONNEES_PAR_DEFAUT = true retiré de design/index.ts : sans
+  lecteur, et contraire à la spec.
+
+Revue : la copie relance si la VALEUR a changé pendant l'envoi (une
+écriture de magasin avalée faisait boucler le PUT jusqu'au limiteur) ;
+verrou posé avant le premier await ; le bandeau suit la valeur réelle et
+se remonte à chaque retour sur l'accueil ; « Modifier » en rôle link ;
+annonce iOS seulement ; l'image touchable porte son libellé ; les
+adaptateurs F0.1/F0.6/F0.11/F0.5 lisent useEconomie() au lieu du magasin.
+
+Closes #545
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/frontend-economie.md               |  11 +
+ apps/mobile/app/_layout.tsx                   |   6 +-
+ apps/mobile/app/economie.tsx                  |  43 ++++
+ apps/mobile/app/index.tsx                     |  36 ++-
+ apps/mobile/src/design/ImageAdaptee.tsx       |  54 +++++
+ apps/mobile/src/design/index.ts               |  12 +-
+ .../features/identite/composants/icones.tsx   |  13 ++
+ .../identite/ecrans/EcranConnexion.tsx        |   4 -
+ .../src/features/identite/hooks/useAuthOtp.ts |  45 +---
+ .../features/profil/ecrans/EcranProfil.tsx    |   3 +-
+ .../src/features/profil/hooks/useProfil.ts    |  19 +-
+ .../reglages/composants/BandeauEconomie.tsx   | 145 ++++++++++++
+ .../features/reglages/composants/blocs.tsx    |  94 ++++++--
+ .../mobile/src/features/reglages/contexte.tsx |   4 +-
+ .../reglages/ecrans/EcranEconomie.tsx         |  94 ++++++++
+ .../src/features/reglages/hooks/useCompte.ts  |  19 +-
+ apps/mobile/src/features/reglages/index.ts    |   2 +
+ .../src/features/reglages/reglages.test.ts    |  27 +++
+ .../verification/ecrans/EcranVerification.tsx |   4 -
+ .../verification/hooks/useVerification.ts     |  23 +-
+ apps/mobile/src/noyau/EconomieContexte.tsx    | 216 ++++++++++++++++++
+ apps/mobile/src/noyau/magasin.ts              |   4 +
+ docs/specs/F0.9-economie-donnees.md           |  53 ++++-
+ packages/identite/src/data-saver-labels.ts    |  74 ++++++
+ packages/identite/src/data-saver.test.ts      |  95 ++++++++
+ packages/identite/src/data-saver.ts           |  78 +++++++
+ packages/identite/src/index.ts                |   4 +
+ packages/ui/src/data-saver.ts                 |  38 +++
+ packages/ui/src/index.test.ts                 |  24 ++
+ packages/ui/src/index.ts                      |   1 +
+ 30 files changed, 1119 insertions(+), 126 deletions(-)
+ create mode 100644 .changeset/frontend-economie.md
+ create mode 100644 apps/mobile/app/economie.tsx
+ create mode 100644 apps/mobile/src/design/ImageAdaptee.tsx
+ create mode 100644 apps/mobile/src/features/reglages/composants/BandeauEconomie.tsx
+ create mode 100644 apps/mobile/src/features/reglages/ecrans/EcranEconomie.tsx
+ create mode 100644 apps/mobile/src/noyau/EconomieContexte.tsx
+ create mode 100644 packages/identite/src/data-saver-labels.ts
+ create mode 100644 packages/identite/src/data-saver.test.ts
+ create mode 100644 packages/identite/src/data-saver.ts
+ create mode 100644 packages/ui/src/data-saver.ts
+
+diff --git a/.changeset/frontend-economie.md b/.changeset/frontend-economie.md
+new file mode 100644
+index 0000000..3b9f922
+--- /dev/null
++++ b/.changeset/frontend-economie.md
+@@ -0,0 +1,11 @@
++---
++'@jp/ui': minor
++'@jp/identite': minor
++'@jp/mobile': minor
++---
++
++# F0.9 — frontend : économie de données
++
++Issue #545. `dataSaverPolicy` (`@jp/ui`), la détection du réseau lent, le
++bandeau qui propose sans basculer, le fournisseur mobile qui copie la valeur sur
++le compte, l'écran « Économie de données » et l'image de liste adaptée.
+diff --git a/apps/mobile/app/_layout.tsx b/apps/mobile/app/_layout.tsx
+index 3bbedc7..533f483 100644
+--- a/apps/mobile/app/_layout.tsx
++++ b/apps/mobile/app/_layout.tsx
+@@ -19,6 +19,7 @@ import { StatusBar } from 'expo-status-bar';
+ import { SafeAreaProvider } from 'react-native-safe-area-context';
+ 
+ import { baseApi } from '../src/noyau/config.js';
++import { FournisseurEconomie } from '../src/noyau/EconomieContexte.js';
+ import { FournisseurLangue } from '../src/noyau/LangueContexte.js';
+ 
+ const BASE = baseApi(process.env);
+@@ -34,7 +35,10 @@ export default function Racine() {
+        * re-rende toutes au même instant (RL-5).
+        */}
+       <FournisseurLangue base={BASE}>
+-        <Stack screenOptions={{ headerShown: false }} />
++        {/* F0.9 — l'économie de données, même principe : une source, lue partout. */}
++        <FournisseurEconomie base={BASE}>
++          <Stack screenOptions={{ headerShown: false }} />
++        </FournisseurEconomie>
+       </FournisseurLangue>
+     </SafeAreaProvider>
+   );
+diff --git a/apps/mobile/app/economie.tsx b/apps/mobile/app/economie.tsx
+new file mode 100644
+index 0000000..f6fac71
+--- /dev/null
++++ b/apps/mobile/app/economie.tsx
+@@ -0,0 +1,43 @@
++/**
++ * La route « /economie » — F0.9
++ *
++ * Elle branche l'écran sur les deux fournisseurs (langue, économie) et sait si
++ * une session est ouverte — la ligne muette en dépend.
++ */
++import { useEffect, useState } from 'react';
++import { router } from 'expo-router';
++
++import { EcranEconomie } from '../src/features/reglages/index.js';
++import { useEconomie } from '../src/noyau/EconomieContexte.js';
++import { useLangue } from '../src/noyau/LangueContexte.js';
++import { etatSession } from '../src/noyau/session.js';
++import { secret } from '../src/noyau/stockage.js';
++
++export default function Economie() {
++  const { langue } = useLangue();
++  const e = useEconomie();
++  const [connecte, setConnecte] = useState(false);
++
++  useEffect(() => {
++    let vivant = true;
++    void etatSession(secret).then((s) => {
++      if (vivant) setConnecte(s.quoi === 'ouverte');
++    });
++    return () => {
++      vivant = false;
++    };
++  }, []);
++
++  return (
++    <EcranEconomie
++      langue={langue}
++      actif={e.actif}
++      sync={e.sync}
++      connecte={connecte}
++      horsLigne={e.horsLigne}
++      surBascule={e.basculer}
++      surReessayer={e.reessayer}
++      surRetour={() => router.back()}
++    />
++  );
++}
+diff --git a/apps/mobile/app/index.tsx b/apps/mobile/app/index.tsx
+index 72d50c4..a7116a6 100644
+--- a/apps/mobile/app/index.tsx
++++ b/apps/mobile/app/index.tsx
+@@ -15,12 +15,19 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
+ import { SafeAreaView } from 'react-native-safe-area-context';
+ import { router, useFocusEffect } from 'expo-router';
+ import type { auth } from '@jp/contracts';
+-import { ACCOUNT_LABELS, LANGUAGE_LABELS, PROFILE_LABELS, screenLanguage } from '@jp/identite';
++import {
++  ACCOUNT_LABELS,
++  DATA_SAVER_LABELS,
++  LANGUAGE_LABELS,
++  PROFILE_LABELS,
++  screenLanguage,
++} from '@jp/identite';
+ import type { Language } from '@jp/i18n';
+ 
+ import { EcranConnexion } from '../src/features/identite/index.js';
+ import {
+   BandeauCompte,
++  BandeauEconomie,
+   FournisseurCompte,
+   useContexteCompte,
+ } from '../src/features/reglages/index.js';
+@@ -122,6 +129,10 @@ function Attente() {
+  */
+ function AccueilProvisoire({ token }: { readonly token: string }) {
+   const { langue } = useLangue();
++  // Un compteur de visites, incrémenté quand l'accueil PERD le focus : au
++  // retour, le bandeau « Connexion lente » est remonté (clé changée).
++  const [visite, setVisite] = useState(0);
++  useFocusEffect(useCallback(() => () => setVisite((v) => v + 1), []));
+   return (
+     // Le bandeau « compte désactivé » (F0.11) est posé ici, au-dessus du
+     // contenu, en attendant les onglets de la tranche 1 : il devra alors
+@@ -130,6 +141,13 @@ function AccueilProvisoire({ token }: { readonly token: string }) {
+       <SafeAreaView style={styles.page} edges={['top']}>
+         <RechargerAuRetour />
+         <BandeauCompte surAnnuler={() => router.push('/compte/programmee')} />
++        <BandeauEconomie
++          // Remonté à chaque retour sur l'accueil : la confirmation « activée »
++          // part à la navigation suivante, et la règle est relue (design §3).
++          key={visite}
++          langue={screenLanguage(langue)}
++          surModifier={() => router.push('/economie')}
++        />
+         <View style={styles.jalon}>
+           <Text style={styles.jalonTitre}>Session ouverte</Text>
+           <Text style={styles.jalonTexte}>
+@@ -138,6 +156,7 @@ function AccueilProvisoire({ token }: { readonly token: string }) {
+           <LienCompte langue={langue} />
+           <LienProfil langue={langue} />
+           <LienLangue langue={langue} />
++          <LienEconomie langue={langue} />
+         </View>
+       </SafeAreaView>
+     </FournisseurCompte>
+@@ -188,6 +207,21 @@ function LienLangue({ langue }: { readonly langue: Language }) {
+   );
+ }
+ 
++/** L'entrée vers « Économie de données » (F0.9), sous « Langue · Fiteny ». */
++function LienEconomie({ langue }: { readonly langue: Language }) {
++  return (
++    <Pressable
++      onPress={() => router.push('/economie')}
++      accessibilityRole="link"
++      style={styles.lienCompte}
++    >
++      <Text style={styles.lienCompteTexte}>
++        {DATA_SAVER_LABELS[screenLanguage(langue)].dataSaverTitle}
++      </Text>
++    </Pressable>
++  );
++}
++
+ /** L'entrée vers « Mon profil » (F0.5), en attendant l'écran Réglages. */
+ function LienProfil({ langue }: { readonly langue: Language }) {
+   return (
+diff --git a/apps/mobile/src/design/ImageAdaptee.tsx b/apps/mobile/src/design/ImageAdaptee.tsx
+new file mode 100644
+index 0000000..8cf69d1
+--- /dev/null
++++ b/apps/mobile/src/design/ImageAdaptee.tsx
+@@ -0,0 +1,54 @@
++/**
++ * L'image d'une liste — F0.9, la règle `dataSaverPolicy` appliquée
++ *
++ * En économie de données : le placeholder basse définition, et la version
++ * nette **au toucher seulement** (« Touchez-en une pour la voir nette »). En
++ * mode normal : la vignette, jamais la pleine résolution (RE-1). La décision
++ * vient de `progressiveImage` (`@jp/ui`) ; ce composant ne fait que l'appliquer
++ * — le catalogue, le fil et les vitrines le prendront tel quel.
++ */
++import { useState } from 'react';
++import { Image, Pressable, type ImageStyle, type StyleProp } from 'react-native';
++import { progressiveImage } from '@jp/ui';
++
++import { useEconomie } from '../noyau/EconomieContexte.js';
++
++export function ImageAdaptee({
++  url,
++  placeholder,
++  libelle,
++  indice,
++  style,
++}: {
++  readonly url: string;
++  readonly placeholder: string;
++  /** Ce que montre l'image, pour le lecteur d'écran. */
++  readonly libelle: string;
++  /** « Touchez pour la voir nette », dans la langue de l'écran — affiché au lecteur d'écran seulement. */
++  readonly indice?: string;
++  readonly style?: StyleProp<ImageStyle>;
++}) {
++  const { actif } = useEconomie();
++  const [demandee, setDemandee] = useState(false);
++  const p = progressiveImage({ url, placeholder, dataSaver: actif && !demandee });
++  const image = (
++    <Image
++      source={{ uri: p.show }}
++      style={[{ backgroundColor: p.backgroundWhileLoading }, style]}
++      accessibilityLabel={libelle}
++    />
++  );
++  if (!actif || demandee) return image;
++  return (
++    <Pressable
++      onPress={() => setDemandee(true)}
++      accessibilityRole="imagebutton"
++      // Un Pressable accessible REGROUPE ses enfants : le libellé de l'image
++      // n'y arrive pas, il faut le lui donner ici.
++      accessibilityLabel={libelle}
++      {...(indice ? { accessibilityHint: indice } : {})}
++    >
++      {image}
++    </Pressable>
++  );
++}
+diff --git a/apps/mobile/src/design/index.ts b/apps/mobile/src/design/index.ts
+index 791a272..4b85e97 100644
+--- a/apps/mobile/src/design/index.ts
++++ b/apps/mobile/src/design/index.ts
+@@ -1,8 +1,10 @@
+ /**
+- * Design — jetons locaux et mode économie de données
++ * Design — les composants partagés par toutes les fonctionnalités mobiles
+  *
+- * Le mode économie de données est un drapeau lu partout : images
+- * dégradées, vidéos non préchargées.
++ * `ECONOMIE_DONNEES_PAR_DEFAUT = true` vivait ici, sans lecteur : il disait le
++ * contraire de la spec F0.9 (désactivé par défaut, RE-3 : on propose, on ne
++ * bascule pas). Retiré ; la préférence a désormais une seule source,
++ * `noyau/EconomieContexte.tsx`.
+  */
+-
+-export const ECONOMIE_DONNEES_PAR_DEFAUT = true;
++export { BadgeVerifie } from './BadgeVerifie.js';
++export { ImageAdaptee } from './ImageAdaptee.js';
+diff --git a/apps/mobile/src/features/identite/composants/icones.tsx b/apps/mobile/src/features/identite/composants/icones.tsx
+index fedb542..16a96e9 100644
+--- a/apps/mobile/src/features/identite/composants/icones.tsx
++++ b/apps/mobile/src/features/identite/composants/icones.tsx
+@@ -87,3 +87,16 @@ export function IconeCadenas({ taille, couleur }: ProprietesIcone) {
+     </Svg>
+   );
+ }
++
++/**
++ * La croix — F0.9 (fermer le bandeau « Connexion lente ») et F0.11 (les
++ * conséquences d'une suppression). Un `×` typographique changerait de dessin et
++ * de graisse selon la police du système ; ce tracé ne change pas.
++ */
++export function IconeCroix({ taille, couleur }: ProprietesIcone) {
++  return (
++    <Svg width={taille} height={taille} viewBox="0 0 24 24">
++      <Path {...TRAIT} stroke={couleur} d="M6 6l12 12M18 6 6 18" />
++    </Svg>
++  );
++}
+diff --git a/apps/mobile/src/features/identite/ecrans/EcranConnexion.tsx b/apps/mobile/src/features/identite/ecrans/EcranConnexion.tsx
+index e90cf8c..4a9fd8d 100644
+--- a/apps/mobile/src/features/identite/ecrans/EcranConnexion.tsx
++++ b/apps/mobile/src/features/identite/ecrans/EcranConnexion.tsx
+@@ -46,7 +46,6 @@ import {
+ import { IconeHorloge } from '../composants/icones.js';
+ import { PALETTE } from '../theme.js';
+ import { useAuthOtp } from '../hooks/useAuthOtp.js';
+-import { ordinaire } from '../../../noyau/stockage.js';
+ 
+ export function EcranConnexion(props: {
+   readonly base: string;
+@@ -87,9 +86,6 @@ export function EcranConnexion(props: {
+   const flow = useAuthOtp({
+     base: props.base,
+     language,
+-    // `ordinaire` et non `secret` : la préférence économie de données n'est
+-    // pas un secret — le trousseau est pour le jeton, et pour lui seul.
+-    magasin: ordinaire,
+     ...(props.onSession ? { onSession: props.onSession } : {}),
+   });
+   const { state, dispatch } = flow;
+diff --git a/apps/mobile/src/features/identite/hooks/useAuthOtp.ts b/apps/mobile/src/features/identite/hooks/useAuthOtp.ts
+index db2ae3b..4f641c5 100644
+--- a/apps/mobile/src/features/identite/hooks/useAuthOtp.ts
++++ b/apps/mobile/src/features/identite/hooks/useAuthOtp.ts
+@@ -11,13 +11,13 @@
+  * de l'appareil. L'écoute du réseau, elle, sert aussi à F0.6 : elle vit
+  * désormais dans `noyau/abonnements.ts`.
+  */
+-import { useEffect, useMemo, useState } from 'react';
++import { useMemo } from 'react';
+ import { IdentityClient, useAuthOtp as useFlow, type NetworkSubscription } from '@jp/identite';
+ import type { Language } from '@jp/i18n';
+ import type { auth } from '@jp/contracts';
+ 
++import { useEconomie } from '../../../noyau/EconomieContexte.js';
+ import { ecouterReseau } from '../../../noyau/abonnements.js';
+-import { CLES, type MagasinLecture } from '../../../noyau/magasin.js';
+ 
+ export interface NativeFlowOptions {
+   readonly base: string;
+@@ -28,47 +28,12 @@ export interface NativeFlowOptions {
+   readonly subscribeNetwork?: NetworkSubscription;
+   /** Appelé une fois la session ouverte ET le prénom connu. */
+   readonly onSession?: (session: auth.SessionResponse) => void;
+-  /**
+-   * Le magasin dans lequel on lit la préférence « économie de données »
+-   * (`CLES.economieDonnees`). Facultatif : sans magasin, la préférence est
+-   * considérée à `false` — comportement historique, aucun changement pour
+-   * les tests qui n'en passent pas.
+-   *
+-   * On lit UNIQUEMENT — d'où `MagasinLecture` (Pick<Magasin, 'lire'>).
+-   * Écrire la préférence est le travail d'un écran de réglages, pas du
+-   * hook d'authentification.
+-   */
+-  readonly magasin?: MagasinLecture;
+ }
+ 
+ export function useAuthOtp(options: NativeFlowOptions) {
+-  // ── Lecture asynchrone de la préférence « économie de données » ──────────
+-  //
+-  // Le magasin est asynchrone (AsyncStorage). Tant que la lecture n'a pas
+-  // rendu, on part sur le défaut historique (`false`) — comportement inchangé
+-  // pour l'utilisatrice qui n'a jamais touché la préférence, et pas plus lent
+-  // que ce qu'on avait avant l'ajout.
+-  //
+-  // AsyncStorage ne stocke que du texte : on compare à la string `'true'`.
+-  // Toute autre valeur — `null`, `'false'`, une valeur corrompue — retombe
+-  // sur le défaut. C'est intentionnel : une préférence illisible ne doit
+-  // pas bloquer l'appli, elle doit reprendre le comportement standard.
+-  const [dataSaver, setDataSaver] = useState(false);
+-  useEffect(() => {
+-    if (!options.magasin) return undefined;
+-    // Cancel-guard : si le composant est démonté avant que la promesse
+-    // se résolve, on ne veut pas appeler setDataSaver sur un hook mort
+-    // (React râlerait avec « Can't perform a React state update on an
+-    // unmounted component »).
+-    let cancelled = false;
+-    void options.magasin.lire(CLES.economieDonnees).then((valeur) => {
+-      if (cancelled) return;
+-      setDataSaver(valeur === 'true');
+-    });
+-    return () => {
+-      cancelled = true;
+-    };
+-  }, [options.magasin]);
++  // F0.9 — la préférence vient du fournisseur (une seule source) : une
++  // bascule vaut tout de suite, le client est reconstruit avec le nouvel en-tête.
++  const dataSaver = useEconomie().actif;
+ 
+   const client = useMemo(
+     () =>
+diff --git a/apps/mobile/src/features/profil/ecrans/EcranProfil.tsx b/apps/mobile/src/features/profil/ecrans/EcranProfil.tsx
+index e832914..5532d84 100644
+--- a/apps/mobile/src/features/profil/ecrans/EcranProfil.tsx
++++ b/apps/mobile/src/features/profil/ecrans/EcranProfil.tsx
+@@ -53,7 +53,6 @@ import { BoutonPrincipal, ChampTexte, MessageErreur } from '../../identite/compo
+ import { PALETTE } from '../../identite/theme.js';
+ import { PageVerification, Ressort } from '../../verification/composants/cadre.js';
+ import { Barre, MessageSous } from '../../reglages/composants/blocs.js';
+-import { ordinaire } from '../../../noyau/stockage.js';
+ import {
+   CaseChoix,
+   EnTeteSection,
+@@ -90,7 +89,7 @@ export function EcranProfil(props: {
+     [props.initialLanguage],
+   );
+   const t = PROFILE_LABELS[language];
+-  const p = useProfil({ base: props.base, language, token: props.token, magasin: ordinaire });
++  const p = useProfil({ base: props.base, language, token: props.token });
+   const { state } = p;
+   const d = state.draft;
+ 
+diff --git a/apps/mobile/src/features/profil/hooks/useProfil.ts b/apps/mobile/src/features/profil/hooks/useProfil.ts
+index 49711f6..1adc932 100644
+--- a/apps/mobile/src/features/profil/hooks/useProfil.ts
++++ b/apps/mobile/src/features/profil/hooks/useProfil.ts
+@@ -5,12 +5,12 @@
+  * jeton lu à chaque requête, l'écoute du réseau. Le reste est dans
+  * `@jp/identite`.
+  */
+-import { useEffect, useMemo, useState } from 'react';
++import { useMemo } from 'react';
+ import { ProfileClient, useProfile, type NetworkSubscription } from '@jp/identite';
+ import type { Language } from '@jp/i18n';
+ 
++import { useEconomie } from '../../../noyau/EconomieContexte.js';
+ import { ecouterReseau } from '../../../noyau/abonnements.js';
+-import { CLES, type MagasinLecture } from '../../../noyau/magasin.js';
+ 
+ export interface OptionsProfil {
+   readonly base: string;
+@@ -18,21 +18,12 @@ export interface OptionsProfil {
+   readonly token: () => string | null;
+   readonly fetch?: typeof fetch;
+   readonly subscribeNetwork?: NetworkSubscription;
+-  readonly magasin?: MagasinLecture;
+ }
+ 
+ export function useProfil(options: OptionsProfil) {
+-  const [economieDonnees, setEconomieDonnees] = useState(false);
+-  useEffect(() => {
+-    if (!options.magasin) return undefined;
+-    let annule = false;
+-    void options.magasin.lire(CLES.economieDonnees).then((valeur) => {
+-      if (!annule) setEconomieDonnees(valeur === 'true');
+-    });
+-    return () => {
+-      annule = true;
+-    };
+-  }, [options.magasin]);
++  // F0.9 — la préférence vient du fournisseur (une seule source) : une
++  // bascule vaut tout de suite, le client est reconstruit avec le nouvel en-tête.
++  const economieDonnees = useEconomie().actif;
+ 
+   const client = useMemo(
+     () =>
+diff --git a/apps/mobile/src/features/reglages/composants/BandeauEconomie.tsx b/apps/mobile/src/features/reglages/composants/BandeauEconomie.tsx
+new file mode 100644
+index 0000000..7589b30
+--- /dev/null
++++ b/apps/mobile/src/features/reglages/composants/BandeauEconomie.tsx
+@@ -0,0 +1,145 @@
++/**
++ * Le bandeau « Connexion lente » — F0.9, design §3
++ *
++ * **Il propose, il ne bascule pas** (RE-3). Visible selon `bannerVisible` :
++ * réseau lent, mode inactif, pas tu depuis moins de 24 h, et en ligne — hors
++ * ligne, le bandeau hors ligne parle seul.
++ *
++ * Deux règles de comportement, tenues ici :
++ *   · **une fois montré, il reste** jusqu'à un geste (Activer, croix) ou la
++ *     navigation suivante, même si le réseau redevient rapide : un bandeau qui
++ *     va et vient au gré d'un réseau qui oscille ferait sauter le contenu ;
++ *   · **« Activer » le change sur place** en « Économie de données activée. —
++ *     Modifier », sans minuteur : le bandeau dit « mode léger », le réglage
++ *     s'appelle « Économie de données » ; sans ce lien entre les deux noms, on
++ *     ne retrouverait pas le réglage demain.
++ *
++ * **La navigation suivante le retire** : la route le remonte (clé changée) à
++ * chaque retour sur l'écran, et la règle est relue.
++ *
++ * Sous `BandeauCompte` quand les deux s'affichent : ce qui dure et ne se ferme
++ * pas se lit d'abord.
++ */
++import { useEffect, useState } from 'react';
++import { AccessibilityInfo, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
++import { COLORS, MIN_TAP_TARGET, SPACING, TYPOGRAPHY } from '@jp/ui';
++import { bannerVisible, DATA_SAVER_LABELS, type ScreenLanguage } from '@jp/identite';
++
++import { IconeCroix } from '../../identite/composants/icones.js';
++import { PALETTE } from '../../identite/theme.js';
++import { useEconomie } from '../../../noyau/EconomieContexte.js';
++
++type Etat = 'cache' | 'propose' | 'active';
++
++export function BandeauEconomie({
++  langue,
++  surModifier,
++}: {
++  readonly langue: ScreenLanguage;
++  readonly surModifier: () => void;
++}) {
++  const e = useEconomie();
++  const t = DATA_SAVER_LABELS[langue];
++  const [etat, setEtat] = useState<Etat>('cache');
++
++  const doitProposer = bannerVisible({
++    actif: e.actif,
++    horsLigne: e.horsLigne,
++    lent: e.lent,
++    tuJusquA: e.tuJusquA,
++    maintenant: Date.now(),
++  });
++  // On n'ENTRE dans « propose » que par la règle ; on n'en sort que par un
++  // geste — voir l'en-tête.
++  useEffect(() => {
++    if (doitProposer) setEtat((x) => (x === 'cache' ? 'propose' : x));
++  }, [doitProposer]);
++
++  // Mais l'état local suit la VALEUR réelle : activé depuis `/economie` alors
++  // qu'on proposait, ou désactivé après « Activer » puis « Modifier », le
++  // bandeau dirait le contraire de ce qui est (défaut trouvé en revue).
++  useEffect(() => {
++    if (etat === 'propose' && e.actif) setEtat('cache');
++    if (etat === 'active' && !e.actif) setEtat('cache');
++  }, [etat, e.actif]);
++
++  // iOS n'a pas de région vivante : l'apparition s'annonce à la main. Android
++  // la lit par `accessibilityLiveRegion` — l'annoncer aussi la ferait lire deux fois.
++  useEffect(() => {
++    if (etat === 'propose' && Platform.OS === 'ios') {
++      AccessibilityInfo.announceForAccessibility(t.dataSaverBannerText);
++    }
++  }, [etat, t.dataSaverBannerText]);
++
++  if (etat === 'cache' || e.horsLigne) return null;
++
++  const activer = () => {
++    e.basculer(true);
++    setEtat('active');
++    if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(t.dataSaverBannerDone);
++  };
++  const fermer = () => {
++    if (etat === 'propose') e.taireBandeau();
++    setEtat('cache');
++  };
++
++  return (
++    <View style={styles.bandeau} accessibilityLiveRegion="polite">
++      <Text style={styles.texte}>
++        {etat === 'propose' ? t.dataSaverBannerText : t.dataSaverBannerDone}
++      </Text>
++      <Pressable
++        onPress={etat === 'propose' ? activer : surModifier}
++        // « Activer » agit sur place ; « Modifier » ouvre un autre écran.
++        accessibilityRole={etat === 'propose' ? 'button' : 'link'}
++        {...(etat === 'propose' ? { accessibilityLabel: t.dataSaverBannerActivateA11y } : {})}
++        style={styles.action}
++      >
++        <Text style={styles.actionTexte}>
++          {etat === 'propose' ? t.dataSaverBannerActivate : t.dataSaverBannerChange}
++        </Text>
++      </Pressable>
++      <Pressable
++        onPress={fermer}
++        accessibilityRole="button"
++        accessibilityLabel={t.dataSaverBannerDismissA11y}
++        style={styles.croix}
++      >
++        <IconeCroix taille={16} couleur={COLORS.text} />
++      </Pressable>
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  bandeau: {
++    minHeight: MIN_TAP_TARGET,
++    flexDirection: 'row',
++    alignItems: 'center',
++    gap: SPACING.s,
++    paddingVertical: SPACING.s,
++    paddingLeft: SPACING.m,
++    backgroundColor: COLORS.backgroundSecondary,
++    borderBottomWidth: StyleSheet.hairlineWidth,
++    borderColor: COLORS.border,
++  },
++  texte: {
++    flex: 1,
++    fontSize: TYPOGRAPHY.body.size,
++    lineHeight: TYPOGRAPHY.body.lineHeight,
++    color: COLORS.text,
++  },
++  action: { minWidth: MIN_TAP_TARGET, minHeight: MIN_TAP_TARGET, justifyContent: 'center' },
++  actionTexte: {
++    fontSize: TYPOGRAPHY.body.size,
++    fontWeight: '700',
++    color: PALETTE.action,
++    textDecorationLine: 'underline',
++  },
++  croix: {
++    width: MIN_TAP_TARGET,
++    height: MIN_TAP_TARGET,
++    alignItems: 'center',
++    justifyContent: 'center',
++  },
++});
+diff --git a/apps/mobile/src/features/reglages/composants/blocs.tsx b/apps/mobile/src/features/reglages/composants/blocs.tsx
+index 5ae7305..c39573c 100644
+--- a/apps/mobile/src/features/reglages/composants/blocs.tsx
++++ b/apps/mobile/src/features/reglages/composants/blocs.tsx
+@@ -14,30 +14,15 @@
+  */
+ import { forwardRef, type ReactNode } from 'react';
+ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+-import { Path, Svg } from 'react-native-svg';
+ import { badge, COLORS, MIN_TAP_TARGET, RADIUS, SPACING, TYPOGRAPHY, listRow } from '@jp/ui';
+ import type { ConsequenceLine } from '@jp/identite';
+ 
+-import { IconeCadenas } from '../../identite/composants/icones.js';
++import { IconeCadenas, IconeCroix } from '../../identite/composants/icones.js';
++import { IconeCoche } from '../../profil/composants/choix.js';
+ import { HAUTEUR_CONTROLE, PALETTE } from '../../identite/theme.js';
+ 
+ const LIGNE = listRow({ touchable: true });
+ 
+-/** Le ✕ des conséquences. Masqué au lecteur d'écran : la phrase dit déjà « sera perdue ». */
+-function IconeCroix({ taille, couleur }: { readonly taille: number; readonly couleur: string }) {
+-  return (
+-    <Svg width={taille} height={taille} viewBox="0 0 24 24">
+-      <Path
+-        d="M6 6l12 12M18 6 6 18"
+-        stroke={couleur}
+-        strokeWidth={2.75}
+-        strokeLinecap="round"
+-        fill="none"
+-      />
+-    </Svg>
+-  );
+-}
+-
+ // ═══════════════════════════════════════════════════════════════════════════
+ // A — pastille, lignes
+ // ═══════════════════════════════════════════════════════════════════════════
+@@ -265,6 +250,47 @@ export function MessageSous({
+   );
+ }
+ 
++/**
++ * La ligne à bascule — F0.9 (design §2). Toute la ligne est la cible (≥ 72 dp) ;
++ * la bascule est dessinée avec les jetons plutôt que le `Switch` natif, dont la
++ * cible fait moins de 48 dp sur Android et dont la piste éteinte d'iOS reste
++ * sous 3:1. L'état se lit par quatre signes : place du bouton, piste pleine ou
++ * vide, coche, graisse du titre. Aucune animation : le bouton change de côté en
++ * une image, sans saccade sur un téléphone d'entrée de gamme.
++ */
++export function LigneBascule({
++  titre,
++  aide,
++  active,
++  surAppui,
++}: {
++  readonly titre: string;
++  readonly aide: string;
++  readonly active: boolean;
++  readonly surAppui: () => void;
++}) {
++  return (
++    <Pressable
++      onPress={surAppui}
++      accessibilityRole="switch"
++      accessibilityState={{ checked: active }}
++      accessibilityLabel={titre}
++      accessibilityHint={aide}
++      style={({ pressed }) => [styles.bascule, pressed && styles.lignePressee]}
++    >
++      <View style={styles.ligneTextes}>
++        <Text style={[styles.ligneTitre, active && styles.gras]}>{titre}</Text>
++        <Text style={styles.ligneAide}>{aide}</Text>
++      </View>
++      <View style={[styles.piste, active ? styles.pisteActive : styles.pisteInactive]}>
++        <View style={[styles.bouton, active ? styles.boutonActif : styles.boutonInactif]}>
++          {active ? <IconeCoche taille={12} couleur={COLORS.text} /> : null}
++        </View>
++      </View>
++    </Pressable>
++  );
++}
++
+ /** Une puce ronde de 8 dp et sa phrase — les trois points de B. */
+ export function Point({ children }: { readonly children: ReactNode }) {
+   return (
+@@ -342,6 +368,40 @@ const styles = StyleSheet.create({
+   message: { ...petit, marginTop: SPACING.s },
+   messageDiscret: { color: PALETTE.texteSecondaire },
+ 
++  bascule: {
++    minHeight: 72,
++    paddingVertical: SPACING.m,
++    flexDirection: 'row',
++    alignItems: 'center',
++    gap: SPACING.m,
++    borderBottomWidth: StyleSheet.hairlineWidth,
++    borderColor: COLORS.border,
++  },
++  gras: { fontWeight: '700' },
++  piste: {
++    flexShrink: 0,
++    width: 52,
++    height: 32,
++    borderRadius: RADIUS.round,
++    padding: 4,
++    justifyContent: 'center',
++  },
++  pisteInactive: {
++    borderWidth: 2,
++    borderColor: COLORS.textSecondary,
++    backgroundColor: COLORS.background,
++  },
++  pisteActive: { backgroundColor: COLORS.text },
++  bouton: {
++    width: 24,
++    height: 24,
++    borderRadius: 12,
++    alignItems: 'center',
++    justifyContent: 'center',
++  },
++  // Inactif : à gauche. 2 dp de contour pris sur la marge de 4.
++  boutonInactif: { alignSelf: 'flex-start', marginLeft: -2, backgroundColor: COLORS.textSecondary },
++  boutonActif: { alignSelf: 'flex-end', backgroundColor: COLORS.textInverse },
+   point: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginTop: SPACING.m },
+   puce: {
+     width: 8,
+diff --git a/apps/mobile/src/features/reglages/contexte.tsx b/apps/mobile/src/features/reglages/contexte.tsx
+index d09bac9..2b6a92f 100644
+--- a/apps/mobile/src/features/reglages/contexte.tsx
++++ b/apps/mobile/src/features/reglages/contexte.tsx
+@@ -12,7 +12,6 @@ import { createContext, useCallback, useContext, useRef, type ReactNode } from '
+ import { screenLanguage, type ScreenLanguage, type UseAccount } from '@jp/identite';
+ import type { Language } from '@jp/i18n';
+ 
+-import { ordinaire } from '../../noyau/stockage.js';
+ import { useCompte } from './hooks/useCompte.js';
+ 
+ export interface ValeurCompte {
+@@ -32,7 +31,6 @@ export function FournisseurCompte(props: {
+   readonly children: ReactNode;
+ }) {
+   const language = screenLanguage(props.language);
+-  // `ordinaire` et non `secret` : l'économie de données n'est pas un secret.
+   // Le jeton est rendu par une fonction STABLE. Les appelants écrivent
+   // `token={() => jeton.current}` en ligne — une fonction neuve à chaque rendu ;
+   // passée telle quelle, elle reconstruirait le client, donc relancerait le
+@@ -41,7 +39,7 @@ export function FournisseurCompte(props: {
+   const dernierJeton = useRef(props.token);
+   dernierJeton.current = props.token;
+   const token = useCallback(() => dernierJeton.current(), []);
+-  const compte = useCompte({ base: props.base, language, token, magasin: ordinaire });
++  const compte = useCompte({ base: props.base, language, token });
+   // Pas de `useMemo` : `compte` est un objet neuf à chaque rendu du hook (son
+   // état a changé, c'est pour ça qu'on rend), le mémoriser ne gagnerait rien.
+   return (
+diff --git a/apps/mobile/src/features/reglages/ecrans/EcranEconomie.tsx b/apps/mobile/src/features/reglages/ecrans/EcranEconomie.tsx
+new file mode 100644
+index 0000000..57c3958
+--- /dev/null
++++ b/apps/mobile/src/features/reglages/ecrans/EcranEconomie.tsx
+@@ -0,0 +1,94 @@
++/**
++ * « Économie de données » — F0.9, design §2
++ *
++ * Une ligne à bascule, puis la liste de CE QUI CHANGE — toujours la même,
++ * seul son intitulé dit l'état en mots (« Ce qui change maintenant » /
++ * « … une fois activé ») : une liste qui apparaîtrait à l'activation ferait
++ * sauter l'écran sous le doigt. Pas de bouton : la bascule est sa propre
++ * confirmation, et le mode vaut sur l'appareil sans attendre le réseau (RE-2).
++ *
++ * Sans état : tout vient du fournisseur, passé par la route.
++ */
++import { StyleSheet, Text, View } from 'react-native';
++import { COLORS, SPACING, TYPOGRAPHY } from '@jp/ui';
++import {
++  DATA_SAVER_LABELS,
++  LABELS,
++  LANGUAGE_LABELS,
++  type LanguageSync,
++  type ScreenLanguage,
++} from '@jp/identite';
++
++import { PageVerification } from '../../verification/composants/cadre.js';
++import { LigneBascule, Lien, Point } from '../composants/blocs.js';
++
++export function EcranEconomie(props: {
++  readonly langue: ScreenLanguage;
++  readonly actif: boolean;
++  readonly sync: LanguageSync;
++  readonly connecte: boolean;
++  readonly horsLigne: boolean;
++  readonly surBascule: (actif: boolean) => void;
++  readonly surReessayer: () => void;
++  readonly surRetour: () => void;
++}) {
++  const t = DATA_SAVER_LABELS[props.langue];
++  const tl = LANGUAGE_LABELS[props.langue];
++  return (
++    <PageVerification
++      titre={t.dataSaverTitle}
++      horsLigne={props.horsLigne}
++      texteHorsLigne={LABELS[props.langue].offline}
++      surRetour={props.surRetour}
++    >
++      <View style={styles.bascule}>
++        <LigneBascule
++          titre={t.dataSaverTitle}
++          aide={t.dataSaverHelp}
++          active={props.actif}
++          surAppui={() => props.surBascule(!props.actif)}
++        />
++      </View>
++
++      <Text style={styles.intitule} accessibilityRole="header">
++        {props.actif ? t.dataSaverChangesOn : t.dataSaverChangesOff}
++      </Text>
++      <Point>{t.dataSaverChangeImages}</Point>
++      <Point>{t.dataSaverChangeQuality}</Point>
++      <Point>{t.dataSaverChangeAutoplay}</Point>
++      <Point>{t.dataSaverChangePreload}</Point>
++
++      {props.connecte && props.sync === 'pending' ? (
++        <Text style={[styles.etat, styles.discret]}>{tl.languagePendingOffline}</Text>
++      ) : null}
++      {props.connecte && props.sync === 'failed' ? (
++        // Pas en rouge : ce téléphone économise déjà ; seul le compte attend.
++        <View style={styles.etat}>
++          <Text style={styles.texte}>{tl.languageErrorSendFailed}</Text>
++          <Lien texte={tl.languageRetry} surAppui={props.surReessayer} />
++        </View>
++      ) : null}
++
++      <Text style={[styles.note, styles.discret]}>
++        {props.connecte ? t.dataSaverNote : tl.languageNoteGuest}
++      </Text>
++    </PageVerification>
++  );
++}
++
++const petit = { fontSize: TYPOGRAPHY.small.size, lineHeight: TYPOGRAPHY.small.lineHeight };
++
++const styles = StyleSheet.create({
++  bascule: { marginTop: SPACING.l },
++  intitule: {
++    marginTop: SPACING.l,
++    fontSize: TYPOGRAPHY.body.size,
++    lineHeight: TYPOGRAPHY.body.lineHeight,
++    fontWeight: '700',
++    color: COLORS.text,
++  },
++  etat: { ...petit, marginTop: SPACING.m },
++  texte: { ...petit, color: COLORS.text },
++  discret: { color: COLORS.textSecondary },
++  note: { ...petit, marginTop: SPACING.m },
++});
+diff --git a/apps/mobile/src/features/reglages/hooks/useCompte.ts b/apps/mobile/src/features/reglages/hooks/useCompte.ts
+index 7cab1f2..79923ba 100644
+--- a/apps/mobile/src/features/reglages/hooks/useCompte.ts
++++ b/apps/mobile/src/features/reglages/hooks/useCompte.ts
+@@ -7,12 +7,12 @@
+  * l'URL de base, lire le jeton du trousseau à chaque requête, et brancher
+  * l'écoute du réseau de l'appareil.
+  */
+-import { useEffect, useMemo, useState } from 'react';
++import { useMemo } from 'react';
+ import { AccountClient, useAccount, type NetworkSubscription } from '@jp/identite';
+ import type { Language } from '@jp/i18n';
+ 
++import { useEconomie } from '../../../noyau/EconomieContexte.js';
+ import { ecouterReseau } from '../../../noyau/abonnements.js';
+-import { CLES, type MagasinLecture } from '../../../noyau/magasin.js';
+ 
+ export interface OptionsCompte {
+   readonly base: string;
+@@ -21,21 +21,12 @@ export interface OptionsCompte {
+   readonly token: () => string | null;
+   readonly fetch?: typeof fetch;
+   readonly subscribeNetwork?: NetworkSubscription;
+-  readonly magasin?: MagasinLecture;
+ }
+ 
+ export function useCompte(options: OptionsCompte) {
+-  const [economieDonnees, setEconomieDonnees] = useState(false);
+-  useEffect(() => {
+-    if (!options.magasin) return undefined;
+-    let annule = false;
+-    void options.magasin.lire(CLES.economieDonnees).then((valeur) => {
+-      if (!annule) setEconomieDonnees(valeur === 'true');
+-    });
+-    return () => {
+-      annule = true;
+-    };
+-  }, [options.magasin]);
++  // F0.9 — la préférence vient du fournisseur (une seule source) : une
++  // bascule vaut tout de suite, le client est reconstruit avec le nouvel en-tête.
++  const economieDonnees = useEconomie().actif;
+ 
+   const client = useMemo(
+     () =>
+diff --git a/apps/mobile/src/features/reglages/index.ts b/apps/mobile/src/features/reglages/index.ts
+index 1f21d8c..6bf86b4 100644
+--- a/apps/mobile/src/features/reglages/index.ts
++++ b/apps/mobile/src/features/reglages/index.ts
+@@ -14,3 +14,5 @@ export { EcranDesactivation } from './ecrans/EcranDesactivation.js';
+ export { EcranSuppression } from './ecrans/EcranSuppression.js';
+ export { EcranSuppressionProgrammee } from './ecrans/EcranSuppressionProgrammee.js';
+ export { EcranLangue } from './ecrans/EcranLangue.js';
++export { EcranEconomie } from './ecrans/EcranEconomie.js';
++export { BandeauEconomie } from './composants/BandeauEconomie.js';
+diff --git a/apps/mobile/src/features/reglages/reglages.test.ts b/apps/mobile/src/features/reglages/reglages.test.ts
+index 47ee9d5..8736d96 100644
+--- a/apps/mobile/src/features/reglages/reglages.test.ts
++++ b/apps/mobile/src/features/reglages/reglages.test.ts
+@@ -81,3 +81,30 @@ describe('F0.8 — une seule source de la langue', () => {
+     expect(code('ecrans/EcranLangue.tsx')).not.toMatch(/BoutonPrincipal|BoutonDestructif/);
+   });
+ });
++
++describe('F0.9 — l’économie de données', () => {
++  const APP = fileURLToPath(new URL('../../../app', import.meta.url));
++  const SRC = fileURLToPath(new URL('../..', import.meta.url));
++
++  it('la racine monte le fournisseur d’économie, sous celui de la langue', () => {
++    const racine = readFileSync(join(APP, '_layout.tsx'), 'utf8');
++    expect(racine.indexOf('<FournisseurLangue')).toBeLessThan(
++      racine.indexOf('<FournisseurEconomie'),
++    );
++  });
++
++  it('l’écran n’a pas de bouton, et la bascule n’est pas le Switch natif (design §2)', () => {
++    expect(code('ecrans/EcranEconomie.tsx')).not.toMatch(/BoutonPrincipal|Switch\b/);
++    expect(code('composants/blocs.tsx')).not.toMatch(/\bSwitch\b[^R]/);
++  });
++
++  it('l’image de liste passe par la règle partagée, jamais une décision locale', () => {
++    const img = readFileSync(join(SRC, 'design/ImageAdaptee.tsx'), 'utf8');
++    expect(img).toContain('progressiveImage');
++  });
++
++  it('le bandeau « Connexion lente » s’affiche sous celui du compte', () => {
++    const accueil = readFileSync(join(APP, 'index.tsx'), 'utf8');
++    expect(accueil.indexOf('<BandeauCompte')).toBeLessThan(accueil.indexOf('<BandeauEconomie'));
++  });
++});
+diff --git a/apps/mobile/src/features/verification/ecrans/EcranVerification.tsx b/apps/mobile/src/features/verification/ecrans/EcranVerification.tsx
+index 9c0e469..bc3ba9e 100644
+--- a/apps/mobile/src/features/verification/ecrans/EcranVerification.tsx
++++ b/apps/mobile/src/features/verification/ecrans/EcranVerification.tsx
+@@ -29,7 +29,6 @@ import type { Language } from '@jp/i18n';
+ 
+ import { BoutonPrincipal, MessageErreur } from '../../identite/composants/champs.js';
+ import { ESPACE, PALETTE } from '../../identite/theme.js';
+-import { ordinaire } from '../../../noyau/stockage.js';
+ import { BlocStatut } from '../composants/blocs.js';
+ import { BadgeVerifie } from '../../../design/BadgeVerifie.js';
+ import { PageVerification, Ressort } from '../composants/cadre.js';
+@@ -65,9 +64,6 @@ export function EcranVerification(props: {
+     base: props.base,
+     language,
+     token: props.token,
+-    // `ordinaire` et non `secret` : la préférence économie de données n'est pas
+-    // un secret — le trousseau est pour le jeton, et pour lui seul.
+-    magasin: ordinaire,
+   });
+   const { state, view } = v;
+ 
+diff --git a/apps/mobile/src/features/verification/hooks/useVerification.ts b/apps/mobile/src/features/verification/hooks/useVerification.ts
+index f285e6f..dd58267 100644
+--- a/apps/mobile/src/features/verification/hooks/useVerification.ts
++++ b/apps/mobile/src/features/verification/hooks/useVerification.ts
+@@ -10,7 +10,7 @@
+  * dans le trousseau**, les deux abonnements de l'appareil, et l'ouverture du
+  * navigateur système.
+  */
+-import { useEffect, useMemo, useState } from 'react';
++import { useMemo } from 'react';
+ import { Linking } from 'react-native';
+ import {
+   useVerification as useParcours,
+@@ -21,7 +21,7 @@ import {
+ import type { Language } from '@jp/i18n';
+ 
+ import { ecouterPremierPlan, ecouterReseau } from '../../../noyau/abonnements.js';
+-import { CLES, type MagasinLecture } from '../../../noyau/magasin.js';
++import { useEconomie } from '../../../noyau/EconomieContexte.js';
+ 
+ export interface OptionsVerificationNative {
+   readonly base: string;
+@@ -37,25 +37,12 @@ export interface OptionsVerificationNative {
+   readonly subscribeNetwork?: Parameters<typeof useParcours>[0]['subscribeNetwork'];
+   readonly subscribeForeground?: Parameters<typeof useParcours>[0]['subscribeForeground'];
+   readonly openProvider?: (url: string) => void;
+-  /** Voir `useAuthOtp` : on LIT la préférence, on ne l'écrit jamais d'ici. */
+-  readonly magasin?: MagasinLecture;
+ }
+ 
+ export function useVerification(options: OptionsVerificationNative) {
+-  // Même lecture asynchrone qu'en F0.1, et pour la même raison : tant que le
+-  // magasin n'a pas répondu, on part sur le défaut historique.
+-  const [economieDonnees, setEconomieDonnees] = useState(false);
+-  useEffect(() => {
+-    if (!options.magasin) return undefined;
+-    let annule = false;
+-    void options.magasin.lire(CLES.economieDonnees).then((valeur) => {
+-      if (annule) return;
+-      setEconomieDonnees(valeur === 'true');
+-    });
+-    return () => {
+-      annule = true;
+-    };
+-  }, [options.magasin]);
++  // F0.9 — la préférence vient du fournisseur (une seule source) : une
++  // bascule vaut tout de suite, le client est reconstruit avec le nouvel en-tête.
++  const economieDonnees = useEconomie().actif;
+ 
+   const client = useMemo(
+     () =>
+diff --git a/apps/mobile/src/noyau/EconomieContexte.tsx b/apps/mobile/src/noyau/EconomieContexte.tsx
+new file mode 100644
+index 0000000..b4fc781
+--- /dev/null
++++ b/apps/mobile/src/noyau/EconomieContexte.tsx
+@@ -0,0 +1,216 @@
++/**
++ * Le mode économie de données — F0.9, la seule source de la préférence
++ *
++ * Non exporté par `src/noyau/index.ts` (React Native, stockage, NetInfo).
++ * Monté une fois par `app/_layout.tsx`, sous celui de la langue.
++ *
++ * Ce qu'il tient :
++ *   · `actif` — lu au montage dans le magasin ordinaire (RE-2 : avant toute
++ *     connexion) ; écrit à chaque bascule, sous la même clé que lisaient déjà
++ *     les écrans F0.1, F0.6, F0.11 et F0.5 (`CLES.economieDonnees`) ;
++ *   · `lent` — NetInfo, par `isSlowNetwork` (RE-5) ;
++ *   · le silence du bandeau (RE-4), mémorisé ;
++ *   · la copie sur le compte (RE-6) : envoyée quand la dernière copie
++ *     réussie POUR CE COMPTE (`syncStamp`) n'est pas la valeur courante — au
++ *     montage, au retour du réseau, au retour au premier plan, après une
++ *     bascule. Un seul envoi en vol, relancé si la valeur a changé entre-temps.
++ *
++ * **Plus simple que la langue, exprès.** Pas de drapeau d'attente : la marque
++ * de la dernière copie réussie SUFFIT à savoir s'il reste quelque chose à
++ * envoyer, et elle est liée au compte — la question du téléphone prêté ne se
++ * pose pas.
++ */
++import {
++  createContext,
++  useCallback,
++  useContext,
++  useEffect,
++  useMemo,
++  useRef,
++  useState,
++  type ReactNode,
++} from 'react';
++import { AccessibilityInfo, View } from 'react-native';
++import NetInfo from '@react-native-community/netinfo';
++import {
++  DATA_SAVER_BANNER_SILENCE_MS,
++  DataSaverClient,
++  isSlowNetwork,
++  LANGUAGE_LABELS,
++  needsSync,
++  syncAfter,
++  syncStamp,
++  type LanguageSync,
++} from '@jp/identite';
++import { COLORS } from '@jp/ui';
++
++import { ecouterPremierPlan } from './abonnements.js';
++import { useLangue } from './LangueContexte.js';
++import { CLES } from './magasin.js';
++import { estEnLigne } from './reseau.js';
++import { emailSession, etatSession } from './session.js';
++import { ordinaire, secret } from './stockage.js';
++
++export interface ValeurEconomie {
++  readonly actif: boolean;
++  readonly lent: boolean;
++  readonly horsLigne: boolean;
++  /** État de la copie sur le compte, pour l'écran : mêmes valeurs que la langue. */
++  readonly sync: LanguageSync;
++  /** Échéance du silence du bandeau (ms), ou `null`. */
++  readonly tuJusquA: number | null;
++  readonly basculer: (actif: boolean) => void;
++  readonly taireBandeau: () => void;
++  readonly reessayer: () => void;
++}
++
++const Contexte = createContext<ValeurEconomie | null>(null);
++
++export function FournisseurEconomie({
++  base,
++  children,
++}: {
++  readonly base: string;
++  readonly children: ReactNode;
++}) {
++  const [actif, setActif] = useState(false);
++  const [pret, setPret] = useState(false);
++  const [lent, setLent] = useState(false);
++  const [horsLigne, setHorsLigne] = useState(false);
++  const [sync, setSync] = useState<LanguageSync>('idle');
++  const [tuJusquA, setTuJusquA] = useState<number | null>(null);
++  const courant = useRef(false);
++  const enVol = useRef(false);
++  // La langue des annonces : ce fournisseur est monté SOUS celui de la langue.
++  const { langue } = useLangue();
++  const langueCourante = useRef(langue);
++  langueCourante.current = langue;
++
++  const synchroniser = useCallback(async () => {
++    // Le verrou est posé AVANT le premier `await` : posé après, deux appels
++    // simultanés (montage puis bascule) passaient tous les deux, et deux `PUT`
++    // en parallèle pouvaient laisser le compte sur l'ancienne valeur alors que
++    // la marque locale disait « copié » (défaut trouvé en revue).
++    if (enVol.current) return;
++    enVol.current = true;
++    let erreur: unknown = null;
++    try {
++      const session = await etatSession(secret);
++      const compte = session.quoi === 'ouverte' ? await emailSession(secret) : null;
++      if (session.quoi !== 'ouverte' || compte === null) {
++        setSync('idle');
++        return;
++      }
++      if (!needsSync(compte, courant.current, await ordinaire.lire(CLES.economieSynchro))) {
++        setSync('idle');
++        return;
++      }
++      // On relance tant que la valeur a CHANGÉ pendant l'envoi — et non tant
++      // que la marque relue diffère : `ordinaire.ecrire` avale ses erreurs
++      // (disque plein), la marque resterait l'ancienne, et la boucle renverrait
++      // le même `PUT` en rafale jusqu'au limiteur (défaut trouvé en revue).
++      let envoye: boolean;
++      do {
++        envoye = courant.current;
++        await new DataSaverClient({ base, token: () => session.token }).save(envoye);
++        await ordinaire.ecrire(CLES.economieSynchro, syncStamp(compte, envoye));
++      } while (courant.current !== envoye);
++    } catch (e) {
++      erreur = e;
++    } finally {
++      enVol.current = false;
++    }
++    const suite = syncAfter(erreur);
++    setSync(suite);
++    // Les états d'envoi s'annoncent (design §6) : la ligne d'état n'est pas une
++    // région vivante, pour ne pas être lue deux fois.
++    if (suite === 'pending')
++      AccessibilityInfo.announceForAccessibility(
++        LANGUAGE_LABELS[langueCourante.current].languagePendingOffline,
++      );
++    if (suite === 'failed')
++      AccessibilityInfo.announceForAccessibility(
++        LANGUAGE_LABELS[langueCourante.current].languageErrorSendFailed,
++      );
++  }, [base]);
++
++  // ── Montage ───────────────────────────────────────────────────────────────
++  useEffect(() => {
++    let vivant = true;
++    void Promise.all([
++      ordinaire.lire(CLES.economieDonnees),
++      ordinaire.lire(CLES.economieSilence),
++    ]).then(([valeur, silence]) => {
++      if (!vivant) return;
++      courant.current = valeur === 'true';
++      setActif(courant.current);
++      const n = silence === null ? Number.NaN : Number(silence);
++      setTuJusquA(Number.isFinite(n) ? n : null);
++      setPret(true);
++      void synchroniser();
++    });
++    return () => {
++      vivant = false;
++    };
++  }, [synchroniser]);
++
++  // ── Le réseau : en ligne ? lent ? Et relancer la copie au retour ──────────
++  useEffect(() => {
++    let etaitHorsLigne = false;
++    const fin = NetInfo.addEventListener((etat) => {
++      const enLigne = estEnLigne(etat);
++      setHorsLigne(!enLigne);
++      setLent(
++        isSlowNetwork({
++          type: etat.type,
++          details:
++            etat.type === 'cellular'
++              ? { cellularGeneration: etat.details?.cellularGeneration ?? null }
++              : null,
++        }),
++      );
++      if (enLigne && etaitHorsLigne) void synchroniser();
++      etaitHorsLigne = !enLigne;
++    });
++    const finPremierPlan = ecouterPremierPlan(() => void synchroniser());
++    return () => {
++      fin();
++      finPremierPlan();
++    };
++  }, [synchroniser]);
++
++  const basculer = useCallback(
++    (v: boolean) => {
++      if (v === courant.current) return;
++      courant.current = v;
++      setActif(v);
++      void ordinaire.ecrire(CLES.economieDonnees, v ? 'true' : 'false');
++      void synchroniser();
++    },
++    [synchroniser],
++  );
++
++  const taireBandeau = useCallback(() => {
++    const fin = Date.now() + DATA_SAVER_BANNER_SILENCE_MS;
++    setTuJusquA(fin);
++    void ordinaire.ecrire(CLES.economieSilence, String(fin));
++  }, []);
++
++  const reessayer = useCallback(() => void synchroniser(), [synchroniser]);
++
++  const valeur = useMemo(
++    () => ({ actif, lent, horsLigne, sync, tuJusquA, basculer, taireBandeau, reessayer }),
++    [actif, lent, horsLigne, sync, tuJusquA, basculer, taireBandeau, reessayer],
++  );
++
++  // Rien tant que la préférence n'est pas lue : un premier écran chargé en
++  // pleine qualité puis basculé aurait déjà dépensé ce qu'on voulait garder.
++  if (!pret) return <View style={{ flex: 1, backgroundColor: COLORS.background }} />;
++  return <Contexte.Provider value={valeur}>{children}</Contexte.Provider>;
++}
++
++export function useEconomie(): ValeurEconomie {
++  const v = useContext(Contexte);
++  if (v === null) throw new Error('useEconomie() hors de <FournisseurEconomie>.');
++  return v;
++}
+diff --git a/apps/mobile/src/noyau/magasin.ts b/apps/mobile/src/noyau/magasin.ts
+index c573dfb..618790f 100644
+--- a/apps/mobile/src/noyau/magasin.ts
++++ b/apps/mobile/src/noyau/magasin.ts
+@@ -40,6 +40,10 @@ export const CLES = {
+   universVus: 'jp.univers.vus',
+   fileEcritures: 'jp.hors-ligne.file',
+   economieDonnees: 'jp.preference.economie',
++  /** F0.9 — échéance (ms) du silence posé par la croix du bandeau « Connexion lente ». */
++  economieSilence: 'jp.preference.economie.silence',
++  /** F0.9 — la dernière copie réussie sur le compte : `adresse:0|1` (`syncStamp`). */
++  economieSynchro: 'jp.preference.economie.synchro',
+   /** La langue CHOISIE sur cet appareil (F0.8, RL-3) — absente tant qu'aucun choix explicite. */
+   langue: 'jp.preference.langue',
+   /** `'1'` : le dernier choix attend d'être envoyé au compte (hors ligne, échec). */
+diff --git a/docs/specs/F0.9-economie-donnees.md b/docs/specs/F0.9-economie-donnees.md
+index 6e3abf6..03938fd 100644
+--- a/docs/specs/F0.9-economie-donnees.md
++++ b/docs/specs/F0.9-economie-donnees.md
+@@ -109,8 +109,8 @@ Idempotent par nature ; même garde que F0.8 (`UPDATE … WHERE status <> 'delet
+ - **Des variantes d'image côté serveur** (redimensionnement) : aucun stockage
+   d'objets n'est branché. Le contrat d'image (`url` + `placeholder`) suffit à
+   la règle.
+-- **Rendre réactifs les écrans existants** (F0.1, F0.6, F0.11, F0.5) : ils lisent
+-  la préférence à leur montage — un changement vaut dès l'écran suivant.
++- ~~Rendre réactifs les écrans existants~~ — **fait en revue** (§10) : leurs
++  adaptateurs lisent désormais le fournisseur.
+ 
+ ---
+ 
+@@ -129,9 +129,56 @@ jour.
+ | `packages/contracts/src/settings.ts` | `DataSaverRequestSchema` (strict, `{ actif: boolean }`), `DataSaverResponseSchema`, `PATHS.economie` | la route, les clients |
+ | `modules/identite/economie.ts` | `economieCompte.lire(db, userId) → boolean`, `economieCompte.definir(db, userId, actif)` | la route ; la façade, pour le futur module `notification` |
+ | `modules/identite/routes.ts` | `PUT /moi/economie-donnees` (dans `enregistrerRoutesReglages`, avec la langue) | `main.ts` |
+-| `plateforme/serveur.ts` | `Vary: Accept-Language, X-Data-Saver` sur **toute** réponse | chaque requête |
++| `plateforme/serveur.ts` | `Vary: Accept-Language, X-Data-Saver` sur **toute** réponse, par un hook `onSend` qui **fusionne** (`fusionnerVary`) | chaque requête |
+ 
+ | Retenu | Écarté | Pourquoi |
+ |---|---|---|
+ | **`Vary` posé une fois, pour toutes les réponses**, avec `Accept-Language` aussi | route par route, et seulement `X-Data-Saver` | une route qui l'oublierait ne se verrait qu'en production, derrière un cache ; et les messages d'erreur dépendent déjà de la langue — le défaut existait avant F0.9 |
++| **`onSend` + fusion** (`fusionnerVary`, sans doublon, casse ignorée) | `reply.header('Vary', …)` en `onRequest` | `reply.header` REMPLACE : il effaçait le `Vary: Origin` de `@fastify/cors`, et un cache aurait servi l'`Access-Control-Allow-Origin` d'une origine à une autre ; et une erreur levée dans `onRequest` n'atteignait jamais la pose *(bloquant trouvé en revue)* |
+ | **Pas de `GET`** de la valeur du compte | un `GET` pour aligner un nouvel appareil | l'appareil est la source (RE-6) ; un téléphone qui recopierait le compte recevrait le réglage d'un autre appareil, sur un autre réseau |
++
++## 10. Livré — frontend *(issue #545)*
++
++| Fichier | Ce qu'il porte | Appelé par |
++|---|---|---|
++| `packages/ui/src/data-saver.ts` | `dataSaverPolicy(actif) → { listImages, videoQuality, autoplay, prefetchCount }` | images, futurs lecteur vidéo et fil |
++| `packages/identite/src/data-saver.ts` | `isSlowNetwork(etat)` (RE-5), `bannerVisible({ actif, horsLigne, lent, tuJusquA, maintenant })` (RE-3, RE-4), `DATA_SAVER_BANNER_SILENCE_MS`, `syncStamp(compte, actif)`, `needsSync(compte, actif, derniere)`, `DataSaverClient.save(actif)` | le fournisseur mobile |
++| `packages/identite/src/data-saver-labels.ts` | `DATA_SAVER_LABELS` fr/mg | écran, bandeau |
++| `apps/mobile/src/noyau/EconomieContexte.tsx` | `FournisseurEconomie`, `useEconomie() → { actif, lent, horsLigne, sync, tuJusquA, basculer, taireBandeau, reessayer }` | `app/_layout.tsx`, écran, bandeau, image |
++| `apps/mobile/src/noyau/magasin.ts` | `CLES.economieSilence`, `CLES.economieSynchro` | le fournisseur |
++| `reglages/composants/blocs.tsx` | `LigneBascule` (rôle `switch`, ligne entière ≥ 72 dp) | l'écran |
++| `reglages/ecrans/EcranEconomie.tsx`, `app/economie.tsx` | l'écran « Économie de données » | le lien de l'accueil |
++| `reglages/composants/BandeauEconomie.tsx` | le bandeau « Connexion lente », sous `BandeauCompte` | l'accueil provisoire |
++| `design/ImageAdaptee.tsx` | l'image de liste : placeholder en économie, nette au toucher | le catalogue, le fil, les vitrines (à venir) |
++| `identite/composants/icones.tsx` | `IconeCroix`, désormais partagée (bandeau F0.9, conséquences F0.11) | — |
++
++**Ordre d'exécution de la copie sur le compte** : montage, bascule, retour du
++réseau ou du premier plan → `synchroniser()` : un seul envoi en vol ; pas de
++session ⇒ rien ; tant que `needsSync(adresse, courant, dernière copie)` →
++`PUT` de la valeur courante → marque `adresse:0|1` écrite → boucle (une bascule
++pendant l'envoi relance) → `syncAfter` pour l'écran.
++
++| Retenu | Écarté | Pourquoi |
++|---|---|---|
++| **La marque de la dernière copie réussie, liée au compte** | le drapeau d'attente de F0.8 | la marque dit à elle seule s'il reste à envoyer, et pour quel compte ; pas de cas « téléphone prêté » à traiter à part |
++| **Le bandeau reste une fois montré**, jusqu'à un geste | suivre le réseau en direct | un réseau qui oscille ferait apparaître et disparaître le bandeau sous le doigt |
++| **« Activer » transforme le bandeau en confirmation** | le faire disparaître | le bandeau dit « mode léger », le réglage « Économie de données » : sans le lien, on ne le retrouve pas |
++| **`ECONOMIE_DONNEES_PAR_DEFAUT = true` retiré** de `design/index.ts` | le garder | sans lecteur, et contraire à la spec (désactivé par défaut) |
++
++**Revue** (agent reviewer, 1 bloquant, 5 « à corriger », tous traités) :
++`Vary` fusionné au lieu d'écraser (§9) ; la boucle de copie relance si la
++VALEUR a changé pendant l'envoi, pas si la marque relue diffère — une écriture
++de magasin avalée (disque plein) la faisait tourner en rafale jusqu'au limiteur ;
++le verrou d'envoi posé avant le premier `await` ; le bandeau suit la valeur
++réelle (activé ailleurs, désactivé après « Modifier ») et se remonte à chaque
++retour sur l'accueil ; « Modifier » a le rôle `link` ; l'apparition s'annonce
++sur iOS seulement (Android lit la région vivante) ; l'image touchable porte son
++libellé. Et les quatre adaptateurs F0.1, F0.6, F0.11, F0.5 lisent désormais
++`useEconomie().actif` au lieu du magasin à leur montage : une bascule change
++leur en-tête `X-Data-Saver` tout de suite.
++
++**Écarts, dits.** Après la croix du bandeau, le focus n'est pas replacé sur le
++titre de l'écran (design §3). Pas de test de rendu ni du fournisseur (modules
++natifs) ; les règles sont testées
++dans `@jp/ui` et `@jp/identite`, et `reglages.test.ts` vérifie le montage, l'ordre
++des bandeaux, l'absence de bouton et de `Switch` natif.
+diff --git a/packages/identite/src/data-saver-labels.ts b/packages/identite/src/data-saver-labels.ts
+new file mode 100644
+index 0000000..8567492
+--- /dev/null
++++ b/packages/identite/src/data-saver-labels.ts
+@@ -0,0 +1,74 @@
++/**
++ * Les libellés de l'économie de données — F0.9, repris du design
++ * *(docs/design/F0.9-economie.md §4)*
++ *
++ * ⚠ **Le malgache est proposé, non certifié** — « data » gardé tel quel (le
++ * mot des forfaits), « Alefaso », « fomba maivana ».
++ *
++ * Réutilisés, pas dupliqués : `LABELS[l].offline`, et de `LANGUAGE_LABELS` les
++ * quatre phrases « appliqué sur ce téléphone / pas encore sur le compte »
++ * (`languageRetry`, `languagePendingOffline`, `languageErrorSendFailed`,
++ * `languageNoteGuest`), vraies mot pour mot ici aussi.
++ */
++import type { ScreenLanguage } from './labels.js';
++
++export interface DataSaverLabels {
++  readonly dataSaverTitle: string;
++  readonly dataSaverHelp: string;
++  readonly dataSaverChangesOn: string;
++  readonly dataSaverChangesOff: string;
++  readonly dataSaverChangeImages: string;
++  readonly dataSaverChangeQuality: string;
++  readonly dataSaverChangeAutoplay: string;
++  readonly dataSaverChangePreload: string;
++  readonly dataSaverNote: string;
++  readonly dataSaverBannerText: string;
++  readonly dataSaverBannerActivate: string;
++  readonly dataSaverBannerActivateA11y: string;
++  readonly dataSaverBannerDismissA11y: string;
++  readonly dataSaverBannerDone: string;
++  readonly dataSaverBannerChange: string;
++}
++
++const MG: DataSaverLabels = {
++  dataSaverTitle: 'Fitsitsiana data',
++  dataSaverHelp: 'Sary maivana, horonan-tsary tsy mandeha ho azy',
++  dataSaverChangesOn: 'Ireto no miova izao',
++  dataSaverChangesOff: 'Ireto no hiova raha alefa',
++  dataSaverChangeImages:
++    'Sary maivana no hita ao amin’ny lisitra. Kitiho ny iray raha te hahita azy mazava.',
++  dataSaverChangeQuality: 'Ambany ny kalitaon’ny horonan-tsary.',
++  dataSaverChangeAutoplay: 'Tsy mandeha ho azy intsony ny horonan-tsary : kitiho raha hijery.',
++  dataSaverChangePreload: 'Ny votoaty manaraka ihany no alaina mialoha.',
++  dataSaverNote: 'Ho maivana koa ny fampandrenesana tonga aminao.',
++  dataSaverBannerText: 'Miadana ny fifandraisana — alefa ny fomba maivana ?',
++  dataSaverBannerActivate: 'Alefaso',
++  dataSaverBannerActivateA11y: 'Alefaso ny fitsitsiana data',
++  dataSaverBannerDismissA11y: 'Afeno mandritra ny 24 ora',
++  dataSaverBannerDone: 'Mandeha ny fitsitsiana data.',
++  dataSaverBannerChange: 'Ovay',
++};
++
++const FR: DataSaverLabels = {
++  dataSaverTitle: 'Économie de données',
++  dataSaverHelp: 'Images allégées, vidéos sans lecture automatique',
++  dataSaverChangesOn: 'Ce qui change maintenant',
++  dataSaverChangesOff: 'Ce qui changera une fois activé',
++  dataSaverChangeImages:
++    'Les images des listes s’affichent en aperçu léger. Touchez-en une pour la voir nette.',
++  dataSaverChangeQuality: 'Les vidéos démarrent en basse qualité.',
++  dataSaverChangeAutoplay: 'Les vidéos ne se lancent plus seules : touchez pour les lire.',
++  dataSaverChangePreload: 'Le fil ne charge à l’avance que le contenu suivant.',
++  dataSaverNote: 'Les notifications que vous recevez seront aussi allégées.',
++  dataSaverBannerText: 'Connexion lente — passer en mode léger ?',
++  dataSaverBannerActivate: 'Activer',
++  dataSaverBannerActivateA11y: 'Activer l’économie de données',
++  dataSaverBannerDismissA11y: 'Masquer pendant 24 heures',
++  dataSaverBannerDone: 'Économie de données activée.',
++  dataSaverBannerChange: 'Modifier',
++};
++
++export const DATA_SAVER_LABELS: Readonly<Record<ScreenLanguage, DataSaverLabels>> = {
++  mg: MG,
++  fr: FR,
++};
+diff --git a/packages/identite/src/data-saver.test.ts b/packages/identite/src/data-saver.test.ts
+new file mode 100644
+index 0000000..c438292
+--- /dev/null
++++ b/packages/identite/src/data-saver.test.ts
+@@ -0,0 +1,95 @@
++/** F0.9 — l'économie de données, sans écran */
++import { describe, expect, it } from 'vitest';
++
++import {
++  bannerVisible,
++  DATA_SAVER_BANNER_SILENCE_MS,
++  DataSaverClient,
++  isSlowNetwork,
++  needsSync,
++  syncStamp,
++} from './data-saver.js';
++import { DATA_SAVER_LABELS } from './data-saver-labels.js';
++
++describe('F0.9 — réseau lent (RE-5)', () => {
++  it.each([
++    [{ type: 'cellular', details: { cellularGeneration: '2g' } }, true],
++    [{ type: 'cellular', details: { cellularGeneration: '3g' } }, true],
++    [{ type: 'cellular', details: { cellularGeneration: '4g' } }, false],
++    [{ type: 'cellular', details: { cellularGeneration: null } }, false],
++    [{ type: 'wifi', details: null }, false],
++    [{ type: null }, false],
++  ])('%j → %s', (etat, lent) => {
++    expect(isSlowNetwork(etat)).toBe(lent);
++  });
++});
++
++describe('F0.9 — le bandeau (RE-3, RE-4)', () => {
++  const base = { actif: false, horsLigne: false, lent: true, tuJusquA: null, maintenant: 1_000 };
++
++  it('réseau lent, mode inactif, jamais tu : visible', () => {
++    expect(bannerVisible(base)).toBe(true);
++  });
++
++  it('mode actif, hors ligne ou réseau rapide : caché', () => {
++    expect(bannerVisible({ ...base, actif: true })).toBe(false);
++    expect(bannerVisible({ ...base, horsLigne: true })).toBe(false);
++    expect(bannerVisible({ ...base, lent: false })).toBe(false);
++  });
++
++  it('tu 24 h, puis de retour', () => {
++    const tu = base.maintenant + DATA_SAVER_BANNER_SILENCE_MS;
++    expect(bannerVisible({ ...base, tuJusquA: tu })).toBe(false);
++    expect(bannerVisible({ ...base, tuJusquA: tu, maintenant: tu })).toBe(true);
++  });
++});
++
++describe('F0.9 — copie sur le compte (RE-6)', () => {
++  it('rien sans compte ; à envoyer tant que la dernière copie n’est pas celle-ci', () => {
++    expect(needsSync(null, true, null)).toBe(false);
++    expect(needsSync('a@jp.mg', true, null)).toBe(true);
++    expect(needsSync('a@jp.mg', true, syncStamp('a@jp.mg', true))).toBe(false);
++    expect(needsSync('a@jp.mg', false, syncStamp('a@jp.mg', true))).toBe(true);
++  });
++
++  it('une copie faite pour un compte ne vaut pas pour un autre (téléphone prêté)', () => {
++    expect(needsSync('b@jp.mg', true, syncStamp('a@jp.mg', true))).toBe(true);
++  });
++
++  it('PUT /moi/economie-donnees', async () => {
++    const appels: { url: string; method: string | undefined; body: unknown }[] = [];
++    const f = (async (url: string, init?: RequestInit) => {
++      appels.push({ url, method: init?.method, body: JSON.parse(String(init?.body)) });
++      return { ok: true, status: 200, json: async () => ({ actif: true }) } as Response;
++    }) as unknown as typeof fetch;
++    expect(await new DataSaverClient({ base: '', fetch: f }).save(true)).toEqual({ actif: true });
++    expect(appels[0]).toEqual({
++      url: '/moi/economie-donnees',
++      method: 'PUT',
++      body: { actif: true },
++    });
++  });
++});
++
++describe('F0.9 — les libellés', () => {
++  it('mêmes clés, rien de vide', () => {
++    const [mg, fr] = [DATA_SAVER_LABELS.mg, DATA_SAVER_LABELS.fr] as unknown as Record<
++      string,
++      string
++    >[];
++    expect(Object.keys(mg!).sort()).toEqual(Object.keys(fr!).sort());
++    for (const k of Object.keys(fr!)) expect(mg![k]!.trim(), k).not.toBe('');
++  });
++
++  it.each([
++    'dataSaverTitle',
++    'dataSaverBannerActivate',
++    'dataSaverBannerDone',
++    'dataSaverBannerChange',
++    'dataSaverBannerDismissA11y',
++  ] as const)('%s tient dans 1,3 × le français', (k) => {
++    expect(DATA_SAVER_LABELS.mg[k].length / DATA_SAVER_LABELS.fr[k].length).toBeLessThanOrEqual(
++      1.3,
++    );
++  });
++});
+diff --git a/packages/identite/src/data-saver.ts b/packages/identite/src/data-saver.ts
+new file mode 100644
+index 0000000..1b07f53
+--- /dev/null
++++ b/packages/identite/src/data-saver.ts
+@@ -0,0 +1,78 @@
++/**
++ * L'économie de données — F0.9, sans écran
++ *
++ * Trois décisions pures et un client :
++ *   · `isSlowNetwork` — le réseau est-il lent (RE-5) ;
++ *   · `bannerVisible` — le bandeau « Connexion lente » doit-il se montrer
++ *     (RE-3, RE-4) ;
++ *   · `syncStamp` / `needsSync` — faut-il (re)copier la valeur sur le compte
++ *     (RE-6) ;
++ *   · `DataSaverClient.save` — `PUT /moi/economie-donnees`.
++ */
++import { settings } from '@jp/contracts';
++
++import { createCaller, type ClientOptions } from './http.js';
++
++/** La part de l'état NetInfo dont dépend la décision. */
++export interface NetworkDetails {
++  readonly type?: string | null;
++  readonly details?: { readonly cellularGeneration?: string | null } | null;
++}
++
++/**
++ * Lent = cellulaire `2g` ou `3g` (RE-5).
++ *
++ * Pas de mesure de débit : elle dépenserait les données qu'on cherche à
++ * économiser. Le Wi-Fi n'est jamais « lent » par cette règle — un Wi-Fi saturé
++ * ne se voit pas sans mesurer, et le déclarer lent par défaut ferait apparaître
++ * le bandeau chez tout le monde.
++ */
++export function isSlowNetwork(etat: NetworkDetails): boolean {
++  if (etat.type !== 'cellular') return false;
++  const g = etat.details?.cellularGeneration;
++  return g === '2g' || g === '3g';
++}
++
++/** La croix fait taire le bandeau 24 heures, pas pour toujours (RE-4). */
++export const DATA_SAVER_BANNER_SILENCE_MS = 24 * 60 * 60 * 1000;
++
++export function bannerVisible(p: {
++  readonly actif: boolean;
++  readonly horsLigne: boolean;
++  readonly lent: boolean;
++  /** Échéance du silence posé par la croix, en ms — `null` si jamais tu. */
++  readonly tuJusquA: number | null;
++  readonly maintenant: number;
++}): boolean {
++  if (p.actif || p.horsLigne || !p.lent) return false;
++  return p.tuJusquA === null || p.maintenant >= p.tuJusquA;
++}
++
++/**
++ * La marque de la dernière copie réussie : le compte ET la valeur. Liée au
++ * compte : sur un téléphone passé d'une personne à une autre, la copie faite
++ * pour la première ne dispense pas de copier pour la seconde.
++ */
++export function syncStamp(compte: string, actif: boolean): string {
++  return `${compte}:${actif ? '1' : '0'}`;
++}
++
++/** Faut-il envoyer ? Oui si la dernière copie réussie n'est pas celle-ci. */
++export function needsSync(compte: string | null, actif: boolean, derniere: string | null): boolean {
++  if (compte === null) return false;
++  return derniere !== syncStamp(compte, actif);
++}
++
++export class DataSaverClient {
++  private readonly call: ReturnType<typeof createCaller>;
++
++  constructor(options: ClientOptions) {
++    this.call = createCaller(options);
++  }
++
++  async save(actif: boolean): Promise<settings.DataSaverResponse> {
++    return settings.DataSaverResponseSchema.parse(
++      await this.call('PUT', settings.PATHS.economie, { actif }),
++    );
++  }
++}
+diff --git a/packages/identite/src/index.ts b/packages/identite/src/index.ts
+index d134f3a..1118845 100644
+--- a/packages/identite/src/index.ts
++++ b/packages/identite/src/index.ts
+@@ -62,3 +62,7 @@ export * from './profile-hook.js';
+ /** F0.8 — le choix de langue : la décision au lancement, l'envoi au compte. */
+ export * from './language-labels.js';
+ export * from './language.js';
++
++/** F0.9 — l'économie de données : réseau lent, bandeau, copie sur le compte. */
++export * from './data-saver-labels.js';
++export * from './data-saver.js';
+diff --git a/packages/ui/src/data-saver.ts b/packages/ui/src/data-saver.ts
+new file mode 100644
+index 0000000..b1fda9d
+--- /dev/null
++++ b/packages/ui/src/data-saver.ts
+@@ -0,0 +1,38 @@
++/**
++ * Ce que le mode économie de données change — F0.9, CDC §10.2
++ *
++ * **Une seule règle, pure.** Toute image de liste, tout lecteur vidéo, tout
++ * préchargeur la lit ; aucun ne réinvente sa réponse *(spec F0.9 §2)*. Le
++ * lecteur et le fil n'existent pas encore (EP02, EP14) : la règle est livrée et
++ * testée d'abord, pour qu'ils naissent en la lisant.
++ *
++ * RE-1 : même en mode normal, une liste n'affiche jamais une image pleine
++ * résolution — ce qui change ici, c'est seulement la VIGNETTE
++ * (`progressiveImage`).
++ */
++export interface DataSaverPolicy {
++  /** Montrer le placeholder basse définition, et la pleine résolution au toucher seulement. */
++  readonly listImages: 'placeholder' | 'thumbnail';
++  readonly videoQuality: 'low' | 'auto';
++  readonly autoplay: boolean;
++  /** Contenus du fil préchargés à l'avance. */
++  readonly prefetchCount: number;
++}
++
++const NORMAL: DataSaverPolicy = {
++  listImages: 'thumbnail',
++  videoQuality: 'auto',
++  autoplay: true,
++  prefetchCount: 3,
++};
++
++const ECONOMIE: DataSaverPolicy = {
++  listImages: 'placeholder',
++  videoQuality: 'low',
++  autoplay: false,
++  prefetchCount: 1,
++};
++
++export function dataSaverPolicy(actif: boolean): DataSaverPolicy {
++  return actif ? ECONOMIE : NORMAL;
++}
+diff --git a/packages/ui/src/index.test.ts b/packages/ui/src/index.test.ts
+index 444857c..1ece9a6 100644
+--- a/packages/ui/src/index.test.ts
++++ b/packages/ui/src/index.test.ts
+@@ -34,6 +34,7 @@ import {
+   universePill,
+   SWATCHES,
+   SWATCH_OUTLINE,
++  dataSaverPolicy,
+ } from './index.js';
+ 
+ describe('S7.1 — les jetons, vérifiés par test et non par relecture', () => {
+@@ -312,3 +313,26 @@ describe('F0.5 — les échantillons de couleur', () => {
+     expect(new Set(valeurs).size).toBe(12);
+   });
+ });
++
++describe('F0.9 — dataSaverPolicy', () => {
++  it('en économie : placeholder, vidéo basse, pas de lecture auto, un seul préchargement', () => {
++    expect(dataSaverPolicy(true)).toEqual({
++      listImages: 'placeholder',
++      videoQuality: 'low',
++      autoplay: false,
++      prefetchCount: 1,
++    });
++  });
++
++  it('en normal : vignette, jamais la pleine résolution dans une liste (RE-1)', () => {
++    const p = dataSaverPolicy(false);
++    expect(p.listImages).toBe('thumbnail');
++    expect(p.autoplay).toBe(true);
++    expect(p.prefetchCount).toBeGreaterThan(1);
++  });
++
++  it('la règle d’image concorde avec progressiveImage', () => {
++    const img = progressiveImage({ url: 'u', placeholder: 'p', dataSaver: true });
++    expect(dataSaverPolicy(true).listImages === 'placeholder').toBe(img.show === 'p');
++  });
++});
+diff --git a/packages/ui/src/index.ts b/packages/ui/src/index.ts
+index 2cd8532..5280bee 100644
+--- a/packages/ui/src/index.ts
++++ b/packages/ui/src/index.ts
+@@ -15,3 +15,4 @@ export * from './primitives.js';
+ export * from './universes.js';
+ export * from './verified-badge.js';
+ export * from './swatches.js';
++export * from './data-saver.js';
+-- 
+2.43.0
+

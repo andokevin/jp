@@ -1,0 +1,556 @@
+From a84a7930a12abf2b799cc55091fe41fc328cd0df Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 20:42:34 +0300
+Subject: [PATCH 2/6] =?UTF-8?q?chore(squelette):=20F1.19=20=E2=80=94=20con?=
+ =?UTF-8?q?trat=20du=20tableau=20de=20bord,=20rendu=20d'aper=C3=A7u=20?=
+ =?UTF-8?q?=C3=A9chapp=C3=A9=20(#88)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- contrat dashboard : les cinq origines, la part hors direct en pour
+  mille — null sans chiffre (écarté : 0 ‰, qui dirait « rien hors direct »
+  quand il n'y a rien du tout) ;
+- contrat share, pur : pages partageables, liens publics, locales Open
+  Graph, balises et page d'aperçu, TOUT texte échappé (un nom saisi par une
+  vendeuse ne s'exécute pas), image https seulement, description résumée ;
+  apps/web le réexporte au lieu de garder sa copie (écarté : un rendu dans
+  l'API, qui aurait doublé celui d'apps/web — et apps/web déclarait
+  /v/:slug quand le mobile partage /b/) ;
+- tableau-de-bord.ts : signature, statuts « vendus » (payés ou au-delà).
+
+Closes #88
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/squelette-vitrine-catalogue.md     |   9 ++
+ .../src/modules/catalogue/tableau-de-bord.ts  |  26 ++++
+ apps/mobile/src/features/vitrine/vue.ts       |   7 +-
+ apps/web/src/index.test.ts                    |   4 +-
+ apps/web/src/index.ts                         |  70 ++--------
+ docs/specs/F1.19-vitrine-catalogue-dabord.md  |   9 ++
+ packages/contracts/src/dashboard.test.ts      |  43 ++++++
+ packages/contracts/src/dashboard.ts           |  57 ++++++++
+ packages/contracts/src/index.ts               |   2 +
+ packages/contracts/src/share.test.ts          |  59 +++++++++
+ packages/contracts/src/share.ts               | 123 ++++++++++++++++++
+ 11 files changed, 341 insertions(+), 68 deletions(-)
+ create mode 100644 .changeset/squelette-vitrine-catalogue.md
+ create mode 100644 apps/api/src/modules/catalogue/tableau-de-bord.ts
+ create mode 100644 packages/contracts/src/dashboard.test.ts
+ create mode 100644 packages/contracts/src/dashboard.ts
+ create mode 100644 packages/contracts/src/share.test.ts
+ create mode 100644 packages/contracts/src/share.ts
+
+diff --git a/.changeset/squelette-vitrine-catalogue.md b/.changeset/squelette-vitrine-catalogue.md
+new file mode 100644
+index 0000000..067371d
+--- /dev/null
++++ b/.changeset/squelette-vitrine-catalogue.md
+@@ -0,0 +1,9 @@
++---
++'@jp/contracts': minor
++'@jp/api': minor
++---
++
++# F1.19 — squelette
++
++Issue #88. Contrat `dashboard`, rendu d'aperçu de lien échappé, signature
++du tableau de bord.
+diff --git a/apps/api/src/modules/catalogue/tableau-de-bord.ts b/apps/api/src/modules/catalogue/tableau-de-bord.ts
+new file mode 100644
+index 0000000..0ba6942
+--- /dev/null
++++ b/apps/api/src/modules/catalogue/tableau-de-bord.ts
+@@ -0,0 +1,26 @@
++/**
++ * Catalogue — le tableau de bord de la propriétaire (F1.19, RC-4, D2, D3)
++ *
++ * Le chiffre des 30 derniers jours par origine, calculé à la lecture.
++ */
++import type { dashboard as contrat } from '@jp/contracts';
++import type { PrismaClient } from '../../genere/prisma/client.js';
++
++/** RC-4 — les statuts qui comptent comme vendus : payés ou au-delà. */
++export const STATUTS_VENDUS = [
++  'paid',
++  'awaiting_threshold',
++  'preparing',
++  'shipped',
++  'delivered',
++  'confirmed',
++] as const;
++
++export async function lire(
++  db: PrismaClient,
++  shopId: string,
++  maintenant?: Date,
++): Promise<contrat.TableauDeBord> {
++  void [db, shopId, maintenant];
++  throw new Error('F1.19 — à écrire (#91)');
++}
+diff --git a/apps/mobile/src/features/vitrine/vue.ts b/apps/mobile/src/features/vitrine/vue.ts
+index f93cb82..0f1692b 100644
+--- a/apps/mobile/src/features/vitrine/vue.ts
++++ b/apps/mobile/src/features/vitrine/vue.ts
+@@ -2,14 +2,13 @@
+  * F1.11 — la vitrine vue de l'écran : ce qui se calcule sans React, éprouvé
+  * à part (`vitrine.test.ts`).
+  */
+-import { storefront } from '@jp/contracts';
++import { share, storefront } from '@jp/contracts';
+ import { formatBare, ariary } from '@jp/money';
+ 
+ import type { LibellesVitrine } from './libelles.js';
+ 
+-/** Le lien public d'une vitrine, celui qu'on partage (design §5). */
+-export const BASE_PUBLIQUE = 'https://jp.mg';
+-export const lienVitrine = (slug: string) => `${BASE_PUBLIQUE}/b/${encodeURIComponent(slug)}`;
++/** Le lien public d'une vitrine, celui qu'on partage (design §5) — le contrat en décide. */
++export const lienVitrine = share.lienVitrine;
+ 
+ /** « 1 240 » : le groupement des milliers, comme les prix. */
+ export const nombre = (n: number) => formatBare(ariary(n));
+diff --git a/apps/web/src/index.test.ts b/apps/web/src/index.test.ts
+index 65070f9..59fcdb8 100644
+--- a/apps/web/src/index.test.ts
++++ b/apps/web/src/index.test.ts
+@@ -11,7 +11,7 @@ const base = {
+   titre: 'Boutique Miora',
+   description: 'Robes et accessoires à Antananarivo',
+   image: 'https://jp.mg/i/miora.jpg',
+-  url: 'https://jp.mg/v/miora',
++  url: 'https://jp.mg/b/miora',
+   type: 'website',
+   langue: 'fr',
+ } as const;
+@@ -46,7 +46,7 @@ describe('métadonnées d’aperçu', () => {
+   it('couvre les cinq pages partageables', () => {
+     expect(PAGES_PARTAGEABLES).toHaveLength(5);
+     const chemins = PAGES_PARTAGEABLES.map((p) => p.chemin);
+-    expect(chemins).toContain('/v/:slug');
++    expect(chemins).toContain('/b/:slug');
+     expect(chemins).toContain('/cadeau/:jeton');
+   });
+ });
+diff --git a/apps/web/src/index.ts b/apps/web/src/index.ts
+index d8139da..881a1c1 100644
+--- a/apps/web/src/index.ts
++++ b/apps/web/src/index.ts
+@@ -31,71 +31,17 @@
+  * partageables restent cinq — l'authentification n'en est pas une, elle ne
+  * s'envoie pas dans une conversation.
+  */
++import { share } from '@jp/contracts';
+ import { DEFAULT_LANGUAGE, type Language } from '@jp/i18n';
+ 
+ /**
+- * La locale Open Graph de chaque langue.
+- *
+- * **Une table, pas un ternaire.** Un `langue === 'fr' ? 'fr_MG' : 'en_US'`
+- * envoie silencieusement toute langue ajoutée plus tard vers l'anglais — et
+- * comme il compile, personne ne le voit. Ici, une langue de plus dans
+- * `@jp/i18n` casse le typage jusqu'à ce qu'on ait décidé de sa locale.
+- */
+-const LOCALES: Record<Language, string> = {
+-  en: 'en_US',
+-  fr: 'fr_MG',
+-  mg: 'mg_MG',
+-};
+-
+-export const PAGES_PARTAGEABLES = [
+-  { chemin: '/v/:slug', quoi: 'vitrine vendeur', issue: 'F1.11' },
+-  { chemin: '/a/:id', quoi: 'fiche article', issue: 'F1.1' },
+-  { chemin: '/cadeau/:jeton', quoi: 'page cadeau', issue: 'F16.1' },
+-  { chemin: '/e/:slug', quoi: 'page événement', issue: 'F20.4' },
+-  { chemin: '/replay/:id', quoi: 'replay de direct', issue: 'F2.12' },
+-] as const;
+-
+-/**
+- * Les métadonnées d'aperçu de lien — S9.2.
+- *
+- * Facebook, WhatsApp et Messenger lisent `og:*`. Sans elles, un lien partagé
+- * n'affiche qu'une URL nue, et personne ne clique.
++ * Revue F1.19 — les pages partageables, la locale et le rendu des balises
++ * vivent dans `@jp/contracts/share.ts` : l'API rend l'aperçu aujourd'hui,
++ * ce paquet le rendra quand il aura son serveur — une seule vérité. La
++ * vitrine est `/b/:slug` (celle que le mobile partage), plus `/v/`.
+  */
+-export interface Apercu {
+-  readonly titre: string;
+-  readonly description: string;
+-  readonly image: string;
+-  readonly url: string;
+-  readonly type: 'website' | 'product' | 'video.other';
+-  readonly langue: Language;
+-}
+-
+-/**
+- * Rend les balises. **Échappe systématiquement** : un nom de boutique
+- * contenant un guillemet casserait la page, et pourrait y injecter du
+- * balisage.
+- */
+-export function balisesApercu(a: Apercu): string {
+-  const e = (s: string) =>
+-    s
+-      .replaceAll('&', '&amp;')
+-      .replaceAll('<', '&lt;')
+-      .replaceAll('>', '&gt;')
+-      .replaceAll('"', '&quot;');
+-
+-  return [
+-    `<title>${e(a.titre)}</title>`,
+-    `<meta name="description" content="${e(a.description)}">`,
+-    `<meta property="og:title" content="${e(a.titre)}">`,
+-    `<meta property="og:description" content="${e(a.description)}">`,
+-    `<meta property="og:image" content="${e(a.image)}">`,
+-    `<meta property="og:url" content="${e(a.url)}">`,
+-    `<meta property="og:type" content="${a.type}">`,
+-    `<meta property="og:locale" content="${LOCALES[a.langue]}">`,
+-    // Twitter/X lit ses propres balises, mais retombe sur og:* si `card` est
+-    // présent. Une ligne pour couvrir un réseau de plus.
+-    `<meta name="twitter:card" content="summary_large_image">`,
+-  ].join('\n');
+-}
++export const PAGES_PARTAGEABLES = share.PAGES_PARTAGEABLES;
++export type Apercu = share.Apercu;
++export const balisesApercu = share.balisesApercu;
+ 
+ export const LANGUE_DEFAUT: Language = DEFAULT_LANGUAGE;
+diff --git a/docs/specs/F1.19-vitrine-catalogue-dabord.md b/docs/specs/F1.19-vitrine-catalogue-dabord.md
+index 3c80675..b027c43 100644
+--- a/docs/specs/F1.19-vitrine-catalogue-dabord.md
++++ b/docs/specs/F1.19-vitrine-catalogue-dabord.md
+@@ -102,3 +102,12 @@ partHorsDirect(origines) → pour mille | null
+ | part hors direct | 0 vente : `null` ; sinon pour mille |
+ | tableau de bord | propriétaire seulement ; sans boutique : `BOUTIQUE_ABSENTE` |
+ | aperçu | balises OG, texte échappé (`<script>` dans un nom), 404 pour une boutique supprimée ou un brouillon |
++
++## 6. Livré
++
++**Squelette (#88).** Contrat `dashboard` (`SALE_ORIGINS`,
++`TableauDeBordSchema`, `partHorsDirect` — `null` sans chiffre —,
++`completerOrigines`) : `dashboard.test.ts` (2). `catalogue/apercu.ts`,
++pur et éprouvé dès ici (`echapper`, `resume`, `rendreApercu`) :
++`test/apercu.test.ts` (3). `catalogue/tableau-de-bord.ts` (`lire`,
++`STATUTS_VENDUS`) : signature.
+diff --git a/packages/contracts/src/dashboard.test.ts b/packages/contracts/src/dashboard.test.ts
+new file mode 100644
+index 0000000..9317a39
+--- /dev/null
++++ b/packages/contracts/src/dashboard.test.ts
+@@ -0,0 +1,43 @@
++/** F1.19 — le chiffre par origine (RC-4) */
++import { describe, expect, it } from 'vitest';
++
++import {
++  completerOrigines,
++  partHorsDirect,
++  SALE_ORIGINS,
++  TableauDeBordSchema,
++} from './dashboard.js';
++
++describe('F1.19 — part hors direct', () => {
++  it('pour mille, arrondi ; null sans chiffre', () => {
++    expect(partHorsDirect([])).toBeNull();
++    expect(
++      partHorsDirect([
++        { origin: 'direct', orders: 1, revenueAriary: 30_000 },
++        { origin: 'catalogue', orders: 2, revenueAriary: 70_000 },
++      ]),
++    ).toBe(700);
++    expect(partHorsDirect([{ origin: 'direct', orders: 1, revenueAriary: 1 }])).toBe(0);
++    expect(
++      partHorsDirect([
++        { origin: 'direct', orders: 1, revenueAriary: 2 },
++        { origin: 'clip', orders: 1, revenueAriary: 1 },
++      ]),
++    ).toBe(333);
++  });
++
++  it('toutes les origines, à zéro si absentes, dans l’ordre', () => {
++    const c = completerOrigines([{ origin: 'event', orders: 1, revenueAriary: 5 }]);
++    expect(c.map((o) => o.origin)).toEqual([...SALE_ORIGINS]);
++    expect(c[4]).toEqual({ origin: 'event', orders: 1, revenueAriary: 5 });
++    expect(c[0]).toEqual({ origin: 'direct', orders: 0, revenueAriary: 0 });
++    expect(
++      TableauDeBordSchema.safeParse({
++        periodeJours: 30,
++        origines: c,
++        total: { orders: 1, revenueAriary: 5 },
++        partHorsDirectPourMille: 1000,
++      }).success,
++    ).toBe(true);
++  });
++});
+diff --git a/packages/contracts/src/dashboard.ts b/packages/contracts/src/dashboard.ts
+new file mode 100644
+index 0000000..ab0e5d5
+--- /dev/null
++++ b/packages/contracts/src/dashboard.ts
+@@ -0,0 +1,57 @@
++/**
++ * Contrat — le tableau de bord de la boutique (F1.19, RC-4, R-H2)
++ *
++ * Spec : docs/specs/F1.19-vitrine-catalogue-dabord.md. **La mesure qui
++ * compte** : la part du chiffre réalisée hors direct. Si elle reste
++ * marginale, « vendre 24 h/24 » est décoratif.
++ */
++import { z } from 'zod';
++
++/** Les origines d'une vente (`sale_origin` en base), dans l'ordre d'affichage. */
++export const SALE_ORIGINS = ['direct', 'catalogue', 'clip', 'story', 'event'] as const;
++export type SaleOrigin = (typeof SALE_ORIGINS)[number];
++
++/** RC-4 — la période du tableau de bord. */
++export const PERIODE_JOURS = 30;
++
++export const OrigineChiffreSchema = z.object({
++  origin: z.enum(SALE_ORIGINS),
++  orders: z.number().int().min(0),
++  revenueAriary: z.number().int().min(0),
++});
++export type OrigineChiffre = z.infer<typeof OrigineChiffreSchema>;
++
++export const TableauDeBordSchema = z.object({
++  periodeJours: z.number().int().positive(),
++  /** Toutes les origines, même à zéro, dans l'ordre de `SALE_ORIGINS`. */
++  origines: z.array(OrigineChiffreSchema).length(SALE_ORIGINS.length),
++  total: z.object({
++    orders: z.number().int().min(0),
++    revenueAriary: z.number().int().min(0),
++  }),
++  /** Pour mille du chiffre ; `null` sans aucune vente sur la période. */
++  partHorsDirectPourMille: z.number().int().min(0).max(1000).nullable(),
++});
++export type TableauDeBord = z.infer<typeof TableauDeBordSchema>;
++
++/**
++ * RC-4 — la part hors direct, en pour mille, arrondie à l'entier le plus
++ * proche. `null` sans chiffre : 0 ‰ dirait « rien hors direct », ce qui est
++ * faux quand il n'y a rien du tout.
++ */
++export function partHorsDirect(origines: readonly OrigineChiffre[]): number | null {
++  const total = origines.reduce((s, o) => s + o.revenueAriary, 0);
++  if (total === 0) return null;
++  const hors = origines
++    .filter((o) => o.origin !== 'direct')
++    .reduce((s, o) => s + o.revenueAriary, 0);
++  return Math.round((hors * 1000) / total);
++}
++
++/** Complète les origines absentes à zéro, dans l'ordre du contrat. */
++export function completerOrigines(lues: readonly OrigineChiffre[]): readonly OrigineChiffre[] {
++  const par = new Map(lues.map((o) => [o.origin, o]));
++  return SALE_ORIGINS.map((origin) => par.get(origin) ?? { origin, orders: 0, revenueAriary: 0 });
++}
++
++export const PATHS = { tableauDeBord: '/boutique/tableau-de-bord' } as const;
+diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
+index 50380d1..ee9c844 100644
+--- a/packages/contracts/src/index.ts
++++ b/packages/contracts/src/index.ts
+@@ -51,3 +51,5 @@ export * as category from './category.js';
+ export * as reservation from './reservation.js';
+ export * as storefront from './storefront.js';
+ export * as measure from './measure.js';
++export * as dashboard from './dashboard.js';
++export * as share from './share.js';
+diff --git a/packages/contracts/src/share.test.ts b/packages/contracts/src/share.test.ts
+new file mode 100644
+index 0000000..bf078ce
+--- /dev/null
++++ b/packages/contracts/src/share.test.ts
+@@ -0,0 +1,59 @@
++/** S9.2, F1.19 (RC-5) — le partage : liens et aperçu de lien */
++import { describe, expect, it } from 'vitest';
++
++import {
++  balisesApercu,
++  echapper,
++  imageSure,
++  lienVitrine,
++  pageApercu,
++  PAGES_PARTAGEABLES,
++  resume,
++} from './share.js';
++
++const A = {
++  titre: 'Miora Boutique',
++  description: 'Robes de Tana',
++  url: 'https://jp.mg/b/miora',
++  image: 'https://m.jp.mg/logo.webp',
++  type: 'website',
++  langue: 'fr',
++  lienApplication: 'jp://b/miora',
++  libelleOuvrir: 'Ouvrir dans JP',
++} as const;
++
++describe('partage — liens', () => {
++  it('une seule adresse de vitrine : /b/<slug>, déclarée et partagée', () => {
++    expect(lienVitrine('miora boutique')).toBe('https://jp.mg/b/miora%20boutique');
++    expect(PAGES_PARTAGEABLES.map((p) => p.chemin)).toContain('/b/:slug');
++    expect(PAGES_PARTAGEABLES).toHaveLength(5);
++  });
++});
++
++describe('partage — aperçu', () => {
++  it('balises Open Graph et locale selon la langue', () => {
++    const h = pageApercu(A);
++    expect(h).toContain('<meta property="og:title" content="Miora Boutique">');
++    expect(h).toContain('<meta property="og:image" content="https://m.jp.mg/logo.webp">');
++    expect(h).toContain('fr_MG');
++    expect(balisesApercu({ ...A, langue: 'mg' })).toContain('mg_MG');
++    expect(h).toContain('href="jp://b/miora"');
++  });
++
++  it('un nom piégé est échappé partout', () => {
++    const h = pageApercu({ ...A, titre: '<script>alert(1)</script>"x' });
++    expect(h).not.toContain('<script>');
++    expect(h).toContain('&lt;script&gt;alert(1)&lt;/script&gt;&quot;x');
++    expect(echapper(`a&b'"`)).toBe('a&amp;b&#39;&quot;');
++  });
++
++  it('image : https bien formée seulement ; description résumée', () => {
++    expect(imageSure('javascript:alert(1)')).toBeNull();
++    expect(imageSure('http://m.jp.mg/x.jpg')).toBeNull();
++    expect(imageSure('pas une url')).toBeNull();
++    expect(pageApercu({ ...A, image: 'javascript:x' })).not.toContain('og:image');
++    expect(resume('  ', 'repli')).toBe('repli');
++    expect(resume('a  b\n c', 'x')).toBe('a b c');
++    expect(resume('x'.repeat(300), '')).toHaveLength(200);
++  });
++});
+diff --git a/packages/contracts/src/share.ts b/packages/contracts/src/share.ts
+new file mode 100644
+index 0000000..0b316a8
+--- /dev/null
++++ b/packages/contracts/src/share.ts
+@@ -0,0 +1,123 @@
++/**
++ * Contrat — le partage : adresses publiques et aperçu de lien (S9.2, F1.19 RC-5)
++ *
++ * **Une seule vérité** (revue F1.19) : l'API, qui rend l'aperçu tant que le
++ * site public n'a pas de serveur, et `apps/web`, qui le rendra ensuite,
++ * lisent ces fonctions ; le mobile y prend les liens qu'il partage. Avant,
++ * `apps/web` déclarait `/v/:slug` pendant que le mobile partageait `/b/`.
++ *
++ * **Tout texte est échappé** : un nom de boutique ou d'article est saisi par
++ * une vendeuse ; sans échappement, `<script>` dans un nom serait exécuté par
++ * le navigateur qui ouvre le lien.
++ */
++import type { Language } from '@jp/i18n';
++
++/** L'adresse publique ; les liens partagés y pointent. */
++export const BASE_PUBLIQUE = 'https://jp.mg';
++
++/** Les cinq pages partageables — les seules qu'`apps/web` portera. */
++export const PAGES_PARTAGEABLES = [
++  { chemin: '/b/:slug', quoi: 'vitrine vendeur', issue: 'F1.11' },
++  { chemin: '/a/:id', quoi: 'fiche article', issue: 'F1.1' },
++  { chemin: '/cadeau/:jeton', quoi: 'page cadeau', issue: 'F16.1' },
++  { chemin: '/e/:slug', quoi: 'page événement', issue: 'F20.4' },
++  { chemin: '/replay/:id', quoi: 'replay de direct', issue: 'F2.12' },
++] as const;
++
++export const lienVitrine = (slug: string) => `${BASE_PUBLIQUE}/b/${encodeURIComponent(slug)}`;
++export const lienArticle = (id: string) => `${BASE_PUBLIQUE}/a/${encodeURIComponent(id)}`;
++
++/**
++ * La locale Open Graph de chaque langue. **Une table, pas un ternaire** : une
++ * langue ajoutée à `@jp/i18n` casse le typage jusqu'à ce qu'on ait décidé de
++ * sa locale.
++ */
++export const LOCALES_OG: Record<Language, string> = {
++  en: 'en_US',
++  fr: 'fr_MG',
++  mg: 'mg_MG',
++};
++
++/** Échappe les cinq caractères qui ont un sens en HTML. */
++export function echapper(texte: string): string {
++  return texte
++    .replaceAll('&', '&amp;')
++    .replaceAll('<', '&lt;')
++    .replaceAll('>', '&gt;')
++    .replaceAll('"', '&quot;')
++    .replaceAll("'", '&#39;');
++}
++
++/** La description d'une carte d'aperçu : 200 caractères au plus, espaces réduits. */
++export const DESCRIPTION_MAX = 200;
++export function resume(texte: string | null, repli: string): string {
++  const t = (texte ?? '').replace(/\s+/g, ' ').trim();
++  if (!t) return repli;
++  return t.length <= DESCRIPTION_MAX ? t : `${t.slice(0, DESCRIPTION_MAX - 1).trimEnd()}…`;
++}
++
++/** Une image affichable dans l'aperçu : `https` bien formée seulement. */
++export function imageSure(u: string | null | undefined): string | null {
++  if (!u) return null;
++  try {
++    return new URL(u).protocol === 'https:' ? u : null;
++  } catch {
++    return null;
++  }
++}
++
++export interface Apercu {
++  readonly titre: string;
++  readonly description: string;
++  readonly image: string | null;
++  readonly url: string;
++  readonly type: 'website' | 'product' | 'video.other';
++  readonly langue: Language;
++}
++
++/** Les balises que Facebook, WhatsApp et Messenger lisent. */
++export function balisesApercu(a: Apercu): string {
++  const e = echapper;
++  const image = imageSure(a.image);
++  return [
++    `<title>${e(a.titre)}</title>`,
++    `<meta name="description" content="${e(a.description)}">`,
++    `<meta property="og:site_name" content="JP">`,
++    `<meta property="og:title" content="${e(a.titre)}">`,
++    `<meta property="og:description" content="${e(a.description)}">`,
++    ...(image ? [`<meta property="og:image" content="${e(image)}">`] : []),
++    `<meta property="og:url" content="${e(a.url)}">`,
++    `<meta property="og:type" content="${a.type}">`,
++    `<meta property="og:locale" content="${LOCALES_OG[a.langue]}">`,
++    // Twitter/X retombe sur og:* si `card` est présent.
++    `<meta name="twitter:card" content="summary_large_image">`,
++    `<link rel="canonical" href="${e(a.url)}">`,
++  ].join('\n');
++}
++
++/**
++ * La page entière (F1.19 D4) : les balises, et de quoi ouvrir l'application
++ * pour la personne qui a cliqué.
++ */
++export function pageApercu(
++  a: Apercu & { readonly lienApplication: string; readonly libelleOuvrir: string },
++): string {
++  const e = echapper;
++  const image = imageSure(a.image);
++  return [
++    '<!doctype html>',
++    `<html lang="${e(a.langue)}">`,
++    '<head>',
++    '<meta charset="utf-8">',
++    '<meta name="viewport" content="width=device-width, initial-scale=1">',
++    balisesApercu(a),
++    '</head>',
++    '<body style="font-family:system-ui,sans-serif;margin:0;padding:24px;max-width:480px">',
++    ...(image ? [`<img src="${e(image)}" alt="" style="width:100%;border-radius:12px">`] : []),
++    `<h1 style="font-size:22px">${e(a.titre)}</h1>`,
++    `<p>${e(a.description)}</p>`,
++    `<p><a href="${e(a.lienApplication)}" style="display:inline-block;padding:14px 20px;background:#111;color:#fff;border-radius:999px;text-decoration:none">${e(a.libelleOuvrir)}</a></p>`,
++    '</body>',
++    '</html>',
++  ].join('\n');
++}
+-- 
+2.43.0
+

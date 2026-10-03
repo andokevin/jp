@@ -1,0 +1,1123 @@
+From 2e945da7cc8a46bbed307e880708b47728142b53 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 20:25:25 +0300
+Subject: [PATCH 6/6] =?UTF-8?q?feat(mobile):=20F1.18=20=E2=80=94=20=C3=A9t?=
+ =?UTF-8?q?at,=20mesures=20dessin=C3=A9es,=20comparaison=20au=20profil=20s?=
+ =?UTF-8?q?ur=20l'appareil=20(#86)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- vendeuse : quatre cartes d'état ; mesures du gabarit de la catégorie
+  avec dessin au trait numéroté ; valeur hors bornes signalée à la frappe
+  et « Enregistrer » éteint, avec la fonction du serveur ; seuls les
+  points du gabarit partent (une valeur restée d'une autre catégorie ne
+  part pas) ; avertissement sous 3 photos ; interrupteur « achetable
+  depuis la fiche » ;
+- acheteuse : état, bloc « Mesures » fermé par défaut avec bande de
+  comparaison calculée sur l'appareil (écarté : l'envoyer au serveur, la
+  fiche est en cache partagé) ; puce « Mesuré » dans la grille.
+
+Revue : mesures envoyées seulement si elles changent (écarté : les
+renvoyer à chaque enregistrement, un changement de catégorie les effaçait
+en silence) ; points perdus signalés ; « tour de » dans les libellés et
+aide pour une mesure à plat.
+
+Closes #86
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/frontend-fiche-enrichie.md         |   9 +
+ apps/mobile/app/article/[id].tsx              |   1 +
+ .../src/features/achat/hooks/useAchatFiche.ts |  17 +-
+ .../catalogue/composants/SaisieMesures.tsx    | 186 ++++++++++++++++++
+ .../composants/SelecteurEtatVetement.tsx      |  70 +++++++
+ .../catalogue/ecrans/EcranArticle.tsx         |  80 +++++++-
+ .../mobile/src/features/catalogue/libelles.ts |  69 +++++++
+ .../features/catalogue/mesures-vue.test.ts    |  56 ++++++
+ .../src/features/catalogue/mesures-vue.ts     |  61 ++++++
+ .../vitrine/composants/BlocMesures.tsx        |  95 +++++++++
+ .../vitrine/composants/VignetteArticle.tsx    |  14 +-
+ .../vitrine/ecrans/EcranFichePublique.tsx     |  17 +-
+ apps/mobile/src/features/vitrine/libelles.ts  |  62 ++++++
+ docs/design/F1.18-fiche-enrichie.md           |   9 +-
+ docs/specs/F1.18-fiche-enrichie.md            |  36 ++++
+ 15 files changed, 764 insertions(+), 18 deletions(-)
+ create mode 100644 .changeset/frontend-fiche-enrichie.md
+ create mode 100644 apps/mobile/src/features/catalogue/composants/SaisieMesures.tsx
+ create mode 100644 apps/mobile/src/features/catalogue/composants/SelecteurEtatVetement.tsx
+ create mode 100644 apps/mobile/src/features/catalogue/mesures-vue.test.ts
+ create mode 100644 apps/mobile/src/features/catalogue/mesures-vue.ts
+ create mode 100644 apps/mobile/src/features/vitrine/composants/BlocMesures.tsx
+
+diff --git a/.changeset/frontend-fiche-enrichie.md b/.changeset/frontend-fiche-enrichie.md
+new file mode 100644
+index 0000000..12b6ca0
+--- /dev/null
++++ b/.changeset/frontend-fiche-enrichie.md
+@@ -0,0 +1,9 @@
++---
++'@jp/mobile': minor
++---
++
++# F1.18 — fiche enrichie à l'écran
++
++Issue #86. État et mesures du gabarit côté vendeuse (dessin, refus à la
++frappe), avertissement photos, achat depuis la fiche ; bloc « Mesures » et
++comparaison au profil côté acheteuse, puce « Mesuré ».
+diff --git a/apps/mobile/app/article/[id].tsx b/apps/mobile/app/article/[id].tsx
+index dab19c8..602142e 100644
+--- a/apps/mobile/app/article/[id].tsx
++++ b/apps/mobile/app/article/[id].tsx
+@@ -60,6 +60,7 @@ export default function FichePublique() {
+         largeur={useWindowDimensions().width}
+         economie={useEconomie().actif}
+         delai={(x) => texteDelai(la, x.averageShippingDelayH)}
++        corps={achat.corps}
+         pied={(x) => (
+           <BarreJePrends
+             l={la}
+diff --git a/apps/mobile/src/features/achat/hooks/useAchatFiche.ts b/apps/mobile/src/features/achat/hooks/useAchatFiche.ts
+index 452e585..bc2f743 100644
+--- a/apps/mobile/src/features/achat/hooks/useAchatFiche.ts
++++ b/apps/mobile/src/features/achat/hooks/useAchatFiche.ts
+@@ -16,7 +16,7 @@
+  */
+ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+ import { router } from 'expo-router';
+-import type { reservation } from '@jp/contracts';
++import type { measure, reservation } from '@jp/contracts';
+ import type { Language } from '@jp/i18n';
+ import { GuestClient, ProfileClient } from '@jp/identite';
+ 
+@@ -38,6 +38,8 @@ export function useAchatFiche(o: {
+   const invite = useRef<string | null>(null);
+   const [session, setSession] = useState<'lecture' | 'compte' | 'invitee'>('lecture');
+   const [profil, setProfil] = useState<TaillesProfil | null>(null);
++  // F1.18 (D2) — les mesures du corps, pour la comparaison faite sur l'appareil.
++  const [corps, setCorps] = useState<measure.MesuresCorps | null>(null);
+   const [ouverte, setOuverte] = useState(false);
+   const [envoyerAuto, setEnvoyerAuto] = useState(false);
+   // Revue — la lecture de la session, attendue par `surReserver` : un appui
+@@ -70,13 +72,19 @@ export function useAchatFiche(o: {
+       new ProfileClient({ base: o.base, language: o.langue, token: () => jeton.current })
+         .status()
+         .then(
+-          (p) =>
+-            vivant &&
++          (p) => {
++            if (!vivant) return;
+             setProfil({
+               haut: p.profil.tailleHaut,
+               bas: p.profil.tailleBas,
+               pointure: p.profil.pointure,
+-            }),
++            });
++            setCorps({
++              chest: p.profil.mesures.poitrine,
++              waist: p.profil.mesures.taille,
++              hips: p.profil.mesures.hanches,
++            });
++          },
+           // Sans profil lisible, pas de présélection : l'acheteuse choisit.
+           () => undefined,
+         );
+@@ -138,6 +146,7 @@ export function useAchatFiche(o: {
+   return {
+     session,
+     profil,
++    corps,
+     ouverte,
+     ouvrir: () => setOuverte(true),
+     fermer: () => setOuverte(false),
+diff --git a/apps/mobile/src/features/catalogue/composants/SaisieMesures.tsx b/apps/mobile/src/features/catalogue/composants/SaisieMesures.tsx
+new file mode 100644
+index 0000000..e8cdfa4
+--- /dev/null
++++ b/apps/mobile/src/features/catalogue/composants/SaisieMesures.tsx
+@@ -0,0 +1,186 @@
++/**
++ * F1.18 (RF-2) — les mesures du gabarit de la catégorie (design §2) : un
++ * dessin au trait numéroté (sans lui, personne ne sait où mesurer « la
++ * taille »), puis un champ par point, refus à la frappe hors bornes.
++ */
++import { StyleSheet, Text, TextInput, View } from 'react-native';
++import { Circle, Line, Path, Svg, Text as SvgText } from 'react-native-svg';
++import { measure } from '@jp/contracts';
++
++import { PALETTE, RAYONS } from '../../identite/theme.js';
++import type { LibellesArticle } from '../libelles.js';
++import { saisieCm, type LectureMesures, type SaisieMesures } from '../mesures-vue.js';
++
++const AMBRE = '#FFF4DA';
++
++/** Le trait de chaque gabarit et la place des numéros (repère 120 × 120). */
++const DESSINS: Record<
++  measure.Gabarit,
++  { readonly trait: string; readonly points: Partial<Record<measure.MeasureKey, [number, number]>> }
++> = {
++  top: {
++    trait: 'M40 10 L80 10 L95 30 L85 35 L82 110 L38 110 L35 35 L25 30 Z',
++    points: { shoulders: [60, 10], chest: [60, 40], waist: [60, 70], length: [95, 60] },
++  },
++  child: {
++    trait: 'M45 25 L75 25 L88 40 L80 44 L78 100 L42 100 L40 44 L32 40 Z',
++    points: { shoulders: [60, 25], chest: [60, 50], waist: [60, 72], length: [90, 65] },
++  },
++  bottom: {
++    trait: 'M35 10 L85 10 L90 110 L65 110 L60 45 L55 110 L30 110 Z',
++    points: { waist: [60, 10], hips: [60, 30], length: [98, 60] },
++  },
++  shoes: {
++    trait: 'M15 80 L90 80 Q108 80 105 65 L80 55 L55 40 L25 40 Q15 40 15 60 Z',
++    points: { length: [60, 95] },
++  },
++};
++
++function Dessin({ g }: { readonly g: measure.Gabarit }) {
++  const d = DESSINS[g];
++  const points = measure.pointsDe(g);
++  return (
++    <Svg
++      width={140}
++      height={140}
++      viewBox="0 0 120 120"
++      accessibilityElementsHidden
++      importantForAccessibility="no-hide-descendants"
++    >
++      <Path d={d.trait} stroke={PALETTE.texte} strokeWidth={2} fill="none" />
++      {g === 'shoes' ? (
++        <Line x1={15} y1={88} x2={105} y2={88} stroke={PALETTE.texteSecondaire} strokeWidth={1} />
++      ) : null}
++      {points.map((k) => {
++        const [x, y] = d.points[k]!;
++        return <Circle key={k} cx={x} cy={y} r={7} fill={PALETTE.texte} />;
++      })}
++      {points.map((k, i) => {
++        const [x, y] = d.points[k]!;
++        return (
++          <SvgText
++            key={`n-${k}`}
++            x={x}
++            y={y + 3}
++            fontSize={9}
++            fontWeight="bold"
++            fill={PALETTE.fond}
++            textAnchor="middle"
++          >
++            {String(i + 1)}
++          </SvgText>
++        );
++      })}
++    </Svg>
++  );
++}
++
++export function SaisieMesures(props: {
++  readonly l: LibellesArticle;
++  readonly categoryId: string | null;
++  readonly saisie: SaisieMesures;
++  readonly lecture: LectureMesures;
++  readonly actif: boolean;
++  readonly surSaisie: (s: SaisieMesures) => void;
++}) {
++  const { l } = props;
++  const g = measure.gabaritDe(props.categoryId);
++  if (!props.categoryId) return <Text style={styles.aide}>{l.mesuresSansCategorie}</Text>;
++  // Catégorie sans mesure (accessoires, beauté) : la section n'existe pas —
++  // sauf si des mesures tapées vont être retirées (revue : le dire).
++  if (!g) {
++    return props.lecture.perdus.length > 0 ? (
++      <Text style={styles.erreur} accessibilityRole="alert">
++        {l.mesuresRetirees}
++      </Text>
++    ) : null;
++  }
++  const bornes: Partial<Record<measure.MeasureKey, measure.Borne>> = measure.GABARITS[g];
++  return (
++    <View style={styles.bloc}>
++      <View style={styles.tete}>
++        <Text style={styles.titre}>{l.mesures}</Text>
++        <Text style={styles.puce}>{l.recommande}</Text>
++      </View>
++      <View style={styles.dessin}>
++        <Dessin g={g} />
++      </View>
++      <View style={styles.champs}>
++        {measure.pointsDe(g).map((k, i) => {
++          const b = bornes[k]!;
++          const faute = props.lecture.fautes[k];
++          const entre = l.entre.replace('{min}', String(b.min)).replace('{max}', String(b.max));
++          return (
++            <View key={k} style={styles.champ}>
++              <Text style={styles.libelle}>
++                {i + 1} {l.points[k]}
++              </Text>
++              <View style={[styles.boite, faute && styles.fautive]}>
++                <TextInput
++                  value={props.saisie[k] ?? ''}
++                  onChangeText={(t) => props.surSaisie({ ...props.saisie, [k]: saisieCm(t) })}
++                  keyboardType="number-pad"
++                  editable={props.actif}
++                  accessibilityLabel={`${l.points[k]}, ${entre}`}
++                  style={styles.saisie}
++                  placeholder="—"
++                  placeholderTextColor={PALETTE.texteSecondaire}
++                />
++                <Text style={styles.unite} importantForAccessibility="no">
++                  cm
++                </Text>
++              </View>
++              {faute ? (
++                <Text style={styles.erreur} accessibilityRole="alert">
++                  {entre}
++                </Text>
++              ) : null}
++            </View>
++          );
++        })}
++      </View>
++      {props.lecture.perdus.length > 0 ? (
++        <Text style={styles.erreur} accessibilityRole="alert">
++          {l.mesuresRetirees}
++        </Text>
++      ) : null}
++      <View style={styles.carteAmbre}>
++        <Text style={styles.texte}>{l.mesuresAide}</Text>
++      </View>
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  bloc: { gap: 12 },
++  tete: { flexDirection: 'row', alignItems: 'center', gap: 8 },
++  titre: { fontSize: 13, fontWeight: '700', color: PALETTE.texteSecondaire },
++  puce: {
++    fontSize: 12,
++    color: PALETTE.texteSecondaire,
++    paddingHorizontal: 8,
++    paddingVertical: 2,
++    borderRadius: RAYONS.pilule,
++    backgroundColor: PALETTE.fondBandeau,
++  },
++  dessin: { alignItems: 'center' },
++  champs: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
++  champ: { width: '46%', gap: 4 },
++  libelle: { fontSize: 14, color: PALETTE.texte, fontWeight: '600' },
++  boite: {
++    flexDirection: 'row',
++    alignItems: 'center',
++    minHeight: 48,
++    paddingHorizontal: 12,
++    borderRadius: RAYONS.champ,
++    borderWidth: 1,
++    borderColor: PALETTE.bordure,
++  },
++  fautive: { borderColor: PALETTE.danger, borderWidth: 2 },
++  saisie: { flex: 1, fontSize: 16, color: PALETTE.texte },
++  unite: { fontSize: 15, color: PALETTE.texteSecondaire },
++  erreur: { fontSize: 13, color: PALETTE.danger },
++  carteAmbre: { padding: 12, borderRadius: RAYONS.carte, backgroundColor: AMBRE },
++  texte: { fontSize: 14, lineHeight: 20, color: PALETTE.texte },
++  aide: { fontSize: 14, lineHeight: 20, color: PALETTE.texteSecondaire },
++});
+diff --git a/apps/mobile/src/features/catalogue/composants/SelecteurEtatVetement.tsx b/apps/mobile/src/features/catalogue/composants/SelecteurEtatVetement.tsx
+new file mode 100644
+index 0000000..e03d31d
+--- /dev/null
++++ b/apps/mobile/src/features/catalogue/composants/SelecteurEtatVetement.tsx
+@@ -0,0 +1,70 @@
++/**
++ * F1.18 (RF-1) — quatre cartes 2 × 2 (design §1). Un second appui sur la
++ * carte choisie la désélectionne : l'état reste facultatif.
++ */
++import { Pressable, StyleSheet, Text, View } from 'react-native';
++import { article } from '@jp/contracts';
++
++import { PALETTE, RAYONS } from '../../identite/theme.js';
++import type { LibellesArticle } from '../libelles.js';
++
++const ICONES: Record<article.ClothingCondition, string> = {
++  new_with_tags: '🏷',
++  excellent: '✦',
++  good: '◐',
++  fair: '◔',
++};
++
++export function SelecteurEtatVetement(props: {
++  readonly l: LibellesArticle;
++  readonly valeur: article.ClothingCondition | null;
++  readonly surChoix: (v: article.ClothingCondition | null) => void;
++}) {
++  return (
++    <View style={styles.bloc}>
++      <View style={styles.grille} accessibilityRole="radiogroup">
++        {article.CLOTHING_CONDITIONS.map((c) => {
++          const choisie = props.valeur === c;
++          return (
++            <Pressable
++              key={c}
++              onPress={() => props.surChoix(choisie ? null : c)}
++              accessibilityRole="radio"
++              accessibilityState={{ checked: choisie }}
++              accessibilityLabel={props.l.conditions[c]}
++              {...(choisie ? { accessibilityHint: props.l.etatRetirer } : {})}
++              style={[styles.carte, choisie && styles.choisie]}
++            >
++              <Text style={styles.icone} importantForAccessibility="no">
++                {ICONES[c]}
++              </Text>
++              <Text style={styles.texte} numberOfLines={2}>
++                {props.l.conditions[c]}
++                {choisie ? ' ✓' : ''}
++              </Text>
++            </Pressable>
++          );
++        })}
++      </View>
++      <Text style={styles.aide}>{props.l.etatAide}</Text>
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  bloc: { gap: 8 },
++  grille: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
++  carte: {
++    width: '48%',
++    minHeight: 64,
++    padding: 12,
++    gap: 4,
++    borderRadius: RAYONS.carte,
++    borderWidth: 1,
++    borderColor: PALETTE.bordure,
++  },
++  choisie: { borderWidth: 2, borderColor: PALETTE.texte },
++  icone: { fontSize: 18 },
++  texte: { fontSize: 15, color: PALETTE.texte, fontWeight: '600' },
++  aide: { fontSize: 14, lineHeight: 20, color: PALETTE.texteSecondaire },
++});
+diff --git a/apps/mobile/src/features/catalogue/ecrans/EcranArticle.tsx b/apps/mobile/src/features/catalogue/ecrans/EcranArticle.tsx
+index b847371..99ae06b 100644
+--- a/apps/mobile/src/features/catalogue/ecrans/EcranArticle.tsx
++++ b/apps/mobile/src/features/catalogue/ecrans/EcranArticle.tsx
+@@ -7,8 +7,8 @@
+  * quantités » ouvre la grille à la place de la fiche.
+  */
+ import { useEffect, useRef, useState } from 'react';
+-import { Pressable, StyleSheet, Text } from 'react-native';
+-import { article as contrat, category } from '@jp/contracts';
++import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
++import { article as contrat, category, measure } from '@jp/contracts';
+ import type { ScreenLanguage } from '@jp/identite';
+ 
+ import { PageVerification } from '../../verification/composants/cadre.js';
+@@ -21,7 +21,15 @@ import {
+   Libelle,
+   type UniversOuvert,
+ } from '../composants/controles.js';
++import { SaisieMesures } from '../composants/SaisieMesures.js';
++import { SelecteurEtatVetement } from '../composants/SelecteurEtatVetement.js';
+ import { SelecteurPhotos } from '../composants/SelecteurPhotos.js';
++import {
++  depuisMesures,
++  lireMesures,
++  mesuresValides,
++  type SaisieMesures as Saisie,
++} from '../mesures-vue.js';
+ import { EcranGrille } from './EcranGrille.js';
+ import { EcranCategorie } from './EcranCategorie.js';
+ import { PastilleEtat } from '../composants/PastilleEtat.js';
+@@ -72,6 +80,15 @@ export function EcranArticle(props: {
+   const [description, setDescription] = useState(existant?.description ?? '');
+   const [marque, setMarque] = useState(existant?.brand ?? '');
+   const [matiere, setMatiere] = useState(existant?.material ?? '');
++  // F1.18 — l'état (facultatif) et les mesures du gabarit de la catégorie.
++  const [condition, setCondition] = useState<contrat.ClothingCondition | null>(
++    existant?.condition ?? null,
++  );
++  const [saisieMesures, setSaisieMesures] = useState<Saisie>(() =>
++    depuisMesures(existant?.measurements),
++  );
++  // F1.15 (D6) — l'achat depuis la fiche, coupable par la propriétaire.
++  const [achatFiche, setAchatFiche] = useState(existant?.directPurchase ?? true);
+   const [envoi, setEnvoi] = useState(false);
+   const [erreur, setErreur] = useState<string | null>(null);
+   const unique = useEnvoiUnique();
+@@ -113,12 +130,16 @@ export function EcranArticle(props: {
+     if (existant) charger(existant.photos.map((p) => ({ id: p.id, apercu: p.urls.list })));
+   }, [existant, charger]);
+ 
+-  const pret = peutEnregistrer({
+-    nom,
+-    prix,
+-    photosPretes: photos.ids.length,
+-    photosEnCours: photos.enCours,
+-  });
++  // F1.18 — lues pour la catégorie choisie, avec la règle du serveur : une
++  // valeur hors bornes éteint « Enregistrer » dès la frappe (design §2).
++  const mesures = lireMesures(saisieMesures, categorie);
++  const pret =
++    peutEnregistrer({
++      nom,
++      prix,
++      photosPretes: photos.ids.length,
++      photosEnCours: photos.enCours,
++    }) && mesuresValides(mesures);
+   // RA-2 — recalculé à la frappe, avec la même fonction que le serveur.
+   const manque = contrat.missingToPublish({
+     photoCount: photos.ids.length,
+@@ -144,6 +165,14 @@ export function EcranArticle(props: {
+         ...(categorie !== (courant?.categoryId ?? null) ? { categoryId: categorie } : {}),
+         brand: facultatif(marque) ?? null,
+         material: facultatif(matiere) ?? null,
++        condition,
++        // Revue — seulement si elles ont changé : un changement de catégorie
++        // seul ne les efface pas en silence ; le serveur revalide la paire
++        // et refuse si elles ne conviennent plus (RF-2).
++        ...(measure.memesMesures(mesures.mesures, courant?.measurements)
++          ? {}
++          : { measurements: mesures.mesures }),
++        ...(achatFiche !== (courant?.directPurchase ?? true) ? { directPurchase: achatFiche } : {}),
+       };
+       const saisie: contrat.ArticleCreate = {
+         universeKey: univers,
+@@ -156,6 +185,8 @@ export function EcranArticle(props: {
+         ...(facultatif(description) ? { description: facultatif(description)! } : {}),
+         ...(facultatif(marque) ? { brand: facultatif(marque)! } : {}),
+         ...(facultatif(matiere) ? { material: facultatif(matiere)! } : {}),
++        ...(condition ? { condition } : {}),
++        ...(mesures.mesures ? { measurements: mesures.mesures } : {}),
+       };
+       const fiche = existant
+         ? await unique(patch, (cle) => props.client.modifier(existant.id, patch, cle))
+@@ -343,6 +374,16 @@ export function EcranArticle(props: {
+       >
+         <Text style={styles.lienGrilleTexte}>{l.definirGrille} ›</Text>
+       </Pressable>
++      <Libelle texte={l.etatArticle} />
++      <SelecteurEtatVetement l={l} valeur={condition} surChoix={setCondition} />
++      <SaisieMesures
++        l={l}
++        categoryId={categorie}
++        saisie={saisieMesures}
++        lecture={mesures}
++        actif={!envoi}
++        surSaisie={setSaisieMesures}
++      />
+       {texteLibre(l.description, description, setDescription, 4000)}
+       {texteLibre(l.marque, marque, setMarque, 80)}
+       {texteLibre(l.matiere, matiere, setMatiere, 80)}
+@@ -357,6 +398,21 @@ export function EcranArticle(props: {
+           <Text style={styles.gris}>
+             {explicationEtat(l, courant, phrasePourPublier(l, courant.missingToPublish))}
+           </Text>
++          {courant.publishWarnings.includes('few_photos') ? (
++            <Text style={styles.gris}>{l.peuDePhotos}</Text>
++          ) : null}
++          <View style={styles.ligne}>
++            <Text style={styles.ligneTexte} importantForAccessibility="no">
++              {l.achatFiche}
++            </Text>
++            <Switch
++              value={achatFiche}
++              onValueChange={setAchatFiche}
++              accessibilityLabel={l.achatFiche}
++              disabled={envoi}
++            />
++          </View>
++          {achatFiche ? null : <Text style={styles.gris}>{l.achatFicheNon}</Text>}
+           {actions(l, courant.status).map((a) => {
+             const eteint =
+               etatEnvoi || (a.vers === 'online' && courant.missingToPublish.length > 0);
+@@ -387,4 +443,12 @@ const styles = StyleSheet.create({
+   lienGrilleTexte: { fontSize: 16, color: PALETTE.texte, fontWeight: '600' },
+   eteint: { color: PALETTE.texteSecondaire },
+   gris: { fontSize: 14, lineHeight: 20, color: PALETTE.texteSecondaire },
++  ligne: {
++    flexDirection: 'row',
++    alignItems: 'center',
++    justifyContent: 'space-between',
++    gap: 12,
++    minHeight: 48,
++  },
++  ligneTexte: { flex: 1, fontSize: 15, color: PALETTE.texte },
+ });
+diff --git a/apps/mobile/src/features/catalogue/libelles.ts b/apps/mobile/src/features/catalogue/libelles.ts
+index e54c3b4..1bb5f35 100644
+--- a/apps/mobile/src/features/catalogue/libelles.ts
++++ b/apps/mobile/src/features/catalogue/libelles.ts
+@@ -15,6 +15,22 @@ export interface LibellesArticle {
+   readonly entreeVendre: string;
+   readonly entreeBoutique: string;
+   readonly mesArticles: string;
++  // ── F1.18 — état, mesures, photos (design §5) ──────────────────────────
++  readonly etatArticle: string;
++  readonly conditions: Readonly<Record<'new_with_tags' | 'excellent' | 'good' | 'fair', string>>;
++  readonly etatAide: string;
++  readonly mesures: string;
++  readonly recommande: string;
++  readonly points: Readonly<Record<'shoulders' | 'chest' | 'waist' | 'hips' | 'length', string>>;
++  /** « Entre {min} et {max} cm » */
++  readonly entre: string;
++  readonly mesuresAide: string;
++  readonly mesuresSansCategorie: string;
++  readonly mesuresRetirees: string;
++  readonly etatRetirer: string;
++  readonly peuDePhotos: string;
++  readonly achatFiche: string;
++  readonly achatFicheNon: string;
+   /** F1.11 (RV-9) — un appui depuis l'écran boutique. */
+   readonly voirVitrine: string;
+   readonly partagerLien: string;
+@@ -137,6 +153,33 @@ export const LIBELLES_ARTICLE: Readonly<Record<ScreenLanguage, LibellesArticle>>
+     entreeVendre: 'Vendre sur JP',
+     entreeBoutique: 'Ma boutique',
+     mesArticles: 'Mes articles',
++    etatArticle: 'ÉTAT DE L’ARTICLE',
++    conditions: {
++      new_with_tags: 'Neuf avec étiquette',
++      excellent: 'Très bon état',
++      good: 'Bon état',
++      fair: 'État correct',
++    },
++    etatAide: 'Soyez honnête : un défaut annoncé évite un litige.',
++    mesures: 'MESURES RÉELLES',
++    recommande: 'Recommandé',
++    points: {
++      shoulders: 'Épaules',
++      chest: 'Tour de poitrine',
++      waist: 'Tour de taille',
++      hips: 'Tour de hanches',
++      length: 'Longueur',
++    },
++    entre: 'Entre {min} et {max} cm',
++    mesuresAide:
++      'Mesurez les tours en entier (à plat, multipliez par 2). Des mesures justes évitent les retours.',
++    mesuresSansCategorie: 'Choisissez d’abord une catégorie pour mesurer.',
++    mesuresRetirees:
++      'Certaines mesures ne s’appliquent pas à cette catégorie : elles seront retirées.',
++    etatRetirer: 'Touchez à nouveau pour retirer',
++    peuDePhotos: 'Les articles avec 3 photos ou plus se vendent mieux.',
++    achatFiche: 'Achetable depuis la fiche, hors direct',
++    achatFicheNon: 'Cet article ne s’achètera que pendant vos directs.',
+     voirVitrine: 'Voir ma vitrine',
+     partagerLien: 'Partager le lien',
+     presentation: 'Présentation',
+@@ -255,6 +298,32 @@ export const LIBELLES_ARTICLE: Readonly<Record<ScreenLanguage, LibellesArticle>>
+     entreeVendre: 'Hivarotra amin’ny JP',
+     entreeBoutique: 'Ny fivarotako',
+     mesArticles: 'Ny entako',
++    etatArticle: 'TOETRAN’NY ENTANA',
++    conditions: {
++      new_with_tags: 'Vaovao misy marika',
++      excellent: 'Tsara dia tsara',
++      good: 'Tsara',
++      fair: 'Antonony',
++    },
++    etatAide: 'Milaza marina : ny kilema voalaza dia misoroka fifanolanana.',
++    mesures: 'REFY MARINA',
++    recommande: 'Soso-kevitra',
++    points: {
++      shoulders: 'Soroka',
++      chest: 'Refin’ny tratra',
++      waist: 'Refin’ny andilana',
++      hips: 'Refin’ny valahana',
++      length: 'Halavany',
++    },
++    entre: 'Eo anelanelan’ny {min} sy {max} cm',
++    mesuresAide:
++      'Refeso manontolo ny manodidina (raha mivelatra, ampitomboy 2). Ny refy marina dia misoroka ny famerenana.',
++    mesuresSansCategorie: 'Misafidiana karazana aloha vao mandrefy.',
++    mesuresRetirees: 'Tsy mifanaraka amin’ity karazana ity ny refy sasany : hesorina izy ireo.',
++    etatRetirer: 'Tsindrio indray raha hanala',
++    peuDePhotos: 'Mora lafo kokoa ny entana misy sary 3 na mihoatra.',
++    achatFiche: 'Azo vidina amin’ny pejiny, ivelan’ny mivantana',
++    achatFicheNon: 'Mandritra ny mivantanao ihany no hivarotra ity.',
+     voirVitrine: 'Jereo ny fivarotako',
+     partagerLien: 'Zarao ny rohy',
+     presentation: 'Fampahafantarana',
+diff --git a/apps/mobile/src/features/catalogue/mesures-vue.test.ts b/apps/mobile/src/features/catalogue/mesures-vue.test.ts
+new file mode 100644
+index 0000000..8f2d2ee
+--- /dev/null
++++ b/apps/mobile/src/features/catalogue/mesures-vue.test.ts
+@@ -0,0 +1,56 @@
++/** F1.18 — la saisie des mesures côté vendeuse (design §2). */
++import { describe, expect, it } from 'vitest';
++
++import { LIBELLES_ARTICLE } from './libelles.js';
++import { depuisMesures, lireMesures, mesuresValides, saisieCm } from './mesures-vue.js';
++
++const ROBES = '01920000-0000-7000-8000-000000000102';
++const PANTALONS = '01920000-0000-7000-8000-000000000104';
++const SACS = '01920000-0000-7000-8000-000000000142';
++
++describe('F1.18 — saisie des mesures', () => {
++  it('chiffres seulement, trois au plus', () => {
++    expect(saisieCm('92 cm')).toBe('92');
++    expect(saisieCm('1234')).toBe('123');
++  });
++
++  it('lue pour la catégorie : seuls les points du gabarit partent', () => {
++    const l = lireMesures({ chest: '92', hips: '100', length: '108' }, ROBES);
++    expect(l.mesures).toEqual({ chest: 92, length: 108 });
++    // Revue — les hanches, que la robe n'a pas, sont signalées perdues.
++    expect(l.perdus).toEqual(['hips']);
++    expect(mesuresValides(l)).toBe(true);
++    expect(lireMesures({ waist: '74', hips: '100' }, PANTALONS).mesures).toEqual({
++      waist: 74,
++      hips: 100,
++    });
++  });
++
++  it('hors bornes : la faute nommée, rien ne part', () => {
++    const l = lireMesures({ length: '5', chest: '92' }, ROBES);
++    expect(l.fautes).toEqual({ length: 'hors_bornes' });
++    expect(mesuresValides(l)).toBe(false);
++  });
++
++  it('sans catégorie qui se mesure : rien n’est envoyé, la saisie est signalée', () => {
++    expect(lireMesures({ length: '30' }, SACS)).toEqual({
++      mesures: null,
++      fautes: {},
++      sansCategorie: true,
++      perdus: ['length'],
++    });
++    expect(lireMesures({}, ROBES).mesures).toBeNull();
++  });
++
++  it('relue depuis la fiche enregistrée', () => {
++    expect(depuisMesures({ chest: 92 })).toEqual({ chest: '92' });
++    expect(depuisMesures(null)).toEqual({});
++  });
++
++  it('libellés : les quatre états et les cinq points dans les deux langues', () => {
++    for (const lang of ['fr', 'mg'] as const) {
++      expect(Object.keys(LIBELLES_ARTICLE[lang].conditions)).toHaveLength(4);
++      expect(Object.keys(LIBELLES_ARTICLE[lang].points)).toHaveLength(5);
++    }
++  });
++});
+diff --git a/apps/mobile/src/features/catalogue/mesures-vue.ts b/apps/mobile/src/features/catalogue/mesures-vue.ts
+new file mode 100644
+index 0000000..652632d
+--- /dev/null
++++ b/apps/mobile/src/features/catalogue/mesures-vue.ts
+@@ -0,0 +1,61 @@
++/**
++ * F1.18 — la saisie des mesures, sans écran : le texte tapé → des
++ * centimètres, et ce qui cloche, avec la même fonction que le serveur
++ * (`measure.validerMesures`). L'écran refuse à la frappe (design §2).
++ */
++import { measure } from '@jp/contracts';
++
++/** Ce que la vendeuse a tapé, point par point (texte : la saisie en cours). */
++export type SaisieMesures = Partial<Record<measure.MeasureKey, string>>;
++
++export function depuisMesures(m: measure.Measurements | null | undefined): SaisieMesures {
++  const s: SaisieMesures = {};
++  if (!m) return s;
++  for (const k of measure.MEASURE_KEYS) if (m[k] !== undefined) s[k] = String(m[k]);
++  return s;
++}
++
++/** Les chiffres seulement, trois au plus : « 92 cm » → « 92 ». */
++export const saisieCm = (texte: string) => texte.replace(/\D/g, '').slice(0, 3);
++
++export interface LectureMesures {
++  /**
++   * Revue — des points tapés que le gabarit de la catégorie n'a pas : ils
++   * ne partiront pas (l'écran le dit avant l'enregistrement).
++   */
++  readonly perdus: readonly measure.MeasureKey[];
++  /** `null` : aucune mesure (effacer). */
++  readonly mesures: measure.Measurements | null;
++  /** Les points fautifs pour la catégorie choisie ; vide : tout va. */
++  readonly fautes: Partial<Record<measure.MeasureKey, measure.ProblemeMesure>>;
++  /** Des mesures tapées sans catégorie qui se mesure. */
++  readonly sansCategorie: boolean;
++}
++
++/**
++ * La saisie lue pour la catégorie : seuls les points du gabarit comptent
++ * (une valeur restée d'une autre catégorie n'est pas envoyée), et ils sont
++ * validés comme le serveur les validera.
++ */
++export function lireMesures(saisie: SaisieMesures, categoryId: string | null): LectureMesures {
++  const g = measure.gabaritDe(categoryId);
++  const points = g ? measure.pointsDe(g) : [];
++  const m: measure.Measurements = {};
++  for (const k of points) {
++    const t = saisie[k]?.trim();
++    if (t) m[k] = Number(t);
++  }
++  const tapes = measure.MEASURE_KEYS.filter((k) => saisie[k]?.trim());
++  const perdus = tapes.filter((k) => !points.includes(k));
++  if (!g) return { mesures: null, fautes: {}, sansCategorie: tapes.length > 0, perdus };
++  const p = measure.validerMesures(categoryId, m);
++  return {
++    perdus,
++    mesures: measure.normaliser(m),
++    fautes: p && p !== 'sans_categorie' ? p : {},
++    sansCategorie: false,
++  };
++}
++
++/** La saisie peut partir : aucune faute (une saisie sans catégorie n'est simplement pas envoyée). */
++export const mesuresValides = (l: LectureMesures) => Object.keys(l.fautes).length === 0;
+diff --git a/apps/mobile/src/features/vitrine/composants/BlocMesures.tsx b/apps/mobile/src/features/vitrine/composants/BlocMesures.tsx
+new file mode 100644
+index 0000000..655d82a
+--- /dev/null
++++ b/apps/mobile/src/features/vitrine/composants/BlocMesures.tsx
+@@ -0,0 +1,95 @@
++/**
++ * F1.18 — le bloc « Mesures » de la fiche publique (design §4) : dépliable,
++ * fermé par défaut ; une ligne par point ; la bande de comparaison au
++ * profil, calculée ICI avec la fonction du contrat (D2) — les mesures de
++ * l'acheteuse ne quittent pas son téléphone.
++ */
++import { useState } from 'react';
++import { Pressable, StyleSheet, Text, View } from 'react-native';
++import { measure } from '@jp/contracts';
++
++import { PALETTE, RAYONS } from '../../identite/theme.js';
++import type { LibellesVitrine } from '../libelles.js';
++
++const FONDS: Record<measure.Verdict, string> = {
++  proche: '#E3F4EA',
++  plus_petit: '#FFF4DA',
++  plus_grand: PALETTE.fondBandeau,
++};
++
++export function BlocMesures(props: {
++  readonly l: LibellesVitrine;
++  readonly mesures: measure.Measurements;
++  readonly corps: measure.MesuresCorps | null;
++  /** Revue — un vêtement d'enfant ne se compare pas au corps de l'acheteuse. */
++  readonly categoryId: string | null;
++}) {
++  const { l, mesures } = props;
++  const [ouvert, setOuvert] = useState(false);
++  const comparaison = measure.comparerMesures(
++    mesures,
++    props.corps,
++    measure.gabaritDe(props.categoryId),
++  );
++  return (
++    <View style={styles.carte}>
++      <Pressable
++        onPress={() => setOuvert((o) => !o)}
++        accessibilityRole="button"
++        accessibilityState={{ expanded: ouvert }}
++        style={styles.tete}
++      >
++        <Text style={styles.titre}>{l.mesures}</Text>
++        <Text style={styles.chevron} importantForAccessibility="no">
++          {ouvert ? '▴' : '▾'}
++        </Text>
++      </Pressable>
++      {ouvert ? (
++        <View style={styles.corps}>
++          {measure.MEASURE_KEYS.filter((k) => mesures[k] !== undefined).map((k) => (
++            <View key={k} style={styles.ligne} accessible>
++              <Text style={styles.texte}>{l.points[k]}</Text>
++              <Text style={styles.valeur}>{mesures[k]} cm</Text>
++            </View>
++          ))}
++          {comparaison ? (
++            <View
++              style={[styles.bande, { backgroundColor: FONDS[comparaison.verdict] }]}
++              accessible
++            >
++              <Text style={styles.verdict}>
++                {comparaison.verdict === 'proche' ? '✓ ' : ''}
++                {l.verdicts[comparaison.verdict]}
++              </Text>
++              {comparaison.lignes.map((c) => (
++                <Text key={c.cle} style={styles.gris}>
++                  {l.votre[c.cle].replace('{n}', String(c.vous))}
++                </Text>
++              ))}
++            </View>
++          ) : null}
++        </View>
++      ) : null}
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  carte: { borderRadius: RAYONS.carte, borderWidth: 1, borderColor: PALETTE.bordure },
++  tete: {
++    minHeight: 48,
++    paddingHorizontal: 12,
++    flexDirection: 'row',
++    alignItems: 'center',
++    justifyContent: 'space-between',
++  },
++  titre: { fontSize: 13, fontWeight: '700', color: PALETTE.texteSecondaire },
++  chevron: { fontSize: 16, color: PALETTE.texte },
++  corps: { paddingHorizontal: 12, paddingBottom: 12, gap: 8 },
++  ligne: { flexDirection: 'row', justifyContent: 'space-between' },
++  texte: { fontSize: 15, color: PALETTE.texte },
++  valeur: { fontSize: 15, fontWeight: '600', color: PALETTE.texte },
++  bande: { padding: 10, gap: 2, borderRadius: RAYONS.carte },
++  verdict: { fontSize: 15, fontWeight: '700', color: PALETTE.texte },
++  gris: { fontSize: 13, color: PALETTE.texteSecondaire },
++});
+diff --git a/apps/mobile/src/features/vitrine/composants/VignetteArticle.tsx b/apps/mobile/src/features/vitrine/composants/VignetteArticle.tsx
+index 81d830b..2a8c55c 100644
+--- a/apps/mobile/src/features/vitrine/composants/VignetteArticle.tsx
++++ b/apps/mobile/src/features/vitrine/composants/VignetteArticle.tsx
+@@ -23,7 +23,9 @@ export const VignetteArticle = memo(function VignetteArticle(props: {
+     <Pressable
+       onPress={() => props.surOuvrir(t.id)}
+       accessibilityRole="button"
+-      accessibilityLabel={[t.name, prix, t.soldOut ? l.epuise : null].filter(Boolean).join(', ')}
++      accessibilityLabel={[t.name, prix, t.soldOut ? l.epuise : null, t.measured ? l.mesure : null]
++        .filter(Boolean)
++        .join(', ')}
+       style={styles.vignette}
+     >
+       <View>
+@@ -45,6 +47,7 @@ export const VignetteArticle = memo(function VignetteArticle(props: {
+         {t.name}
+       </Text>
+       <Text style={styles.prix}>{prix}</Text>
++      {t.measured ? <Text style={styles.puce}>{l.mesure}</Text> : null}
+     </Pressable>
+   );
+ });
+@@ -66,4 +69,13 @@ const styles = StyleSheet.create({
+   pastilleTexte: { fontSize: 12, fontWeight: '700', color: PALETTE.texteInverse },
+   nom: { fontSize: 15, color: PALETTE.texte },
+   prix: { fontSize: 15, fontWeight: '700', color: PALETTE.texte },
++  puce: {
++    alignSelf: 'flex-start',
++    fontSize: 12,
++    color: PALETTE.texte,
++    paddingHorizontal: 8,
++    paddingVertical: 2,
++    borderRadius: RAYONS.pilule,
++    backgroundColor: PALETTE.fondBandeau,
++  },
+ });
+diff --git a/apps/mobile/src/features/vitrine/ecrans/EcranFichePublique.tsx b/apps/mobile/src/features/vitrine/ecrans/EcranFichePublique.tsx
+index a7aced9..eb34350 100644
+--- a/apps/mobile/src/features/vitrine/ecrans/EcranFichePublique.tsx
++++ b/apps/mobile/src/features/vitrine/ecrans/EcranFichePublique.tsx
+@@ -7,10 +7,11 @@
+ import { useState, type ReactNode } from 'react';
+ import { FlatList, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+ import { SafeAreaView } from 'react-native-safe-area-context';
+-import { article, type storefront } from '@jp/contracts';
++import { article, type measure, type storefront } from '@jp/contracts';
+ import type { ScreenLanguage } from '@jp/identite';
+ 
+ import { BadgeVerifie } from '../../../design/BadgeVerifie.js';
++import { BlocMesures } from '../composants/BlocMesures.js';
+ import { PALETTE, RAYONS } from '../../identite/theme.js';
+ import type { Lecture } from '../hooks/useVitrine.js';
+ import type { LibellesVitrine } from '../libelles.js';
+@@ -27,6 +28,8 @@ export function EcranFichePublique(props: {
+   readonly delai?: (f: storefront.ArticlePublic) => string;
+   /** F1.15 — le bas de fiche fixé (« Je prends » ou son motif). */
+   readonly pied?: (f: storefront.ArticlePublic) => ReactNode;
++  /** F1.18 (D2) — les mesures du profil de l'acheteuse, pour la comparaison. */
++  readonly corps?: measure.MesuresCorps | null;
+   readonly surReessayer: () => void;
+   readonly surBoutique: (ref: string) => void;
+   readonly surRetour: () => void;
+@@ -81,6 +84,7 @@ function Fiche(props: {
+   readonly largeur: number;
+   readonly economie: boolean;
+   readonly delai?: (f: storefront.ArticlePublic) => string;
++  readonly corps?: measure.MesuresCorps | null;
+   readonly surBoutique: (ref: string) => void;
+ }) {
+   const { l, f } = props;
+@@ -168,6 +172,9 @@ function Fiche(props: {
+           </View>
+         </View>
+       ) : null}
++      {f.condition ? (
++        <Text style={styles.texte}>{l.etat.replace('{etat}', l.conditions[f.condition])}</Text>
++      ) : null}
+       {props.delai ? (
+         <View style={styles.delai}>
+           <Text style={styles.texte}>
+@@ -178,6 +185,14 @@ function Fiche(props: {
+           </Text>
+         </View>
+       ) : null}
++      {f.measurements ? (
++        <BlocMesures
++          l={l}
++          mesures={f.measurements}
++          corps={props.corps ?? null}
++          categoryId={f.categoryId}
++        />
++      ) : null}
+       {[f.brand, f.material].some(Boolean) ? (
+         <Text style={styles.gris}>{[f.brand, f.material].filter(Boolean).join(' · ')}</Text>
+       ) : null}
+diff --git a/apps/mobile/src/features/vitrine/libelles.ts b/apps/mobile/src/features/vitrine/libelles.ts
+index bcd0ad3..c58d3b0 100644
+--- a/apps/mobile/src/features/vitrine/libelles.ts
++++ b/apps/mobile/src/features/vitrine/libelles.ts
+@@ -57,6 +57,16 @@ export interface LibellesVitrine {
+   /** « Voir la boutique {boutique} » */
+   readonly voirBoutique: string;
+   readonly suiteEchouee: string;
++  // ── F1.18 — état et mesures (design §5) ────────────────────────────────
++  /** « État : {etat} » */
++  readonly etat: string;
++  readonly conditions: Readonly<Record<'new_with_tags' | 'excellent' | 'good' | 'fair', string>>;
++  readonly mesures: string;
++  readonly mesure: string;
++  readonly points: Readonly<Record<'shoulders' | 'chest' | 'waist' | 'hips' | 'length', string>>;
++  readonly verdicts: Readonly<Record<'proche' | 'plus_petit' | 'plus_grand', string>>;
++  /** « votre tour de poitrine : {n} cm » */
++  readonly votre: Readonly<Record<'chest' | 'waist' | 'hips', string>>;
+   readonly mois: readonly string[];
+ }
+ 
+@@ -103,6 +113,32 @@ export const LIBELLES_VITRINE: Readonly<Record<ScreenLanguage, LibellesVitrine>>
+     photo: 'Photo {i} sur {n}',
+     voirBoutique: 'Voir la boutique {boutique}',
+     suiteEchouee: 'La suite n’a pas pu être chargée.',
++    etat: 'État : {etat}',
++    conditions: {
++      new_with_tags: 'Neuf avec étiquette',
++      excellent: 'Très bon état',
++      good: 'Bon état',
++      fair: 'État correct',
++    },
++    mesures: 'MESURES',
++    mesure: 'Mesuré',
++    points: {
++      shoulders: 'Épaules',
++      chest: 'Tour de poitrine',
++      waist: 'Tour de taille',
++      hips: 'Tour de hanches',
++      length: 'Longueur',
++    },
++    verdicts: {
++      proche: 'Proche de vos mesures',
++      plus_petit: 'Plus petit que vos mesures',
++      plus_grand: 'Plus grand que vos mesures',
++    },
++    votre: {
++      chest: 'votre tour de poitrine : {n} cm',
++      waist: 'votre tour de taille : {n} cm',
++      hips: 'votre tour de hanches : {n} cm',
++    },
+     mois: [
+       'janvier',
+       'février',
+@@ -160,6 +196,32 @@ export const LIBELLES_VITRINE: Readonly<Record<ScreenLanguage, LibellesVitrine>>
+     photo: 'Sary {i} amin’ny {n}',
+     voirBoutique: 'Jereo ny fivarotana {boutique}',
+     suiteEchouee: 'Tsy tonga ny tohiny.',
++    etat: 'Toetra : {etat}',
++    conditions: {
++      new_with_tags: 'Vaovao misy marika',
++      excellent: 'Tsara dia tsara',
++      good: 'Tsara',
++      fair: 'Antonony',
++    },
++    mesures: 'REFY',
++    mesure: 'Voarefy',
++    points: {
++      shoulders: 'Soroka',
++      chest: 'Refin’ny tratra',
++      waist: 'Refin’ny andilana',
++      hips: 'Refin’ny valahana',
++      length: 'Halavany',
++    },
++    verdicts: {
++      proche: 'Mifanaraka amin’ny refinao',
++      plus_petit: 'Kely noho ny refinao',
++      plus_grand: 'Lehibe noho ny refinao',
++    },
++    votre: {
++      chest: 'ny refin’ny tratrao : {n} cm',
++      waist: 'ny refin’ny andilanao : {n} cm',
++      hips: 'ny refin’ny valahanao : {n} cm',
++    },
+     mois: [
+       'janoary',
+       'febroary',
+diff --git a/docs/design/F1.18-fiche-enrichie.md b/docs/design/F1.18-fiche-enrichie.md
+index ba46a28..42962f5 100644
+--- a/docs/design/F1.18-fiche-enrichie.md
++++ b/docs/design/F1.18-fiche-enrichie.md
+@@ -95,12 +95,13 @@
+ | `mesures` | MESURES RÉELLES | REFY MARINA |
+ | `recommande` | Recommandé | Soso-kevitra |
+ | `points.shoulders` | Épaules | Soroka |
+-| `points.chest` | Poitrine | Tratra |
+-| `points.waist` | Taille | Andilana |
+-| `points.hips` | Hanches | Valahana |
++| `points.chest` | Tour de poitrine | Refin'ny tratra |
++| `points.waist` | Tour de taille | Refin'ny andilana |
++| `points.hips` | Tour de hanches | Refin'ny valahana |
+ | `points.length` | Longueur | Halavany |
+ | `entre` | Entre {min} et {max} cm | Eo anelanelan'ny {min} sy {max} cm |
+-| `mesuresAide` | Les articles mesurés sont mieux classés. | Ambony kokoa ny entana voarefy. |
++| `mesuresAide` | Mesurez les tours en entier (à plat, multipliez par 2). Des mesures justes évitent les retours. | Refeso manontolo ny manodidina (raha mivelatra, ampitomboy 2). Ny refy marina dia misoroka ny famerenana. |
++| `mesuresRetirees` | Certaines mesures ne s'appliquent pas à cette catégorie : elles seront retirées. | Tsy mifanaraka amin'ity karazana ity ny refy sasany : hesorina izy ireo. |
+ | `mesuresSansCategorie` | Choisissez d'abord une catégorie pour mesurer. | Misafidiana karazana aloha vao mandrefy. |
+ | `peuDePhotos` | Les articles avec 3 photos ou plus se vendent mieux. | Mora lafo kokoa ny entana misy sary 3 na mihoatra. |
+ | `achatFiche` | Achetable depuis la fiche, hors direct | Azo vidina amin'ny pejiny, ivelan'ny mivantana |
+diff --git a/docs/specs/F1.18-fiche-enrichie.md b/docs/specs/F1.18-fiche-enrichie.md
+index 28c9d5a..a0f76a4 100644
+--- a/docs/specs/F1.18-fiche-enrichie.md
++++ b/docs/specs/F1.18-fiche-enrichie.md
+@@ -159,3 +159,39 @@ fiche », bloc « Mesures » dépliable avec bande de comparaison, puce
+ - Vitrine : fiche et grille portent l'état, les mesures, « mesuré ». La
+   réponse ne dépend pas de l'appelant (D2).
+ - Tests : `test/fiche-enrichie.test.ts` (9).
++
++**Frontend (#86).** Mobile.
++- Vendeuse : `SelecteurEtatVetement` (quatre cartes, désélectionnables),
++  `SaisieMesures` (dessin au trait numéroté par gabarit, `react-native-svg` ;
++  un champ par point ; « Entre min et max cm » à la frappe) ;
++  `mesures-vue.ts` pur (`lireMesures` : seuls les points du gabarit
++  partent, fautes calculées par `measure.validerMesures`) ; dans
++  `EcranArticle`, « Enregistrer » éteint tant qu'une mesure est hors
++  bornes ; avertissement sous 3 photos ; interrupteur « achetable depuis la
++  fiche » (F1.15 D6).
++- Acheteuse : ligne « État », `BlocMesures` (dépliable, bande de
++  comparaison calculée sur l'appareil avec les mesures du profil), puce
++  « Mesuré » sur les vignettes ; `useAchatFiche` lit aussi les mesures du
++  corps.
++- Tests : `mesures-vue.test.ts` (6).
++
++## 7. Revue
++
++Relecture du diff (agent `reviewer`). Aucun bloquant ; quatre points à
++corriger, tous traités :
++
++| Constat | Correction |
++|---|---|
++| Le `CHECK` laissait passer `{"chest": [92]}` et `{"chest": []}` : en mode `lax`, jsonpath déroule un tableau dans un filtre — « mesuré » sans mesure lisible | `strict $.* ? (…)` ; deux cas ajoutés au test |
++| Changer de catégorie effaçait en silence les mesures qui ne s'appliquaient plus | les mesures ne partent que si elles ont changé (`memesMesures`) — le serveur revalide la paire et refuse ; des points tapés qui ne partiront pas sont signalés (`perdus`, « elles seront retirées ») ; le refus nomme aussi `categoryId: 'incompatible'` |
++| Un vêtement d'enfant comparé au corps de l'acheteuse : presque toujours « plus petit » | `comparerMesures(…, gabarit)` rend `null` pour `child` |
++| « Poitrine » sans dire « tour » : une mesure à plat passait pour un tour, verdict faux | « Tour de poitrine / taille / hanches » ; aide « à plat, multipliez par 2 » (et plus de promesse de classement, le tri de F8 n'existe pas encore) |
++
++Suggestions retenues : `measure.normaliser` (une seule écriture de « `{}` =
++aucune mesure ») ; dessin masqué au lecteur d'écran sur Android aussi ;
++indication « touchez à nouveau pour retirer » sur l'état choisi ; libellé
++de l'interrupteur lu une fois.
++
++**Laissé ouvert.** Couleurs de la bande (vert, ambre) écrites en dur, à
++rejoindre la palette ; seuils de la comparaison à confronter aux litiges de
++taille (F5.8) ; libellés malgaches à relire.
+-- 
+2.43.0
+

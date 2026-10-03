@@ -1,0 +1,1124 @@
+From 9c8c9dc93a2fdbe1d131c3cd1c0308ef742957d0 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 16:27:37 +0300
+Subject: [PATCH 6/6] =?UTF-8?q?feat(clients):=20F0.16=20=E2=80=94=20champ?=
+ =?UTF-8?q?=20t=C3=A9l=C3=A9phone=20v=C3=A9rifi=C3=A9=20en=20ligne,=20cont?=
+ =?UTF-8?q?inuer=20sans=20v=C3=A9rifier=20(#568)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- @jp/identite : masque 3-2-3-2 (formatPhone, qui ramène aussi +261…),
+  réducteur du champ, décompte de 60 s avant « Continuer sans
+  vérifier » — tout de suite si le SMS n'a pas pu partir (R-C16) ;
+- modifier un numéro vérifié le fait redevenir « non vérifié » à
+  l'écran, comme sur le serveur (RT-5) ; un numéro vérifié s'ouvre
+  prérempli, sans code (RT-6) ;
+- aucun état « bloquant » n'est exporté, et un test l'assure : la
+  commande (F3.3) n'aura pas de quoi désactiver le paiement avec lui ;
+- mobile : ChampTelephone dans features/livraison, où la commande le
+  prendra ; en attendant, l'écran provisoire « Mon téléphone ».
+
+Revue : l'écran garde le numéro quand le SMS échoue dès le premier
+envoi (R-C16) ; « continuer » exige le numéro affiché, le décompte
+repart au changement ; la forme +261… se tape et se colle ; cibles de
+44 dp, régions vivantes, libellé accessible en casse normale.
+
+Closes #568
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/frontend-telephone.md              |   9 +
+ apps/mobile/app/index.tsx                     |  15 ++
+ apps/mobile/app/telephone.tsx                 |  54 +++++
+ .../livraison/composants/ChampTelephone.tsx   | 197 ++++++++++++++++++
+ .../livraison/ecrans/EcranTelephone.tsx       |  38 ++++
+ .../hooks/useVerificationTelephone.ts         |  35 ++++
+ apps/mobile/src/features/livraison/index.ts   |   5 +
+ docs/specs/F0.16-telephone.md                 |  42 +++-
+ packages/identite/src/index.ts                |   6 +
+ packages/identite/src/phone-api.ts            |  29 +++
+ packages/identite/src/phone-flow.ts           | 197 ++++++++++++++++++
+ packages/identite/src/phone-hook.ts           | 124 +++++++++++
+ packages/identite/src/phone-labels.ts         |  72 +++++++
+ packages/identite/src/phone.test.ts           | 132 ++++++++++++
+ 14 files changed, 954 insertions(+), 1 deletion(-)
+ create mode 100644 .changeset/frontend-telephone.md
+ create mode 100644 apps/mobile/app/telephone.tsx
+ create mode 100644 apps/mobile/src/features/livraison/composants/ChampTelephone.tsx
+ create mode 100644 apps/mobile/src/features/livraison/ecrans/EcranTelephone.tsx
+ create mode 100644 apps/mobile/src/features/livraison/hooks/useVerificationTelephone.ts
+ create mode 100644 packages/identite/src/phone-api.ts
+ create mode 100644 packages/identite/src/phone-flow.ts
+ create mode 100644 packages/identite/src/phone-hook.ts
+ create mode 100644 packages/identite/src/phone-labels.ts
+ create mode 100644 packages/identite/src/phone.test.ts
+
+diff --git a/.changeset/frontend-telephone.md b/.changeset/frontend-telephone.md
+new file mode 100644
+index 0000000..8b1f5f7
+--- /dev/null
++++ b/.changeset/frontend-telephone.md
+@@ -0,0 +1,9 @@
++---
++'@jp/identite': minor
++'@jp/mobile': minor
++---
++
++# F0.16 — frontend : téléphone en contact de livraison
++
++Issue #568. Champ du numéro avec masque et vérification par code en ligne,
++« Continuer sans vérifier » à 60 s ; écran provisoire « Mon téléphone ».
+diff --git a/apps/mobile/app/index.tsx b/apps/mobile/app/index.tsx
+index 948959e..9443d15 100644
+--- a/apps/mobile/app/index.tsx
++++ b/apps/mobile/app/index.tsx
+@@ -22,6 +22,7 @@ import {
+   EMAIL_CHANGE_LABELS,
+   GOOGLE_LABELS,
+   GUEST_LABELS,
++  PHONE_LABELS,
+   guestTokenToAttach,
+   LANGUAGE_LABELS,
+   PROFILE_LABELS,
+@@ -274,6 +275,7 @@ function AccueilProvisoire({ token }: { readonly token: string }) {
+           <LienBlocages langue={langue} />
+           <LienMethodes langue={langue} />
+           <LienChangementEmail langue={langue} />
++          <LienTelephone langue={langue} />
+         </View>
+       </SafeAreaView>
+     </FournisseurCompte>
+@@ -382,6 +384,19 @@ function LienChangementEmail({ langue }: { readonly langue: Language }) {
+   );
+ }
+ 
++/** L'entrée vers « Mon téléphone » (F0.16), en attendant la commande (F3.3). */
++function LienTelephone({ langue }: { readonly langue: Language }) {
++  return (
++    <Pressable
++      onPress={() => router.push('/telephone')}
++      accessibilityRole="link"
++      style={styles.lienCompte}
++    >
++      <Text style={styles.lienCompteTexte}>{PHONE_LABELS[screenLanguage(langue)].entry}</Text>
++    </Pressable>
++  );
++}
++
+ /** L'entrée vers « Mon profil » (F0.5), en attendant l'écran Réglages. */
+ function LienProfil({ langue }: { readonly langue: Language }) {
+   return (
+diff --git a/apps/mobile/app/telephone.tsx b/apps/mobile/app/telephone.tsx
+new file mode 100644
+index 0000000..1a38492
+--- /dev/null
++++ b/apps/mobile/app/telephone.tsx
+@@ -0,0 +1,54 @@
++/**
++ * La route « /telephone » — F0.16. Même câblage que « /blocages » : la session
++ * est relue au trousseau ; sans session, retour à « / ».
++ */
++import { useEffect, useRef, useState } from 'react';
++import { View } from 'react-native';
++import { router } from 'expo-router';
++import { screenLanguage } from '@jp/identite';
++
++import { EcranTelephone, useVerificationTelephone } from '../src/features/livraison/index.js';
++import { useLangue } from '../src/noyau/LangueContexte.js';
++import { PALETTE } from '../src/features/identite/theme.js';
++import { baseApi } from '../src/noyau/config.js';
++import { etatSession } from '../src/noyau/session.js';
++import { secret } from '../src/noyau/stockage.js';
++
++const BASE = baseApi(process.env);
++
++export default function Telephone() {
++  const jeton = useRef<string | null>(null);
++  const [pret, setPret] = useState(false);
++
++  useEffect(() => {
++    let vivant = true;
++    void etatSession(secret).then((session) => {
++      if (!vivant) return;
++      if (session.quoi !== 'ouverte') {
++        router.replace('/');
++        return;
++      }
++      jeton.current = session.token;
++      setPret(true);
++    });
++    return () => {
++      vivant = false;
++    };
++  }, []);
++
++  if (!pret) return <View style={{ flex: 1, backgroundColor: PALETTE.fond }} />;
++  return <Champ lireJeton={() => jeton.current} />;
++}
++
++function Champ({ lireJeton }: { readonly lireJeton: () => string | null }) {
++  const { langue } = useLangue();
++  const token = useRef(lireJeton).current;
++  const verification = useVerificationTelephone({ base: BASE, language: langue, token });
++  return (
++    <EcranTelephone
++      langue={screenLanguage(langue)}
++      verification={verification}
++      surRetour={() => router.back()}
++    />
++  );
++}
+diff --git a/apps/mobile/src/features/livraison/composants/ChampTelephone.tsx b/apps/mobile/src/features/livraison/composants/ChampTelephone.tsx
+new file mode 100644
+index 0000000..2a6c049
+--- /dev/null
++++ b/apps/mobile/src/features/livraison/composants/ChampTelephone.tsx
+@@ -0,0 +1,197 @@
++/**
++ * F0.16 — le numéro du destinataire, vérifié en ligne (design §1)
++ *
++ * Le champ, le lien « Vérifier » à droite, puis, une fois le code parti, six
++ * cases et un décompte ; à 60 s, « Continuer sans vérifier ».
++ *
++ * **Ce composant ne rend aucun état « bloquant »** (R-C16) : l'écran parent
++ * (la commande, F3.3) n'a rien pour désactiver un paiement avec lui.
++ */
++import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
++import { COLORS, SPACING, TYPOGRAPHY } from '@jp/ui';
++import {
++  LABELS,
++  PHONE_LABELS,
++  fill,
++  waitLabel,
++  withTime,
++  type ScreenLanguage,
++  type UsePhoneVerification,
++} from '@jp/identite';
++
++import { CasesCode } from '../../identite/composants/CasesCode.js';
++import { CarteAttente, MessageErreur } from '../../identite/composants/champs.js';
++import { HAUTEUR_CONTROLE, PALETTE, RAYONS } from '../../identite/theme.js';
++
++export function ChampTelephone(props: {
++  readonly langue: ScreenLanguage;
++  readonly verification: UsePhoneVerification;
++}) {
++  const t = PHONE_LABELS[props.langue];
++  const v = props.verification;
++  const { state, now, dispatch } = v;
++  const attente =
++    state.rateLimitedUntil !== null && state.rateLimitedUntil > now
++      ? state.rateLimitedUntil - now
++      : null;
++  const erreur = state.failure?.code === 'DEBIT_DEPASSE' ? null : state.failure;
++
++  return (
++    <View>
++      <Text style={styles.label}>{t.label}</Text>
++      <View style={[styles.boite, erreur !== null && styles.boiteFautive]}>
++        <TextInput
++          style={styles.saisie}
++          value={state.input}
++          onChangeText={(value) => dispatch({ type: 'set-input', value })}
++          placeholder={t.example}
++          placeholderTextColor={PALETTE.texteSecondaire}
++          keyboardType="phone-pad"
++          textContentType="telephoneNumber"
++          autoComplete="tel"
++          accessibilityLabel={t.labelA11y}
++          // Assez pour coller « +261 34 12 345 67 » (revue).
++          maxLength={20}
++        />
++        {state.step !== 'verified' && state.step !== 'code-sent' ? (
++          <Pressable
++            onPress={() => void v.send()}
++            disabled={!v.canSend}
++            accessibilityRole="button"
++            accessibilityState={{ disabled: !v.canSend, busy: state.pending }}
++            hitSlop={8}
++            style={styles.cible}
++          >
++            <Text style={[styles.lien, !v.canSend && styles.lienEteint]}>
++              {state.pending ? t.waiting : t.verify}
++            </Text>
++          </Pressable>
++        ) : null}
++      </View>
++
++      {state.step === 'verified' ? (
++        <Text style={styles.etat} accessibilityLiveRegion="polite">
++          <Text accessibilityElementsHidden importantForAccessibility="no">
++            ✓{' '}
++          </Text>
++          {t.verified}
++        </Text>
++      ) : null}
++      {state.step === 'skipped' ? (
++        <Text style={styles.discret} accessibilityLiveRegion="polite">
++          {t.unverified}
++        </Text>
++      ) : null}
++
++      {state.step === 'code-sent' ? (
++        <View style={styles.bloc}>
++          <Text style={styles.discret}>{fill(t.sentTo, { phone: state.input })}</Text>
++          <CasesCode
++            cases={state.boxes}
++            label={t.codeLabel}
++            enErreur={erreur !== null}
++            surPose={(index, text) => {
++              dispatch({ type: 'set-box', index, text });
++            }}
++            surEffacement={(index) => dispatch({ type: 'clear-box', index })}
++          />
++          <View style={styles.ligne}>
++            <Pressable
++              onPress={() => void v.verify()}
++              disabled={!v.canVerify}
++              accessibilityRole="button"
++              accessibilityState={{ disabled: !v.canVerify }}
++              hitSlop={8}
++              style={styles.cible}
++            >
++              <Text style={[styles.lien, !v.canVerify && styles.lienEteint]}>{t.confirm}</Text>
++            </Pressable>
++            {v.countdownS !== null ? (
++              <Text style={styles.discret}>{waitLabel(v.countdownS * 1000)}</Text>
++            ) : (
++              <Pressable
++                onPress={() => void v.send()}
++                disabled={!v.canSend}
++                accessibilityRole="button"
++                accessibilityState={{ disabled: !v.canSend, busy: state.pending }}
++                hitSlop={8}
++                style={styles.cible}
++              >
++                <Text style={[styles.lien, !v.canSend && styles.lienEteint]}>{t.resend}</Text>
++              </Pressable>
++            )}
++          </View>
++        </View>
++      ) : null}
++
++      {attente !== null ? (
++        <CarteAttente texte={withTime(LABELS[props.langue].rateLimited, waitLabel(attente))} />
++      ) : erreur?.code === 'SMS_INDISPONIBLE' ? (
++        <Text style={styles.discret} accessibilityLiveRegion="polite">
++          {t.smsUnavailable}
++        </Text>
++      ) : erreur && erreur.message !== '' ? (
++        <MessageErreur texte={erreur.message} />
++      ) : null}
++
++      {v.canSkip ? (
++        // RT-3 — un lien secondaire : continuer ne demande aucune confirmation.
++        <Pressable
++          onPress={v.skip}
++          accessibilityRole="button"
++          accessibilityLiveRegion="polite"
++          style={[styles.continuer, styles.cible]}
++          hitSlop={8}
++        >
++          <Text style={styles.continuerTexte}>{t.skip}</Text>
++        </Pressable>
++      ) : null}
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  label: {
++    marginTop: SPACING.l,
++    marginBottom: SPACING.s,
++    fontSize: 13,
++    letterSpacing: 13 * 0.08,
++    color: PALETTE.texteSecondaire,
++  },
++  boite: {
++    height: HAUTEUR_CONTROLE,
++    paddingHorizontal: 18,
++    borderRadius: RAYONS.champ,
++    borderWidth: 1,
++    borderColor: PALETTE.bordure,
++    flexDirection: 'row',
++    alignItems: 'center',
++    gap: SPACING.s,
++  },
++  boiteFautive: { borderColor: PALETTE.danger },
++  saisie: { flex: 1, fontSize: 17, letterSpacing: 0.5, color: PALETTE.texte },
++  lien: { fontSize: 15, fontWeight: '600', color: PALETTE.action },
++  lienEteint: { color: PALETTE.texteSecondaire },
++  etat: { marginTop: SPACING.s, fontSize: TYPOGRAPHY.body.size, color: COLORS.text },
++  discret: {
++    marginTop: SPACING.s,
++    fontSize: TYPOGRAPHY.small.size,
++    lineHeight: TYPOGRAPHY.small.lineHeight,
++    color: COLORS.textSecondary,
++  },
++  bloc: { marginTop: SPACING.s },
++  ligne: {
++    marginTop: SPACING.s,
++    flexDirection: 'row',
++    justifyContent: 'space-between',
++    alignItems: 'center',
++  },
++  continuer: { marginTop: SPACING.m },
++  // Revue — 44 dp de cible, même pour un lien texte.
++  cible: { minHeight: 44, justifyContent: 'center' },
++  continuerTexte: {
++    fontSize: 15,
++    color: COLORS.textSecondary,
++    textDecorationLine: 'underline',
++  },
++});
+diff --git a/apps/mobile/src/features/livraison/ecrans/EcranTelephone.tsx b/apps/mobile/src/features/livraison/ecrans/EcranTelephone.tsx
+new file mode 100644
+index 0000000..caf57d2
+--- /dev/null
++++ b/apps/mobile/src/features/livraison/ecrans/EcranTelephone.tsx
+@@ -0,0 +1,38 @@
++/**
++ * F0.16 — l'écran provisoire « Mon téléphone » (design §2). Il accueille
++ * `ChampTelephone` jusqu'à ce que la commande (F3.3) le porte.
++ */
++import { StyleSheet, Text } from 'react-native';
++import { COLORS, SPACING, TYPOGRAPHY } from '@jp/ui';
++import { LABELS, PHONE_LABELS, type ScreenLanguage, type UsePhoneVerification } from '@jp/identite';
++
++import { PageVerification } from '../../verification/composants/cadre.js';
++import { ChampTelephone } from '../composants/ChampTelephone.js';
++
++export function EcranTelephone(props: {
++  readonly langue: ScreenLanguage;
++  readonly verification: UsePhoneVerification;
++  readonly surRetour: () => void;
++}) {
++  const t = PHONE_LABELS[props.langue];
++  return (
++    <PageVerification
++      titre={t.title}
++      horsLigne={false}
++      texteHorsLigne={LABELS[props.langue].offline}
++      surRetour={props.surRetour}
++    >
++      <Text style={styles.intro}>{t.intro}</Text>
++      <ChampTelephone langue={props.langue} verification={props.verification} />
++    </PageVerification>
++  );
++}
++
++const styles = StyleSheet.create({
++  intro: {
++    fontSize: TYPOGRAPHY.body.size,
++    lineHeight: TYPOGRAPHY.body.lineHeight,
++    color: COLORS.textSecondary,
++    marginBottom: SPACING.s,
++  },
++});
+diff --git a/apps/mobile/src/features/livraison/hooks/useVerificationTelephone.ts b/apps/mobile/src/features/livraison/hooks/useVerificationTelephone.ts
+new file mode 100644
+index 0000000..d7b9dd8
+--- /dev/null
++++ b/apps/mobile/src/features/livraison/hooks/useVerificationTelephone.ts
+@@ -0,0 +1,35 @@
++/**
++ * F0.16 — l'adaptateur mobile de `usePhoneVerification` : le client, l'en-tête
++ * d'économie de données. Même forme que `useBlocages`.
++ */
++import { useMemo } from 'react';
++import { PHONE_LABELS, PhoneClient, screenLanguage, usePhoneVerification } from '@jp/identite';
++import type { Language } from '@jp/i18n';
++
++import { useEconomie } from '../../../noyau/EconomieContexte.js';
++
++export interface OptionsTelephone {
++  readonly base: string;
++  readonly language: Language;
++  readonly token: () => string | null;
++  readonly fetch?: typeof fetch;
++}
++
++export function useVerificationTelephone(options: OptionsTelephone) {
++  const dataSaver = useEconomie().actif;
++  const client = useMemo(
++    () =>
++      new PhoneClient({
++        base: options.base,
++        language: options.language,
++        token: options.token,
++        dataSaver,
++        ...(options.fetch ? { fetch: options.fetch } : {}),
++      }),
++    [options.base, options.language, options.token, options.fetch, dataSaver],
++  );
++  return usePhoneVerification({
++    client,
++    offlineMessage: PHONE_LABELS[screenLanguage(options.language)].offline,
++  });
++}
+diff --git a/apps/mobile/src/features/livraison/index.ts b/apps/mobile/src/features/livraison/index.ts
+index 0d5958d..f44a233 100644
+--- a/apps/mobile/src/features/livraison/index.ts
++++ b/apps/mobile/src/features/livraison/index.ts
+@@ -6,3 +6,8 @@
+  */
+ 
+ export const DOMAINE = 'livraison' as const;
++
++// F0.16 — le numéro du destinataire, vérifié par SMS.
++export { ChampTelephone } from './composants/ChampTelephone.js';
++export { EcranTelephone } from './ecrans/EcranTelephone.js';
++export { useVerificationTelephone } from './hooks/useVerificationTelephone.js';
+diff --git a/docs/specs/F0.16-telephone.md b/docs/specs/F0.16-telephone.md
+index 560ded4..47e40db 100644
+--- a/docs/specs/F0.16-telephone.md
++++ b/docs/specs/F0.16-telephone.md
+@@ -146,4 +146,44 @@ provisoire « Mon téléphone » ; le composant n'expose aucun état bloquant.
+ - Routes `/moi/telephone` ; débit `PLAFONDS_TELEPHONE` (par compte, par
+   numéro 3/jour, saisies) — non consommé quand le numéro est déjà vérifié.
+   `enregistrerRoutes(…, sms)`.
+-- Tests : `test/telephone.test.ts` (13).
++- Tests : `test/telephone.test.ts` (14).
++
++**Frontend (#568).**
++- `@jp/identite` : `PhoneClient` ; `phone-flow.ts` (`formatPhone`,
++  `reducePhone`, `canSendPhone`, `canVerifyPhone`, `canSkipPhone`,
++  `skipCountdownS`) — aucun état « bloquant », un test le vérifie ;
++  `usePhoneVerification` ; `PHONE_LABELS`.
++- Mobile (`features/livraison`) : `ChampTelephone`, `useVerificationTelephone`,
++  `EcranTelephone` ; route provisoire `/telephone`.
++- Tests : `packages/identite/src/phone.test.ts` (18).
++
++
++## 8. Revue
++
++Relecture du diff complet (agent `reviewer`). Deux bloquants, six points à
++corriger, tous traités :
++
++| Constat | Correction |
++|---|---|
++| **B1** — supprimer un compte au numéro vérifié échouait : l'anonymisation (F0.11) effaçait le numéro, pas sa vérification, et le nouveau `CHECK` refusait | `phone_verified_at = NULL` dans le même `UPDATE` ; test |
++| **B2** — R-C16 non tenue au premier numéro : un SMS en échec ne rendait pas « continuer » possible (l'écran ignorait que le numéro était gardé) ; et trois SMS envoyés par un tiers bloquaient l'acheteuse 24 h | l'écran garde le numéro sur `SMS_INDISPONIBLE` ; le débit **par numéro** enregistre sans SMS (200, `expiresInS: null`) au lieu de refuser |
++| Échec fournisseur : ligne `failed` pour un SMS parti ; aucun délai | seul l'envoi est sous `try` ; délai de 10 s ; événement `sms.echec` |
++| Course dans le profil (RT-5) | numéro lu `FOR UPDATE` dans la transaction de l'écriture |
++| Migration : numéros lisibles effacés, perte non réversible | toute écriture lisible normalisée sur ses chiffres ; les illisibles gardés dans `sauvegarde.f0_16_telephones_effaces`, que `down.sql` restaure |
++| Masque : `+261…` impossible à taper ou coller ; saisie sans le 0 | forme internationale gardée en cours de frappe, `maxLength` 20, le 0 posé dès le 3 |
++| « Continuer » sur un numéro qui n'est plus celui affiché | décompte remis à zéro au changement ; « continuer » exige le numéro affiché |
++| Changeset `@jp/contracts` en `patch` alors que `auth.phone` se resserre | `minor` |
++
++Suggestions retenues : avertissement au démarrage en production sans
++fournisseur SMS ; numéro masqué dans le journal de développement ; coût
++transmis à la mesure `sms.envoye` ; `OTP_EXPIRE` quand le numéro a changé
++pendant la vérification ; cibles de 44 dp, régions vivantes, coche masquée au
++lecteur d'écran, libellé accessible en casse normale ; « Vérifier » caché
++pendant le décompte, « Renvoyer » désactivable.
++
++**Laissé ouvert.** Aucun fournisseur SMS réel (ses identifiants seront
++demandés au branchement) ; pas de plafond global quotidien de SMS ni de
++paramètres réglables (R-O1) — à ajouter avec le fournisseur ; trois écritures
++du numéro subsistent (`concordance.ts`, `common.phoneSchema`, `auth.phone`) :
++à ramener sur `@jp/contracts/phone` quand on touchera au profil ; le curseur du
++masque au milieu du champ n'est pas géré (limite connue).
+diff --git a/packages/identite/src/index.ts b/packages/identite/src/index.ts
+index a93916f..7d2c84e 100644
+--- a/packages/identite/src/index.ts
++++ b/packages/identite/src/index.ts
+@@ -93,3 +93,9 @@ export * from './email-change-api.js';
+ export * from './email-change-flow.js';
+ export * from './email-change-hook.js';
+ export * from './email-change-labels.js';
++
++// F0.16 — téléphone en contact de livraison
++export * from './phone-api.js';
++export * from './phone-flow.js';
++export * from './phone-hook.js';
++export * from './phone-labels.js';
+diff --git a/packages/identite/src/phone-api.ts b/packages/identite/src/phone-api.ts
+new file mode 100644
+index 0000000..ce2610e
+--- /dev/null
++++ b/packages/identite/src/phone-api.ts
+@@ -0,0 +1,29 @@
++/**
++ * F0.16 — le client du téléphone. Spec : `docs/specs/F0.16-telephone.md` D2.
++ */
++import { phone } from '@jp/contracts';
++
++import { createCaller, type ClientOptions } from './http.js';
++
++export class PhoneClient {
++  private readonly call: ReturnType<typeof createCaller>;
++
++  constructor(options: ClientOptions) {
++    this.call = createCaller(options);
++  }
++
++  async state(): Promise<phone.PhoneState> {
++    return phone.PhoneStateSchema.parse(await this.call('GET', phone.PATHS.telephone));
++  }
++
++  /** Enregistre le numéro ; un SMS part sauf s'il est déjà vérifié (RT-6). */
++  async submit(numero: string): Promise<phone.PhoneSent> {
++    return phone.PhoneSentSchema.parse(
++      await this.call('POST', phone.PATHS.telephone, { phone: numero }),
++    );
++  }
++
++  async verify(code: string): Promise<phone.PhoneState> {
++    return phone.PhoneStateSchema.parse(await this.call('POST', phone.PATHS.verifier, { code }));
++  }
++}
+diff --git a/packages/identite/src/phone-flow.ts b/packages/identite/src/phone-flow.ts
+new file mode 100644
+index 0000000..10b27c6
+--- /dev/null
++++ b/packages/identite/src/phone-flow.ts
+@@ -0,0 +1,197 @@
++/**
++ * F0.16 — le champ téléphone, sans écran ni réseau.
++ *
++ * Spec : `docs/specs/F0.16-telephone.md` · design : `docs/design/F0.16-telephone.md`.
++ *
++ * **Aucun état de ce module ne dit « bloquant »** (R-C16) : il n'existe pas de
++ * `canPay`. Le parent (la commande, F3.3) n'a pas de quoi désactiver un
++ * paiement avec lui.
++ */
++import { phone as contrat } from '@jp/contracts';
++
++import {
++  assembledCode,
++  clearBox,
++  emptyBoxes,
++  isComplete,
++  setBox,
++  type Boxes,
++} from './otp-boxes.js';
++
++/**
++ * Design §1 — le masque à la frappe, groupes 3-2-3-2 : `0341234567` →
++ * `034 12 345 67`. Ne garde que les chiffres, au plus dix ; une saisie
++ * internationale (`+261…`) est d'abord ramenée au format national.
++ */
++export function formatPhone(saisie: string): string {
++  const normalise = contrat.normaliserTelephone(saisie);
++  const brut = saisie.replace(/\D/g, '');
++  // Une forme internationale en cours de frappe (+261…, 00261…, 261…) :
++  // gardée telle quelle, sans tronquer, jusqu'à ce qu'elle soit lisible
++  // (revue — tronquer à dix chiffres la rendait impossible à finir).
++  if (normalise === null && /^(\+|00|261)/.test(saisie.trim())) {
++    return (saisie.trim().startsWith('+') ? '+' : '') + brut.slice(0, 15);
++  }
++  // Une saisie qui commence par le 3 (sans le 0) : le 0 est posé tout de suite,
++  // le groupement ne saute pas au dixième chiffre.
++  const chiffres = (normalise ?? (brut.startsWith('3') ? `0${brut}` : brut)).slice(0, 10);
++  const groupes = [
++    chiffres.slice(0, 3),
++    chiffres.slice(3, 5),
++    chiffres.slice(5, 8),
++    chiffres.slice(8, 10),
++  ];
++  return groupes.filter((g) => g.length > 0).join(' ');
++}
++
++export type PhoneStep = 'loading' | 'idle' | 'code-sent' | 'verified' | 'skipped';
++
++export interface PhoneFailure {
++  readonly code: string;
++  readonly message: string;
++  readonly retryAfterS?: number;
++}
++
++export interface PhoneUiState {
++  readonly step: PhoneStep;
++  /** La saisie, masquée. */
++  readonly input: string;
++  /** Le numéro enregistré côté serveur, normalisé. */
++  readonly saved: string | null;
++  readonly boxes: Boxes;
++  readonly pending: boolean;
++  readonly failure: PhoneFailure | null;
++  /** Epoch ms de l'envoi du dernier code : le lien « continuer » en dépend. */
++  readonly sentAt: number | null;
++  readonly skipAfterS: number;
++  readonly rateLimitedUntil: number | null;
++}
++
++export const initialPhoneState: PhoneUiState = {
++  step: 'loading',
++  input: '',
++  saved: null,
++  boxes: emptyBoxes(),
++  pending: false,
++  failure: null,
++  sentAt: null,
++  skipAfterS: contrat.PHONE_SKIP_AFTER_S,
++  rateLimitedUntil: null,
++};
++
++export type PhoneAction =
++  | { readonly type: 'loaded'; readonly state: contrat.PhoneState }
++  | { readonly type: 'load-failed' }
++  | { readonly type: 'set-input'; readonly value: string }
++  | { readonly type: 'set-box'; readonly index: number; readonly text: string }
++  | { readonly type: 'clear-box'; readonly index: number }
++  | { readonly type: 'send-start' }
++  | { readonly type: 'sent'; readonly sent: contrat.PhoneSent; readonly now: number }
++  | { readonly type: 'verified'; readonly state: contrat.PhoneState }
++  | { readonly type: 'failed'; readonly failure: PhoneFailure; readonly now: number }
++  /** RT-3 — « Continuer sans vérifier ». */
++  | { readonly type: 'skip' };
++
++export function reducePhone(state: PhoneUiState, action: PhoneAction): PhoneUiState {
++  switch (action.type) {
++    case 'loaded':
++      return {
++        ...state,
++        step: action.state.verified ? 'verified' : 'idle',
++        saved: action.state.phone,
++        input: action.state.phone ? formatPhone(action.state.phone) : '',
++      };
++    case 'load-failed':
++      return { ...state, step: 'idle' };
++    case 'set-input': {
++      const input = formatPhone(action.value);
++      // RT-5 — modifier le numéro revient à « non vérifié », côté écran aussi.
++      const change = contrat.normaliserTelephone(input) !== state.saved;
++      return {
++        ...state,
++        input,
++        failure: null,
++        step: change && state.step !== 'loading' ? 'idle' : state.step,
++        boxes: change ? emptyBoxes() : state.boxes,
++        // Revue — le décompte valait pour l'ancien numéro.
++        sentAt: change ? null : state.sentAt,
++      };
++    }
++    case 'set-box':
++      return { ...state, boxes: setBox(state.boxes, action.index, action.text), failure: null };
++    case 'clear-box':
++      return { ...state, boxes: clearBox(state.boxes, action.index) };
++    case 'send-start':
++      return { ...state, pending: true, failure: null };
++    case 'sent':
++      return {
++        ...state,
++        pending: false,
++        saved: action.sent.phone,
++        skipAfterS: action.sent.skipAfterS,
++        boxes: emptyBoxes(),
++        rateLimitedUntil: null,
++        ...(action.sent.verified
++          ? { step: 'verified' as const, sentAt: null }
++          : action.sent.expiresInS === null
++            ? // Enregistré sans SMS (débit du numéro, revue R-C16) : comme
++              // un SMS qui n'a pas pu partir.
++              {
++                step: 'idle' as const,
++                sentAt: null,
++                failure: { code: 'SMS_INDISPONIBLE', message: '' },
++              }
++            : { step: 'code-sent' as const, sentAt: action.now }),
++      };
++    case 'verified':
++      return { ...state, pending: false, step: 'verified', saved: action.state.phone };
++    case 'failed': {
++      // R-C16 (revue) — le SMS n'est pas parti, mais le serveur a GARDÉ le
++      // numéro : l'écran le sait aussi, et « continuer » devient possible.
++      const garde =
++        action.failure.code === 'SMS_INDISPONIBLE'
++          ? { saved: contrat.normaliserTelephone(state.input) ?? state.saved }
++          : {};
++      const base = { ...state, ...garde, pending: false, failure: action.failure };
++      if (action.failure.retryAfterS !== undefined) {
++        return { ...base, rateLimitedUntil: action.now + action.failure.retryAfterS * 1000 };
++      }
++      return base;
++    }
++    case 'skip':
++      return { ...state, step: 'skipped', failure: null };
++  }
++}
++
++/** « Vérifier » : un numéro lisible, pas déjà vérifié, rien en vol, pas de refus de débit. */
++export function canSendPhone(state: PhoneUiState, now: number): boolean {
++  if (state.pending) return false;
++  if (state.rateLimitedUntil !== null && state.rateLimitedUntil > now) return false;
++  if (contrat.normaliserTelephone(state.input) === null) return false;
++  return state.step === 'idle' || state.step === 'skipped' || state.step === 'code-sent';
++}
++
++export function canVerifyPhone(state: PhoneUiState): boolean {
++  return state.step === 'code-sent' && !state.pending && isComplete(state.boxes);
++}
++
++/**
++ * RT-3 — « Continuer sans vérifier » : 60 s après l'envoi, ou tout de suite
++ * si le SMS n'a pas pu partir (R-C16 : l'attendre n'aurait pas de sens).
++ */
++export function canSkipPhone(state: PhoneUiState, now: number): boolean {
++  if (state.saved === null || state.step === 'verified' || state.step === 'skipped') return false;
++  // Continuer vaut pour le numéro ENREGISTRÉ : il doit être celui affiché.
++  if (contrat.normaliserTelephone(state.input) !== state.saved) return false;
++  if (state.failure?.code === 'SMS_INDISPONIBLE') return true;
++  return state.sentAt !== null && now >= state.sentAt + state.skipAfterS * 1000;
++}
++
++/** Le décompte avant « Continuer sans vérifier », en secondes ; `null` s'il ne court pas. */
++export function skipCountdownS(state: PhoneUiState, now: number): number | null {
++  if (state.step !== 'code-sent' || state.sentAt === null) return null;
++  const reste = Math.ceil((state.sentAt + state.skipAfterS * 1000 - now) / 1000);
++  return reste > 0 ? reste : null;
++}
++
++export const phoneCode = (state: PhoneUiState) => assembledCode(state.boxes);
+diff --git a/packages/identite/src/phone-hook.ts b/packages/identite/src/phone-hook.ts
+new file mode 100644
+index 0000000..ebacb8c
+--- /dev/null
++++ b/packages/identite/src/phone-hook.ts
+@@ -0,0 +1,124 @@
++/**
++ * F0.16 — le hook du champ téléphone. Les règles sont dans `phone-flow.ts` ;
++ * ici : charger au montage, envoyer, vérifier, et une horloge pour le décompte.
++ */
++import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
++import { phone as contrat } from '@jp/contracts';
++
++import { Offline } from './api.js';
++import { ApiRequestFailed } from './http.js';
++import type { PhoneClient } from './phone-api.js';
++import {
++  canSendPhone,
++  canSkipPhone,
++  canVerifyPhone,
++  initialPhoneState,
++  phoneCode,
++  reducePhone,
++  skipCountdownS,
++  type PhoneFailure,
++} from './phone-flow.js';
++
++export interface PhoneOptions {
++  readonly client: Pick<PhoneClient, 'state' | 'submit' | 'verify'>;
++  readonly offlineMessage: string;
++}
++
++function failureOf(e: unknown, offlineMessage: string): PhoneFailure {
++  if (e instanceof Offline) return { code: 'HORS_LIGNE', message: offlineMessage };
++  if (e instanceof ApiRequestFailed) {
++    return {
++      code: e.body?.code ?? 'INDISPONIBLE',
++      message: e.body?.message ?? '',
++      ...(e.retryAfterS !== undefined ? { retryAfterS: e.retryAfterS } : {}),
++    };
++  }
++  return { code: 'INDISPONIBLE', message: '' };
++}
++
++export function usePhoneVerification(options: PhoneOptions) {
++  const [state, dispatch] = useReducer(reducePhone, initialPhoneState);
++  const [now, setNow] = useState(() => Date.now());
++  const opts = useRef(options);
++  opts.current = options;
++  const courant = useRef(state);
++  courant.current = state;
++  const vivant = useRef(true);
++  useEffect(() => {
++    vivant.current = true;
++    return () => {
++      vivant.current = false;
++    };
++  }, []);
++
++  useEffect(() => {
++    void opts.current.client.state().then(
++      (s) => vivant.current && dispatch({ type: 'loaded', state: s }),
++      () => vivant.current && dispatch({ type: 'load-failed' }),
++    );
++  }, []);
++
++  // L'horloge ne bat que pendant le décompte (ou un refus de débit).
++  const bat = state.step === 'code-sent' || state.rateLimitedUntil !== null;
++  useEffect(() => {
++    if (!bat) return undefined;
++    const t = setInterval(() => setNow(Date.now()), 1000);
++    return () => clearInterval(t);
++  }, [bat]);
++
++  const send = useCallback(async () => {
++    const s = courant.current;
++    if (!canSendPhone(s, Date.now())) return;
++    const numero = contrat.normaliserTelephone(s.input);
++    if (numero === null) return;
++    dispatch({ type: 'send-start' });
++    try {
++      const sent = await opts.current.client.submit(numero);
++      if (vivant.current) dispatch({ type: 'sent', sent, now: Date.now() });
++    } catch (e) {
++      if (vivant.current) {
++        dispatch({
++          type: 'failed',
++          failure: failureOf(e, opts.current.offlineMessage),
++          now: Date.now(),
++        });
++      }
++    }
++  }, []);
++
++  const verify = useCallback(async () => {
++    const s = courant.current;
++    if (!canVerifyPhone(s)) return;
++    dispatch({ type: 'send-start' });
++    try {
++      const v = await opts.current.client.verify(phoneCode(s));
++      if (vivant.current) dispatch({ type: 'verified', state: v });
++    } catch (e) {
++      if (vivant.current) {
++        dispatch({
++          type: 'failed',
++          failure: failureOf(e, opts.current.offlineMessage),
++          now: Date.now(),
++        });
++      }
++    }
++  }, []);
++
++  return useMemo(
++    () => ({
++      state,
++      now,
++      dispatch,
++      send,
++      verify,
++      skip: () => dispatch({ type: 'skip' }),
++      canSend: canSendPhone(state, now),
++      canVerify: canVerifyPhone(state),
++      canSkip: canSkipPhone(state, now),
++      countdownS: skipCountdownS(state, now),
++    }),
++    [state, now, send, verify],
++  );
++}
++
++export type UsePhoneVerification = ReturnType<typeof usePhoneVerification>;
+diff --git a/packages/identite/src/phone-labels.ts b/packages/identite/src/phone-labels.ts
+new file mode 100644
+index 0000000..11c5520
+--- /dev/null
++++ b/packages/identite/src/phone-labels.ts
+@@ -0,0 +1,72 @@
++/**
++ * F0.16 — la microcopie du téléphone. Source : `docs/design/F0.16-telephone.md` §3.
++ */
++import type { ScreenLanguage } from './labels.js';
++
++export interface PhoneLabels {
++  readonly entry: string;
++  readonly title: string;
++  readonly intro: string;
++  readonly label: string;
++  /** Le libellé lu par le lecteur d'écran : en casse normale. */
++  readonly labelA11y: string;
++  readonly example: string;
++  readonly verify: string;
++  /** « Code envoyé par SMS au {phone} » */
++  readonly sentTo: string;
++  readonly codeLabel: string;
++  readonly confirm: string;
++  readonly resend: string;
++  readonly skip: string;
++  readonly verified: string;
++  readonly unverified: string;
++  readonly invalid: string;
++  readonly smsUnavailable: string;
++  readonly offline: string;
++  readonly waiting: string;
++}
++
++export const PHONE_LABELS: Readonly<Record<ScreenLanguage, PhoneLabels>> = {
++  fr: {
++    entry: 'Mon téléphone',
++    title: 'Mon téléphone',
++    intro:
++      'La boutique vous appelle à ce numéro pour la remise de vos commandes. Il n’est jamais demandé à l’inscription.',
++    label: 'NUMÉRO DU DESTINATAIRE',
++    labelA11y: 'Numéro du destinataire',
++    example: '034 12 345 67',
++    verify: 'Vérifier',
++    sentTo: 'Code envoyé par SMS au {phone}',
++    codeLabel: 'Code à 6 chiffres',
++    confirm: 'Confirmer le code',
++    resend: 'Renvoyer le code',
++    skip: 'Continuer sans vérifier',
++    verified: 'Numéro vérifié',
++    unverified: 'Numéro non vérifié — la boutique le saura.',
++    invalid: 'Un numéro mobile malgache : 03X XX XXX XX',
++    smsUnavailable: 'Le SMS ne peut pas partir pour le moment. Vous pouvez continuer.',
++    offline: 'Pas de connexion. Réessayez quand le réseau revient.',
++    waiting: 'Un instant…',
++  },
++  mg: {
++    entry: 'Ny findaiko',
++    title: 'Ny findaiko',
++    intro:
++      'Io laharana io no iantsoan’ny fivarotana anao amin’ny fanaterana. Tsy angatahina mihitsy rehefa misoratra anarana.',
++    label: 'LAHARANA HANDRAY',
++    labelA11y: 'Laharana handray',
++    example: '034 12 345 67',
++    verify: 'Hamarino',
++    sentTo: 'Kaody nalefa tamin’ny SMS tany amin’ny {phone}',
++    codeLabel: 'Kaody misy isa 6',
++    confirm: 'Hamafiso ny kaody',
++    resend: 'Alefaso indray ny kaody',
++    skip: 'Tohizo tsy misy fanamarinana',
++    verified: 'Voamarina ny laharana',
++    unverified: 'Tsy voamarina ny laharana — ho fantatry ny fivarotana.',
++    invalid: 'Laharana finday malagasy : 03X XX XXX XX',
++    smsUnavailable: 'Tsy afaka lasa aloha ny SMS. Afaka manohy ianao.',
++    offline: 'Tsy misy fifandraisana. Andramo indray rehefa miverina ny tambajotra.',
++    waiting: 'Andraso kely…',
++  },
++};
+diff --git a/packages/identite/src/phone.test.ts b/packages/identite/src/phone.test.ts
+new file mode 100644
+index 0000000..4d9b374
+--- /dev/null
++++ b/packages/identite/src/phone.test.ts
+@@ -0,0 +1,132 @@
++/** F0.16 — le champ téléphone, sans écran ni réseau */
++import { describe, expect, it } from 'vitest';
++
++import {
++  canSendPhone,
++  canSkipPhone,
++  canVerifyPhone,
++  formatPhone,
++  initialPhoneState,
++  reducePhone,
++  skipCountdownS,
++  type PhoneAction,
++  type PhoneUiState,
++} from './phone-flow.js';
++import * as flow from './phone-flow.js';
++import { PHONE_LABELS } from './phone-labels.js';
++
++const T = 1_800_000_000_000;
++const suite = (s: PhoneUiState, ...a: PhoneAction[]) => a.reduce(reducePhone, s);
++const vide = suite(initialPhoneState, { type: 'loaded', state: { phone: null, verified: false } });
++const envoye = suite(
++  vide,
++  { type: 'set-input', value: '0341234567' },
++  {
++    type: 'sent',
++    sent: { phone: '0341234567', verified: false, expiresInS: 600, skipAfterS: 60 },
++    now: T,
++  },
++);
++
++describe('F0.16 — le masque (design §1)', () => {
++  it.each([
++    ['0341234567', '034 12 345 67'],
++    ['034', '034'],
++    ['03412', '034 12'],
++    ['+261341234567', '034 12 345 67'],
++    ['034 12 345 67 89', '034 12 345 67'],
++    ['3412', '034 12'],
++    ['+2613', '+2613'],
++    ['+261 34 12 345', '+2613412345'],
++  ])('%s → %s', (saisie, attendu) => {
++    expect(formatPhone(saisie)).toBe(attendu);
++  });
++});
++
++describe('F0.16 — les états', () => {
++  it('vide : « Vérifier » éteint tant que le numéro n’est pas lisible', () => {
++    expect(canSendPhone(suite(vide, { type: 'set-input', value: '034 12' }), T)).toBe(false);
++    expect(canSendPhone(suite(vide, { type: 'set-input', value: '034 12 345 67' }), T)).toBe(true);
++  });
++
++  it('code envoyé : six chiffres, puis confirmer', () => {
++    expect(envoye.step).toBe('code-sent');
++    expect(canVerifyPhone(envoye)).toBe(false);
++    const plein = [0, 1, 2, 3, 4, 5].reduce(
++      (s, i) => reducePhone(s, { type: 'set-box', index: i, text: '1' }),
++      envoye,
++    );
++    expect(canVerifyPhone(plein)).toBe(true);
++  });
++
++  it('RT-3 — « Continuer sans vérifier » à 60 s, pas avant', () => {
++    expect(canSkipPhone(envoye, T + 59_000)).toBe(false);
++    expect(skipCountdownS(envoye, T + 13_000)).toBe(47);
++    expect(canSkipPhone(envoye, T + 60_000)).toBe(true);
++    expect(suite(envoye, { type: 'skip' }).step).toBe('skipped');
++  });
++
++  it('R-C16 — le SMS n’est pas parti AU PREMIER envoi : continuer tout de suite', () => {
++    const s = suite(
++      vide,
++      { type: 'set-input', value: '0341234567' },
++      {
++        type: 'failed',
++        failure: { code: 'SMS_INDISPONIBLE', message: 'x' },
++        now: T,
++      },
++    );
++    expect(s.saved).toBe('0341234567');
++    expect(canSkipPhone(s, T)).toBe(true);
++  });
++
++  it('R-C16 — enregistré sans SMS (débit du numéro) : continuer tout de suite', () => {
++    const s = suite(
++      vide,
++      { type: 'set-input', value: '0341234567' },
++      {
++        type: 'sent',
++        sent: { phone: '0341234567', verified: false, expiresInS: null, skipAfterS: 60 },
++        now: T,
++      },
++    );
++    expect(canSkipPhone(s, T)).toBe(true);
++  });
++
++  it('revue — un autre numéro tapé après l’envoi : ni décompte, ni « continuer »', () => {
++    const s = suite(envoye, { type: 'set-input', value: '0331234567' });
++    expect(s.sentAt).toBeNull();
++    expect(canSkipPhone(s, T + 120_000)).toBe(false);
++  });
++
++  it('RT-6 — déjà vérifié à l’ouverture : prérempli, vérifié, aucun code', () => {
++    const s = suite(initialPhoneState, {
++      type: 'loaded',
++      state: { phone: '0341234567', verified: true },
++    });
++    expect(s).toMatchObject({ step: 'verified', input: '034 12 345 67' });
++  });
++
++  it('RT-5 — modifier le numéro vérifié revient à « non vérifié »', () => {
++    const verifie = suite(initialPhoneState, {
++      type: 'loaded',
++      state: { phone: '0341234567', verified: true },
++    });
++    expect(suite(verifie, { type: 'set-input', value: '0341234568' }).step).toBe('idle');
++    expect(suite(verifie, { type: 'set-input', value: '034 12 345 67' }).step).toBe('verified');
++  });
++
++  it('R-C16 — le module n’offre aucun état « bloquant »', () => {
++    const noms = Object.keys(flow);
++    expect(noms.some((n) => /pay|paie|block|bloqu/i.test(n))).toBe(false);
++  });
++});
++
++describe('F0.16 — microcopie', () => {
++  it('les deux langues ont les mêmes clés, aucune vide', () => {
++    expect(Object.keys(PHONE_LABELS.mg).sort()).toEqual(Object.keys(PHONE_LABELS.fr).sort());
++    for (const l of ['fr', 'mg'] as const) {
++      for (const v of Object.values(PHONE_LABELS[l])) expect(v.trim()).not.toBe('');
++    }
++  });
++});
+-- 
+2.43.0
+

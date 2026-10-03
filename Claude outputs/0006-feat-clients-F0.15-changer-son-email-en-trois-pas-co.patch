@@ -1,0 +1,1649 @@
+From 66f9f2e914740ed6699a36484830d44fe91cb8d4 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Mon, 28 Sep 2026 15:07:25 +0300
+Subject: [PATCH 6/6] =?UTF-8?q?feat(clients):=20F0.15=20=E2=80=94=20change?=
+ =?UTF-8?q?r=20son=20email=20en=20trois=20pas=20;=20contester=20depuis=20l?=
+ =?UTF-8?q?e=20web=20(#562)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Partagé (@jp/identite) :
+- le pas affiché se DÉDUIT de la demande ouverte (fromServer) : rouvrir
+  l'écran reprend au bon pas, rien n'est gardé sur l'appareil (RE-4) ;
+- les refus remettent l'écran au bon endroit : demande perdue → pas 1,
+  adresse prise → champ vidé (RE-3), code faux → chiffres gardés, 429 →
+  bouton éteint le temps dit ;
+- la même adresse que l'actuelle est dite tout de suite, rien ne part ;
+- createCaller lit Retry-After (ApiRequestFailed.retryAfterS) : les
+  clients /moi avaient perdu ce que F0.14 donnait à IdentityClient.
+
+Mobile : un écran, une frise lue d'un trait au lecteur d'écran, carte
+neutre qui dit le gel de sept jours, « Je n'ai plus accès » à chaque pas
+vers /recuperation ; l'adresse rangée sur l'appareil suit la bascule.
+
+Web : /email/contester?jeton=… — un bouton, jamais d'action à
+l'ouverture (un aperçu de lien ne doit pas contester à la place de la
+personne) ; lien invalide → récupération.
+
+Revue : la page retire le jeton de la barre d'adresse une fois lu, et le
+site n'envoie plus de Referer.
+
+Closes #562
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/frontend-changement-email.md       |  11 +
+ apps/mobile/app/changement-email.tsx          |  63 ++++
+ apps/mobile/app/index.tsx                     |  17 ++
+ .../reglages/ecrans/EcranChangementEmail.tsx  | 276 ++++++++++++++++++
+ .../reglages/hooks/useChangementEmail.ts      |  42 +++
+ apps/mobile/src/features/reglages/index.ts    |   2 +
+ apps/mobile/src/noyau/session.ts              |   8 +
+ apps/web/index.html                           |   2 +
+ apps/web/src/features/identite/auth.css       |   9 +
+ .../features/identite/contestation.test.tsx   |  32 ++
+ apps/web/src/features/identite/index.ts       |   1 +
+ .../identite/screens/ContestationScreen.tsx   | 130 +++++++++
+ apps/web/src/main.tsx                         |  12 +-
+ docs/specs/F0.15-changement-email.md          |  51 +++-
+ packages/identite/src/email-change-api.ts     |  57 ++++
+ packages/identite/src/email-change-flow.ts    | 185 ++++++++++++
+ packages/identite/src/email-change-hook.ts    | 145 +++++++++
+ packages/identite/src/email-change-labels.ts  | 136 +++++++++
+ packages/identite/src/email-change.test.ts    | 187 ++++++++++++
+ packages/identite/src/http.ts                 |   6 +-
+ packages/identite/src/index.ts                |   6 +
+ 21 files changed, 1373 insertions(+), 5 deletions(-)
+ create mode 100644 .changeset/frontend-changement-email.md
+ create mode 100644 apps/mobile/app/changement-email.tsx
+ create mode 100644 apps/mobile/src/features/reglages/ecrans/EcranChangementEmail.tsx
+ create mode 100644 apps/mobile/src/features/reglages/hooks/useChangementEmail.ts
+ create mode 100644 apps/web/src/features/identite/contestation.test.tsx
+ create mode 100644 apps/web/src/features/identite/screens/ContestationScreen.tsx
+ create mode 100644 packages/identite/src/email-change-api.ts
+ create mode 100644 packages/identite/src/email-change-flow.ts
+ create mode 100644 packages/identite/src/email-change-hook.ts
+ create mode 100644 packages/identite/src/email-change-labels.ts
+ create mode 100644 packages/identite/src/email-change.test.ts
+
+diff --git a/.changeset/frontend-changement-email.md b/.changeset/frontend-changement-email.md
+new file mode 100644
+index 0000000..ebdcc1e
+--- /dev/null
++++ b/.changeset/frontend-changement-email.md
+@@ -0,0 +1,11 @@
++---
++'@jp/identite': minor
++'@jp/mobile': minor
++'@jp/web': minor
++---
++
++# F0.15 — frontend : changement d'adresse email
++
++Issue #562. Écran mobile « Changer mon email » à trois pas avec frise, repris
++au bon pas ; page web de contestation depuis l'ancienne adresse. Les clients
++`/moi` lisent maintenant `Retry-After` sur un refus de débit.
+diff --git a/apps/mobile/app/changement-email.tsx b/apps/mobile/app/changement-email.tsx
+new file mode 100644
+index 0000000..bb935b3
+--- /dev/null
++++ b/apps/mobile/app/changement-email.tsx
+@@ -0,0 +1,63 @@
++/**
++ * La route « /changement-email » — F0.15. Même câblage que « /blocages » :
++ * la session est relue au trousseau ; sans session, retour à « / ».
++ */
++import { useEffect, useRef, useState } from 'react';
++import { View } from 'react-native';
++import { router } from 'expo-router';
++import { screenLanguage } from '@jp/identite';
++
++import { EcranChangementEmail, useChangementEmail } from '../src/features/reglages/index.js';
++import { useLangue } from '../src/noyau/LangueContexte.js';
++import { PALETTE } from '../src/features/identite/theme.js';
++import { baseApi } from '../src/noyau/config.js';
++import { changerEmailSession, etatSession } from '../src/noyau/session.js';
++import { secret } from '../src/noyau/stockage.js';
++
++const BASE = baseApi(process.env);
++
++export default function ChangementEmail() {
++  const jeton = useRef<string | null>(null);
++  const [pret, setPret] = useState(false);
++
++  useEffect(() => {
++    let vivant = true;
++    void etatSession(secret).then((session) => {
++      if (!vivant) return;
++      if (session.quoi !== 'ouverte') {
++        router.replace('/');
++        return;
++      }
++      jeton.current = session.token;
++      setPret(true);
++    });
++    return () => {
++      vivant = false;
++    };
++  }, []);
++
++  if (!pret) return <View style={{ flex: 1, backgroundColor: PALETTE.fond }} />;
++  return <Parcours lireJeton={() => jeton.current} />;
++}
++
++/** Monté une fois la session lue : le hook charge la demande ouverte au montage. */
++function Parcours({ lireJeton }: { readonly lireJeton: () => string | null }) {
++  const { langue } = useLangue();
++  const token = useRef(lireJeton).current;
++  const changement = useChangementEmail({
++    base: BASE,
++    language: langue,
++    token,
++    // La session reste (spec D6) ; l'adresse rangée sur l'appareil suit.
++    surChange: (email) => void changerEmailSession(secret, email),
++  });
++  return (
++    <EcranChangementEmail
++      langue={screenLanguage(langue)}
++      changement={changement}
++      surRetour={() => router.back()}
++      surRecuperation={() => router.push('/recuperation')}
++      surFin={() => router.back()}
++    />
++  );
++}
+diff --git a/apps/mobile/app/index.tsx b/apps/mobile/app/index.tsx
+index 0d17cfd..948959e 100644
+--- a/apps/mobile/app/index.tsx
++++ b/apps/mobile/app/index.tsx
+@@ -19,6 +19,7 @@ import {
+   ACCOUNT_LABELS,
+   BLOCK_LABELS,
+   DATA_SAVER_LABELS,
++  EMAIL_CHANGE_LABELS,
+   GOOGLE_LABELS,
+   GUEST_LABELS,
+   guestTokenToAttach,
+@@ -272,6 +273,7 @@ function AccueilProvisoire({ token }: { readonly token: string }) {
+           <LienEconomie langue={langue} />
+           <LienBlocages langue={langue} />
+           <LienMethodes langue={langue} />
++          <LienChangementEmail langue={langue} />
+         </View>
+       </SafeAreaView>
+     </FournisseurCompte>
+@@ -365,6 +367,21 @@ function LienMethodes({ langue }: { readonly langue: Language }) {
+   );
+ }
+ 
++/** L'entrée vers « Changer mon email » (F0.15), en attendant l'écran Réglages. */
++function LienChangementEmail({ langue }: { readonly langue: Language }) {
++  return (
++    <Pressable
++      onPress={() => router.push('/changement-email')}
++      accessibilityRole="link"
++      style={styles.lienCompte}
++    >
++      <Text style={styles.lienCompteTexte}>
++        {EMAIL_CHANGE_LABELS[screenLanguage(langue)].entry}
++      </Text>
++    </Pressable>
++  );
++}
++
+ /** L'entrée vers « Mon profil » (F0.5), en attendant l'écran Réglages. */
+ function LienProfil({ langue }: { readonly langue: Language }) {
+   return (
+diff --git a/apps/mobile/src/features/reglages/ecrans/EcranChangementEmail.tsx b/apps/mobile/src/features/reglages/ecrans/EcranChangementEmail.tsx
+new file mode 100644
+index 0000000..8a8f087
+--- /dev/null
++++ b/apps/mobile/src/features/reglages/ecrans/EcranChangementEmail.tsx
+@@ -0,0 +1,276 @@
++/**
++ * F0.15 — « Changer mon email » (design §1 à §3)
++ *
++ * Un écran, trois pas, une frise. Le pas vient du réducteur (`@jp/identite`),
++ * qui le déduit de la demande ouverte sur le serveur : rouvrir l'écran reprend
++ * au bon pas (RE-4). « Je n'ai plus accès à cette adresse » est là à chaque
++ * pas (RE-8).
++ */
++import { StyleSheet, Text, View } from 'react-native';
++import { Path, Svg } from 'react-native-svg';
++import { COLORS, SPACING, TYPOGRAPHY } from '@jp/ui';
++import {
++  EMAIL_CHANGE_LABELS,
++  fill,
++  frieze,
++  isSameAddress,
++  waitLabel,
++  withTime,
++  LABELS,
++  type ScreenLanguage,
++  type UseEmailChange,
++} from '@jp/identite';
++
++import { PageVerification } from '../../verification/composants/cadre.js';
++import { Lien } from '../composants/blocs.js';
++import { CasesCode } from '../../identite/composants/CasesCode.js';
++import {
++  BoutonPrincipal,
++  CarteAttente,
++  ChampTexte,
++  MessageErreur,
++} from '../../identite/composants/champs.js';
++import { PALETTE, RAYONS } from '../../identite/theme.js';
++
++export function EcranChangementEmail(props: {
++  readonly langue: ScreenLanguage;
++  readonly changement: UseEmailChange;
++  readonly surRetour: () => void;
++  readonly surRecuperation: () => void;
++  readonly surFin: () => void;
++}) {
++  const t = EMAIL_CHANGE_LABELS[props.langue];
++  const { state, now, dispatch } = props.changement;
++  const pas = frieze(state.step);
++  const attente =
++    state.rateLimitedUntil !== null && state.rateLimitedUntil > now
++      ? state.rateLimitedUntil - now
++      : null;
++  const renvoiDans =
++    state.resendAllowedAt !== null && state.resendAllowedAt > now
++      ? waitLabel(state.resendAllowedAt - now)
++      : null;
++  const erreur = state.failure?.code === 'DEBIT_DEPASSE' ? null : state.failure;
++
++  const bouton = (libelle: string) => (
++    <BoutonPrincipal
++      libelle={libelle}
++      libelleAttente={t.waiting}
++      enCours={state.pending}
++      actif={props.changement.canSubmit}
++      surAppui={props.changement.submit}
++    />
++  );
++
++  return (
++    <PageVerification
++      titre={t.title}
++      horsLigne={false}
++      texteHorsLigne={LABELS[props.langue].offline}
++      surRetour={props.surRetour}
++    >
++      {pas !== null ? <Frise pas={pas} langue={props.langue} /> : null}
++
++      {state.step === 'loading' ? <Text style={styles.texte}>{t.loading}</Text> : null}
++      {state.step === 'load-failed' ? (
++        <View>
++          <MessageErreur texte={t.loadFailed} />
++          <Lien texte={t.retry} role="button" surAppui={() => void props.changement.reload()} />
++        </View>
++      ) : null}
++
++      {state.step === 'start' ? (
++        <>
++          <CarteBouclier texte={t.warning} />
++          <ChampTexte
++            label={t.currentLabel}
++            valeur={state.currentEmail ?? ''}
++            exemple=""
++            enErreur={false}
++            surSaisie={() => undefined}
++            editable={false}
++          />
++          <Text style={styles.texte}>{t.willSend}</Text>
++        </>
++      ) : null}
++
++      {state.step === 'old-code' || state.step === 'new-code' ? (
++        <>
++          <Text style={styles.texte}>
++            {fill(t.sentTo, {
++              email: (state.step === 'old-code' ? state.currentEmail : state.newEmail) ?? '',
++            })}
++            {state.step === 'new-code' ? (
++              <Text
++                style={styles.modifier}
++                accessibilityRole="button"
++                onPress={() => dispatch({ type: 'edit-new' })}
++              >
++                {' · '}
++                {t.edit}
++              </Text>
++            ) : null}
++          </Text>
++          <CasesCode
++            cases={state.boxes}
++            label={t.codeLabel}
++            enErreur={erreur !== null}
++            surPose={(index, text) => dispatch({ type: 'set-box', index, text })}
++            surEffacement={(index) => dispatch({ type: 'clear-box', index })}
++          />
++        </>
++      ) : null}
++
++      {state.step === 'new' ? (
++        <>
++          <ChampTexte
++            label={t.newLabel}
++            exemple={t.newExample}
++            valeur={state.newEmail}
++            enErreur={erreur !== null || isSameAddress(state)}
++            surSaisie={(value) => dispatch({ type: 'set-new', value })}
++            keyboardType="email-address"
++            autoCapitalize="none"
++            autoComplete="email"
++            textContentType="emailAddress"
++            onSubmitEditing={props.changement.submit}
++          />
++          {isSameAddress(state) ? <MessageErreur texte={t.sameAddress} /> : null}
++        </>
++      ) : null}
++
++      {state.step === 'done' ? (
++        <>
++          <Text style={styles.titreFait} accessibilityRole="header">
++            {t.doneTitle}
++          </Text>
++          <Text style={styles.texte} accessibilityLiveRegion="polite">
++            {fill(t.done, { email: state.currentEmail ?? '' })}
++          </Text>
++        </>
++      ) : null}
++
++      {attente !== null ? (
++        <CarteAttente texte={withTime(LABELS[props.langue].rateLimited, waitLabel(attente))} />
++      ) : erreur && erreur.message !== '' ? (
++        <MessageErreur texte={erreur.message} />
++      ) : null}
++
++      <View style={styles.pied}>
++        {state.step === 'start' ? bouton(t.sendCode) : null}
++        {state.step === 'old-code' ? bouton(t.verify) : null}
++        {state.step === 'new' ? bouton(t.getCode) : null}
++        {state.step === 'new-code' ? bouton(t.confirm) : null}
++        {state.step === 'done' ? (
++          <BoutonPrincipal
++            libelle={t.finish}
++            libelleAttente={t.waiting}
++            enCours={false}
++            actif
++            surAppui={props.surFin}
++          />
++        ) : null}
++
++        {state.step === 'old-code' || state.step === 'new-code' ? (
++          <Lien
++            texte={renvoiDans ? fill(t.resendIn, { time: renvoiDans }) : t.noCode}
++            role="button"
++            surAppui={props.changement.resend}
++          />
++        ) : null}
++        {pas !== null ? <Lien texte={t.noAccess} surAppui={props.surRecuperation} /> : null}
++      </View>
++    </PageVerification>
++  );
++}
++
++/** Design §2 — trois points reliés ; lue d'un trait au lecteur d'écran. */
++function Frise({ pas, langue }: { readonly pas: 1 | 2 | 3; readonly langue: ScreenLanguage }) {
++  const t = EMAIL_CHANGE_LABELS[langue];
++  const noms = [t.stepVerify, t.stepNew, t.stepConfirm] as const;
++  return (
++    <View
++      accessible
++      accessibilityLabel={fill(t.stepOf, { n: String(pas), name: noms[pas - 1] ?? '' })}
++      style={styles.frise}
++    >
++      {noms.map((nom, i) => {
++        const n = i + 1;
++        const fait = n < pas;
++        const enCours = n === pas;
++        return (
++          <View key={nom} style={styles.etape} importantForAccessibility="no-hide-descendants">
++            <View style={[styles.point, enCours && styles.pointEnCours, fait && styles.pointFait]}>
++              {fait ? <Text style={styles.coche}>✓</Text> : null}
++            </View>
++            <Text style={[styles.nomEtape, enCours && styles.nomEnCours]}>{nom}</Text>
++          </View>
++        );
++      })}
++    </View>
++  );
++}
++
++/** La carte neutre du pas 1 (design §2) : une explication, pas une alerte. */
++function CarteBouclier({ texte }: { readonly texte: string }) {
++  return (
++    <View style={styles.carte}>
++      <Svg width={22} height={22} viewBox="0 0 24 24">
++        <Path
++          d="M12 2.5l8 3v6c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10v-6l8-3z"
++          stroke={PALETTE.texteSecondaire}
++          strokeWidth={2.75}
++          strokeLinejoin="round"
++          fill="none"
++        />
++      </Svg>
++      <Text style={styles.carteTexte}>{texte}</Text>
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  texte: {
++    fontSize: TYPOGRAPHY.body.size,
++    lineHeight: TYPOGRAPHY.body.lineHeight,
++    color: COLORS.textSecondary,
++    marginTop: SPACING.m,
++  },
++  modifier: { color: PALETTE.action, fontWeight: '600' },
++  titreFait: { fontSize: 22, fontWeight: '600', color: COLORS.text, marginTop: SPACING.l },
++  pied: { marginTop: SPACING.l, gap: SPACING.s },
++  frise: {
++    flexDirection: 'row',
++    justifyContent: 'space-between',
++    marginBottom: SPACING.m,
++  },
++  etape: { flex: 1, alignItems: 'center', gap: SPACING.xs },
++  point: {
++    width: 22,
++    height: 22,
++    borderRadius: 11,
++    borderWidth: 2,
++    borderColor: PALETTE.bordure,
++    alignItems: 'center',
++    justifyContent: 'center',
++  },
++  pointEnCours: { backgroundColor: PALETTE.action, borderColor: PALETTE.action },
++  pointFait: { backgroundColor: PALETTE.texteSecondaire, borderColor: PALETTE.texteSecondaire },
++  coche: { color: PALETTE.texteInverse, fontSize: 12, fontWeight: '700' },
++  nomEtape: { fontSize: TYPOGRAPHY.small.size, color: COLORS.textSecondary, textAlign: 'center' },
++  nomEnCours: { color: COLORS.text, fontWeight: '600' },
++  carte: {
++    flexDirection: 'row',
++    gap: SPACING.s,
++    padding: SPACING.m,
++    borderRadius: RAYONS.carte,
++    backgroundColor: PALETTE.fondBandeau,
++    marginBottom: SPACING.m,
++  },
++  carteTexte: {
++    flex: 1,
++    fontSize: TYPOGRAPHY.small.size,
++    lineHeight: TYPOGRAPHY.small.lineHeight,
++    color: COLORS.text,
++  },
++});
+diff --git a/apps/mobile/src/features/reglages/hooks/useChangementEmail.ts b/apps/mobile/src/features/reglages/hooks/useChangementEmail.ts
+new file mode 100644
+index 0000000..0e8926d
+--- /dev/null
++++ b/apps/mobile/src/features/reglages/hooks/useChangementEmail.ts
+@@ -0,0 +1,42 @@
++/**
++ * F0.15 — l'adaptateur mobile de `useEmailChange` : le client, l'en-tête
++ * d'économie de données. Même forme que `useBlocages`.
++ */
++import { useMemo } from 'react';
++import {
++  EmailChangeClient,
++  useEmailChange,
++  EMAIL_CHANGE_LABELS,
++  screenLanguage,
++} from '@jp/identite';
++import type { Language } from '@jp/i18n';
++
++import { useEconomie } from '../../../noyau/EconomieContexte.js';
++
++export interface OptionsChangementEmail {
++  readonly base: string;
++  readonly language: Language;
++  readonly token: () => string | null;
++  readonly surChange?: (email: string) => void;
++  readonly fetch?: typeof fetch;
++}
++
++export function useChangementEmail(options: OptionsChangementEmail) {
++  const dataSaver = useEconomie().actif;
++  const client = useMemo(
++    () =>
++      new EmailChangeClient({
++        base: options.base,
++        language: options.language,
++        token: options.token,
++        dataSaver,
++        ...(options.fetch ? { fetch: options.fetch } : {}),
++      }),
++    [options.base, options.language, options.token, options.fetch, dataSaver],
++  );
++  return useEmailChange({
++    client,
++    offlineMessage: EMAIL_CHANGE_LABELS[screenLanguage(options.language)].offline,
++    ...(options.surChange ? { onChanged: options.surChange } : {}),
++  });
++}
+diff --git a/apps/mobile/src/features/reglages/index.ts b/apps/mobile/src/features/reglages/index.ts
+index 6021a5c..fbbade6 100644
+--- a/apps/mobile/src/features/reglages/index.ts
++++ b/apps/mobile/src/features/reglages/index.ts
+@@ -20,3 +20,5 @@ export { EcranBlocages } from './ecrans/EcranBlocages.js';
+ export { useBlocages } from './hooks/useBlocages.js';
+ export { EcranMethodesConnexion } from './ecrans/EcranMethodesConnexion.js';
+ export { useMethodesConnexion } from './hooks/useMethodesConnexion.js';
++export { EcranChangementEmail } from './ecrans/EcranChangementEmail.js';
++export { useChangementEmail } from './hooks/useChangementEmail.js';
+diff --git a/apps/mobile/src/noyau/session.ts b/apps/mobile/src/noyau/session.ts
+index a3880f0..6ff8e42 100644
+--- a/apps/mobile/src/noyau/session.ts
++++ b/apps/mobile/src/noyau/session.ts
+@@ -36,6 +36,14 @@ export async function ouvrirSession(
+   if (email !== undefined) await magasin.ecrire(CLES.sessionEmail, email);
+ }
+ 
++/**
++ * F0.15 — l'adresse du compte a changé : la session reste, l'adresse rangée
++ * suit (la preuve d'identité par code l'utilise, F0.11).
++ */
++export async function changerEmailSession(magasin: Magasin, email: string): Promise<void> {
++  await magasin.ecrire(CLES.sessionEmail, email);
++}
++
+ /** L'adresse du compte ouvert, ou `null` (session ouverte avant F0.11). */
+ export async function emailSession(magasin: Magasin): Promise<string | null> {
+   return (await magasin.lire(CLES.sessionEmail)) || null;
+diff --git a/apps/web/index.html b/apps/web/index.html
+index 16fb169..fd7fdc2 100644
+--- a/apps/web/index.html
++++ b/apps/web/index.html
+@@ -3,6 +3,8 @@
+   <head>
+     <meta charset="utf-8" />
+     <meta name="viewport" content="width=device-width, initial-scale=1" />
++    <!-- F0.15 : un lien de contestation ne doit jamais partir dans un en-tête Referer. -->
++    <meta name="referrer" content="no-referrer" />
+     <title>JP — Je prends</title>
+     <!--
+       Le malgache est la langue d'ouverture de ces écrans ; `lang` suit la
+diff --git a/apps/web/src/features/identite/auth.css b/apps/web/src/features/identite/auth.css
+index c1dc104..9b47684 100644
+--- a/apps/web/src/features/identite/auth.css
++++ b/apps/web/src/features/identite/auth.css
+@@ -395,3 +395,12 @@
+   height: 1px;
+   background: var(--jp-bordure);
+ }
++
++/* ── F0.15 — la page de contestation (design §4) ─────────────────────────── */
++.jp-lien {
++  display: inline-block;
++  margin-top: 16px;
++  font-size: 14.5px;
++  color: var(--jp-action);
++  text-decoration: underline;
++}
+diff --git a/apps/web/src/features/identite/contestation.test.tsx b/apps/web/src/features/identite/contestation.test.tsx
+new file mode 100644
+index 0000000..828c329
+--- /dev/null
++++ b/apps/web/src/features/identite/contestation.test.tsx
+@@ -0,0 +1,32 @@
++/** F0.15 — la page de contestation, rendue pour de vrai (comme la page de retour F0.6) */
++import { renderToStaticMarkup } from 'react-dom/server';
++import { describe, expect, it } from 'vitest';
++import { EMAIL_CHANGE_LABELS } from '@jp/identite';
++
++import { ContestationScreen, jetonDepuis } from './index.js';
++
++const JETON = 'a'.repeat(43);
++const rendre = (search: string) =>
++  renderToStaticMarkup(
++    <ContestationScreen base="" search={search} initialLanguage="fr" fetch={fetch} />,
++  );
++
++describe('F0.15 — la page de contestation', () => {
++  it('lit le jeton de l’adresse, et seulement un jeton bien formé', () => {
++    expect(jetonDepuis(`?jeton=${JETON}`)).toBe(JETON);
++    expect(jetonDepuis('?jeton=court')).toBeNull();
++    expect(jetonDepuis('')).toBeNull();
++  });
++
++  it('design §4 — à l’ouverture, un bouton : rien n’est contesté tout seul', () => {
++    const html = rendre(`?jeton=${JETON}`);
++    expect(html).toContain(EMAIL_CHANGE_LABELS.fr.contestTitle);
++    expect(html).toContain(EMAIL_CHANGE_LABELS.fr.contestButton);
++  });
++
++  it('sans jeton lisible : le lien vers la récupération', () => {
++    const html = rendre('?jeton=abc');
++    expect(html).toContain(EMAIL_CHANGE_LABELS.fr.recover);
++    expect(html).toContain('jp://recuperation');
++  });
++});
+diff --git a/apps/web/src/features/identite/index.ts b/apps/web/src/features/identite/index.ts
+index 1dedd79..b09409d 100644
+--- a/apps/web/src/features/identite/index.ts
++++ b/apps/web/src/features/identite/index.ts
+@@ -18,4 +18,5 @@
+ export const DOMAINE = 'identite' as const;
+ 
+ export { LoginScreen } from './screens/LoginScreen.js';
++export { ContestationScreen, jetonDepuis } from './screens/ContestationScreen.js';
+ export { useAuthOtp } from './hooks/useAuthOtp.js';
+diff --git a/apps/web/src/features/identite/screens/ContestationScreen.tsx b/apps/web/src/features/identite/screens/ContestationScreen.tsx
+new file mode 100644
+index 0000000..a9545db
+--- /dev/null
++++ b/apps/web/src/features/identite/screens/ContestationScreen.tsx
+@@ -0,0 +1,130 @@
++/**
++ * La page de contestation d'un changement d'adresse — F0.15, design §4
++ *
++ * Le lien du courriel envoyé à l'ANCIENNE adresse mène ici. La personne n'a
++ * peut-être plus l'application, ni de session : la page est publique, et le
++ * jeton du lien est la seule preuve (RE-5).
++ *
++ * **Un bouton, jamais une action à l'ouverture** : un aperçu de lien
++ * (messagerie, antivirus) qui ouvre l'adresse ne doit pas contester à la place
++ * de la personne.
++ */
++import { useEffect, useState } from 'react';
++import type { FormEvent } from 'react';
++import { EMAIL_CHANGE_LABELS, EmailChangeClient, fill, screenLanguage } from '@jp/identite';
++import type { ScreenLanguage } from '@jp/identite';
++import type { Language } from '@jp/i18n';
++
++import '../auth.css';
++import { BoutonPrincipal, MessageErreur } from '../components/champs.js';
++import { PageAuth } from '../components/chrome.js';
++import { memoriserLangue } from '../../../langue.js';
++
++/** Le lien de récupération de l'application (F0.3) : le web n'a pas ce parcours. */
++export const LIEN_RECUPERATION = 'jp://recuperation';
++
++type Etat =
++  | { readonly quoi: 'pret' }
++  | { readonly quoi: 'envoi' }
++  | { readonly quoi: 'fait'; readonly email: string }
++  | { readonly quoi: 'invalide'; readonly message: string };
++
++/** Le jeton de l'adresse (`?jeton=…`), ou `null`. */
++export function jetonDepuis(search: string): string | null {
++  const j = new URLSearchParams(search).get('jeton');
++  return j && /^[A-Za-z0-9_-]{43}$/.test(j) ? j : null;
++}
++
++export function ContestationScreen(props: {
++  readonly base: string;
++  readonly search: string;
++  readonly initialLanguage?: Language;
++  /** Injectable pour les tests. */
++  readonly fetch?: typeof fetch;
++}) {
++  const [language, setLanguage] = useState<ScreenLanguage>(() =>
++    props.initialLanguage ? screenLanguage(props.initialLanguage) : 'mg',
++  );
++  const t = EMAIL_CHANGE_LABELS[language];
++  const jeton = jetonDepuis(props.search);
++  const [etat, setEtat] = useState<Etat>(() =>
++    jeton === null ? { quoi: 'invalide', message: '' } : { quoi: 'pret' },
++  );
++
++  // Le jeton lu, on le retire de la barre d'adresse (revue) : il ne reste ni
++  // dans l'historique du navigateur, ni dans un partage d'écran. Le composant
++  // garde sa valeur — lue une fois, au premier rendu.
++  const [jetonLu] = useState(jeton);
++  useEffect(() => {
++    if (jetonLu !== null && typeof window !== 'undefined') {
++      window.history.replaceState(null, '', window.location.pathname);
++    }
++  }, [jetonLu]);
++
++  const contester = async (e: FormEvent) => {
++    e.preventDefault();
++    if (jetonLu === null || etat.quoi === 'envoi') return;
++    setEtat({ quoi: 'envoi' });
++    try {
++      const client = new EmailChangeClient({
++        base: props.base,
++        language,
++        ...(props.fetch ? { fetch: props.fetch } : {}),
++      });
++      const { email } = await client.contest(jetonLu);
++      setEtat({ quoi: 'fait', email });
++    } catch (err) {
++      const message = (err as { body?: { message?: string } | null }).body?.message ?? '';
++      setEtat({ quoi: 'invalide', message });
++    }
++  };
++
++  return (
++    <PageAuth
++      language={language}
++      offline={false}
++      onLanguage={(l) => {
++        memoriserLangue(l);
++        setLanguage(l);
++      }}
++    >
++      <form onSubmit={contester} noValidate>
++        {etat.quoi === 'pret' || etat.quoi === 'envoi' ? (
++          <>
++            <h1 className="jp-titre">{t.contestTitle}</h1>
++            <p className="jp-soutien">{t.contestIntro}</p>
++            <BoutonPrincipal
++              libelle={t.contestButton}
++              libelleAttente={t.waiting}
++              enCours={etat.quoi === 'envoi'}
++              actif={etat.quoi === 'pret'}
++              surAppui={() => undefined}
++            />
++          </>
++        ) : null}
++
++        {etat.quoi === 'fait' ? (
++          <>
++            <h1 className="jp-titre">{t.doneTitle}</h1>
++            <p className="jp-soutien" role="status">
++              {fill(t.contested, { email: etat.email })}
++            </p>
++            <a className="jp-bouton" href="/">
++              {t.signIn}
++            </a>
++          </>
++        ) : null}
++
++        {etat.quoi === 'invalide' ? (
++          <>
++            <h1 className="jp-titre">{t.contestTitle}</h1>
++            <MessageErreur id="jp-erreur-contestation" texte={etat.message || t.loadFailed} />
++            <a className="jp-lien" href={LIEN_RECUPERATION}>
++              {t.recover}
++            </a>
++          </>
++        ) : null}
++      </form>
++    </PageAuth>
++  );
++}
+diff --git a/apps/web/src/main.tsx b/apps/web/src/main.tsx
+index 08e9a30..872510e 100644
+--- a/apps/web/src/main.tsx
++++ b/apps/web/src/main.tsx
+@@ -12,7 +12,7 @@
+ import { StrictMode } from 'react';
+ import { createRoot } from 'react-dom/client';
+ 
+-import { LoginScreen } from './features/identite/index.js';
++import { ContestationScreen, LoginScreen } from './features/identite/index.js';
+ import { RetourVerification } from './features/verification/index.js';
+ import { langueAuDemarrage } from './langue.js';
+ 
+@@ -32,8 +32,16 @@ if (!racine) throw new Error('élément #racine introuvable');
+  * et un octet de plus sur cette page est un octet payé par quelqu'un en 3G.
+  * Le jour où les cinq pages partageables arrivent, la question se reposera.
+  */
+-const page = window.location.pathname.startsWith('/verification/retour') ? (
++const chemin = window.location.pathname;
++const page = chemin.startsWith('/verification/retour') ? (
+   <RetourVerification search={window.location.search} />
++) : chemin.startsWith('/email/contester') ? (
++  // F0.15 — le lien envoyé à l'ancienne adresse.
++  <ContestationScreen
++    base={BASE_API}
++    search={window.location.search}
++    initialLanguage={langueAuDemarrage()}
++  />
+ ) : (
+   // F0.8 : le choix mémorisé, sinon le navigateur, sinon le malgache.
+   <LoginScreen
+diff --git a/docs/specs/F0.15-changement-email.md b/docs/specs/F0.15-changement-email.md
+index cfec384..4c94d52 100644
+--- a/docs/specs/F0.15-changement-email.md
++++ b/docs/specs/F0.15-changement-email.md
+@@ -188,7 +188,7 @@ messages FR / EN / MG.
+ contestation datée) ; une demande ouverte par compte (index unique partiel) ;
+ le déclencheur `shop_msisdn_gele` étendu (RE-6). Prisma : `@map("step")`
+ oublié à l'étape 8, et les nouveaux champs. Tests :
+-`test/changement-email-schema.test.ts` (9).
++`test/changement-email-schema.test.ts` (9). Index `email_change_ancienne_reservee_idx` (revue B2).
+ 
+ **Design (#560).** `docs/design/F0.15-changement-email.md` : un écran à
+ trois pas avec frise, repris au bon pas depuis le serveur ; carte neutre qui
+@@ -209,4 +209,51 @@ contestation à bouton (jamais d'action à l'ouverture du lien).
+   contestation, `JP_URL_WEB` (`urlWeb`). Messages
+   `notification.email_change.*` FR / EN / MG. Événements `email.change`,
+   `email.conteste`.
+-- Tests : `test/changement-email.test.ts` (15).
++- Tests : `test/changement-email.test.ts` (18). Le `GET` rend aussi l’adresse actuelle du compte (`{ email, request }`) : celle rangée sur l’appareil a pu changer ailleurs.
++
++**Frontend (#562).**
++- `@jp/identite` : `EmailChangeClient` ; `email-change-flow.ts`
++  (`fromServer`, `reduceEmailChange`, `canSubmitEmailChange`,
++  `canResendEmailChange`, `isSameAddress`, `frieze`) ; `useEmailChange` ;
++  `EMAIL_CHANGE_LABELS`. `createCaller` lit désormais `Retry-After` d'un 429
++  (`ApiRequestFailed.retryAfterS`), comme `IdentityClient` depuis F0.14.
++- Mobile : `EcranChangementEmail` (frise, carte bouclier, trois pas, renvoi,
++  « Je n'ai plus accès » à chaque pas) ; `useChangementEmail` ; route
++  `/changement-email` ; `changerEmailSession` range la nouvelle adresse.
++- Web : `ContestationScreen` sur `/email/contester?jeton=…`, à bouton.
++- Tests : `packages/identite/src/email-change.test.ts` (13),
++  `apps/web/src/features/identite/contestation.test.tsx` (3).
++
++
++## 9. Revue
++
++Relecture du diff complet (agent `reviewer`). Deux bloquants, quatre points à
++corriger, tous traités :
++
++| Constat | Correction |
++|---|---|
++| **B1** — un vieux lien de contestation annulait un changement plus récent : l'attaquant qui bascule A→B→C garde le lien de B→C et reprend le compte après la contestation de la victime ; même défaut après une récupération | `fermerChangements` : une contestation ou une récupération confirmée abandonne la demande ouverte et **échoit** toutes les autres fenêtres de contestation du compte |
++| **B2** — l'attaquant (qui lit l'ancienne boîte) y ouvrait un autre compte, et la contestation ne pouvait plus rendre l'adresse | `adresseReservee` : l'ancienne adresse reste réservée pendant la fenêtre — refusée à l'inscription par code, à la création par Google, à la bascule et à la récupération d'un autre compte (`EMAIL_INDISPONIBLE`, neutre) |
++| **C1** — basculer vers X avec le code reçu pour Y (course `nouvelle` / `confirmer`) ; `choisirNouvelle` réécrivait une demande close | l'adresse est dans la clé du code ; `new_email` relue sous verrou et comparée ; mise à jour gardée par le pas et l'échéance |
++| **C2** — l'ancienne adresse figée au pas 1 pouvait ne plus être celle du compte | le compte est verrouillé et doit porter encore `old_email` ; la bascule annule les récupérations ouvertes (RR-9) |
++| **C3** — le jeton de contestation en clair dans `notification.body` ; lignes gardées à l'anonymisation | le lien ne vit plus que dans `data.lien` ; l'anonymisation supprime les avertissements `securite.*` |
++| **C4** — tests manquants | quatre tests « revue » (deux bascules, réservation, code de Y pour X, adresse changée en route) |
++
++Suggestions retenues : `JP_URL_WEB` obligatoire en production ; la page de
++contestation retire le jeton de la barre d'adresse et le site n'envoie pas de
++`Referer` ; la migration passe en `abandoned` d'éventuelles lignes
++`completed` d'avant F0.15.
++
++**Laissé ouvert, et pourquoi.**
++- Le lien reste en clair dans `data.lien` jusqu'à l'envoi : l'envoyeur (F14,
++  à venir) doit l'effacer après l'envoi, et aucune liste de l'application ne
++  doit montrer le canal `email` ni les types `securite.*`.
++- Le compteur de saisies d'un code est lu puis incrémenté (hérité de F0.1 et
++  F0.3, désormais dans `codes.ts`) : des saisies parallèles dépassent le
++  plafond de quelques unités ; le débit par compte (5 / 10 min) le borne.
++- Le gel du numéro tombe à la contestation. Une contestation venant d'une
++  ancienne boîte compromise ne gèle rien ensuite : à trancher avec la
++  vendeuse-type (F6).
++- Une victime dont l'adresse a été changée ne peut pas passer par F0.3 avec
++  son ancienne adresse (le compte ne la porte plus) ; sa voie est le lien de
++  contestation. Chercher aussi `old_email` dans F0.3 : à reprendre.
+diff --git a/packages/identite/src/email-change-api.ts b/packages/identite/src/email-change-api.ts
+new file mode 100644
+index 0000000..8010aeb
+--- /dev/null
++++ b/packages/identite/src/email-change-api.ts
+@@ -0,0 +1,57 @@
++/**
++ * F0.15 — le client du changement d'adresse. Spec : `docs/specs/F0.15-changement-email.md` D1.
++ *
++ * Tout passe par `/moi` avec le jeton de session, sauf `contest` : le lien de
++ * contestation arrive par courriel, sans session (on construit alors le
++ * client sans `token`).
++ */
++import { emailChange } from '@jp/contracts';
++
++import { createCaller, type ClientOptions } from './http.js';
++
++export class EmailChangeClient {
++  private readonly call: ReturnType<typeof createCaller>;
++
++  constructor(options: ClientOptions) {
++    this.call = createCaller(options);
++  }
++
++  async state(): Promise<emailChange.EmailChangeState> {
++    return emailChange.EmailChangeStateSchema.parse(
++      await this.call('GET', emailChange.PATHS.changement),
++    );
++  }
++
++  /** RE-4 — abandonne l'ouverte, envoie un code à l'ANCIENNE adresse. */
++  async start(): Promise<emailChange.EmailChangeSent> {
++    return emailChange.EmailChangeSentSchema.parse(
++      await this.call('POST', emailChange.PATHS.changement),
++    );
++  }
++
++  async verifyOld(code: string): Promise<emailChange.EmailChangeRequest> {
++    return emailChange.EmailChangeRequestSchema.parse(
++      await this.call('POST', emailChange.PATHS.ancienne, { code }),
++    );
++  }
++
++  /** RE-3 — la même réponse, adresse libre ou prise. */
++  async setNew(newEmail: string): Promise<emailChange.EmailChangeSent> {
++    return emailChange.EmailChangeSentSchema.parse(
++      await this.call('POST', emailChange.PATHS.nouvelle, { newEmail }),
++    );
++  }
++
++  async confirm(code: string): Promise<emailChange.EmailChangeDone> {
++    return emailChange.EmailChangeDoneSchema.parse(
++      await this.call('POST', emailChange.PATHS.confirmer, { code }),
++    );
++  }
++
++  /** RE-5 — publique : le jeton du lien suffit. */
++  async contest(token: string): Promise<emailChange.EmailChangeDone> {
++    return emailChange.EmailChangeDoneSchema.parse(
++      await this.call('POST', emailChange.PATHS.contester, { token }),
++    );
++  }
++}
+diff --git a/packages/identite/src/email-change-flow.ts b/packages/identite/src/email-change-flow.ts
+new file mode 100644
+index 0000000..30589dd
+--- /dev/null
++++ b/packages/identite/src/email-change-flow.ts
+@@ -0,0 +1,185 @@
++/**
++ * F0.15 — l'écran « Changer mon email », sans écran ni réseau.
++ *
++ * Spec : `docs/specs/F0.15-changement-email.md` · design :
++ * `docs/design/F0.15-changement-email.md`. Le pas affiché se DÉDUIT de l'état
++ * du serveur (`fromServer`) : rouvrir l'écran reprend au bon pas (RE-4).
++ */
++import type { emailChange } from '@jp/contracts';
++
++import { plausibleEmail, RESEND_DELAY_S } from './flow.js';
++import {
++  assembledCode,
++  clearBox,
++  emptyBoxes,
++  isComplete,
++  setBox,
++  type Boxes,
++} from './otp-boxes.js';
++
++/** Les pas de l'écran. La frise n'en montre que trois : voir `frieze`. */
++export type EmailChangeScreenStep =
++  'loading' | 'load-failed' | 'start' | 'old-code' | 'new' | 'new-code' | 'done';
++
++export interface EmailChangeFailure {
++  readonly code: string;
++  /** Déjà traduit par le serveur. */
++  readonly message: string;
++  readonly retryAfterS?: number;
++}
++
++export interface EmailChangeUiState {
++  readonly step: EmailChangeScreenStep;
++  /** L'adresse du compte, lue sur le SERVEUR. */
++  readonly currentEmail: string | null;
++  /** La saisie du pas 2 ; au pas 3, l'adresse où le code est parti. */
++  readonly newEmail: string;
++  readonly boxes: Boxes;
++  readonly pending: boolean;
++  readonly failure: EmailChangeFailure | null;
++  /** Échéance du renvoi (un code par minute, F0.14), epoch ms. */
++  readonly resendAllowedAt: number | null;
++  /** Échéance d'un refus de débit, epoch ms. */
++  readonly rateLimitedUntil: number | null;
++}
++
++export const initialEmailChangeState: EmailChangeUiState = {
++  step: 'loading',
++  currentEmail: null,
++  newEmail: '',
++  boxes: emptyBoxes(),
++  pending: false,
++  failure: null,
++  resendAllowedAt: null,
++  rateLimitedUntil: null,
++};
++
++/** RE-4 — le pas où reprendre, d'après la demande ouverte. */
++export function fromServer(request: emailChange.EmailChangeRequest | null): EmailChangeScreenStep {
++  if (request === null) return 'start';
++  if (request.step === 'requested') return 'old-code';
++  return request.newEmail === null ? 'new' : 'new-code';
++}
++
++export type EmailChangeAction =
++  | { readonly type: 'load-start' }
++  | { readonly type: 'loaded'; readonly state: emailChange.EmailChangeState }
++  | { readonly type: 'load-failed' }
++  | { readonly type: 'set-new'; readonly value: string }
++  | { readonly type: 'set-box'; readonly index: number; readonly text: string }
++  | { readonly type: 'clear-box'; readonly index: number }
++  | { readonly type: 'send-start' }
++  | { readonly type: 'sent'; readonly sent: emailChange.EmailChangeSent; readonly now: number }
++  | { readonly type: 'old-verified' }
++  | { readonly type: 'done'; readonly email: string }
++  | { readonly type: 'failed'; readonly failure: EmailChangeFailure; readonly now: number }
++  /** Design §1 — « Modifier » au pas 3 : retour au champ, rien n'est défait. */
++  | { readonly type: 'edit-new' };
++
++export function reduceEmailChange(
++  state: EmailChangeUiState,
++  action: EmailChangeAction,
++): EmailChangeUiState {
++  switch (action.type) {
++    case 'load-start':
++      return { ...state, step: 'loading', failure: null };
++    case 'loaded':
++      return {
++        ...state,
++        step: fromServer(action.state.request),
++        currentEmail: action.state.email,
++        newEmail: action.state.request?.newEmail ?? '',
++        boxes: emptyBoxes(),
++      };
++    case 'load-failed':
++      return { ...state, step: 'load-failed' };
++    case 'set-new':
++      return { ...state, newEmail: action.value, failure: null };
++    case 'set-box':
++      return { ...state, boxes: setBox(state.boxes, action.index, action.text), failure: null };
++    case 'clear-box':
++      return { ...state, boxes: clearBox(state.boxes, action.index) };
++    case 'send-start':
++      return { ...state, pending: true, failure: null };
++    case 'sent':
++      return {
++        ...state,
++        pending: false,
++        step: fromServer(action.sent),
++        newEmail: action.sent.newEmail ?? state.newEmail,
++        boxes: emptyBoxes(),
++        resendAllowedAt: action.now + RESEND_DELAY_S * 1000,
++        rateLimitedUntil: null,
++      };
++    case 'old-verified':
++      return { ...state, pending: false, step: 'new', boxes: emptyBoxes() };
++    case 'done':
++      return { ...state, pending: false, step: 'done', currentEmail: action.email };
++    case 'failed': {
++      const base = { ...state, pending: false, failure: action.failure };
++      // Design §3 — la demande n'est plus là : on recommence au pas 1.
++      if (action.failure.code === 'CHANGEMENT_ABSENT') {
++        return { ...base, step: 'start', boxes: emptyBoxes(), newEmail: '' };
++      }
++      // RE-3 — adresse prise, dite seulement maintenant : retour au champ, vidé.
++      if (action.failure.code === 'EMAIL_INDISPONIBLE') {
++        return { ...base, step: 'new', boxes: emptyBoxes(), newEmail: '' };
++      }
++      if (action.failure.retryAfterS !== undefined) {
++        return { ...base, rateLimitedUntil: action.now + action.failure.retryAfterS * 1000 };
++      }
++      return base;
++    }
++    case 'edit-new':
++      return state.step === 'new-code'
++        ? { ...state, step: 'new', boxes: emptyBoxes(), failure: null }
++        : state;
++  }
++}
++
++/** Design §3 — la même adresse que l'actuelle : dit tout de suite, rien n'est envoyé. */
++export function isSameAddress(state: EmailChangeUiState): boolean {
++  return (
++    state.currentEmail !== null &&
++    state.newEmail.trim().toLowerCase() === state.currentEmail.toLowerCase()
++  );
++}
++
++export function isEmailChangeRateLimited(state: EmailChangeUiState, now: number): boolean {
++  return state.rateLimitedUntil !== null && state.rateLimitedUntil > now;
++}
++
++/** Le bouton principal du pas en cours est-il actionnable ? */
++export function canSubmitEmailChange(state: EmailChangeUiState, now: number): boolean {
++  if (state.pending || isEmailChangeRateLimited(state, now)) return false;
++  switch (state.step) {
++    case 'start':
++    case 'done':
++      return true;
++    case 'old-code':
++    case 'new-code':
++      return isComplete(state.boxes);
++    case 'new':
++      return plausibleEmail(state.newEmail) && !isSameAddress(state);
++    default:
++      return false;
++  }
++}
++
++/** Le renvoi du code (pas 1 et 3) : un par minute. */
++export function canResendEmailChange(state: EmailChangeUiState, now: number): boolean {
++  if (state.pending || isEmailChangeRateLimited(state, now)) return false;
++  if (state.step !== 'old-code' && state.step !== 'new-code') return false;
++  return state.resendAllowedAt === null || state.resendAllowedAt <= now;
++}
++
++/** Le code saisi, prêt à partir. */
++export const emailChangeCode = (state: EmailChangeUiState) => assembledCode(state.boxes);
++
++/** Design §2 — la frise : le numéro (1 à 3) du pas en cours, `null` hors parcours. */
++export function frieze(step: EmailChangeScreenStep): 1 | 2 | 3 | null {
++  if (step === 'start' || step === 'old-code') return 1;
++  if (step === 'new') return 2;
++  if (step === 'new-code') return 3;
++  return null;
++}
+diff --git a/packages/identite/src/email-change-hook.ts b/packages/identite/src/email-change-hook.ts
+new file mode 100644
+index 0000000..dfd0bd8
+--- /dev/null
++++ b/packages/identite/src/email-change-hook.ts
+@@ -0,0 +1,145 @@
++/**
++ * F0.15 — le hook « Changer mon email ». Les règles sont dans
++ * `email-change-flow.ts` ; ici, le réseau : charger au montage, puis un geste
++ * par pas. Le bouton principal fait « ce que le pas demande » (`submit`).
++ */
++import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
++
++import { Offline } from './api.js';
++import type { EmailChangeClient } from './email-change-api.js';
++import {
++  canResendEmailChange,
++  canSubmitEmailChange,
++  emailChangeCode,
++  initialEmailChangeState,
++  reduceEmailChange,
++  type EmailChangeFailure,
++} from './email-change-flow.js';
++import { ApiRequestFailed } from './http.js';
++
++export interface EmailChangeOptions {
++  readonly client: Pick<EmailChangeClient, 'state' | 'start' | 'verifyOld' | 'setNew' | 'confirm'>;
++  /** Appelé après la bascule, avec la nouvelle adresse (pour la ranger sur l'appareil). */
++  readonly onChanged?: (email: string) => void;
++}
++
++/** Un échec lisible : le code et le message du serveur, `Retry-After` d'un 429. */
++function failureOf(e: unknown, offlineMessage: string): EmailChangeFailure {
++  if (e instanceof Offline) return { code: 'HORS_LIGNE', message: offlineMessage };
++  if (e instanceof ApiRequestFailed) {
++    return {
++      code: e.body?.code ?? 'INDISPONIBLE',
++      message: e.body?.message ?? '',
++      ...(e.retryAfterS !== undefined ? { retryAfterS: e.retryAfterS } : {}),
++    };
++  }
++  return { code: 'INDISPONIBLE', message: '' };
++}
++
++export function useEmailChange(options: EmailChangeOptions & { readonly offlineMessage: string }) {
++  const [state, dispatch] = useReducer(reduceEmailChange, initialEmailChangeState);
++  const [now, setNow] = useState(() => Date.now());
++  const opts = useRef(options);
++  opts.current = options;
++  const courant = useRef(state);
++  courant.current = state;
++  const vivant = useRef(true);
++  useEffect(() => {
++    vivant.current = true;
++    return () => {
++      vivant.current = false;
++    };
++  }, []);
++
++  // Une horloge qui bat pendant un décompte (renvoi, débit), et seulement alors.
++  useEffect(() => {
++    const echeance = Math.max(state.resendAllowedAt ?? 0, state.rateLimitedUntil ?? 0);
++    if (echeance <= Date.now()) return undefined;
++    const t = setInterval(() => setNow(Date.now()), 1000);
++    return () => clearInterval(t);
++  }, [state.resendAllowedAt, state.rateLimitedUntil]);
++
++  const reload = useCallback(async () => {
++    dispatch({ type: 'load-start' });
++    try {
++      const s = await opts.current.client.state();
++      if (vivant.current) dispatch({ type: 'loaded', state: s });
++    } catch {
++      if (vivant.current) dispatch({ type: 'load-failed' });
++    }
++  }, []);
++
++  useEffect(() => {
++    void reload();
++  }, [reload]);
++
++  /** Un geste réseau : pas deux à la fois, rien après démontage. */
++  const geste = useCallback(async (f: () => Promise<void>) => {
++    if (courant.current.pending) return;
++    dispatch({ type: 'send-start' });
++    try {
++      await f();
++    } catch (e) {
++      if (vivant.current) {
++        dispatch({
++          type: 'failed',
++          failure: failureOf(e, opts.current.offlineMessage),
++          now: Date.now(),
++        });
++      }
++    }
++  }, []);
++
++  const send = useCallback(
++    (quoi: 'old' | 'new') =>
++      geste(async () => {
++        const c = opts.current.client;
++        const sent =
++          quoi === 'old' ? await c.start() : await c.setNew(courant.current.newEmail.trim());
++        if (vivant.current) dispatch({ type: 'sent', sent, now: Date.now() });
++      }),
++    [geste],
++  );
++
++  const submit = useCallback(() => {
++    const s = courant.current;
++    if (!canSubmitEmailChange(s, Date.now())) return;
++    if (s.step === 'start') void send('old');
++    else if (s.step === 'new') void send('new');
++    else if (s.step === 'old-code') {
++      void geste(async () => {
++        await opts.current.client.verifyOld(emailChangeCode(s));
++        if (vivant.current) dispatch({ type: 'old-verified' });
++      });
++    } else if (s.step === 'new-code') {
++      void geste(async () => {
++        const { email } = await opts.current.client.confirm(emailChangeCode(s));
++        if (vivant.current) dispatch({ type: 'done', email });
++        opts.current.onChanged?.(email);
++      });
++    }
++  }, [geste, send]);
++
++  /** Renvoyer : au pas 1 on recommence (un code neuf), au pas 3 on renvoie à la même adresse. */
++  const resend = useCallback(() => {
++    const s = courant.current;
++    if (!canResendEmailChange(s, Date.now())) return;
++    void send(s.step === 'old-code' ? 'old' : 'new');
++  }, [send]);
++
++  return useMemo(
++    () => ({
++      state,
++      now,
++      dispatch,
++      reload,
++      submit,
++      resend,
++      canSubmit: canSubmitEmailChange(state, now),
++      canResend: canResendEmailChange(state, now),
++    }),
++    [state, now, reload, submit, resend],
++  );
++}
++
++export type UseEmailChange = ReturnType<typeof useEmailChange>;
+diff --git a/packages/identite/src/email-change-labels.ts b/packages/identite/src/email-change-labels.ts
+new file mode 100644
+index 0000000..91046c8
+--- /dev/null
++++ b/packages/identite/src/email-change-labels.ts
+@@ -0,0 +1,136 @@
++/**
++ * F0.15 — la microcopie du changement d'adresse. Source :
++ * `docs/design/F0.15-changement-email.md` §5. Les messages d'ERREUR viennent
++ * du serveur (`error.email_*`), déjà traduits.
++ * Malagasy à faire relire : « Hamafiso », « Tsy ianao ve no nanova ? ».
++ */
++import type { ScreenLanguage } from './labels.js';
++
++export interface EmailChangeLabels {
++  readonly entry: string;
++  readonly title: string;
++  readonly stepVerify: string;
++  readonly stepNew: string;
++  readonly stepConfirm: string;
++  /** « Étape {n} sur 3 : {name} » */
++  readonly stepOf: string;
++  readonly warning: string;
++  readonly currentLabel: string;
++  readonly willSend: string;
++  readonly sendCode: string;
++  /** « Code envoyé à {email} » */
++  readonly sentTo: string;
++  readonly codeLabel: string;
++  readonly verify: string;
++  readonly newLabel: string;
++  readonly newExample: string;
++  readonly getCode: string;
++  readonly confirm: string;
++  readonly sameAddress: string;
++  readonly noAccess: string;
++  readonly noCode: string;
++  /** « Renvoyer dans {time} » */
++  readonly resendIn: string;
++  readonly edit: string;
++  readonly doneTitle: string;
++  /** « Votre adresse est maintenant {email}. … » */
++  readonly done: string;
++  readonly finish: string;
++  readonly contestTitle: string;
++  readonly contestIntro: string;
++  readonly contestButton: string;
++  /** « Votre adresse {email} est de nouveau celle du compte. … » */
++  readonly contested: string;
++  readonly signIn: string;
++  readonly recover: string;
++  readonly loading: string;
++  readonly loadFailed: string;
++  readonly retry: string;
++  readonly waiting: string;
++  readonly offline: string;
++}
++
++export const EMAIL_CHANGE_LABELS: Readonly<Record<ScreenLanguage, EmailChangeLabels>> = {
++  fr: {
++    entry: 'Changer mon email',
++    title: 'Changer mon email',
++    stepVerify: 'Vérifier',
++    stepNew: 'Nouvelle adresse',
++    stepConfirm: 'Confirmer',
++    stepOf: 'Étape {n} sur 3 : {name}',
++    warning:
++      'Votre numéro Mobile Money reçoit vos ventes. Pour votre sécurité, nous vérifions les deux adresses, et le numéro ne pourra pas changer pendant 7 jours.',
++    currentLabel: 'ADRESSE ACTUELLE',
++    willSend: 'Nous allons envoyer un code à cette adresse.',
++    sendCode: 'Envoyer le code',
++    sentTo: 'Code envoyé à {email}',
++    codeLabel: 'Code à 6 chiffres',
++    verify: 'Vérifier',
++    newLabel: 'NOUVELLE ADRESSE EMAIL',
++    newExample: 'hanta.nouvelle@gmail.com',
++    getCode: 'Recevoir le code',
++    confirm: 'Confirmer',
++    sameAddress: 'C’est déjà votre adresse.',
++    noAccess: 'Je n’ai plus accès à cette adresse',
++    noCode: 'Je n’ai pas reçu le code',
++    resendIn: 'Renvoyer dans {time}',
++    edit: 'Modifier',
++    doneTitle: 'C’est fait',
++    done: 'Votre adresse est maintenant {email}. Nous avons prévenu l’ancienne adresse.',
++    finish: 'Terminé',
++    contestTitle: 'Ce changement n’était pas vous ?',
++    contestIntro:
++      'Nous allons remettre votre ancienne adresse sur le compte et fermer toutes les sessions ouvertes.',
++    contestButton: 'Remettre mon adresse',
++    contested:
++      'Votre adresse {email} est de nouveau celle du compte. Toutes les sessions ont été fermées. Connectez-vous avec un code.',
++    signIn: 'Me connecter',
++    recover: 'Récupérer mon compte',
++    loading: 'Chargement…',
++    loadFailed: 'La demande n’a pas pu être chargée.',
++    retry: 'Réessayer',
++    waiting: 'Un instant…',
++    offline: 'Pas de connexion. Réessayez quand le réseau revient.',
++  },
++  mg: {
++    entry: 'Hanova ny mailako',
++    title: 'Hanova ny mailako',
++    stepVerify: 'Hamarino',
++    stepNew: 'Adiresy vaovao',
++    stepConfirm: 'Hamafiso',
++    stepOf: 'Dingana {n} amin’ny 3 : {name}',
++    warning:
++      'Ny laharana Mobile Money-nao no mandray ny varotrao. Ho fiarovana anao, hamarininay ireo adiresy roa, ary tsy azo ovaina mandritra ny 7 andro ny laharana.',
++    currentLabel: 'ADIRESY AMPIASAINA',
++    willSend: 'Handefa kaody amin’io adiresy io izahay.',
++    sendCode: 'Alefaso ny kaody',
++    sentTo: 'Kaody nalefa tany amin’ny {email}',
++    codeLabel: 'Kaody misy isa 6',
++    verify: 'Hamarino',
++    newLabel: 'ADIRESY VAOVAO',
++    newExample: 'hanta.vaovao@gmail.com',
++    getCode: 'Handray ny kaody',
++    confirm: 'Hamafiso',
++    sameAddress: 'Io efa adiresinao io.',
++    noAccess: 'Tsy afaka miditra amin’io adiresy io intsony aho',
++    noCode: 'Tsy tonga ny kaody',
++    resendIn: 'Alefa indray afaka {time}',
++    edit: 'Ovay',
++    doneTitle: 'Vita',
++    done: '{email} no adiresinao izao. Nampahafantarinay ny adiresy taloha.',
++    finish: 'Vita',
++    contestTitle: 'Tsy ianao ve no nanova ?',
++    contestIntro:
++      'Haverinay amin’ny kaonty ny adiresinao taloha ary hakatonay ny fidirana rehetra misokatra.',
++    contestButton: 'Avereno ny adiresiko',
++    contested:
++      'Ny adiresinao {email} indray no an’ny kaonty. Nakatona ny fidirana rehetra. Midira amin’ny kaody.',
++    signIn: 'Hiditra',
++    recover: 'Haverina ny kaontiko',
++    loading: 'Andraso kely…',
++    loadFailed: 'Tsy voaray ny fangatahana.',
++    retry: 'Andramo indray',
++    waiting: 'Andraso kely…',
++    offline: 'Tsy misy fifandraisana. Andramo indray rehefa miverina ny tambajotra.',
++  },
++};
+diff --git a/packages/identite/src/email-change.test.ts b/packages/identite/src/email-change.test.ts
+new file mode 100644
+index 0000000..6ad06a2
+--- /dev/null
++++ b/packages/identite/src/email-change.test.ts
+@@ -0,0 +1,187 @@
++/** F0.15 — « Changer mon email », sans écran ni réseau */
++import { describe, expect, it } from 'vitest';
++import type { emailChange } from '@jp/contracts';
++
++import { EmailChangeClient } from './email-change-api.js';
++import {
++  canResendEmailChange,
++  canSubmitEmailChange,
++  emailChangeCode,
++  frieze,
++  fromServer,
++  initialEmailChangeState,
++  isSameAddress,
++  reduceEmailChange,
++  type EmailChangeAction,
++  type EmailChangeUiState,
++} from './email-change-flow.js';
++import { EMAIL_CHANGE_LABELS } from './email-change-labels.js';
++
++const suite = (s: EmailChangeUiState, ...a: EmailChangeAction[]) => a.reduce(reduceEmailChange, s);
++const T = 1_800_000_000_000;
++const req = (
++  step: emailChange.EmailChangeStep,
++  newEmail: string | null = null,
++): emailChange.EmailChangeRequest => ({ step, newEmail, expiresAt: T + 1_800_000 });
++const charge = (request: emailChange.EmailChangeRequest | null) =>
++  suite(initialEmailChangeState, {
++    type: 'loaded',
++    state: { email: 'hanta@gmail.com', request },
++  });
++const six = (s: EmailChangeUiState) =>
++  [0, 1, 2, 3, 4, 5].reduce(
++    (acc, i) => reduceEmailChange(acc, { type: 'set-box', index: i, text: String(i + 1) }),
++    s,
++  );
++
++describe('F0.15 — reprendre au bon pas (RE-4)', () => {
++  it('le pas se déduit de la demande ouverte', () => {
++    expect(fromServer(null)).toBe('start');
++    expect(fromServer(req('requested'))).toBe('old-code');
++    expect(fromServer(req('old_verified'))).toBe('new');
++    expect(fromServer(req('old_verified', 'n@jp.mg'))).toBe('new-code');
++  });
++
++  it('la frise : 1, 1, 2, 3, puis rien', () => {
++    expect(['start', 'old-code', 'new', 'new-code', 'done'].map((s) => frieze(s as never))).toEqual(
++      [1, 1, 2, 3, null],
++    );
++  });
++
++  it('au pas 3 repris, l’adresse où le code est parti est connue', () => {
++    expect(charge(req('old_verified', 'n@jp.mg'))).toMatchObject({
++      step: 'new-code',
++      newEmail: 'n@jp.mg',
++    });
++  });
++});
++
++describe('F0.15 — les pas', () => {
++  it('envoyer, saisir six chiffres, vérifier, puis la nouvelle adresse', () => {
++    let s = charge(null);
++    expect(canSubmitEmailChange(s, T)).toBe(true);
++    s = suite(
++      s,
++      { type: 'send-start' },
++      { type: 'sent', sent: { ...req('requested'), expiresInS: 600 }, now: T },
++    );
++    expect(s.step).toBe('old-code');
++    expect(canSubmitEmailChange(s, T)).toBe(false);
++    s = six(s);
++    expect(emailChangeCode(s)).toBe('123456');
++    expect(canSubmitEmailChange(s, T)).toBe(true);
++    s = suite(s, { type: 'send-start' }, { type: 'old-verified' });
++    expect(s).toMatchObject({ step: 'new', pending: false });
++  });
++
++  it('la même adresse que l’actuelle ne part pas', () => {
++    const s = suite(charge(req('old_verified')), { type: 'set-new', value: ' Hanta@Gmail.com ' });
++    expect(isSameAddress(s)).toBe(true);
++    expect(canSubmitEmailChange(s, T)).toBe(false);
++  });
++
++  it('« Modifier » au pas 3 ramène au champ, l’adresse gardée', () => {
++    const s = suite(charge(req('old_verified', 'n@jp.mg')), { type: 'edit-new' });
++    expect(s).toMatchObject({ step: 'new', newEmail: 'n@jp.mg' });
++  });
++
++  it('renvoi : un par minute', () => {
++    const s = suite(charge(null), {
++      type: 'sent',
++      sent: { ...req('requested'), expiresInS: 600 },
++      now: T,
++    });
++    expect(canResendEmailChange(s, T + 30_000)).toBe(false);
++    expect(canResendEmailChange(s, T + 60_000)).toBe(true);
++  });
++});
++
++describe('F0.15 — les refus (design §3)', () => {
++  it('RE-3 — adresse prise au pas 3 : retour au champ, vidé', () => {
++    const s = suite(six(charge(req('old_verified', 'prise@jp.mg'))), {
++      type: 'failed',
++      failure: { code: 'EMAIL_INDISPONIBLE', message: 'Adresse inutilisable.' },
++      now: T,
++    });
++    expect(s).toMatchObject({ step: 'new', newEmail: '' });
++    expect(s.failure?.message).toBe('Adresse inutilisable.');
++  });
++
++  it('demande expirée ou remplacée : retour au pas 1', () => {
++    const s = suite(charge(req('requested')), {
++      type: 'failed',
++      failure: { code: 'CHANGEMENT_ABSENT', message: 'x' },
++      now: T,
++    });
++    expect(s.step).toBe('start');
++  });
++
++  it('un code faux garde les chiffres ; un 429 éteint le bouton le temps dit', () => {
++    const avec = six(charge(req('requested')));
++    const faux = suite(avec, {
++      type: 'failed',
++      failure: { code: 'OTP_INVALIDE', message: '2 essais' },
++      now: T,
++    });
++    expect(emailChangeCode(faux)).toBe('123456');
++    const debit = suite(avec, {
++      type: 'failed',
++      failure: { code: 'DEBIT_DEPASSE', message: 'x', retryAfterS: 30 },
++      now: T,
++    });
++    expect(canSubmitEmailChange(debit, T + 10_000)).toBe(false);
++    expect(canSubmitEmailChange(debit, T + 31_000)).toBe(true);
++  });
++});
++
++describe('F0.15 — EmailChangeClient', () => {
++  function fauxFetch(statut: number, corps: unknown, entetes: Record<string, string> = {}) {
++    const appels: { url: string; method: string | undefined; body: unknown }[] = [];
++    const f = (async (url: string, init?: RequestInit) => {
++      appels.push({
++        url,
++        method: init?.method,
++        body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
++      });
++      return {
++        ok: statut < 300,
++        status: statut,
++        headers: { get: (k: string) => entetes[k.toLowerCase()] ?? null },
++        json: async () => corps,
++      };
++    }) as unknown as typeof fetch;
++    return { f, appels };
++  }
++
++  it('chaque pas sur son chemin', async () => {
++    const sent = { ...req('requested'), expiresInS: 600 };
++    const a = fauxFetch(202, sent);
++    await new EmailChangeClient({ base: '', fetch: a.f }).start();
++    const b = fauxFetch(200, { email: 'x@jp.mg' });
++    await new EmailChangeClient({ base: '', fetch: b.f }).contest('t'.repeat(43));
++    expect(a.appels[0]).toMatchObject({ url: '/moi/email/changement', method: 'POST' });
++    expect(b.appels[0]).toMatchObject({
++      url: '/identite/email/contester',
++      body: { token: 't'.repeat(43) },
++    });
++  });
++
++  it('un 429 porte son Retry-After', async () => {
++    const a = fauxFetch(429, { code: 'DEBIT_DEPASSE', message: 'x' }, { 'retry-after': '42' });
++    await expect(new EmailChangeClient({ base: '', fetch: a.f }).start()).rejects.toMatchObject({
++      status: 429,
++      retryAfterS: 42,
++    });
++  });
++});
++
++describe('F0.15 — microcopie', () => {
++  it('les deux langues ont les mêmes clés, aucune vide', () => {
++    expect(Object.keys(EMAIL_CHANGE_LABELS.mg).sort()).toEqual(
++      Object.keys(EMAIL_CHANGE_LABELS.fr).sort(),
++    );
++    for (const l of ['fr', 'mg'] as const) {
++      for (const v of Object.values(EMAIL_CHANGE_LABELS[l])) expect(v.trim()).not.toBe('');
++    }
++  });
++});
+diff --git a/packages/identite/src/http.ts b/packages/identite/src/http.ts
+index 15c1b38..6075649 100644
+--- a/packages/identite/src/http.ts
++++ b/packages/identite/src/http.ts
+@@ -19,6 +19,8 @@ export class ApiRequestFailed extends Error {
+     readonly status: number,
+     /** L'enveloppe telle que lue — `null` si le corps n'était pas du JSON. */
+     readonly body: (Partial<ApiError> & { readonly blocages?: unknown }) | null,
++    /** F0.15 — `Retry-After` d'un 429, en secondes (comme `IdentityClient`, F0.14). */
++    readonly retryAfterS?: number,
+   ) {
+     super(body?.message ?? `HTTP ${status}`);
+   }
+@@ -70,7 +72,9 @@ export function createCaller(options: ClientOptions) {
+         read !== null && typeof read === 'object'
+           ? (read as Partial<ApiError> & { blocages?: unknown })
+           : null;
+-      throw new ApiRequestFailed(response.status, enveloppe);
++      const brut = response.status === 429 ? Number(response.headers?.get?.('retry-after')) : NaN;
++      const attente = Number.isFinite(brut) && brut > 0 ? Math.ceil(brut) : undefined;
++      throw new ApiRequestFailed(response.status, enveloppe, attente);
+     }
+     return read;
+   };
+diff --git a/packages/identite/src/index.ts b/packages/identite/src/index.ts
+index c786ad5..a93916f 100644
+--- a/packages/identite/src/index.ts
++++ b/packages/identite/src/index.ts
+@@ -87,3 +87,9 @@ export * from './google-api.js';
+ export * from './google-flow.js';
+ export * from './google-hook.js';
+ export * from './google-labels.js';
++
++// F0.15 — changement d'adresse email
++export * from './email-change-api.js';
++export * from './email-change-flow.js';
++export * from './email-change-hook.js';
++export * from './email-change-labels.js';
+-- 
+2.43.0
+

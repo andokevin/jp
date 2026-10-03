@@ -185,7 +185,7 @@ erDiagram
     UTILISATEUR ||--o{ IDENTITE_EXTERNE : "rattache"
     UTILISATEUR ||--o{ SESSION : "ouvre — une par appareil"
     SESSION ||--o{ JETON_ACCES : "émet"
-    UTILISATEUR ||--o{ DOCUMENT_IDENTITE : "fournit"
+    UTILISATEUR ||--o{ IDENTITY_FINGERPRINT : "une pièce, un compte"
     UTILISATEUR ||--o{ ADRESSE : "enregistre"
     UTILISATEUR ||--o{ DEMANDE_RECUPERATION : "demande"
     UTILISATEUR ||--o{ DEMANDE_CHANGEMENT_EMAIL : "demande"
@@ -258,12 +258,20 @@ erDiagram
         int nb_abonnes
         int nb_ventes_generees
     }
-    DOCUMENT_IDENTITE {
+    VERIFICATION_SESSION {
         uuid id PK
-        uuid utilisateur_id FK
-        enum type "cin_recto | cin_verso | selfie | nif_stat"
-        string url_chiffree "chiffré au repos (R-V5)"
-        string empreinte
+        uuid request_id FK
+        string provider_session_id UK "idempotence du webhook"
+        string provider_status "brut, pas une enum (D10)"
+        bool document_ok
+        bool liveness_ok
+        bool face_match_ok
+        timestamp decided_at "posé ⇔ statut final ; figée ensuite"
+    }
+    IDENTITY_FINGERPRINT {
+        string fingerprint PK "HMAC-SHA256 du n° de pièce (D4)"
+        uuid user_id FK
+        timestamp first_seen_at "ajout seul (REVOKE UPDATE, DELETE)"
     }
     SESSION {
         uuid id PK
@@ -1229,7 +1237,7 @@ L'ordre suit les dépendances de clés étrangères. Chaque migration est nommé
 | 2c | `f0_2_retrait_famille` | retrait de `session.famille` — **après** la livraison backend *(expansion / contraction)* | — |
 | 3 | `f0_13_identite_externe` | `identite_externe` | — |
 | 4 | `f0_4_profils` | `profil_acheteur`, `boutique`, `profil_createur`, `membre_equipe` | catalogue |
-| 5 | `f0_6_verification` | `document_identite`, `demande_verification` | encaissement |
+| 5 | `f0_6_verification` | `demande_verification` ; **F0.6** : `document_identite` supprimée, `verification_session` *(CHECK décidée ⇔ finale, déclencheur, `REVOKE DELETE`)*, `identity_fingerprint` *(`REVOKE UPDATE, DELETE`)* | encaissement |
 | 5b | **`univers`** | `univers` — 5 lignes, 2 ouvertes ✅ **appliquée** | **articles, commande, litige** |
 | 6 | `f1_4_categories` | `categorie` | articles |
 | 7 | `f1_1_article_variante` | `article` *(+ `univers_cle` immuable, `attributs jsonb`, `peremption_le` générée)*, `variante`, `mouvement_stock` | **stock** |

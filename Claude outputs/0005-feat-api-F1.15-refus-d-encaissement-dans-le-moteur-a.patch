@@ -1,0 +1,478 @@
+From 7b53de7f5a89d824bda4dce295fe2ba97a0d5fe3 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 15:34:39 +0300
+Subject: [PATCH 5/6] =?UTF-8?q?feat(api):=20F1.15=20=E2=80=94=20refus=20d'?=
+ =?UTF-8?q?encaissement=20dans=20le=20moteur,=20achat=20de=20fiche=20coupa?=
+ =?UTF-8?q?ble,=20d=C3=A9lai=20sur=20la=20fiche=20(#73)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- verrouiller lit l'achat depuis la fiche et la capacité d'encaisser de
+  la boutique ; reserver refuse ENCAISSEMENT_INDISPONIBLE quelle que soit
+  l'origine (écarté : la route — un « Je prends » de direct y échapperait)
+  et RESERVATION_IMPOSSIBLE pour une réservation catalogue d'un article
+  coupé ;
+- fiche publique : directPurchase, paymentOpen (même règle, le numéro lu
+  pour un booléen, jamais renvoyé), averageShippingDelayH ; buyable
+  intègre l'achat depuis la fiche ;
+- PATCH /boutique/articles/:id { directPurchase } ; ArticleOwn le porte.
+
+Revue : refus déplacés APRÈS la réservation existante — RR-4 reste
+idempotent, une demande rejouée rend la réservation posée même si la
+boutique a changé entre-temps ; salesOpen dans la fiche ; test du numéro
+jamais renvoyé.
+
+Closes #73
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/backend-achat-immediat.md       |  10 ++
+ apps/api/src/modules/catalogue/articles.ts |   3 +
+ apps/api/src/modules/catalogue/vitrine.ts  |  20 ++-
+ apps/api/src/modules/stock/reservations.ts |  24 ++-
+ apps/api/test/achat.test.ts                | 190 +++++++++++++++++++++
+ apps/api/test/reservation.test.ts          |   9 +-
+ docs/specs/F1.15-achat-immediat.md         |  15 ++
+ packages/contracts/src/article.ts          |   4 +
+ packages/contracts/src/storefront.ts       |  13 +-
+ 9 files changed, 282 insertions(+), 6 deletions(-)
+ create mode 100644 .changeset/backend-achat-immediat.md
+ create mode 100644 apps/api/test/achat.test.ts
+
+diff --git a/.changeset/backend-achat-immediat.md b/.changeset/backend-achat-immediat.md
+new file mode 100644
+index 0000000..da105a6
+--- /dev/null
++++ b/.changeset/backend-achat-immediat.md
+@@ -0,0 +1,10 @@
++---
++'@jp/api': minor
++'@jp/contracts': minor
++---
++
++# F1.15 — achat immédiat, côté serveur
++
++Issue #73. Réservation refusée à une boutique qui n'encaisse pas et, depuis
++la fiche, à un article dont l'achat direct est coupé ; fiche publique :
++`directPurchase`, `paymentOpen`, `averageShippingDelayH`.
+diff --git a/apps/api/src/modules/catalogue/articles.ts b/apps/api/src/modules/catalogue/articles.ts
+index 7b6e30e..2e345a6 100644
+--- a/apps/api/src/modules/catalogue/articles.ts
++++ b/apps/api/src/modules/catalogue/articles.ts
+@@ -30,6 +30,7 @@ const SELECTION = {
+   material: true,
+   createdAt: true,
+   publishedAt: true,
++  directPurchaseEnabled: true,
+   photos: { select: { id: true }, orderBy: { position: 'asc' } },
+   // F1.2 — les actives seulement : une archivée n'est plus dans la grille (RV-6).
+   variantes: {
+@@ -83,6 +84,7 @@ function versFiche(stockage: Stockage, l: Ligne): contrat.ArticleOwn {
+       })),
+     soldOut: epuiseDe(l),
+     publishedAt: l.publishedAt?.toISOString() ?? null,
++    directPurchase: l.directPurchaseEnabled,
+     missingToPublish: manqueDe(l),
+     createdAt: l.createdAt.toISOString(),
+   };
+@@ -415,6 +417,7 @@ export const articles = {
+       if (patch.categoryId !== undefined) data.categoryId = patch.categoryId;
+       if (patch.brand !== undefined) data.brand = patch.brand;
+       if (patch.material !== undefined) data.material = patch.material;
++      if (patch.directPurchase !== undefined) data.directPurchaseEnabled = patch.directPurchase;
+       if (Object.keys(data).length > 0) {
+         await tx.article.update({ where: { id: articleId }, data });
+       }
+diff --git a/apps/api/src/modules/catalogue/vitrine.ts b/apps/api/src/modules/catalogue/vitrine.ts
+index 4712343..82f7799 100644
+--- a/apps/api/src/modules/catalogue/vitrine.ts
++++ b/apps/api/src/modules/catalogue/vitrine.ts
+@@ -354,7 +354,16 @@ export async function fiche(
+       brand: true,
+       material: true,
+       status: true,
+-      shop: { select: { ...SELECT_RESUME_BOUTIQUE, salesFrozen: true } },
++      directPurchaseEnabled: true,
++      shop: {
++        select: {
++          ...SELECT_RESUME_BOUTIQUE,
++          salesFrozen: true,
++          averageShippingDelay: true,
++          // F1.15 (RA-3) — lu pour un booléen, jamais renvoyé.
++          mobileMoneyMsisdn: true,
++        },
++      },
+       photos: { select: { id: true }, orderBy: { position: 'asc' } },
+       variantes: {
+         where: { archivedAt: null },
+@@ -381,6 +390,9 @@ export async function fiche(
+     });
+   const soldOut = variants.every((v) => v.soldOut);
+   const listed = l.status === 'online';
++  // F1.15 (RA-3) — la même règle que le moteur de réservation (`verrouiller`) ;
++  // `achat.test.ts` éprouve les deux ensemble, cas par cas (revue).
++  const paymentOpen = l.shop.verificationStatus === 'verified' && l.shop.mobileMoneyMsisdn !== null;
+   return {
+     id: l.id,
+     boutique: resumeBoutique(l.shop),
+@@ -394,7 +406,11 @@ export async function fiche(
+     photos: l.photos.map((p) => ({ id: p.id, urls: urlsPhoto(stockage, l.shopId, p.id) })),
+     variants,
+     soldOut,
+-    buyable: listed && !soldOut && !l.shop.salesFrozen,
++    buyable: listed && !soldOut && !l.shop.salesFrozen && l.directPurchaseEnabled,
++    salesOpen: !l.shop.salesFrozen,
++    directPurchase: l.directPurchaseEnabled,
++    paymentOpen,
++    averageShippingDelayH: l.shop.averageShippingDelay,
+     listed,
+   };
+ }
+diff --git a/apps/api/src/modules/stock/reservations.ts b/apps/api/src/modules/stock/reservations.ts
+index 80b413e..b84a84e 100644
+--- a/apps/api/src/modules/stock/reservations.ts
++++ b/apps/api/src/modules/stock/reservations.ts
+@@ -68,6 +68,10 @@ interface Variante {
+   readonly stock: number;
+   readonly reserve: number;
+   readonly vendable: boolean;
++  /** F1.15 (RA-2) — l'achat depuis la fiche est actif pour l'article. */
++  readonly achat_fiche: boolean;
++  /** F1.15 (RA-3) — la boutique peut encaisser : vérifiée, mobile money enregistré. */
++  readonly encaisse: boolean;
+   readonly article: string;
+   readonly shop_id: string;
+ }
+@@ -85,7 +89,9 @@ async function verrouiller(
+     SELECT v.id, v.stock_quantity AS stock, v.reserved_quantity AS reserve,
+            a.name AS article, a.shop_id,
+            (v.archived_at IS NULL AND a.status = 'online' AND a.deleted_at IS NULL
+-            AND s.deleted_at IS NULL AND NOT s.sales_frozen) AS vendable
++            AND s.deleted_at IS NULL AND NOT s.sales_frozen) AS vendable,
++           a.direct_purchase_enabled AS achat_fiche,
++           (s.verification_status = 'verified' AND s.mobile_money_msisdn IS NOT NULL) AS encaisse
+       FROM variant v
+       JOIN article a ON a.id = v.article_id
+       JOIN shop s ON s.id = a.shop_id
+@@ -305,7 +311,9 @@ async function vue(
+ 
+ /**
+  * RR-1, RR-4, RR-5, RR-11 — « Je prends ». Dans une transaction :
+- * 1. la variante verrouillée, et vendable (inconnue : 404) ;
++ * 1. la variante verrouillée, et vendable (inconnue : 404) ; achetable
++ *    depuis la fiche si l'origine est `catalogue` ; boutique qui encaisse
++ *    (F1.15) ;
+  * 2. assainie (échues expirées, file servie) : le disponible est exact ;
+  * 3. une réservation vivante de ce porteur sur cette variante : rendue
+  *    telle quelle, l'active d'abord (RR-4) ;
+@@ -345,6 +353,18 @@ export async function reserver(
+     );
+     if (existante) return { issue: 'existante', reservation: await vue(tx, existante, maintenant) };
+ 
++    // F1.15 — les refus APRÈS la réservation existante (revue) : RR-4 reste
++    // idempotent — une demande rejouée (retour d'inscription, nouvel essai
++    // réseau) rend la réservation posée, même si la boutique a coupé l'achat
++    // depuis la fiche ou n'encaisse plus entre-temps. Seule une NOUVELLE
++    // réservation est refusée.
++    // RA-2 — coupé depuis la fiche, l'article ne se prend qu'en direct.
++    if (saisie.origin === 'catalogue' && !v0.achat_fiche) throw ERREURS.RESERVATION_IMPOSSIBLE();
++    // RA-3, D2 — ici et pas dans la route : un « Je prends » de direct passe
++    // par le même moteur, et ne bloque pas non plus de stock pour un achat
++    // qui ne pourrait pas être payé.
++    if (!v0.encaisse) throw ERREURS.ENCAISSEMENT_INDISPONIBLE();
++
+     const [file] = await tx.$queryRaw<{ n: number; max: number | null }[]>`
+       SELECT count(*)::int AS n, max(rank)::int AS max FROM reservation
+        WHERE variant_id = ${v.id}::uuid AND status = 'queued'`;
+diff --git a/apps/api/test/achat.test.ts b/apps/api/test/achat.test.ts
+new file mode 100644
+index 0000000..90f91b0
+--- /dev/null
++++ b/apps/api/test/achat.test.ts
+@@ -0,0 +1,190 @@
++/** F1.15 — achat immédiat depuis la fiche. Spec : docs/specs/F1.15-achat-immediat.md */
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import type { FastifyInstance } from 'fastify';
++import { article as contratArticle, reservation, storefront } from '@jp/contracts';
++import { creerServeur } from '../src/plateforme/serveur.js';
++import { Limiteur } from '../src/plateforme/debit.js';
++import { stockageMemoire } from '../src/plateforme/stockage.js';
++import { enregistrerRoutesCatalogue } from '../src/modules/catalogue/routes.js';
++import { enregistrerRoutesReservation } from '../src/modules/stock/routes.js';
++import { demarrerBase, type BaseDeTest } from './conteneur.js';
++import { enTeteBearer, ouvrirUneSession, unEmailNeuf } from './fixtures.js';
++
++let base: BaseDeTest;
++let app: FastifyInstance;
++
++beforeAll(async () => {
++  base = await demarrerBase();
++  app = await creerServeur({
++    db: base.prisma,
++    journaux: false,
++    modules: (f, db) => {
++      enregistrerRoutesCatalogue(f, db, stockageMemoire(), new Limiteur());
++      enregistrerRoutesReservation(f, db, new Limiteur());
++    },
++  });
++  await app.ready();
++});
++
++afterAll(async () => {
++  await app?.close();
++  await base?.arreter();
++});
++
++const cle = () => ({ 'idempotency-key': crypto.randomUUID() });
++
++async function compte(prefixe: string) {
++  const u = await base.prisma.user.create({ data: { email: unEmailNeuf(prefixe) } });
++  const s = await ouvrirUneSession(base.prisma, u.id);
++  return { u, entetes: enTeteBearer(s.jetonAcces) };
++}
++
++async function unArticle(boutique: Record<string, unknown>, article: Record<string, unknown> = {}) {
++  const v = await compte('vend');
++  const s = await base.prisma.shop.create({
++    data: { userId: v.u.id, name: 'Miora', slug: `a-${crypto.randomUUID()}`, ...boutique },
++  });
++  const a = await base.prisma.article.create({
++    data: {
++      shopId: s.id,
++      universeKey: 'mode',
++      name: 'Robe',
++      priceAriary: 50_000,
++      status: 'online',
++      publishedAt: new Date(),
++      ...article,
++    },
++  });
++  const variante = await base.prisma.variant.create({
++    data: { articleId: a.id, stockQuantity: 2 },
++  });
++  return { vendeuse: v, shop: s, article: a, variante };
++}
++
++const ENCAISSE = { verificationStatus: 'verified', mobileMoneyMsisdn: '+261340000002' } as const;
++
++const reserver = (entetes: Record<string, string>, variantId: string, origin = 'catalogue') =>
++  app.inject({
++    method: 'POST',
++    url: reservation.PATHS.reservations,
++    headers: { ...entetes, ...cle() },
++    payload: { variantId, origin },
++  });
++
++const fiche = async (id: string) =>
++  storefront.ArticlePublicSchema.parse(
++    (await app.inject({ method: 'GET', url: storefront.PATHS.article(id) })).json(),
++  );
++
++describe('F1.15 — RA-3 : une boutique qui n’encaisse pas ne bloque pas de stock', () => {
++  it('non vérifiée, ou vérifiée sans mobile money : 409 ENCAISSEMENT_INDISPONIBLE, rien de réservé', async () => {
++    const acheteuse = await compte('ach');
++    for (const b of [
++      { mobileMoneyMsisdn: '+261340000003' },
++      { verificationStatus: 'verified' as const },
++    ]) {
++      const { article, variante } = await unArticle(b);
++      const r = await reserver(acheteuse.entetes, variante.id);
++      expect([r.statusCode, r.json().code]).toEqual([409, 'ENCAISSEMENT_INDISPONIBLE']);
++      // Même en direct : c'est le moteur qui refuse, pas la route.
++      expect((await reserver(acheteuse.entetes, variante.id, 'direct')).json().code).toBe(
++        'ENCAISSEMENT_INDISPONIBLE',
++      );
++      expect(await base.prisma.reservation.count({ where: { variantId: variante.id } })).toBe(0);
++      expect(await fiche(article.id)).toMatchObject({ paymentOpen: false, buyable: true });
++    }
++  });
++
++  it('revue — réservée, puis la boutique n’encaisse plus : la même demande rend l’existante', async () => {
++    const acheteuse = await compte('ach');
++    const { shop, variante } = await unArticle(ENCAISSE);
++    const r1 = await reserver(acheteuse.entetes, variante.id);
++    expect(r1.statusCode).toBe(201);
++    await base.prisma.shop.update({ where: { id: shop.id }, data: { mobileMoneyMsisdn: null } });
++    const r2 = await reserver(acheteuse.entetes, variante.id);
++    expect([r2.statusCode, r2.json().id]).toEqual([200, r1.json().id]);
++    // Une autre acheteuse, elle, est refusée.
++    const autre = await compte('ach2');
++    expect((await reserver(autre.entetes, variante.id)).json().code).toBe(
++      'ENCAISSEMENT_INDISPONIBLE',
++    );
++  });
++
++  it('revue — le numéro de mobile money ne sort jamais de la fiche', async () => {
++    const { article } = await unArticle(ENCAISSE);
++    const brut = await app.inject({ method: 'GET', url: storefront.PATHS.article(article.id) });
++    expect(brut.body).not.toContain('261340000002');
++    expect(brut.body).not.toContain('mobileMoney');
++  });
++
++  it('vérifiée avec mobile money : réservée, la fiche le dit', async () => {
++    const acheteuse = await compte('ach');
++    const { article, variante } = await unArticle(ENCAISSE);
++    expect((await reserver(acheteuse.entetes, variante.id)).statusCode).toBe(201);
++    expect(await fiche(article.id)).toMatchObject({ paymentOpen: true });
++  });
++});
++
++describe('F1.15 — RA-2 : l’achat depuis la fiche, coupable', () => {
++  it('coupé : visible, pas achetable depuis la fiche ; en direct, si', async () => {
++    const acheteuse = await compte('ach');
++    const { article, variante } = await unArticle(ENCAISSE, { directPurchaseEnabled: false });
++    expect(await fiche(article.id)).toMatchObject({
++      directPurchase: false,
++      buyable: false,
++      listed: true,
++    });
++    expect((await reserver(acheteuse.entetes, variante.id)).json().code).toBe(
++      'RESERVATION_IMPOSSIBLE',
++    );
++    expect((await reserver(acheteuse.entetes, variante.id, 'direct')).statusCode).toBe(201);
++  });
++
++  it('D6 — la propriétaire le coupe et le rouvre par PATCH', async () => {
++    const v = await compte('vendp');
++    await app.inject({
++      method: 'POST',
++      url: contratArticle.PATHS.shop,
++      headers: { ...v.entetes, ...cle() },
++      payload: { name: 'Ma boutique' },
++    });
++    const shop = await base.prisma.shop.findUniqueOrThrow({ where: { userId: v.u.id } });
++    const a = await base.prisma.article.create({
++      data: { shopId: shop.id, universeKey: 'mode', name: 'Robe', priceAriary: 1000 },
++    });
++    const patch = (directPurchase: boolean) =>
++      app.inject({
++        method: 'PATCH',
++        url: contratArticle.PATHS.article(a.id),
++        headers: { ...v.entetes, ...cle() },
++        payload: { directPurchase },
++      });
++    const r = await patch(false);
++    expect([r.statusCode, r.json().directPurchase]).toEqual([200, false]);
++    expect((await patch(true)).json().directPurchase).toBe(true);
++  });
++});
++
++describe('F1.15 — RA-7 : le délai d’expédition sur la fiche', () => {
++  it('rendu en heures, `null` s’il est inconnu', async () => {
++    const connu = await unArticle({ ...ENCAISSE, averageShippingDelay: 50 });
++    expect((await fiche(connu.article.id)).averageShippingDelayH).toBe(50);
++    const inconnu = await unArticle(ENCAISSE);
++    expect((await fiche(inconnu.article.id)).averageShippingDelayH).toBeNull();
++  });
++});
++
++describe('F1.15 — RB1 inter-canaux (US-VENTE-09), boutique qui encaisse', () => {
++  it('direct et catalogue à la même milliseconde sur une pièce : une seule active', async () => {
++    const { variante } = await unArticle(ENCAISSE);
++    await base.prisma.variant.update({ where: { id: variante.id }, data: { stockQuantity: 1 } });
++    const [a, b] = await Promise.all([compte('rb1a'), compte('rb1b')]);
++    const r = await Promise.all([
++      reserver(a.entetes, variante.id, 'direct'),
++      reserver(b.entetes, variante.id, 'catalogue'),
++    ]);
++    expect(r.map((x) => x.statusCode).sort()).toEqual([201, 202]);
++    const v = await base.prisma.variant.findUniqueOrThrow({ where: { id: variante.id } });
++    expect(v.reservedQuantity).toBe(1);
++  });
++});
+diff --git a/apps/api/test/reservation.test.ts b/apps/api/test/reservation.test.ts
+index 272700d..73f74c5 100644
+--- a/apps/api/test/reservation.test.ts
++++ b/apps/api/test/reservation.test.ts
+@@ -33,8 +33,15 @@ const cle = () => ({ 'idempotency-key': crypto.randomUUID() });
+ 
+ async function uneVariante(stock: number, statut: 'online' | 'hidden' | 'draft' = 'online') {
+   const u = await base.prisma.user.create({ data: { email: unEmailNeuf('vres') } });
++  // F1.15 (RA-3) — une boutique qui peut encaisser : sinon rien ne se réserve.
+   const s = await base.prisma.shop.create({
+-    data: { userId: u.id, name: 'B', slug: `res-${crypto.randomUUID()}` },
++    data: {
++      userId: u.id,
++      name: 'B',
++      slug: `res-${crypto.randomUUID()}`,
++      verificationStatus: 'verified',
++      mobileMoneyMsisdn: '+261340000001',
++    },
+   });
+   const a = await base.prisma.article.create({
+     data: {
+diff --git a/docs/specs/F1.15-achat-immediat.md b/docs/specs/F1.15-achat-immediat.md
+index b5338e5..de1533e 100644
+--- a/docs/specs/F1.15-achat-immediat.md
++++ b/docs/specs/F1.15-achat-immediat.md
+@@ -163,3 +163,18 @@ d'expédition avant le bouton, « Je prends » fixé en bas (remplacé par le
+ motif quand l'achat est fermé), feuille du bas (variantes barrées,
+ quantité, sous-total, frais annoncés pour l'étape suivante), cinq issues,
+ parcours de l'invitée jusqu'au retour feuille ouverte.
++
++**Backend (#73).**
++- Moteur de réservation : `verrouiller` lit aussi `achat_fiche`
++  (`article.direct_purchase_enabled`) et `encaisse` (boutique `verified`
++  et mobile money enregistré) ; `reserver` refuse une réservation
++  `catalogue` d'un article coupé (`RESERVATION_IMPOSSIBLE`) et toute
++  réservation d'une boutique qui n'encaisse pas
++  (`ENCAISSEMENT_INDISPONIBLE`).
++- Fiche publique : `directPurchase`, `paymentOpen` (la même règle, le
++  numéro lu pour un booléen et jamais renvoyé), `averageShippingDelayH` ;
++  `buyable` intègre l'achat depuis la fiche.
++- Fiche de la propriétaire : `directPurchase` (défaut `true` côté client) ;
++  `PATCH /boutique/articles/:id { directPurchase }`.
++- Tests : `test/achat.test.ts` (6) ; la boutique des tests de réservation
++  encaisse désormais.
+diff --git a/packages/contracts/src/article.ts b/packages/contracts/src/article.ts
+index 84cf836..954d7d7 100644
+--- a/packages/contracts/src/article.ts
++++ b/packages/contracts/src/article.ts
+@@ -256,6 +256,8 @@ export const ArticlePatchSchema = z
+     categoryId: z.uuid().nullable(),
+     brand: texteCourt.nullable(),
+     material: texteCourt.nullable(),
++    /** F1.15 (RA-2, D6) — l'achat depuis la fiche, hors direct. */
++    directPurchase: z.boolean(),
+   })
+   .partial()
+   .strict()
+@@ -336,6 +338,8 @@ export const ArticleOwnSchema = z.object({
+   soldOut: z.boolean(),
+   /** F1.7 (D3) — la première mise en ligne ; `null` tant que brouillon. */
+   publishedAt: z.iso.datetime({ offset: true }).nullable(),
++  /** F1.15 (RA-2) — l'achat depuis la fiche. Défaut `true` : un serveur plus ancien ne l'envoie pas. */
++  directPurchase: z.boolean().default(true),
+   missingToPublish: z.array(z.enum(MISSING_FIELDS)),
+   createdAt: z.iso.datetime({ offset: true }),
+ });
+diff --git a/packages/contracts/src/storefront.ts b/packages/contracts/src/storefront.ts
+index f9f68b6..dec70b7 100644
+--- a/packages/contracts/src/storefront.ts
++++ b/packages/contracts/src/storefront.ts
+@@ -126,8 +126,19 @@ export const ArticlePublicSchema = z.object({
+   photos: z.array(PhotoUploadedSchema),
+   variants: z.array(PublicVariantSchema),
+   soldOut: z.boolean(),
+-  /** En ligne, pas épuisé, boutique non gelée. */
++  /** En ligne, pas épuisé, boutique non gelée, achat depuis la fiche actif (F1.15). */
+   buyable: z.boolean(),
++  /** Revue F1.15 — `false` si la boutique est gelée (R-T8) : rien ne s'achète. */
++  salesOpen: z.boolean(),
++  /** F1.15 (RA-2) — `false` : l'article ne s'achète qu'en direct. */
++  directPurchase: z.boolean(),
++  /**
++   * F1.15 (RA-3) — la boutique peut encaisser (vérifiée, mobile money
++   * enregistré). `false` : aucune réservation ne sera acceptée.
++   */
++  paymentOpen: z.boolean(),
++  /** F1.15 (RA-7, F5.9) — affiché avant le bouton ; en heures (F1.11 D6). */
++  averageShippingDelayH: z.number().int().min(0).nullable(),
+   /** `false` pour un article masqué : joignable par son lien, absent des listes (RE-5). */
+   listed: z.boolean(),
+ });
+-- 
+2.43.0
+

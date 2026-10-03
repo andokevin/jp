@@ -1,0 +1,585 @@
+From e370c8ac9d4c43a2bfd0cf5a78a4c4b515f7ef78 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 15:29:56 +0300
+Subject: [PATCH 2/6] =?UTF-8?q?chore(squelette):=20F1.15=20=E2=80=94=20mac?=
+ =?UTF-8?q?hine=20=C3=A0=20=C3=A9tats=20de=20la=20feuille,=20refus=20d'enc?=
+ =?UTF-8?q?aissement,=20d=C3=A9lai=20R-H8=20(#70)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- feuille.ts, pure et éprouvée : présélection (taille du profil, sinon la
+  seule disponible, jamais une épuisée), quantité bornée au disponible et
+  à 10, issues d'une réservation — la réponse du serveur décide (201,
+  202, rupture, indisponible, erreur réessayable) ;
+- écarté un état dans le composant : il ne se teste qu'en le rendant, et la
+  feuille est partagée par deux contextes ;
+- erreur ENCAISSEMENT_INDISPONIBLE, trois langues ;
+- réglage delai_acceptation_direct_s, borné pour ne jamais dépasser le plus
+  court délai hors direct.
+
+Revue : la variante d'une reprise gardée même « épuisée » (la propre
+réservation de l'acheteuse la rend indisponible aux autres) ; taille du
+profil appliquée si elle arrive après l'ouverture ; « il n'en reste que n »
+quand la quantité voulue dépassait le stock.
+
+Closes #70
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/squelette-achat-immediat.md        |  11 +
+ apps/api/src/modules/stock/erreurs.ts         |   8 +
+ apps/api/test/identite-erreurs.test.ts        |   1 +
+ .../mobile/src/features/achat/feuille.test.ts | 142 +++++++++++
+ apps/mobile/src/features/achat/feuille.ts     | 232 ++++++++++++++++++
+ apps/mobile/src/features/achat/index.ts       |   1 +
+ docs/specs/F1.15-achat-immediat.md            |  11 +
+ packages/contracts/src/exploitation.test.ts   |  18 ++
+ packages/contracts/src/exploitation.ts        |  11 +
+ packages/i18n/src/messages.ts                 |   3 +
+ 10 files changed, 438 insertions(+)
+ create mode 100644 .changeset/squelette-achat-immediat.md
+ create mode 100644 apps/mobile/src/features/achat/feuille.test.ts
+ create mode 100644 apps/mobile/src/features/achat/feuille.ts
+ create mode 100644 packages/contracts/src/exploitation.test.ts
+
+diff --git a/.changeset/squelette-achat-immediat.md b/.changeset/squelette-achat-immediat.md
+new file mode 100644
+index 0000000..0bb04da
+--- /dev/null
++++ b/.changeset/squelette-achat-immediat.md
+@@ -0,0 +1,11 @@
++---
++'@jp/contracts': minor
++'@jp/i18n': minor
++'@jp/api': minor
++'@jp/mobile': minor
++---
++
++# F1.15 — squelette de l'achat immédiat
++
++Issue #70. Erreur `ENCAISSEMENT_INDISPONIBLE`, réglage
++`delai_acceptation_direct_s`, machine à états de la feuille « Je prends ».
+diff --git a/apps/api/src/modules/stock/erreurs.ts b/apps/api/src/modules/stock/erreurs.ts
+index 654b7b2..b656919 100644
+--- a/apps/api/src/modules/stock/erreurs.ts
++++ b/apps/api/src/modules/stock/erreurs.ts
+@@ -28,6 +28,14 @@ export const ERREURS = {
+   RESERVATION_IMPOSSIBLE: () =>
+     new ErreurMetier('RESERVATION_IMPOSSIBLE', 409, 'error.reservation_unavailable'),
+ 
++  /**
++   * F1.15 (RA-3) — la boutique ne peut pas encore encaisser (non vérifiée,
++   * ou sans mobile money) : rien n'est réservé, le stock n'est pas bloqué
++   * pour un achat qui ne pourrait pas être payé.
++   */
++  ENCAISSEMENT_INDISPONIBLE: () =>
++    new ErreurMetier('ENCAISSEMENT_INDISPONIBLE', 409, 'error.payment_unavailable'),
++
+   /** Annuler une réservation déjà expirée, consommée ou annulée. */
+   RESERVATION_TERMINEE: () =>
+     new ErreurMetier('RESERVATION_TERMINEE', 409, 'error.reservation_over'),
+diff --git a/apps/api/test/identite-erreurs.test.ts b/apps/api/test/identite-erreurs.test.ts
+index a5c73f1..f4eb7f5 100644
+--- a/apps/api/test/identite-erreurs.test.ts
++++ b/apps/api/test/identite-erreurs.test.ts
+@@ -52,6 +52,7 @@ const TOUTES: readonly (readonly [string, ErreurMetier])[] = [
+   ['RESERVATION_TERMINEE', STOCK.RESERVATION_TERMINEE()],
+   ['RESERVATION_EN_PAIEMENT', STOCK.RESERVATION_EN_PAIEMENT()],
+   ['SERVICE_OCCUPE', STOCK.SERVICE_OCCUPE()],
++  ['ENCAISSEMENT_INDISPONIBLE', STOCK.ENCAISSEMENT_INDISPONIBLE()],
+   ['SMS_INDISPONIBLE', ERREURS.SMS_INDISPONIBLE()],
+   ['CHANGEMENT_ABSENT', ERREURS.CHANGEMENT_ABSENT()],
+   ['EMAIL_INDISPONIBLE', ERREURS.EMAIL_INDISPONIBLE()],
+diff --git a/apps/mobile/src/features/achat/feuille.test.ts b/apps/mobile/src/features/achat/feuille.test.ts
+new file mode 100644
+index 0000000..77ef433
+--- /dev/null
++++ b/apps/mobile/src/features/achat/feuille.test.ts
+@@ -0,0 +1,142 @@
++/** F1.15 — la feuille « Je prends », machine à états (D3, RA-4 à RA-6). */
++import { describe, expect, it } from 'vitest';
++import { ApiRequestFailed, Offline } from '@jp/identite';
++
++import {
++  appliquerPreferee,
++  autresDisponibles,
++  resteApresRupture,
++  changerQuantite,
++  choisir,
++  envoyer,
++  etatInitial,
++  issue,
++  peutEnvoyer,
++  quantiteDemandee,
++  taillePreferee,
++  type VarianteFeuille,
++} from './feuille.js';
++
++const V = (id: string, size: string, available: number): VarianteFeuille => ({
++  id,
++  size,
++  color: 'Bleu',
++  available,
++  soldOut: available === 0,
++});
++const S = V('s', 'S', 0);
++const M = V('m', 'M', 3);
++const L = V('l', 'L', 20);
++const TOUTES = [S, M, L];
++
++const R = (status: 'active' | 'queued') => ({
++  id: '0192f0a0-0000-7000-8000-000000000001',
++  variantId: 'm',
++  quantity: 1,
++  status,
++  origin: 'catalogue' as const,
++  expiresAt: null,
++  remainingS: status === 'active' ? 1800 : null,
++  position: status === 'queued' ? 1 : null,
++  suspended: false,
++});
++
++describe('F1.15 — présélection (RA-4)', () => {
++  it('la taille du profil si elle est disponible ; jamais une épuisée', () => {
++    expect(taillePreferee(TOUTES, { haut: 'm' })).toBe('m');
++    expect(taillePreferee(TOUTES, { haut: 'S' })).toBeNull();
++    expect(taillePreferee(TOUTES, { haut: 'S', bas: 'L' })).toBe('l');
++  });
++
++  it('sinon la seule disponible ; sinon rien', () => {
++    expect(taillePreferee([S, M], null)).toBe('m');
++    expect(taillePreferee(TOUTES, null)).toBeNull();
++  });
++
++  it('la reprise après inscription prime sur la préférence', () => {
++    expect(etatInitial(TOUTES, 'm', { variantId: 'l', quantite: 4 })).toEqual({
++      etape: 'choix',
++      variantId: 'l',
++      quantite: 4,
++      reprise: true,
++    });
++    // Revue — la variante reprise est gardée même « épuisée » (sa propre
++    // réservation la rend indisponible) : la demande part, le serveur tranche.
++    const r = etatInitial(TOUTES, 'm', { variantId: 's', quantite: 2 });
++    expect(r).toMatchObject({ variantId: 's', quantite: 2, reprise: true });
++    expect(peutEnvoyer(r, TOUTES)).toBe(true);
++    // Une variante inconnue (retirée) : la préférence reprend la main.
++    expect(etatInitial(TOUTES, 'm', { variantId: 'x', quantite: 2 })).toMatchObject({
++      variantId: 'm',
++    });
++  });
++});
++
++describe('F1.15 — revue : le profil arrivé tard', () => {
++  it('s’applique tant que rien n’est choisi, jamais par-dessus un choix', () => {
++    const vide = etatInitial(TOUTES, null);
++    expect(appliquerPreferee(vide, TOUTES, 'm')).toMatchObject({ variantId: 'm' });
++    const choisi = choisir(vide, TOUTES, 'l');
++    expect(appliquerPreferee(choisi, TOUTES, 'm')).toBe(choisi);
++  });
++});
++
++describe('F1.15 — choix et quantité (RA-5)', () => {
++  it('une épuisée ne se choisit pas', () => {
++    const e = etatInitial(TOUTES, 'm');
++    expect(choisir(e, TOUTES, 's')).toBe(e);
++  });
++
++  it('quantité bornée au disponible et à 10 ; pas de sélecteur à 1', () => {
++    const e = etatInitial(TOUTES, 'm');
++    expect(changerQuantite(e, TOUTES, 9)).toMatchObject({ quantite: 3 });
++    const l = choisir(e, TOUTES, 'l');
++    expect(changerQuantite(l, TOUTES, 50)).toMatchObject({ quantite: 10 });
++    expect(changerQuantite(l, TOUTES, 0)).toMatchObject({ quantite: 1 });
++    expect(quantiteDemandee(V('u', 'M', 1))).toBe(false);
++    expect(quantiteDemandee(M)).toBe(true);
++  });
++
++  it('sans variante choisie, rien ne part', () => {
++    const e = etatInitial(TOUTES, null);
++    expect(peutEnvoyer(e, TOUTES)).toBe(false);
++    expect(envoyer(e, TOUTES)).toBe(e);
++  });
++});
++
++describe('F1.15 — la réponse décide (RA-6)', () => {
++  const enVol = envoyer(etatInitial(TOUTES, 'm'), TOUTES);
++  const refus = (code: string) => new ApiRequestFailed(409, { code, message: 'x' } as never);
++
++  it('201 → réservée ; 202 → en file', () => {
++    expect(enVol.etape).toBe('envoi');
++    expect(issue(enVol, { ok: true, reservation: R('active') }).etape).toBe('reservee');
++    expect(issue(enVol, { ok: true, reservation: R('queued') }).etape).toBe('enFile');
++  });
++
++  it('409 stock → rupture, avec les autres tailles encore disponibles de la fiche relue', () => {
++    const r = issue(enVol, { ok: false, erreur: refus('STOCK_INSUFFISANT') });
++    expect(r).toEqual({ etape: 'rupture', variantId: 'm' });
++    const relue = [S, V('m', 'M', 0), L];
++    expect(autresDisponibles(r, relue).map((v) => v.id)).toEqual(['l']);
++    expect(resteApresRupture(r, relue)).toBe(0);
++    // Revue — la quantité voulue dépassait le stock : il en reste, la demandée d'abord.
++    const moins = [S, V('m', 'M', 1), L];
++    expect(resteApresRupture(r, moins)).toBe(1);
++    expect(autresDisponibles(r, moins).map((v) => v.id)).toEqual(['m', 'l']);
++    expect(choisir(r, relue, 'l')).toEqual({ etape: 'choix', variantId: 'l', quantite: 1 });
++  });
++
++  it('409 encaissement / impossible → indisponible ; réseau → erreur réessayable', () => {
++    expect(issue(enVol, { ok: false, erreur: refus('ENCAISSEMENT_INDISPONIBLE') })).toEqual({
++      etape: 'indisponible',
++      motif: 'encaissement',
++    });
++    expect(issue(enVol, { ok: false, erreur: refus('RESERVATION_IMPOSSIBLE') })).toMatchObject({
++      motif: 'impossible',
++    });
++    const e = issue(enVol, { ok: false, erreur: new Offline('x') });
++    expect(e).toMatchObject({ etape: 'erreur', horsLigne: true });
++    expect(peutEnvoyer(e, TOUTES)).toBe(true);
++  });
++});
+diff --git a/apps/mobile/src/features/achat/feuille.ts b/apps/mobile/src/features/achat/feuille.ts
+new file mode 100644
+index 0000000..8784669
+--- /dev/null
++++ b/apps/mobile/src/features/achat/feuille.ts
+@@ -0,0 +1,232 @@
++/**
++ * F1.15 (D3) — la feuille « Je prends », en machine à états PURE.
++ *
++ * Partagée direct et catalogue (RA-1) : rien ici ne connaît un direct. Le
++ * composant `FeuilleJePrends` affiche l'état ; toutes les décisions — quelle
++ * taille présélectionner, jusqu'où la quantité monte, ce que veut dire une
++ * réponse du serveur — sont prises ici, et éprouvées sans React.
++ *
++ *   choix ──envoyer──▶ envoi ──201──▶ reservee
++ *     ▲                  ├──202──▶ enFile
++ *     │                  ├──409 stock──▶ rupture ──choisir une autre──▶ choix
++ *     │                  ├──409 encaissement / impossible──▶ indisponible
++ *     └──réessayer───────┴──réseau, 5xx──▶ erreur
++ */
++import { article, type reservation, type storefront } from '@jp/contracts';
++import { ApiRequestFailed, Offline } from '@jp/identite';
++
++export type VarianteFeuille = storefront.PublicVariant;
++
++/** RA-5 — jamais plus de 10 (plafond de la réservation, F1.10). */
++export const QUANTITE_MAX = 10;
++
++export type MotifIndisponible = 'encaissement' | 'impossible';
++
++export type EtatFeuille =
++  | {
++      readonly etape: 'choix';
++      readonly variantId: string | null;
++      readonly quantite: number;
++      /**
++       * Revue — la reprise après inscription : la variante est gardée même si
++       * la fiche relue la dit épuisée. C'est normal — la réservation de
++       * l'acheteuse elle-même compte dans le réservé. Le serveur tranche (RR-4).
++       */
++      readonly reprise?: true;
++    }
++  | { readonly etape: 'envoi'; readonly variantId: string; readonly quantite: number }
++  | { readonly etape: 'reservee'; readonly reservation: reservation.Reservation }
++  | { readonly etape: 'enFile'; readonly reservation: reservation.Reservation }
++  /** La variante demandée vient de partir ; `variantId` : laquelle. */
++  | { readonly etape: 'rupture'; readonly variantId: string }
++  | { readonly etape: 'indisponible'; readonly motif: MotifIndisponible }
++  | {
++      readonly etape: 'erreur';
++      readonly horsLigne: boolean;
++      readonly variantId: string;
++      readonly quantite: number;
++    };
++
++/** Les tailles du profil (F0.5) — toutes facultatives. */
++export interface TaillesProfil {
++  readonly haut?: string | null;
++  readonly bas?: string | null;
++  readonly pointure?: number | null;
++}
++
++const disponibles = (vs: readonly VarianteFeuille[]) => vs.filter((v) => !v.soldOut);
++
++/**
++ * RA-4 — la variante à présélectionner : celle dont la taille est une des
++ * tailles du profil (haut, puis bas, puis pointure) ; sinon la seule
++ * disponible ; sinon aucune. Jamais une épuisée.
++ */
++export function taillePreferee(
++  variantes: readonly VarianteFeuille[],
++  profil: TaillesProfil | null,
++): string | null {
++  const libres = disponibles(variantes);
++  if (profil) {
++    const voulues = [profil.haut, profil.bas, profil.pointure?.toString()]
++      .filter((t): t is string => typeof t === 'string' && t.trim() !== '')
++      .map(article.normaliserTaille);
++    for (const t of voulues) {
++      const v = libres.find((x) => article.normaliserTaille(x.size) === t);
++      if (v) return v.id;
++    }
++  }
++  return libres.length === 1 ? libres[0]!.id : null;
++}
++
++/** RA-5 — le plus haut choix de quantité pour une variante. */
++export function quantiteMax(v: VarianteFeuille | undefined): number {
++  return v ? Math.max(0, Math.min(v.available, QUANTITE_MAX)) : 0;
++}
++
++/** RA-5 — à 1 (ou moins), pas de sélecteur : il n'y a rien à choisir. */
++export const quantiteDemandee = (v: VarianteFeuille | undefined) => quantiteMax(v) > 1;
++
++const borner = (q: number, v: VarianteFeuille | undefined) =>
++  Math.max(1, Math.min(Math.trunc(q), Math.max(1, quantiteMax(v))));
++
++/**
++ * L'état d'ouverture. `reprise` (retour après inscription, F1.15 D4) prime
++ * sur la préférence : l'acheteuse retrouve exactement son choix.
++ */
++export function etatInitial(
++  variantes: readonly VarianteFeuille[],
++  preferee: string | null,
++  reprise?: { readonly variantId: string | null; readonly quantite: number },
++): EtatFeuille {
++  const libres = disponibles(variantes);
++  // Revue — la variante reprise est gardée même « épuisée » : sa propre
++  // réservation la rend indisponible aux autres, pas à elle.
++  const reprise_ = reprise?.variantId
++    ? variantes.find((v) => v.id === reprise.variantId)
++    : undefined;
++  if (reprise_ && reprise) {
++    return {
++      etape: 'choix',
++      variantId: reprise_.id,
++      quantite: Math.max(1, Math.min(Math.trunc(reprise.quantite), QUANTITE_MAX)),
++      reprise: true,
++    };
++  }
++  const id = libres.some((v) => v.id === preferee) ? preferee : null;
++  const v = variantes.find((x) => x.id === id);
++  return { etape: 'choix', variantId: id, quantite: borner(1, v) };
++}
++
++/**
++ * Revue — le profil arrive parfois après l'ouverture : la taille préférée
++ * s'applique alors, tant que rien n'a été choisi.
++ */
++export function appliquerPreferee(
++  etat: EtatFeuille,
++  variantes: readonly VarianteFeuille[],
++  preferee: string | null,
++): EtatFeuille {
++  if (etat.etape !== 'choix' || etat.variantId !== null || !preferee) return etat;
++  return choisir(etat, variantes, preferee);
++}
++
++/** Choisir une variante — une épuisée est inactive (R-A3) : l'état ne bouge pas. */
++export function choisir(
++  etat: EtatFeuille,
++  variantes: readonly VarianteFeuille[],
++  variantId: string,
++): EtatFeuille {
++  if (etat.etape !== 'choix' && etat.etape !== 'rupture' && etat.etape !== 'erreur') return etat;
++  const v = variantes.find((x) => x.id === variantId);
++  if (!v || v.soldOut) return etat;
++  const q = etat.etape === 'rupture' ? 1 : etat.quantite;
++  return { etape: 'choix', variantId, quantite: borner(q, v) };
++}
++
++export function changerQuantite(
++  etat: EtatFeuille,
++  variantes: readonly VarianteFeuille[],
++  quantite: number,
++): EtatFeuille {
++  if (etat.etape !== 'choix') return etat;
++  return {
++    ...etat,
++    quantite: borner(
++      quantite,
++      variantes.find((x) => x.id === etat.variantId),
++    ),
++  };
++}
++
++/** Le bouton « Je prends » de la feuille est-il actif ? */
++export function peutEnvoyer(etat: EtatFeuille, variantes: readonly VarianteFeuille[]): boolean {
++  if (etat.etape !== 'choix' && etat.etape !== 'erreur') return false;
++  const v = variantes.find((x) => x.id === etat.variantId);
++  if (!v || etat.quantite < 1) return false;
++  if (etat.etape === 'choix' && etat.reprise) return etat.quantite <= QUANTITE_MAX;
++  return !v.soldOut && etat.quantite <= quantiteMax(v);
++}
++
++/** L'envoi part : l'état le dit (bouton en attente, pas de double appui). */
++export function envoyer(etat: EtatFeuille, variantes: readonly VarianteFeuille[]): EtatFeuille {
++  if (!peutEnvoyer(etat, variantes)) return etat;
++  const e = etat as Extract<EtatFeuille, { etape: 'choix' | 'erreur' }>;
++  return { etape: 'envoi', variantId: e.variantId!, quantite: e.quantite };
++}
++
++/**
++ * Revue — après une rupture, la variante demandée peut rester disponible en
++ * moindre quantité (`STOCK_INSUFFISANT` part aussi quand la quantité voulue
++ * dépasse le stock) : « il n'en reste que n » et non « le dernier est
++ * parti ». Lu sur la fiche RELUE.
++ */
++export function resteApresRupture(
++  etat: EtatFeuille,
++  variantes: readonly VarianteFeuille[],
++): number {
++  if (etat.etape !== 'rupture') return 0;
++  return variantes.find((v) => v.id === etat.variantId)?.available ?? 0;
++}
++
++/**
++ * RA-6 — ce que dit la réponse. La réponse du serveur décide, jamais le
++ * disponible lu à l'ouverture de la fiche.
++ */
++export function issue(
++  etat: EtatFeuille,
++  resultat:
++    | { readonly ok: true; readonly reservation: reservation.Reservation }
++    | { readonly ok: false; readonly erreur: unknown },
++): EtatFeuille {
++  if (etat.etape !== 'envoi') return etat;
++  if (resultat.ok) {
++    return resultat.reservation.status === 'queued'
++      ? { etape: 'enFile', reservation: resultat.reservation }
++      : { etape: 'reservee', reservation: resultat.reservation };
++  }
++  const e = resultat.erreur;
++  const code = e instanceof ApiRequestFailed ? e.body?.code : undefined;
++  if (code === 'STOCK_INSUFFISANT') return { etape: 'rupture', variantId: etat.variantId };
++  if (code === 'ENCAISSEMENT_INDISPONIBLE') return { etape: 'indisponible', motif: 'encaissement' };
++  if (code === 'RESERVATION_IMPOSSIBLE') return { etape: 'indisponible', motif: 'impossible' };
++  return {
++    etape: 'erreur',
++    horsLigne: e instanceof Offline,
++    variantId: etat.variantId,
++    quantite: etat.quantite,
++  };
++}
++
++/** RA-6 — après une rupture : les AUTRES variantes encore disponibles (fiche relue). */
++export function autresDisponibles(
++  etat: EtatFeuille,
++  variantes: readonly VarianteFeuille[],
++): readonly VarianteFeuille[] {
++  if (etat.etape !== 'rupture') return [];
++  // La demandée d'abord si elle en a encore (en moindre quantité), puis les autres.
++  const libres = disponibles(variantes);
++  return [
++    ...libres.filter((v) => v.id === etat.variantId),
++    ...libres.filter((v) => v.id !== etat.variantId),
++  ];
++}
+diff --git a/apps/mobile/src/features/achat/index.ts b/apps/mobile/src/features/achat/index.ts
+index 81645dd..d9ed4ce 100644
+--- a/apps/mobile/src/features/achat/index.ts
++++ b/apps/mobile/src/features/achat/index.ts
+@@ -14,3 +14,4 @@ export { MinuteurReservation } from './composants/MinuteurReservation.js';
+ export { CarteExpiree, CarteFile } from './composants/CartesReservation.js';
+ export { useMinuteur } from './hooks/useMinuteur.js';
+ export { useReservation } from './hooks/useReservation.js';
++export * as feuille from './feuille.js';
+diff --git a/docs/specs/F1.15-achat-immediat.md b/docs/specs/F1.15-achat-immediat.md
+index 6ab82d9..228325b 100644
+--- a/docs/specs/F1.15-achat-immediat.md
++++ b/docs/specs/F1.15-achat-immediat.md
+@@ -140,3 +140,14 @@ ArticlePatch += { directPurchase? } ; ArticleOwn += { directPurchase }
+ | feuille : quantité | bornée au disponible et à 10 ; pas de sélecteur à 1 |
+ | feuille : issues | 201 → réservée, 202 → file, 409 stock → rupture avec les autres tailles, 409 encaissement → indisponible, hors ligne → erreur réessayable |
+ | la feuille ne dépend d'aucun état de direct | rendu avec `origine: 'direct'` et `'catalogue'`, mêmes étapes |
++
++## 6. Livré
++
++**Squelette (#70).** Erreur `ENCAISSEMENT_INDISPONIBLE` (409) et son
++message en trois langues ; réglage `delai_acceptation_direct_s` (30 min,
++jamais plus long que le plus court délai hors direct) à côté de
++`delai_acceptation_catalogue_s` — `exploitation.test.ts` (2). La machine à
++états de la feuille, écrite et éprouvée dès ici parce qu'elle est pure :
++`features/achat/feuille.ts` (`taillePreferee`, `etatInitial`, `choisir`,
++`changerQuantite`, `peutEnvoyer`, `envoyer`, `issue`, `autresDisponibles`)
++— `feuille.test.ts` (9).
+diff --git a/packages/contracts/src/exploitation.test.ts b/packages/contracts/src/exploitation.test.ts
+new file mode 100644
+index 0000000..8b540e4
+--- /dev/null
++++ b/packages/contracts/src/exploitation.test.ts
+@@ -0,0 +1,18 @@
++/** Les réglages d'exploitation — ce qu'un défaut ne doit jamais contredire. */
++import { describe, expect, it } from 'vitest';
++
++import { definition, PARAMETERS, validate } from './exploitation.js';
++
++describe('réglages', () => {
++  it('chaque défaut est valide pour son propre réglage', () => {
++    for (const p of PARAMETERS) expect(validate(p.key, p.default), p.key).toBeNull();
++  });
++
++  it('F1.15 (R-H8) — une commande de direct s’accepte toujours plus vite qu’une hors direct', () => {
++    const direct = definition('delai_acceptation_direct_s')!;
++    const catalogue = definition('delai_acceptation_catalogue_s')!;
++    expect(Number(direct.default)).toBeLessThan(Number(catalogue.default));
++    // Même aux bornes : le plus long délai direct ne dépasse pas le plus court hors direct.
++    expect(direct.max).toBeLessThanOrEqual(catalogue.min!);
++  });
++});
+diff --git a/packages/contracts/src/exploitation.ts b/packages/contracts/src/exploitation.ts
+index f6684aa..83da08a 100644
+--- a/packages/contracts/src/exploitation.ts
++++ b/packages/contracts/src/exploitation.ts
+@@ -115,6 +115,17 @@ export const PARAMETERS = [
+     description: 'Délai laissé au vendeur pour accepter une commande hors direct.',
+     source: 'R-H8',
+   },
++  {
++    key: 'delai_acceptation_direct_s',
++    type: 'duration_s',
++    default: '1800',
++    min: 300,
++    // Jamais plus long que le plus court délai hors direct : pendant un
++    // direct, la vendeuse est devant son téléphone (R-H8, F1.15 RA-9).
++    max: 3600,
++    description: 'Délai laissé au vendeur pour accepter une commande née d’un direct.',
++    source: 'R-H8 · F1.15',
++  },
+ 
+   // ── Authentification ────────────────────────────────────────────────────
+   {
+diff --git a/packages/i18n/src/messages.ts b/packages/i18n/src/messages.ts
+index b34ce7d..dbc7a45 100644
+--- a/packages/i18n/src/messages.ts
++++ b/packages/i18n/src/messages.ts
+@@ -72,6 +72,7 @@ const EN = {
+   'error.reservation_unavailable': 'This item cannot be reserved right now.',
+   'error.reservation_over': 'This reservation is already over.',
+   'error.reservation_paying': 'A payment is under way: cannot cancel.',
++  'error.payment_unavailable': 'This shop cannot take payments yet.',
+   'notification.reservation_expired.title': 'Your reservation has expired',
+   'notification.reservation_expired.body': '{article} may still be available.',
+   'notification.reservation_yours.title': 'It is yours',
+@@ -184,6 +185,7 @@ const FR: Messages = {
+   'error.reservation_unavailable': 'Impossible de réserver cet article.',
+   'error.reservation_over': 'Cette réservation est terminée.',
+   'error.reservation_paying': 'Paiement en cours : pas d’annulation.',
++  'error.payment_unavailable': 'Cette boutique n’encaisse pas encore.',
+   'notification.reservation_expired.title': 'Réservation expirée',
+   'notification.reservation_expired.body': '{article} est peut-être encore là.',
+   'notification.reservation_yours.title': 'C’est pour vous',
+@@ -293,6 +295,7 @@ const MG: Messages = {
+   'error.reservation_unavailable': 'Tsy azo tehirizina izao.',
+   'error.reservation_over': 'Tapitra ity fitehirizana ity.',
+   'error.reservation_paying': 'Eo am-pandoavana : tsy foanana.',
++  'error.payment_unavailable': 'Tsy mandray vola mbola ity.',
+   'notification.reservation_expired.title': 'Lany fotoana',
+   'notification.reservation_expired.body': 'Mety mbola misy {article}.',
+   'notification.reservation_yours.title': 'Anao io',
+-- 
+2.43.0
+

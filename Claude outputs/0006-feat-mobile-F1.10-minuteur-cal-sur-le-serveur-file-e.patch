@@ -1,0 +1,787 @@
+From 50885b0241b55e53c85fecbae7bde673175d55c6 Mon Sep 17 00:00:00 2001
+From: Ando Kevin <andokevin@c4m.mg>
+Date: Wed, 30 Sep 2026 14:23:19 +0300
+Subject: [PATCH 6/6] =?UTF-8?q?feat(mobile):=20F1.10=20=E2=80=94=20minuteu?=
+ =?UTF-8?q?r=20cal=C3=A9=20sur=20le=20serveur,=20file,=20expiration=20(#62?=
+ =?UTF-8?q?)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- useMinuteur décompte depuis le reste de la dernière réponse, mesuré à
+  l'horloge monotone de l'appareil, recalé à chaque réponse ; écarté un
+  décompte depuis expiresAt comparé à l'heure du téléphone, souvent fausse ;
+- useReservation relit toutes les 15 s tant qu'elle vit : le serveur dit
+  « expirée » et sert la file, jamais l'écran ;
+- suspendu : plus aucun chiffre ; lecteur d'écran par minute et à 30 s ;
+- ClientReservation : compte, sinon session invitée — jamais les deux ;
+- features/achat, partagé direct et catalogue ; F1.15 le posera sur la fiche.
+
+Revue : instant de réception rangé avec la réponse (recalage exact),
+réponses périmées jetées par numéro de requête, relecture à l'échéance et
+au retour au premier plan, décompte dans la seule pastille, annonces par
+AccessibilityInfo (écarté : région live, lue chaque seconde sur Android),
+« la prochaine » en tête de file.
+
+Closes #62
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BfSgWbNDsYh3iixhSzzr1o
+---
+ .changeset/frontend-reservation.md            |   9 ++
+ apps/mobile/src/features/achat/achat.test.ts  | 108 ++++++++++++++++++
+ apps/mobile/src/features/achat/api.ts         |  71 ++++++++++++
+ .../achat/composants/CartesReservation.tsx    |  50 ++++++++
+ .../achat/composants/MinuteurReservation.tsx  |  70 ++++++++++++
+ .../src/features/achat/hooks/useMinuteur.ts   |  36 ++++++
+ .../features/achat/hooks/useReservation.ts    | 102 +++++++++++++++++
+ apps/mobile/src/features/achat/index.ts       |  16 +++
+ apps/mobile/src/features/achat/libelles.ts    |  60 ++++++++++
+ apps/mobile/src/features/achat/suivi.ts       |  41 +++++++
+ docs/specs/F1.10-reservation.md               |  53 +++++++++
+ packages/contracts/src/reservation.test.ts    |   1 +
+ packages/contracts/src/reservation.ts         |  12 +-
+ 13 files changed, 627 insertions(+), 2 deletions(-)
+ create mode 100644 .changeset/frontend-reservation.md
+ create mode 100644 apps/mobile/src/features/achat/achat.test.ts
+ create mode 100644 apps/mobile/src/features/achat/api.ts
+ create mode 100644 apps/mobile/src/features/achat/composants/CartesReservation.tsx
+ create mode 100644 apps/mobile/src/features/achat/composants/MinuteurReservation.tsx
+ create mode 100644 apps/mobile/src/features/achat/hooks/useMinuteur.ts
+ create mode 100644 apps/mobile/src/features/achat/hooks/useReservation.ts
+ create mode 100644 apps/mobile/src/features/achat/index.ts
+ create mode 100644 apps/mobile/src/features/achat/libelles.ts
+ create mode 100644 apps/mobile/src/features/achat/suivi.ts
+
+diff --git a/.changeset/frontend-reservation.md b/.changeset/frontend-reservation.md
+new file mode 100644
+index 0000000..6c896fb
+--- /dev/null
++++ b/.changeset/frontend-reservation.md
+@@ -0,0 +1,9 @@
++---
++'@jp/contracts': minor
++'@jp/mobile': minor
++---
++
++# F1.10 — le minuteur de réservation
++
++Issue #62. Client de réservation (compte ou invitée), minuteur calé sur le
++serveur, cartes de file et d'expiration.
+diff --git a/apps/mobile/src/features/achat/achat.test.ts b/apps/mobile/src/features/achat/achat.test.ts
+new file mode 100644
+index 0000000..4c9c248
+--- /dev/null
++++ b/apps/mobile/src/features/achat/achat.test.ts
+@@ -0,0 +1,108 @@
++/** F1.10 — la réservation côté écran : libellés, annonces, client (RR-10, D1) */
++import { describe, expect, it } from 'vitest';
++import { ApiRequestFailed } from '@jp/identite';
++
++import { ClientReservation } from './api.js';
++import { annonce, LIBELLES_ACHAT, texteFile } from './libelles.js';
++import { delaiAvantRelecture, SuiviReponses } from './suivi.js';
++
++describe('F1.10 — libellés', () => {
++  it('le malgache a toutes les clés du français', () => {
++    expect(Object.keys(LIBELLES_ACHAT.mg).sort()).toEqual(Object.keys(LIBELLES_ACHAT.fr).sort());
++  });
++
++  it('le lecteur d’écran : à chaque minute ronde et à 30 s, jamais à chaque seconde', () => {
++    const fr = LIBELLES_ACHAT.fr;
++    expect(annonce(fr, 240)).toBe('Plus que 4 min 0 s');
++    expect(annonce(fr, 30)).toBe('Plus que 0 min 30 s');
++    expect(annonce(fr, 239)).toBeNull();
++    expect(annonce(fr, 0)).toBeNull();
++  });
++});
++
++describe('F1.10 — suivi (revue)', () => {
++  it('une réponse plus ancienne que la dernière requête est jetée', () => {
++    const s = new SuiviReponses();
++    const relecture = s.demander();
++    const annulation = s.demander();
++    expect(s.accepter(annulation)).toBe(true);
++    expect(s.accepter(relecture)).toBe(false);
++  });
++
++  it('relire à l’échéance comptée depuis la réception ; rien si en file ou suspendue', () => {
++    const r = { status: 'active', suspended: false, remainingS: 10 } as never;
++    expect(delaiAvantRelecture(r, 1000, 4000)).toBe(7500);
++    expect(delaiAvantRelecture(r, 1000, 99_000)).toBe(0);
++    expect(delaiAvantRelecture({ ...(r as object), suspended: true } as never, 0, 0)).toBeNull();
++    expect(
++      delaiAvantRelecture({ status: 'queued', suspended: false, remainingS: null } as never, 0, 0),
++    ).toBeNull();
++  });
++
++  it('la file : « la prochaine » en tête, le rang ensuite', () => {
++    const fr = LIBELLES_ACHAT.fr;
++    expect(texteFile(fr, 1)).toMatch(/^Vous êtes la prochaine/);
++    expect(texteFile(fr, 3)).toMatch(/^Vous êtes 3ᵉ/);
++  });
++});
++
++describe('F1.10 — ClientReservation', () => {
++  const faux = (status: number, corps: unknown) => {
++    const appels: RequestInit[] = [];
++    const f = (async (_u: string, init: RequestInit) => {
++      appels.push(init);
++      return new Response(JSON.stringify(corps), { status });
++    }) as unknown as typeof fetch;
++    return { f, appels };
++  };
++  const R = {
++    id: '0192f0a0-0000-7000-8000-000000000001',
++    variantId: '0192f0a0-0000-7000-8000-000000000002',
++    quantity: 1,
++    status: 'active',
++    origin: 'catalogue',
++    expiresAt: '2026-10-01T10:30:00.000Z',
++    remainingS: 1800,
++    position: null,
++    suspended: false,
++  };
++
++  it('sans compte : la session invitée ; avec : le jeton, jamais les deux', async () => {
++    const a = faux(201, R);
++    await new ClientReservation({
++      base: '',
++      token: () => null,
++      guestToken: () => 'g'.repeat(43),
++      fetch: a.f,
++    }).reserver({
++      variantId: R.variantId,
++      quantity: 1,
++      origin: 'catalogue',
++    });
++    const h1 = a.appels[0]!.headers as Record<string, string>;
++    expect(h1['X-Guest-Session']).toBe('g'.repeat(43));
++    expect(h1['Authorization']).toBeUndefined();
++    expect(h1['Idempotency-Key']).toBeDefined();
++    const b = faux(200, R);
++    await new ClientReservation({
++      base: '',
++      token: () => 'jeton',
++      guestToken: () => 'g'.repeat(43),
++      fetch: b.f,
++    }).lire(R.id);
++    const h2 = b.appels[0]!.headers as Record<string, string>;
++    expect(h2['Authorization']).toBe('Bearer jeton');
++    expect(h2['X-Guest-Session']).toBeUndefined();
++  });
++
++  it('rupture : l’enveloppe du serveur remonte', async () => {
++    const c = new ClientReservation({
++      base: '',
++      token: () => 't',
++      fetch: faux(409, { code: 'STOCK_INSUFFISANT', message: 'Désolé, plus que 0.' }).f,
++    });
++    await expect(
++      c.reserver({ variantId: R.variantId, quantity: 1, origin: 'catalogue' }),
++    ).rejects.toBeInstanceOf(ApiRequestFailed);
++  });
++});
+diff --git a/apps/mobile/src/features/achat/api.ts b/apps/mobile/src/features/achat/api.ts
+new file mode 100644
+index 0000000..0bb25bd
+--- /dev/null
++++ b/apps/mobile/src/features/achat/api.ts
+@@ -0,0 +1,71 @@
++/**
++ * F1.10 — le client de la réservation (spec D1). Compte **ou** invitée :
++ * le jeton de compte s'il y en a un, sinon la session invitée (F0.10).
++ */
++import { HEADERS, reservation, type ApiError } from '@jp/contracts';
++import { DEFAULT_LANGUAGE, type Language } from '@jp/i18n';
++import { ApiRequestFailed, Offline } from '@jp/identite';
++
++export interface OptionsReservation {
++  readonly base: string;
++  readonly language?: Language;
++  readonly token: () => string | null;
++  readonly guestToken?: () => string | null;
++  readonly fetch?: typeof fetch;
++  readonly newKey?: () => string;
++}
++
++export class ClientReservation {
++  constructor(private readonly o: OptionsReservation) {}
++
++  private async appeler(methode: string, chemin: string, corps?: unknown): Promise<unknown> {
++    const f = this.o.fetch ?? globalThis.fetch.bind(globalThis);
++    const headers: Record<string, string> = {
++      [HEADERS.language]: this.o.language ?? DEFAULT_LANGUAGE,
++    };
++    const jeton = this.o.token();
++    const invite = jeton ? null : (this.o.guestToken?.() ?? null);
++    if (jeton) headers['Authorization'] = `Bearer ${jeton}`;
++    else if (invite) headers[HEADERS.guestSession] = invite;
++    if (methode === 'POST') {
++      headers[HEADERS.idempotency] = (this.o.newKey ?? (() => crypto.randomUUID()))();
++    }
++    if (corps !== undefined) headers['Content-Type'] = 'application/json';
++    let r: Response;
++    try {
++      r = await f(`${this.o.base}${chemin}`, {
++        method: methode,
++        headers,
++        ...(corps !== undefined ? { body: JSON.stringify(corps) } : {}),
++      });
++    } catch {
++      throw new Offline('pas de connexion');
++    }
++    const lu: unknown = await r.json().catch(() => null);
++    if (!r.ok) {
++      throw new ApiRequestFailed(
++        r.status,
++        lu !== null && typeof lu === 'object' ? (lu as Partial<ApiError>) : null,
++      );
++    }
++    return lu;
++  }
++
++  async reserver(saisie: reservation.ReservationCreate): Promise<reservation.Reservation> {
++    return reservation.ReservationSchema.parse(
++      await this.appeler('POST', reservation.PATHS.reservations, saisie),
++    );
++  }
++
++  async lire(id: string): Promise<reservation.Reservation> {
++    return reservation.ReservationSchema.parse(
++      await this.appeler('GET', reservation.PATHS.reservation(id)),
++    );
++  }
++
++  async annuler(id: string): Promise<reservation.Reservation> {
++    return reservation.ReservationSchema.parse(
++      await this.appeler('DELETE', reservation.PATHS.reservation(id)),
++    );
++  }
++}
+diff --git a/apps/mobile/src/features/achat/composants/CartesReservation.tsx b/apps/mobile/src/features/achat/composants/CartesReservation.tsx
+new file mode 100644
+index 0000000..98f3656
+--- /dev/null
++++ b/apps/mobile/src/features/achat/composants/CartesReservation.tsx
+@@ -0,0 +1,50 @@
++/** F1.10 — la carte de file et la carte « expirée » (design §1, §2). */
++import { Pressable, StyleSheet, Text, View } from 'react-native';
++
++import { BoutonPrincipal } from '../../identite/composants/champs.js';
++import { PALETTE, RAYONS } from '../../identite/theme.js';
++import { texteFile, type LibellesAchat } from '../libelles.js';
++
++export function CarteFile(props: {
++  readonly l: LibellesAchat;
++  readonly position: number;
++  readonly surQuitter: () => void;
++}) {
++  return (
++    <View style={styles.carte} accessibilityLiveRegion="polite">
++      <Text style={styles.texte}>{texteFile(props.l, props.position)}</Text>
++      <Pressable onPress={props.surQuitter} accessibilityRole="button" style={styles.lien}>
++        <Text style={styles.lienTexte}>{props.l.quitterFile}</Text>
++      </Pressable>
++    </View>
++  );
++}
++
++export function CarteExpiree(props: {
++  readonly l: LibellesAchat;
++  readonly article: string;
++  readonly enCours: boolean;
++  readonly surReprendre: () => void;
++}) {
++  return (
++    <View style={styles.carte} accessibilityLiveRegion="polite">
++      <Text style={styles.titre}>{props.l.expireTitre}</Text>
++      <Text style={styles.texte}>{props.l.expireCorps.replace('{article}', props.article)}</Text>
++      <BoutonPrincipal
++        libelle={props.l.reprendre}
++        libelleAttente={props.l.reprendre}
++        enCours={props.enCours}
++        actif={!props.enCours}
++        surAppui={props.surReprendre}
++      />
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  carte: { gap: 8, padding: 16, borderRadius: RAYONS.carte, backgroundColor: PALETTE.fondBandeau },
++  titre: { fontSize: 17, fontWeight: '700', color: PALETTE.texte },
++  texte: { fontSize: 15, lineHeight: 21, color: PALETTE.texte },
++  lien: { minHeight: 48, justifyContent: 'center' },
++  lienTexte: { fontSize: 15, color: PALETTE.texte, textDecorationLine: 'underline' },
++});
+diff --git a/apps/mobile/src/features/achat/composants/MinuteurReservation.tsx b/apps/mobile/src/features/achat/composants/MinuteurReservation.tsx
+new file mode 100644
+index 0000000..a60a91e
+--- /dev/null
++++ b/apps/mobile/src/features/achat/composants/MinuteurReservation.tsx
+@@ -0,0 +1,70 @@
++/**
++ * F1.10 — la pastille du minuteur (design §1) : réservé, urgent (≤ 60 s,
++ * ambre), suspendu (gris, aucun chiffre). L'état « expiré » est la carte
++ * `CarteExpiree`.
++ *
++ * Revue : le décompte vit ICI (`useMinuteur`) — seule la pastille se
++ * redessine chaque seconde. Les annonces au lecteur d'écran passent par
++ * `AccessibilityInfo.announceForAccessibility` quand le palier change
++ * (chaque minute ronde, 30 s) : une région « live » qui change de texte
++ * chaque seconde serait lue en continu sur Android, et iOS ne l'annonce pas.
++ */
++import { useEffect } from 'react';
++import { AccessibilityInfo, StyleSheet, Text, View } from 'react-native';
++import type { reservation } from '@jp/contracts';
++
++import { PALETTE, RAYONS } from '../../identite/theme.js';
++import { useMinuteur } from '../hooks/useMinuteur.js';
++import { annonce, type LibellesAchat } from '../libelles.js';
++
++const AMBRE = '#F5B83D';
++
++export function MinuteurReservation(props: {
++  readonly l: LibellesAchat;
++  readonly reservation: reservation.Reservation;
++  readonly recuMs: number;
++}) {
++  const { l } = props;
++  const etat = useMinuteur(props.reservation, props.recuMs);
++  const aDire = etat && !etat.suspendu ? annonce(l, etat.resteS) : null;
++  const suspendu = etat?.suspendu ?? false;
++
++  useEffect(() => {
++    if (aDire) AccessibilityInfo.announceForAccessibility(aDire);
++  }, [aDire]);
++  useEffect(() => {
++    if (suspendu) AccessibilityInfo.announceForAccessibility(l.suspendu);
++  }, [suspendu, l.suspendu]);
++
++  if (!etat) return null;
++  const texte = etat.suspendu ? l.suspendu : l.reserve.replace('{temps}', etat.texte);
++  return (
++    <View
++      style={[styles.pastille, etat.urgent && styles.urgent, etat.suspendu && styles.suspendu]}
++      accessibilityRole="timer"
++      accessibilityLabel={texte}
++    >
++      <Text style={styles.icone} importantForAccessibility="no">
++        {etat.suspendu ? '⏸' : '⏱'}
++      </Text>
++      <Text style={styles.texte}>{texte}</Text>
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  pastille: {
++    flexDirection: 'row',
++    alignItems: 'center',
++    alignSelf: 'flex-start',
++    gap: 6,
++    paddingHorizontal: 12,
++    paddingVertical: 6,
++    borderRadius: RAYONS.pilule,
++    backgroundColor: PALETTE.fondBandeau,
++  },
++  urgent: { backgroundColor: AMBRE },
++  suspendu: { backgroundColor: PALETTE.bordure },
++  icone: { fontSize: 14 },
++  texte: { fontSize: 15, fontWeight: '600', color: PALETTE.texte, fontVariant: ['tabular-nums'] },
++});
+diff --git a/apps/mobile/src/features/achat/hooks/useMinuteur.ts b/apps/mobile/src/features/achat/hooks/useMinuteur.ts
+new file mode 100644
+index 0000000..a4bc114
+--- /dev/null
++++ b/apps/mobile/src/features/achat/hooks/useMinuteur.ts
+@@ -0,0 +1,36 @@
++/**
++ * F1.10 (RR-10) — le décompte d'une réservation, calé sur le serveur.
++ *
++ * Il part du `remainingS` d'une réponse et ne mesure que le temps écoulé
++ * depuis SA réception (`recuMs`, horloge monotone de l'appareil, qui ne saute
++ * pas quand l'heure du téléphone est réglée). Revue : l'instant de réception
++ * est noté par `useReservation` avec la réponse, dans le même `setState` —
++ * noté ici après coup, il décalait le premier rendu d'une seconde, et deux
++ * réponses identiques ne recalaient pas.
++ *
++ * Le battement d'une seconde n'est demandé que par la pastille qui l'affiche :
++ * l'écran autour ne se redessine pas à chaque seconde.
++ */
++import { useEffect, useState } from 'react';
++import { reservation, type reservation as contrat } from '@jp/contracts';
++
++export const horlogeMs = () =>
++  typeof performance !== 'undefined' ? performance.now() : Date.now();
++
++export function useMinuteur(
++  r: contrat.Reservation | null,
++  recuMs: number,
++): contrat.EtatMinuteur | null {
++  const [, battre] = useState(0);
++
++  const actif = r?.status === 'active' && !r.suspended;
++  useEffect(() => {
++    if (!actif) return;
++    const t = setInterval(() => battre((n) => n + 1), 1000);
++    return () => clearInterval(t);
++  }, [actif, r?.id]);
++
++  if (!r || r.status !== 'active' || r.remainingS === null) return null;
++  const ecouleS = (horlogeMs() - recuMs) / 1000;
++  return reservation.etatMinuteur(r.remainingS, ecouleS, r.suspended);
++}
+diff --git a/apps/mobile/src/features/achat/hooks/useReservation.ts b/apps/mobile/src/features/achat/hooks/useReservation.ts
+new file mode 100644
+index 0000000..25348bc
+--- /dev/null
++++ b/apps/mobile/src/features/achat/hooks/useReservation.ts
+@@ -0,0 +1,102 @@
++/**
++ * F1.10 — une réservation vue de l'écran : prendre, relire, annuler,
++ * reprendre. L'écran de F1.15 (« Je prends ») s'en servira tel quel.
++ *
++ * Relecture (c'est le serveur qui dit « expirée », jamais l'écran) :
++ * - toutes les 15 s tant qu'elle est active ou en file ;
++ * - à l'échéance calculée (revue : le minuteur arrivé à zéro redemande) ;
++ * - au retour au premier plan (revue : téléphone en veille, minuteurs
++ *   JavaScript arrêtés — l'état affiché est périmé).
++ * Chaque réponse est rangée avec son instant de réception ; une réponse plus
++ * ancienne que la dernière requête partie est jetée (`SuiviReponses`).
++ */
++import { useCallback, useEffect, useRef, useState } from 'react';
++import { AppState } from 'react-native';
++import type { reservation } from '@jp/contracts';
++
++import type { ClientReservation } from '../api.js';
++import { delaiAvantRelecture, SuiviReponses } from '../suivi.js';
++import { horlogeMs } from './useMinuteur.js';
++
++export const RELECTURE_MS = 15_000;
++
++interface Vue {
++  readonly r: reservation.Reservation;
++  readonly recuMs: number;
++}
++
++export function useReservation(client: ClientReservation) {
++  const [vue, setVue] = useState<Vue | null>(null);
++  const [enCours, setEnCours] = useState(false);
++  const [erreur, setErreur] = useState<unknown>(null);
++  const suivi = useRef(new SuiviReponses());
++
++  /** Une requête ; sa réponse n'est appliquée que si elle est la dernière. */
++  const demander = useCallback(
++    async (f: () => Promise<reservation.Reservation>, visible: boolean) => {
++      const n = suivi.current.demander();
++      if (visible) {
++        setEnCours(true);
++        setErreur(null);
++      }
++      try {
++        const r = await f();
++        if (suivi.current.accepter(n)) setVue({ r, recuMs: horlogeMs() });
++      } catch (e) {
++        if (visible && suivi.current.accepter(n)) setErreur(e);
++      } finally {
++        if (visible) setEnCours(false);
++      }
++    },
++    [],
++  );
++
++  const id = vue?.r.id;
++  const prendre = useCallback(
++    (saisie: reservation.ReservationCreate) => demander(() => client.reserver(saisie), true),
++    [client, demander],
++  );
++  const relire = useCallback(() => {
++    if (id) void demander(() => client.lire(id), false);
++  }, [client, demander, id]);
++  const annuler = useCallback(() => {
++    if (id) void demander(() => client.annuler(id), true);
++  }, [client, demander, id]);
++
++  const vivante = vue?.r.status === 'active' || vue?.r.status === 'queued';
++
++  // Toutes les 15 s.
++  useEffect(() => {
++    if (!vivante) return;
++    const t = setInterval(relire, RELECTURE_MS);
++    return () => clearInterval(t);
++  }, [vivante, relire]);
++
++  // À l'échéance.
++  useEffect(() => {
++    if (!vue) return;
++    const delai = delaiAvantRelecture(vue.r, vue.recuMs, horlogeMs());
++    if (delai === null) return;
++    const t = setTimeout(relire, delai);
++    return () => clearTimeout(t);
++  }, [vue, relire]);
++
++  // Au retour au premier plan.
++  useEffect(() => {
++    if (!vivante) return;
++    const abonnement = AppState.addEventListener('change', (etat) => {
++      if (etat === 'active') relire();
++    });
++    return () => abonnement.remove();
++  }, [vivante, relire]);
++
++  return {
++    reservation: vue?.r ?? null,
++    recuMs: vue?.recuMs ?? 0,
++    prendre,
++    relire,
++    annuler,
++    enCours,
++    erreur,
++  };
++}
+diff --git a/apps/mobile/src/features/achat/index.ts b/apps/mobile/src/features/achat/index.ts
+new file mode 100644
+index 0000000..81645dd
+--- /dev/null
++++ b/apps/mobile/src/features/achat/index.ts
+@@ -0,0 +1,16 @@
++/**
++ * Mobile — achat (F1.10, puis F1.15)
++ *
++ * Partagé par le direct et le catalogue : la réservation, son minuteur, sa
++ * file. Aucun état de direct ici.
++ */
++
++export const DOMAINE = 'achat' as const;
++
++export { ClientReservation } from './api.js';
++export { LIBELLES_ACHAT, annonce, texteFile, type LibellesAchat } from './libelles.js';
++export { SuiviReponses, delaiAvantRelecture } from './suivi.js';
++export { MinuteurReservation } from './composants/MinuteurReservation.js';
++export { CarteExpiree, CarteFile } from './composants/CartesReservation.js';
++export { useMinuteur } from './hooks/useMinuteur.js';
++export { useReservation } from './hooks/useReservation.js';
+diff --git a/apps/mobile/src/features/achat/libelles.ts b/apps/mobile/src/features/achat/libelles.ts
+new file mode 100644
+index 0000000..d8783e2
+--- /dev/null
++++ b/apps/mobile/src/features/achat/libelles.ts
+@@ -0,0 +1,60 @@
++/** F1.10 — la microcopie de la réservation. Source : `docs/design/F1.10-reservation.md` §4. */
++import type { ScreenLanguage } from '@jp/identite';
++
++export interface LibellesAchat {
++  /** « Réservé {temps} » */
++  readonly reserve: string;
++  readonly suspendu: string;
++  readonly expireTitre: string;
++  /** « {article} est peut-être encore disponible. » */
++  readonly expireCorps: string;
++  readonly reprendre: string;
++  /** « Vous êtes {n}ᵉ sur la liste — … » */
++  readonly file: string;
++  /** Revue — en tête de liste, « 1ᵉ » se lit mal : une phrase à part. */
++  readonly fileTete: string;
++  readonly quitterFile: string;
++  /** « Plus que {minutes} min {secondes} s » */
++  readonly lecteurReste: string;
++}
++
++export const LIBELLES_ACHAT: Readonly<Record<ScreenLanguage, LibellesAchat>> = {
++  fr: {
++    reserve: 'Réservé {temps}',
++    suspendu: 'En attente de votre paiement',
++    expireTitre: 'Votre réservation a expiré',
++    expireCorps: '{article} est peut-être encore disponible.',
++    reprendre: 'Reprendre',
++    file: 'Vous êtes {n}ᵉ sur la liste — si la réservation expire, c’est pour vous.',
++    fileTete: 'Vous êtes la prochaine sur la liste — si la réservation expire, c’est pour vous.',
++    quitterFile: 'Quitter la liste',
++    lecteurReste: 'Plus que {minutes} min {secondes} s',
++  },
++  mg: {
++    reserve: 'Voatokana {temps}',
++    suspendu: 'Miandry ny fandoavanao',
++    expireTitre: 'Lany ny fotoana nitahirizana',
++    expireCorps: 'Mety mbola misy {article}.',
++    reprendre: 'Haka indray',
++    file: 'Faha-{n} ianao — raha lany ny fotoana dia anao izy.',
++    fileTete: 'Ianao no manaraka — raha lany ny fotoana dia anao izy.',
++    quitterFile: 'Hiala amin’ny lisitra',
++    lecteurReste: '{minutes} min {secondes} s sisa',
++  },
++};
++
++/**
++ * Design §1 — ce que le lecteur d'écran annonce : à chaque minute ronde et à
++ * 30 s, pas à chaque seconde. `null` : rien à annoncer à cet instant.
++ */
++export function annonce(l: LibellesAchat, resteS: number): string | null {
++  if (resteS <= 0 || !(resteS % 60 === 0 || resteS === 30)) return null;
++  return l.lecteurReste
++    .replace('{minutes}', String(Math.floor(resteS / 60)))
++    .replace('{secondes}', String(resteS % 60));
++}
++
++/** La phrase de la carte de file selon la position (1 : « la prochaine »). */
++export function texteFile(l: LibellesAchat, position: number): string {
++  return position <= 1 ? l.fileTete : l.file.replace('{n}', String(position));
++}
+diff --git a/apps/mobile/src/features/achat/suivi.ts b/apps/mobile/src/features/achat/suivi.ts
+new file mode 100644
+index 0000000..6510222
+--- /dev/null
++++ b/apps/mobile/src/features/achat/suivi.ts
+@@ -0,0 +1,41 @@
++/**
++ * F1.10 (revue) — la logique pure du suivi d'une réservation à l'écran,
++ * sortie des hooks pour être éprouvée sans React.
++ */
++import type { reservation } from '@jp/contracts';
++
++/**
++ * Les réponses arrivent dans le désordre (une relecture lente partie avant
++ * une annulation rapide). Chaque requête reçoit un numéro ; seule la réponse
++ * de la DERNIÈRE requête partie est appliquée — une réponse plus ancienne
++ * écraserait un état plus récent (« active » après « annulée »).
++ */
++export class SuiviReponses {
++  private dernier = 0;
++
++  /** À appeler au départ d'une requête ; renvoie son numéro. */
++  demander(): number {
++    this.dernier += 1;
++    return this.dernier;
++  }
++
++  /** Vrai si la réponse de la requête `n` doit être appliquée. */
++  accepter(n: number): boolean {
++    return n === this.dernier;
++  }
++}
++
++/**
++ * Dans combien de millisecondes relire : à l'échéance calculée depuis la
++ * réception (plus une demi-seconde, pour que le serveur ait expiré), ou
++ * `null` si rien n'expire (en file, suspendue, terminée). Le serveur dit
++ * « expirée », l'écran ne fait que redemander au bon moment.
++ */
++export function delaiAvantRelecture(
++  r: reservation.Reservation,
++  recuMs: number,
++  maintenantMs: number,
++): number | null {
++  if (r.status !== 'active' || r.suspended || r.remainingS === null) return null;
++  return Math.max(0, recuMs + r.remainingS * 1000 + 500 - maintenantMs);
++}
+diff --git a/docs/specs/F1.10-reservation.md b/docs/specs/F1.10-reservation.md
+index efa1d21..298d055 100644
+--- a/docs/specs/F1.10-reservation.md
++++ b/docs/specs/F1.10-reservation.md
+@@ -169,3 +169,56 @@ carte de file, message de rupture, annonces au lecteur d'écran par minute.
+   `travailleurs.ts`.
+ - Tests : `test/reservation.test.ts` (14) — dont RB1 à 50 demandes
+   parallèles, inter-canaux, suite concurrente aléatoire.
++
++**Frontend (#62).** Mobile, `features/achat` (partagé direct et catalogue).
++- `ClientReservation` : le jeton de compte, ou à défaut la session
++  invitée — jamais les deux ; clé d'idempotence sur `POST`.
++- `useMinuteur` : décompte depuis le `remainingS` de la dernière réponse,
++  mesuré à l'horloge monotone de l'appareil (`performance.now`), recalé à
++  chaque réponse ; `etatMinuteur` porte aussi `resteS`.
++- `useReservation` : prendre, relire, annuler ; relecture toutes les 15 s
++  tant qu'elle vit — c'est le serveur qui dit « expirée ».
++- `MinuteurReservation` (réservé, urgent, suspendu sans chiffres ;
++  annonces au lecteur d'écran par minute et à 30 s), `CarteFile`,
++  `CarteExpiree` ; `LIBELLES_ACHAT` FR / MG.
++- Posés sur la fiche et la feuille d'achat par F1.15.
++- Tests : `features/achat/achat.test.ts` (4).
++
++## 7. Revue
++
++Relecture du diff (agent `reviewer`). **Un bloquant**, traité : la file
++n'était servie qu'à la libération d'une **active** — une demande en file
++annulée, une tête trop grosse, une entrée en stock la laissaient bloquée
++jusqu'à la prochaine expiration, voire pour toujours.
++
++| Constat | Correction |
++|---|---|
++| File non servie (bloquant) | `assainir` — expirer les échues, abandonner les trop vieilles en file, **toujours** servir la file — appelé par chaque chemin (réserver, lire, annuler, travail) ; `apresChangementStock` appelé par `stock.entree` et `stock.ajuster` ; une tête qui ne tiendra jamais dans le stock physique est annulée |
++| `suspendre` / `reprendre` verrouillaient la réservation avant la variante | la variante d'abord, partout ; `reprendre` sans rien à reprendre : `RESERVATION_TERMINEE` |
++| Une suspension sans fin bloquait la pièce | plafond `duree_max_suspension_s` (15 min) : au-delà, elle expire |
++| Annuler une réservation suspendue rendait la pièce pendant le paiement | 409 `RESERVATION_EN_PAIEMENT` |
++| Une demande en file ne s'éteignait jamais | plafond `duree_max_file_s` (2 h), compté depuis sa création à l'horloge de l'application (`created_at` écrit par le service, comme l'échéance) |
++| `expirerEchues` : une seule transaction pour tout le lot | une transaction courte par variante, `SKIP LOCKED`, une erreur n'arrête pas les autres |
++| RR-4 cassée par le rattachement d'une invitée ; `LIMIT 1` sans ordre | le rattachement laisse à la session la réservation d'une variante où le compte a déjà la sienne (variantes verrouillées d'abord, dans l'ordre) ; la réservation existante choisie active d'abord, puis la plus ancienne |
++| Délai de transaction dépassé : 500 | `maxWait` 10 s, `timeout` 15 s ; `P2028` → 503 `SERVICE_OCCUPE` |
++| Direct inconnu : 500 de clé étrangère | vérifié contre la boutique de la variante : `RESERVATION_IMPOSSIBLE` |
++| Minuteur : recalé un rendu trop tard, pas à la même réponse relue | l'instant de réception rangé avec la réponse (`recuMs`), dans le même `setState` |
++| Veille, minuteur à zéro : état périmé | relecture au retour au premier plan (`AppState`) et à l'échéance calculée |
++| Réponses dans le désordre | `SuiviReponses` : seule la réponse de la dernière requête partie s'applique |
++| Annonces par une région « live » qui change chaque seconde | `AccessibilityInfo.announceForAccessibility` au changement de palier |
++
++Suggestions retenues : variante inconnue 404 ; l'annulation d'une
++réservation déjà terminée rend `RESERVATION_TERMINEE` **après** la
++transaction (l'expiration paresseuse faite en chemin reste écrite) ; en tête
++de file « Vous êtes la prochaine » au lieu de « 1ᵉ » ; le décompte dans la
++seule pastille ; changesets `@jp/contracts` en mineure. Tests ajoutés
++(`reservation.test.ts`, 23 au total ; `achat.test.ts`, 7) : demande en file
++annulée, entrée en stock, baisse du stock, file trop ancienne, suspension
++plafonnée, annulation en paiement, corps 201 / 202 / 409, direct inconnu,
++invitée face à un compte, rattachement sans doublon ; la suite aléatoire ne
++tolère plus que les refus métier attendus.
++
++**Laissé ouvert.** Les durées (30 / 10 min) et les plafonds restent des
++hypothèses à confronter au temps réel d'un paiement MVola ; l'ordre de
++consommation d'un panier à plusieurs variantes sera fixé par F4 (verrouiller
++les variantes dans l'ordre des identifiants) ; libellés malgaches à relire.
+diff --git a/packages/contracts/src/reservation.test.ts b/packages/contracts/src/reservation.test.ts
+index 0556d3d..df7fd8e 100644
+--- a/packages/contracts/src/reservation.test.ts
++++ b/packages/contracts/src/reservation.test.ts
+@@ -15,6 +15,7 @@ describe('F1.10 — etatMinuteur (RR-10)', () => {
+   it('suspendu : figé, aucun chiffre', () => {
+     expect(etatMinuteur(100, 50, true)).toEqual({
+       texte: '',
++      resteS: 0,
+       urgent: false,
+       fini: false,
+       suspendu: true,
+diff --git a/packages/contracts/src/reservation.ts b/packages/contracts/src/reservation.ts
+index 48b19ef..c11cad7 100644
+--- a/packages/contracts/src/reservation.ts
++++ b/packages/contracts/src/reservation.ts
+@@ -60,6 +60,8 @@ export type Reservation = z.infer<typeof ReservationSchema>;
+ export interface EtatMinuteur {
+   /** « 4:32 » ; vide quand suspendu (aucun chiffre qui bouge, design). */
+   readonly texte: string;
++  /** Les secondes affichées (0 quand suspendu) : pour le lecteur d'écran. */
++  readonly resteS: number;
+   readonly urgent: boolean;
+   readonly fini: boolean;
+   readonly suspendu: boolean;
+@@ -70,11 +72,17 @@ export interface EtatMinuteur {
+  * disait `remainingS`. Suspendu : figé, sans chiffres. Jamais négatif.
+  */
+ export function etatMinuteur(remainingS: number, ecouleS: number, suspendu: boolean): EtatMinuteur {
+-  if (suspendu) return { texte: '', urgent: false, fini: false, suspendu: true };
++  if (suspendu) return { texte: '', resteS: 0, urgent: false, fini: false, suspendu: true };
+   const reste = Math.max(0, Math.ceil(remainingS - Math.max(0, ecouleS)));
+   const m = Math.floor(reste / 60);
+   const s = String(reste % 60).padStart(2, '0');
+-  return { texte: `${m}:${s}`, urgent: reste <= URGENT_S, fini: reste === 0, suspendu: false };
++  return {
++    texte: `${m}:${s}`,
++    resteS: reste,
++    urgent: reste <= URGENT_S,
++    fini: reste === 0,
++    suspendu: false,
++  };
+ }
+ 
+ export const PATHS = {
+-- 
+2.43.0
+
