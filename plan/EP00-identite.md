@@ -866,36 +866,42 @@ depend: [F0.1]
 
 ## F0.7 — Badge boutique vérifiée
 
-`P1 · M · complet` — **Dépend de** F0.6 · **Règles** R-V… , badge
+`P1 · M · complet` — **Dépend de** F0.6 · **Règles** R-V1, R-Z2 · **Décisions** `DP-01`, `DP-17`
+
+> **Conception faite.** Le détail vit dans
+> [`docs/specs/F0.7-badge-fonctionnel.md`](../docs/specs/F0.7-badge-fonctionnel.md)
+> et [`docs/specs/F0.7-badge-technique.md`](../docs/specs/F0.7-badge-technique.md).
+> En cas de désaccord, ce sont les spécifications qui font foi.
 
 ### 1. Conception
-Le badge apparaît sur : vignette de direct, fil, fiche produit, vitrine, profil créatrice, panier, écran de paiement, facture *(CDC §5.1.3)*. Un appui affiche une phrase : *« Identité et compte mobile money vérifiés par JP. »*
+Le badge apparaît sur : vignette de direct, fil, fiche produit, vitrine, profil créatrice, panier, écran de paiement, facture *(CDC §5.1.3)*. Un appui affiche : *« L'identité de la personne derrière cette boutique a été vérifiée par JP : pièce d'identité et photo du visage. »*
 
-~~**Le badge du particulier est distinct**~~ ❌ *(`DP-01`)* — il n'y a plus qu'un badge, « Boutique vérifiée ». Ancienne rédaction : *(R-H6)* : « Particulier vérifié » ne dit pas la même chose que « Boutique vérifiée », et l'acheteuse doit pouvoir faire la différence.
+**L'ancienne phrase — « Identité et compte mobile money vérifiés par JP » — est fausse depuis F0.6** : le titulaire Mobile Money est déclaré, pas vérifié *(`DP-17`)*. Un seul badge *(`DP-01`)* ; aucune mention « non vérifiée ». Sur la facture, le badge est **figé à l'émission**.
 
 ### 2. Structure de code
-`packages/ui/src/BadgeVerifie.tsx` — un composant, utilisé partout, jamais réimplémenté. `packages/contracts` : le résumé boutique porte `{ verifie, typeVendeur }` dans **toutes** les réponses qui affichent une boutique.
+`packages/ui` — `BadgeVerifie`, un composant, utilisé partout, jamais réimplémenté ; la primitive `badge()` gagne un ton `identity` *(violet, `R-Z2`)*. `packages/contracts` — `ShopSummarySchema` porte **`verifiee: boolean`**, embarqué par toutes les réponses qui affichent une boutique ; jamais `verification_status`.
 
 ### 3. Base de données
-Aucune table. `boutique.statut_verification` et `type_boutique` suffisent. Le champ est inclus dans les projections de liste pour éviter une requête par vignette.
+Aucune table. `shop.verification_status` suffit, lu dans les projections de liste. `invoice.shop_verified` *(figé à l'émission)* est ajouté par l'épique 04, qui écrit la facture.
 
 ### 4. Design
-Pastille compacte, **une seule variante** *(`DP-01`)*, trois tailles. Feuille explicative au toucher.
+Pastille violette, **une seule variante**, trois tailles. Feuille explicative au toucher.
 
 **Prompt Stitch** — préambule commun, puis :
 ```
-Component sheet — verified badge variants.
-Show a 3x3 grid of the same badge component: rows are sizes (small inline in a
-list row, medium on a product card, large on a shop header); columns are
-variants ("Boutique vérifiée" with a shield check, "Particulier vérifié" with a
-person check, "Non vérifié" greyed out).
+Component sheet — verified badge.
+Show the same badge component in three sizes: small inline in a list row,
+medium on a product card, large on a shop header. One variant only:
+"Boutique vérifiée" with a shield check, on the identity violet (#7C2D92),
+never the action raspberry.
 Then show a bottom sheet that opens on tap: a shield icon, title "Boutique
-vérifié", body "Identité et compte mobile money vérifiés par JP.", and a
-full-width button "J'ai compris".
+vérifiée", body "L'identité de la personne derrière cette boutique a été
+vérifiée par JP : pièce d'identité et photo du visage.", and a full-width
+button "J'ai compris".
 ```
 
 ### 5. Backend
-Le champ est ajouté aux projections de boutique dans catalogue, direct, contenu, commande, facture. **Test transverse** : aucune réponse affichant une boutique ne l'omet.
+`verifiee` est ajouté aux projections de boutique dans catalogue, direct, contenu, commande. **Test transverse** : toute réponse qui affiche une boutique valide `ShopSummarySchema` et ne contient jamais `verification_status`.
 
 ### 6. Frontend
 Composant partagé, utilisé aux 8 emplacements. Test de rendu par emplacement.

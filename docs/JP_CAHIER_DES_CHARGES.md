@@ -300,7 +300,7 @@ dossier à instruire, ni action possible. **On le lit, on n'y agit pas.**
 
 ### 5.1.3 Badge *(F0.7 · F18.4)*
 
-Le badge DOIT apparaître sur : la vignette de direct, la fiche produit, la vitrine, le profil créatrice, le panier, l'écran de paiement et la facture. Un appui affiche : *« Identité et compte mobile money vérifiés par JP. »*
+Le badge DOIT apparaître sur : la vignette de direct, le fil, la fiche produit, la vitrine, le profil créatrice, le panier, l'écran de paiement et la facture. Un appui affiche : *« L'identité de la personne derrière cette boutique a été vérifiée par JP : pièce d'identité et photo du visage. »* Le compte Mobile Money n'est **pas** mentionné : son titulaire est déclaré, pas vérifié *(`DP-17`)*. Sur la facture, le badge reflète l'état **au moment de la vente** *(spec F0.7)*.
 
 ## 5.2 Catalogue et stock
 
