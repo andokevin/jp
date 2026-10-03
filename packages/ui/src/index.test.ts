@@ -10,6 +10,7 @@ import { ariary } from '@jp/money';
 import {
   hasSomethingToShow,
   badge,
+  verifiedBadge,
   PRIMARY_BUTTON,
   MIN_TAP_TARGET,
   contrast,
@@ -190,11 +191,49 @@ describe('S7.2 — les sept primitives', () => {
     expect(reservationTimer(past, now).remainingS).toBe(0); // jamais négatif
   });
 
-  it('le badge lisible dans les quatre tons', () => {
-    for (const tone of ['neutral', 'success', 'warning', 'danger'] as const) {
+  it('le badge lisible dans les cinq tons', () => {
+    for (const tone of ['neutral', 'success', 'warning', 'danger', 'identity'] as const) {
       const b = badge(tone, 'Payée');
       expect(contrast(b.textColor, b.background), tone).toBeGreaterThanOrEqual(MIN_CONTRAST);
     }
+  });
+});
+
+describe('F0.7 — le badge « Boutique vérifiée »', () => {
+  const TAILLES = ['small', 'medium', 'large'] as const;
+
+  it('est violet à toutes les tailles, jamais framboise ni vert (R-Z2)', () => {
+    for (const taille of TAILLES) {
+      const b = verifiedBadge(taille, 'Boutique vérifiée');
+      expect(b.background, taille).toBe(COLORS.identity);
+      expect(b.background, taille).not.toBe(COLORS.action);
+      expect(b.background, taille).not.toBe(COLORS.success);
+    }
+  });
+
+  it('reste lisible à toutes les tailles', () => {
+    for (const taille of TAILLES) {
+      const b = verifiedBadge(taille, 'Boutique vérifiée');
+      expect(contrast(b.textColor, b.background), taille).toBeGreaterThanOrEqual(MIN_CONTRAST);
+    }
+  });
+
+  it('se touche au doigt même en petite taille : il ouvre une feuille', () => {
+    for (const taille of TAILLES) {
+      expect(verifiedBadge(taille, 'x').minTouchTarget, taille).toBeGreaterThanOrEqual(
+        MIN_TAP_TARGET,
+      );
+    }
+  });
+
+  it('grandit avec sa taille', () => {
+    const [p, m, g] = TAILLES.map((t) => verifiedBadge(t, 'x').iconSize);
+    expect(p).toBeLessThan(m!);
+    expect(m).toBeLessThan(g!);
+  });
+
+  it('porte le texte qu’on lui donne, dans la langue de l’écran', () => {
+    expect(verifiedBadge('small', 'Mpivarotra azo antoka').text).toBe('Mpivarotra azo antoka');
   });
 });
 

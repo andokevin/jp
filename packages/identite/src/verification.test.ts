@@ -368,3 +368,21 @@ describe('le client de vérification', () => {
     await expect(client.status()).rejects.toThrow();
   });
 });
+
+describe('F0.7 — la feuille du badge', () => {
+  it('ne promet rien sur le compte Mobile Money ni ne nomme le prestataire (critère 4)', () => {
+    // Le titulaire Mobile Money est DÉCLARÉ, pas vérifié (DP-17) ; et la
+    // vérification est faite « par JP », du point de vue de l'acheteuse.
+    for (const langue of ['fr', 'mg'] as const) {
+      const texte = VERIFICATION_LABELS[langue].badgeSheetBody.toLowerCase();
+      expect(texte, langue).not.toMatch(/mobile\s*money|mvola|orange|airtel/);
+      expect(texte, langue).not.toContain('didit');
+    }
+  });
+
+  it('le badge et le titre de la feuille portent le libellé tranché', () => {
+    expect(VERIFICATION_LABELS.fr.verifiedBadge).toBe('Boutique vérifiée');
+    expect(VERIFICATION_LABELS.mg.verifiedBadge).toBe('Mpivarotra azo antoka');
+    expect(VERIFICATION_LABELS.mg.badgeSheetTitle).toBe(VERIFICATION_LABELS.mg.verifiedBadge);
+  });
+});

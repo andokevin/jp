@@ -31,9 +31,7 @@ mini-plan sont corrigés.
   ton violet : il faudra en ajouter un.
 - **Un seul badge** (`DP-01`), et aucune mention « non vérifiée ».
 
-## Ce qui reste ouvert
+## Libellé malgache, tranché
 
-Le libellé malgache : `R-Z2` dit « Mpivarotra azo antoka » (« vendeur digne de
-confiance »), le parcours F0.6 livré dit « Fivarotana voamarina » (« boutique
-vérifiée »). Le premier promet plus que ce qui est vérifié. À arbitrer avant
-l'étape design.
+« Mpivarotra azo antoka », celui de `R-Z2`. Le parcours F0.6 affichait
+« Fivarotana voamarina » ; il sera aligné à l'étape squelette.
