@@ -9,14 +9,14 @@
  *   · **un état ne se dit jamais par la couleur seule** *(R-Z1)* : il y a
  *     toujours un pictogramme et un mot ;
  *   · **le violet prouve, le framboise agit** *(`D-22`)*. Le bloc de statut
- *     « en cours » et le badge « Boutique vérifiée » sont violets — ce sont des
+ *     « en cours » et le badge « Boutique vérifiée » (`design/BadgeVerifie`) sont violets — ce sont des
  *     preuves ; le bouton dessous est framboise.
  */
 import type { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { COLORS } from '@jp/ui';
 
-import { ESPACE, PALETTE, RAYONS } from '../../identite/theme.js';
+import { ESPACE, PALETTE } from '../../identite/theme.js';
 
 export type Ton = 'preuve' | 'alerte' | 'succes' | 'neutre';
 
@@ -109,15 +109,6 @@ export function BlocStatut({
   );
 }
 
-/** Le badge « Boutique vérifiée » — violet, jamais framboise *(`D-22`)*. */
-export function BadgeVerifie({ texte }: { readonly texte: string }) {
-  return (
-    <View style={styles.badge}>
-      <Text style={styles.badgeTexte}>✓ {texte}</Text>
-    </View>
-  );
-}
-
 /**
  * La bannière permanente du studio — écran D.
  *
@@ -198,15 +189,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     color: PALETTE.texteSecondaire,
   },
-
-  badge: {
-    marginTop: 4,
-    paddingVertical: 7,
-    paddingHorizontal: 14,
-    borderRadius: RAYONS.pilule,
-    backgroundColor: PALETTE.identite,
-  },
-  badgeTexte: { fontSize: 13, fontWeight: '600', color: PALETTE.texteInverse },
 
   banniere: {
     flexDirection: 'row',

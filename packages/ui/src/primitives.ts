@@ -175,6 +175,22 @@ export function verifiedBadge(size: VerifiedBadgeSize, text: string) {
   } as const;
 }
 
+/**
+ * Le pictogramme du badge vérifié — un bouclier coché, en tracé seul.
+ *
+ * **Une donnée, pas un composant** : `apps/mobile` le dessine avec
+ * `react-native-svg`, `apps/web` avec un `<svg>` du DOM. Les deux lisent les
+ * mêmes chemins, sinon le badge aurait deux dessins selon l'écran.
+ */
+export const SHIELD_CHECK_ICON = {
+  viewBox: '0 0 24 24',
+  strokeWidth: 2.25,
+  paths: [
+    'M12 2.5 4.5 5.4v5.7c0 4.7 3.1 8.6 7.5 10.4 4.4-1.8 7.5-5.7 7.5-10.4V5.4L12 2.5Z',
+    'm8.6 12.1 2.4 2.4 4.4-4.6',
+  ],
+} as const;
+
 // ── 7. La ligne de liste ─────────────────────────────────────────────────────
 
 /**

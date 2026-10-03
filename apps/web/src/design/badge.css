@@ -1,0 +1,99 @@
+/*
+ * Le badge « Boutique vérifiée » — la mise en page (F0.7)
+ *
+ * Les couleurs ne sont pas ici : elles viennent de `verifiedBadge` (`@jp/ui`),
+ * posées en style par le composant. Ce fichier ne porte que la géométrie et
+ * la règle RG-7.
+ */
+
+.jp-badge-ancre {
+  position: relative;
+  display: inline-flex;
+  /* RG-7 : le badge ne rétrécit jamais, c'est son voisin qui cède. */
+  flex-shrink: 0;
+}
+
+.jp-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* La pastille visible — fine, violette, posée dans la cible de 48 px. */
+.jp-badge-pastille {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-block: 4px;
+  border-radius: var(--jp-rayon-pilule, 9999px);
+  font-weight: 600;
+  /* RG-7 : jamais sur deux lignes. */
+  white-space: nowrap;
+}
+
+.jp-badge:focus-visible {
+  outline: 2px solid var(--jp-identite, #7c2d92);
+  outline-offset: 2px;
+}
+
+/* Le nom de boutique posé à côté du badge : c'est lui qui se tronque. */
+.jp-nom-tronque {
+  min-width: 0;
+  flex-shrink: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.jp-badge-fenetre {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  width: 280px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--jp-fond, #ffffff);
+  color: var(--jp-texte, #18181b);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 16%);
+  white-space: normal;
+  text-align: left;
+}
+
+.jp-badge-fenetre-icone {
+  display: inline-flex;
+  padding: 8px;
+  border-radius: 9999px;
+  background: rgb(124 45 146 / 10%);
+}
+
+.jp-badge-fenetre-titre {
+  font-size: 16px;
+}
+
+.jp-badge-fenetre-corps {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--jp-texte-2, #52525b);
+}
+
+/* Le bouton AGIT (il ferme) : framboise, pas violet (R-Z2). 48 px de haut. */
+.jp-badge-fenetre-bouton {
+  align-self: stretch;
+  min-height: 48px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--jp-action, #a31a5b);
+  color: #ffffff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
