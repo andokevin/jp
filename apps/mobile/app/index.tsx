@@ -24,7 +24,13 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { getLocales } from 'expo-localization';
-import { ACCOUNT_LABELS, screenLanguage, type ClientApi, type JetonEnCours } from '@jp/identite';
+import {
+  ACCOUNT_LABELS,
+  PROFILE_LABELS,
+  screenLanguage,
+  type ClientApi,
+  type JetonEnCours,
+} from '@jp/identite';
 import type { auth } from '@jp/contracts';
 import type { Language } from '@jp/i18n';
 
@@ -259,6 +265,7 @@ function AccueilProvisoire({
             L’accueil arrive avec la tranche 1. Les deux secrets sont rangés dans le trousseau de
             l’appareil, et le jeton d’accès se renouvelle tout seul.
           </Text>
+          <LienProfil langue={langue} />
           <LienCompte langue={langue} />
           <Pressable onPress={surAppareils} accessibilityRole="button" style={styles.jalonBouton}>
             <Text style={styles.jalonBoutonTexte}>Appareils connectés</Text>
@@ -292,6 +299,21 @@ function RechargerAuRetour() {
     }, [reload]),
   );
   return null;
+}
+
+/** L'entrée vers « Mon profil » (F0.5), en attendant l'écran Réglages. */
+function LienProfil({ langue }: { readonly langue: Language }) {
+  return (
+    <Pressable
+      onPress={() => router.push('/profil')}
+      accessibilityRole="link"
+      style={styles.lienCompte}
+    >
+      <Text style={styles.lienCompteTexte}>
+        {PROFILE_LABELS[screenLanguage(langue)].profileTitle}
+      </Text>
+    </Pressable>
+  );
 }
 
 /** L'entrée vers « Mon compte », en attendant l'écran Réglages. */

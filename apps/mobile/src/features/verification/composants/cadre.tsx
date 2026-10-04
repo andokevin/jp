@@ -25,6 +25,7 @@ export function PageVerification({
   texteHorsLigne,
   surRetour,
   defilement,
+  pied,
   children,
 }: {
   readonly titre: string;
@@ -33,6 +34,11 @@ export function PageVerification({
   readonly surRetour?: () => void;
   /** Pour remonter en haut de l'écran depuis l'appelant *(F0.11 : un 409 reçu)*. */
   readonly defilement?: RefObject<ScrollView | null>;
+  /**
+   * Collé en bas, hors du défilement *(F0.5 : « Enregistrer »)* : le bouton
+   * reste sous le pouce quelle que soit la section lue.
+   */
+  readonly pied?: ReactNode;
   readonly children: ReactNode;
 }) {
   return (
@@ -68,6 +74,7 @@ export function PageVerification({
           </Text>
           {children}
         </ScrollView>
+        {pied ? <View style={styles.pied}>{pied}</View> : null}
       </View>
     </SafeAreaView>
   );
@@ -105,4 +112,11 @@ const styles = StyleSheet.create({
     color: PALETTE.texte,
   },
   ressort: { flex: 1, minHeight: ESPACE.m },
+  pied: {
+    paddingTop: ESPACE.s,
+    paddingBottom: ESPACE.s,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: PALETTE.bordure,
+    backgroundColor: PALETTE.fond,
+  },
 });

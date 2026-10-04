@@ -40,6 +40,7 @@ export function ChampTexte({
   exemple,
   enErreur,
   surSaisie,
+  unite,
   ...reste
 }: {
   readonly label: string;
@@ -47,6 +48,8 @@ export function ChampTexte({
   readonly exemple: string;
   readonly enErreur: boolean;
   readonly surSaisie: (valeur: string) => void;
+  /** F0.5 — l'unité affichée dans le champ, à droite (« cm »). */
+  readonly unite?: string;
 } & Pick<
   TextInputProps,
   | 'keyboardType'
@@ -59,6 +62,9 @@ export function ChampTexte({
   // passer `editable={false}` ou un `style` local, et la première dérogation
   // est toujours celle qui casse la cohérence des écrans.
   | 'secureTextEntry'
+  // F0.5 — les mesures du profil : l'erreur s'affiche au départ du champ,
+  // pas pendant la frappe.
+  | 'onBlur'
 >) {
   return (
     <View style={styles.bloc}>
@@ -78,6 +84,7 @@ export function ChampTexte({
           aria-invalid={enErreur}
           returnKeyType="go"
         />
+        {unite ? <Text style={styles.unite}>{unite}</Text> : null}
         {enErreur ? <IconeAlerteTriangle taille={20} couleur={PALETTE.danger} /> : null}
       </View>
     </View>
@@ -204,6 +211,7 @@ const styles = StyleSheet.create({
   },
   boiteFautive: { borderColor: PALETTE.danger },
   saisie: { flex: 1, fontSize: 16, color: PALETTE.texte, padding: 0 },
+  unite: { fontSize: 16, color: PALETTE.texteSecondaire },
 
   ligneErreur: { flexDirection: 'row', alignItems: 'flex-start', gap: ESPACE.s, marginTop: 12 },
   texteErreur: {
