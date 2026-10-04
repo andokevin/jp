@@ -1,6 +1,6 @@
--- Inverse de 20261003100000_f0_14_parametres_otp/migration.sql.
+-- Inverse de 20261004140000_f0_14_parametres_otp/migration.sql.
 -- À jouer à la main (psql, propriétaire), puis :
---   DELETE FROM _prisma_migrations WHERE migration_name = '20261003100000_f0_14_parametres_otp';
+--   DELETE FROM _prisma_migrations WHERE migration_name = '20261004140000_f0_14_parametres_otp';
 BEGIN;
 DROP INDEX "otp_code_dernier_actif_idx";
 ALTER TABLE "setting" DROP CONSTRAINT "setting_otp_entier_positif";
