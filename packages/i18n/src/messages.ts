@@ -107,7 +107,7 @@ const FR: Messages = {
   'error.otp_invalid': 'Ce code est incorrect. {remaining} essais restants.',
   'error.otp_expired': 'Ce code a expiré. Demandez-en un nouveau.',
   'error.otp_attempts_exhausted': 'Trop d’essais incorrects. Demandez un nouveau code.',
-  'error.otp_rate_limited': 'Trop de requêtes. Réessayez dans {duration}.',
+  'error.otp_rate_limited': 'Trop de demandes. Réessayez dans {duration}.',
   'error.email_already_used': 'Adresse e-mail déjà utilisée.',
   'error.invalid_credentials': 'E-mail ou mot de passe incorrect.',
   'error.invalid_external_token': 'Le jeton externe est invalide.',

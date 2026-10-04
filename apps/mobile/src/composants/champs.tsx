@@ -13,7 +13,7 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { TextInputProps } from 'react-native';
 
-import { IconeAlerteCercle, IconeAlerteTriangle, IconeCadenas } from './icones.js';
+import { IconeAlerteCercle, IconeAlerteTriangle, IconeCadenas, IconeHorloge } from './icones.js';
 import { CASE, ESPACE, HAUTEUR_CONTROLE, PALETTE, RAYONS, SERIF } from './theme.js';
 
 export function Titre({ texte }: { readonly texte: string }) {
@@ -166,7 +166,68 @@ export function LienRenvoi({
   );
 }
 
+/**
+ * F0.14 (RD-3, RD-8, design §2) — la carte d'un refus de débit. NEUTRE :
+ * fond gris, texte ordinaire, horloge — jamais la couleur d'une erreur, parce
+ * que la personne n'a rien fait de mal. Région vivante polie : le lecteur
+ * d'écran l'annonce quand elle paraît, sans couper la parole.
+ */
+export function CarteAttente({ texte }: { readonly texte: string }) {
+  return (
+    <View style={styles.attente} accessibilityLiveRegion="polite">
+      <IconeHorloge taille={16} couleur={PALETTE.texteSecondaire} />
+      <Text style={styles.attenteTexte}>{texte}</Text>
+    </View>
+  );
+}
+
+/** F0.14 (RD-7, design §3) — « Vous ne recevez rien ? », au troisième envoi. */
+export function AideSansCode({
+  titre,
+  points,
+  lien,
+  surLien,
+}: {
+  readonly titre: string;
+  readonly points: readonly string[];
+  readonly lien: string;
+  readonly surLien: () => void;
+}) {
+  return (
+    <View style={styles.sansCode}>
+      <Text style={styles.sansCodeTitre} accessibilityRole="header">
+        {titre}
+      </Text>
+      {points.map((p) => (
+        <Text key={p} style={styles.sansCodePoint}>
+          {`·  ${p}`}
+        </Text>
+      ))}
+      <Pressable onPress={surLien} accessibilityRole="button" style={styles.sansCodeLien}>
+        <Text style={styles.sansCodeLienTexte}>{lien}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  attente: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 12,
+    padding: 12,
+    borderRadius: RAYONS.carte,
+    borderWidth: 1,
+    borderColor: PALETTE.bordure,
+    backgroundColor: PALETTE.fondBandeau,
+  },
+  attenteTexte: { flex: 1, fontSize: 14, lineHeight: 20, color: PALETTE.texte },
+  sansCode: { marginTop: 16, gap: 4 },
+  sansCodeTitre: { fontSize: 14, lineHeight: 20, fontWeight: '700', color: PALETTE.texte },
+  sansCodePoint: { fontSize: 14, lineHeight: 20, color: PALETTE.texteSecondaire },
+  sansCodeLien: { minHeight: 48, justifyContent: 'center' },
+  sansCodeLienTexte: { fontSize: 16, color: PALETTE.action, textDecorationLine: 'underline' },
   // Deux lignes réservées : le malgache est ~30 % plus long que le français,
   // et sans cette hauteur fixe les deux versions n'auraient pas le même
   // rythme vertical — le titre pousserait tout le reste d'une ligne.

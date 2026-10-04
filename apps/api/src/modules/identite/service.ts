@@ -18,6 +18,7 @@ import {
 } from '../../plateforme/auth.js';
 import { erreurs as erreursPlateforme } from '../../plateforme/erreurs.js';
 import { rattacherInvite } from '../../plateforme/invite.js';
+import { parametresOtp } from './parametres-otp.js';
 import { journaliser, ACTIONS } from '../../plateforme/audit.js';
 import { contexte } from '../../plateforme/contexte.js';
 import { EVENEMENTS, mesurer } from '../../observabilite/index.js';
@@ -73,44 +74,53 @@ export const service = {
   ) {
     const email = params.email.toLowerCase();
     const utilisateurExistant = await depot.trouverParEmail(db, email);
+    const reglages = await parametresOtp(db);
 
     const purpose = params.purpose ?? 'signup';
 
-    // R-C9 — la réponse est identique que le compte existe ou non. On sort
-    // en silence quand la demande n'a pas de sens : inscrire une adresse déjà
-    // prise, ou envoyer un code de connexion à une adresse inconnue.
-    //
-    // `reverify` s'aligne sur `login` : la personne est déjà authentifiée,
-    // donc son compte existe forcément.
-    if (
-      (purpose === 'signup' && utilisateurExistant) ||
-      (purpose !== 'signup' && !utilisateurExistant)
-    ) {
-      return { ok: true, expiresInS: auth.OTP_TTL_SECONDS };
-    }
+    // R-C9 — la réponse est identique que le compte existe ou non. Une
+    // demande n'a pas de sens quand on inscrit une adresse déjà prise, ou
+    // qu'on envoie un code de connexion à une adresse inconnue. `reverify`
+    // s'aligne sur `login` : la personne est déjà authentifiée.
+    const sansObjet =
+      (purpose === 'signup' && utilisateurExistant !== null) ||
+      (purpose !== 'signup' && utilisateurExistant === null);
 
+    // F0.14 RD-4 — MÊME TRAVAIL dans les deux cas : tirer un code, le hacher,
+    // écrire une ligne. Jusqu'ici la demande sans objet sortait avant
+    // l'écriture ; plus rapide, elle disait par sa durée si l'adresse avait un
+    // compte. Sa ligne naît consommée : personne ne connaît ce code, et
+    // `trouverDernierOtp` ne lit que les lignes non consommées.
     const code = randomInt(100000, 999999).toString();
+    const ctx = contexte();
+    const maintenant = Date.now();
     await depot.enregistrerCodeOtp(
       db,
       email,
       hashOtp(code),
-      new Date(Date.now() + auth.OTP_TTL_SECONDS * 1000),
+      new Date(maintenant + reglages.ttlS * 1000),
+      {
+        ...(sansObjet ? { consumedAt: new Date(maintenant) } : {}),
+        ...(ctx?.ipAddress ? { ipAddress: ctx.ipAddress } : {}),
+      },
     );
 
-    mesurer(EVENEMENTS.codeOtpEnvoye, { purpose });
-    // ⚠️ DÉVELOPPEMENT UNIQUEMENT — rien n'envoie encore le code (F0.1).
-    //
-    // Opt-in EXPLICITE : sans OTP_EN_CLAIR=1, rien ne s'affiche. Une garde du
-    // genre `NODE_ENV !== 'production'` s'ouvrirait toute seule le jour où la
-    // variable n'est pas posée sur le serveur — et c'est fréquent.
-    //
-    // `console.warn` et NON `journal()` : le nettoyeur d'observabilité retire
-    // les clés `code` et `codeOtp`. C'est volontaire, on ne le contourne pas.
-    if (process.env['OTP_EN_CLAIR'] === '1') {
-      console.warn(`⚠️  [DEV] code OTP pour ${email} : ${code}`);
+    if (!sansObjet) {
+      mesurer(EVENEMENTS.codeOtpEnvoye, { purpose });
+      // ⚠️ DÉVELOPPEMENT UNIQUEMENT — rien n'envoie encore le code (F0.1).
+      //
+      // Opt-in EXPLICITE : sans OTP_EN_CLAIR=1, rien ne s'affiche. Une garde
+      // `NODE_ENV !== 'production'` s'ouvrirait toute seule le jour où la
+      // variable n'est pas posée sur le serveur — et c'est fréquent.
+      //
+      // `console.warn` et NON `journal()` : le nettoyeur d'observabilité
+      // retire les clés `code` et `codeOtp`. C'est volontaire.
+      if (process.env['OTP_EN_CLAIR'] === '1') {
+        console.warn(`⚠️  [DEV] code OTP pour ${email} : ${code}`);
+      }
     }
 
-    return { ok: true, expiresInS: auth.OTP_TTL_SECONDS };
+    return { ok: true, expiresInS: reglages.ttlS };
   },
 
   /** Étape 2 : Vérification de l'OTP, création de compte complet et ouverture de session. */
@@ -122,11 +132,13 @@ export const service = {
     const otp = await depot.trouverDernierOtp(db, email);
 
     if (!otp) throw ERREURS.OTP_EXPIRE();
-    if (otp.attempts >= auth.OTP_MAX_ATTEMPTS) throw ERREURS.OTP_TENTATIVES_DEPASSEES();
+    // F0.14 (R-O1) — le plafond de saisies vient de `setting`, comme les autres.
+    const { maxTentatives } = await parametresOtp(db);
+    if (otp.attempts >= maxTentatives) throw ERREURS.OTP_TENTATIVES_DEPASSEES();
 
     if (otp.codeHash !== hashOtp(params.code)) {
       await depot.incrementerTentativeOtp(db, otp.id);
-      throw ERREURS.OTP_INVALIDE(auth.OTP_MAX_ATTEMPTS - otp.attempts - 1);
+      throw ERREURS.OTP_INVALIDE(maxTentatives - otp.attempts - 1);
     }
 
     await depot.consommerOtp(db, otp.id);

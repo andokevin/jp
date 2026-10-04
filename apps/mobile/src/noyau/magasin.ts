@@ -66,6 +66,12 @@ export const CLES = {
    * TROUSSEAU : il porte des réservations, c'est un secret (D1).
    */
   inviteJeton: 'jp.invite.jeton',
+  /**
+   * F0.14 (RD-6) — l'échéance d'un REFUS de débit (429), `{ email, at }` en
+   * JSON : le décompte survit à la fermeture de l'application. La dernière
+   * adresse seulement ; un envoi réussi n'y écrit rien.
+   */
+  otpRenvoi: 'jp.otp.renvoi',
   /** F0.10 (RI-7) — l'intention de reprise après inscription, en JSON. */
   inviteIntention: 'jp.invite.intention',
 } as const;

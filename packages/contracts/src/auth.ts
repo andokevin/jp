@@ -383,10 +383,17 @@ export type RevokeAllResponse = z.infer<typeof RevokeAllResponseSchema>;
 
 export const OTP_TTL_SECONDS = 600; // 10 minutes
 export const OTP_MAX_ATTEMPTS = 5;
+/**
+ * F0.14 (RD-1, R-C7) — les plafonds de `POST /identite/otp/emettre`, valeurs
+ * PAR DÉFAUT : le serveur lit les siennes dans `setting` (R-O1) et retombe sur
+ * celles-ci. Le client s'en sert pour son décompte avant tout refus.
+ */
 export const OTP_RATE_LIMITS = {
   perMinute: 1,
   perHour: 5,
   perDay: 10,
+  /** Par adresse IP, sur 10 minutes — la barrière contre l'énumération distribuée. */
+  perIp10Min: 50,
 } as const;
 
 export const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 jours

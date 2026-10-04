@@ -209,7 +209,15 @@ export class IdentityClient {
     const lu: unknown = await response.json().catch(() => null);
     // L'enveloppe est remontée telle quelle : son `message` est déjà traduit
     // par le serveur, dans la langue que nous venons de lui annoncer.
-    if (!response.ok) throw lu as ApiError;
+    if (!response.ok) {
+      // F0.14 (RD-3, RD-6) — `Retry-After` alimente le décompte du client.
+      // Lu ici, où l'on a la réponse ; l'écran ne voit que l'erreur.
+      // Seulement sur un 429 : un 503 de mandataire porte parfois l'en-tête,
+      // et il ne faut pas l'afficher comme « trop de demandes ».
+      const brut = response.status === 429 ? Number(response.headers?.get?.('retry-after')) : NaN;
+      const retryAfterS = Number.isFinite(brut) && brut > 0 ? Math.ceil(brut) : undefined;
+      throw { ...(lu as ApiError), ...(retryAfterS !== undefined ? { retryAfterS } : {}) };
+    }
     return lu;
   }
 }

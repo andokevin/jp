@@ -39,7 +39,16 @@ export interface Labels {
   readonly screen2Label: string;
   readonly screen2Validity: string;
   readonly screen2Resend: string;
+  /** F0.14 — « Renvoyer le code dans 0:24 » tant que le débit minute court. */
+  readonly screen2ResendIn: string;
   readonly screen2Button: string;
+  /** F0.14 (RD-3, RD-8) — la carte neutre d'un refus de débit. */
+  readonly rateLimited: string;
+  /** F0.14 (RD-7) — l'aide au troisième envoi. */
+  readonly noCodeTitle: string;
+  readonly noCodeSpam: string;
+  readonly noCodeTypo: string;
+  readonly useAnotherAddress: string;
   readonly screen3Title: string;
   readonly screen3Label: string;
   readonly screen3Example: string;
@@ -160,7 +169,13 @@ const MG: Labels = {
   screen2Label: 'KAODY MIISA 6',
   screen2Validity: 'Manan-kery mandra-pahatongan’ny {time}',
   screen2Resend: 'Alefaso indray ny kaody',
+  screen2ResendIn: 'Alefaso indray afaka {time}',
   screen2Button: 'Hamarino',
+  rateLimited: 'Be loatra ny fangatahana. Andramo afaka {time}.',
+  noCodeTitle: 'Tsy mahazo na inona na inona ve ianao?',
+  noCodeSpam: 'Jereo ao amin’ny mailaka tsy ilaina (spam).',
+  noCodeTypo: 'Mety diso soratra ny adiresy.',
+  useAnotherAddress: 'Hampiasa adiresy hafa',
   screen3Title: 'Iza no anaranao ?',
   screen3Label: 'ANARANA',
   screen3Example: 'Hanta',
@@ -239,7 +254,13 @@ const FR: Labels = {
   screen2Label: 'CODE À 6 CHIFFRES',
   screen2Validity: 'Valide encore {time}',
   screen2Resend: 'Renvoyer le code',
+  screen2ResendIn: 'Renvoyer le code dans {time}',
   screen2Button: 'Vérifier',
+  rateLimited: 'Trop de demandes. Réessayez dans {time}.',
+  noCodeTitle: 'Vous ne recevez rien ?',
+  noCodeSpam: 'Vérifiez vos courriers indésirables.',
+  noCodeTypo: 'L’adresse est peut-être mal écrite.',
+  useAnotherAddress: 'Utiliser une autre adresse',
   screen3Title: 'Comment vous appelez-vous ?',
   screen3Label: 'PRÉNOM',
   screen3Example: 'Hanta',
@@ -301,6 +322,21 @@ const FR: Labels = {
 };
 
 export const LABELS: Readonly<Record<ScreenLanguage, Labels>> = { mg: MG, fr: FR };
+
+/**
+ * F0.14 — une attente à l'écran : « 0:24 » sous la minute (un décompte qui
+ * défile), sinon « 4 min », arrondi AU-DESSUS comme le serveur — annoncer
+ * moins que l'attente réelle ferait revenir trop tôt.
+ */
+export function waitLabel(ms: number): string {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  if (s < 60) return `0:${String(s).padStart(2, '0')}`;
+  const min = Math.ceil(s / 60);
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return m === 0 ? `${h} h` : `${h} h ${String(m).padStart(2, '0')}`;
+}
 
 /** Remplace `{time}` — même convention que `translate` de `@jp/i18n`. */
 export function withTime(template: string, time: string): string {
