@@ -18,6 +18,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 
 import { EcranVerification } from '../src/features/verification/index.js';
+import { useLangue } from '../src/noyau/LangueContexte.js';
 import { PALETTE, SERIF } from '../src/composants/theme.js';
 import { baseApi } from '../src/noyau/config.js';
 import { etatSession } from '../src/noyau/session.js';
@@ -26,6 +27,7 @@ import { secret } from '../src/noyau/stockage.js';
 const BASE = baseApi(process.env);
 
 export default function Verification() {
+  const { langue } = useLangue();
   const jeton = useRef<string | null>(null);
   const [pret, setPret] = useState(false);
 
@@ -53,6 +55,7 @@ export default function Verification() {
     <EcranVerification
       base={BASE}
       token={() => jeton.current}
+      initialLanguage={langue}
       onRetour={() => router.back()}
       // Le catalogue est la tranche 1 : tant qu'il n'existe pas, le bouton
       // « Mettre un article en vente » n'est pas rendu — un bouton qui ne mène

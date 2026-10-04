@@ -7,17 +7,16 @@
  * jeton change d'identité — une fonction neuve par rendu relancerait le
  * chargement à chaque rendu.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { router } from 'expo-router';
-import { getLocales } from 'expo-localization';
 import { screenLanguage } from '@jp/identite';
 import type { Language } from '@jp/i18n';
 
 import { EcranProfil, useProfil } from '../src/features/profil/index.js';
 import { PALETTE } from '../src/composants/theme.js';
 import { baseApi } from '../src/noyau/config.js';
-import { langueDepuisEtiquettes } from '../src/noyau/langue.js';
+import { useLangue } from '../src/noyau/LangueContexte.js';
 import { etatSession } from '../src/noyau/session.js';
 import { ordinaire, secret } from '../src/noyau/stockage.js';
 
@@ -26,7 +25,7 @@ const BASE = baseApi(process.env);
 export default function Profil() {
   const jeton = useRef<string | null>(null);
   const [pret, setPret] = useState(false);
-  const langue = useMemo(() => langueDepuisEtiquettes(getLocales().map((l) => l.languageTag)), []);
+  const { langue } = useLangue();
 
   useEffect(() => {
     let vivant = true;

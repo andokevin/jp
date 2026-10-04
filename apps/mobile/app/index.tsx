@@ -23,9 +23,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
-import { getLocales } from 'expo-localization';
 import {
   ACCOUNT_LABELS,
+  LANGUAGE_LABELS,
   PROFILE_LABELS,
   screenLanguage,
   type ClientApi,
@@ -43,7 +43,7 @@ import {
 } from '../src/features/reglages/index.js';
 import { PALETTE, SERIF } from '../src/composants/theme.js';
 import { baseApi } from '../src/noyau/config.js';
-import { langueDepuisEtiquettes } from '../src/noyau/langue.js';
+import { useLangue } from '../src/noyau/LangueContexte.js';
 import { CLES } from '../src/noyau/magasin.js';
 import { FileEcritures, MagasinFileAppareil } from '../src/noyau/hors-ligne.js';
 import { creerClientApi } from '../src/noyau/client-api.js';
@@ -74,7 +74,9 @@ export default function Accueil() {
   const [vue, setVue] = useState<Vue>({ quoi: 'lecture' });
   const [compte, setCompte] = useState<CompteLocal | null>(null);
 
-  const langue = useMemo(() => langueDepuisEtiquettes(getLocales().map((l) => l.languageTag)), []);
+  // La langue vient du fournisseur (F0.8) : basculer sur l'écran de connexion
+  // la mémorise sur l'appareil, avant même qu'un compte existe (RL-3).
+  const { langue, choisir: choisirLangue } = useLangue();
 
   /*
    * Le jeton d'accès vit dans une RÉFÉRENCE, pas dans un état.
@@ -193,6 +195,8 @@ export default function Accueil() {
   return (
     <EcranConnexion
       base={BASE}
+      initialLanguage={langue}
+      onLanguage={choisirLangue}
       onSession={surSession}
       {...(vue.motif === 'perimee'
         ? ({ motif: 'session-expiree' } as const)
@@ -267,6 +271,7 @@ function AccueilProvisoire({
           </Text>
           <LienProfil langue={langue} />
           <LienCompte langue={langue} />
+          <LienLangue langue={langue} />
           <Pressable onPress={surAppareils} accessibilityRole="button" style={styles.jalonBouton}>
             <Text style={styles.jalonBoutonTexte}>Appareils connectés</Text>
           </Pressable>
@@ -299,6 +304,25 @@ function RechargerAuRetour() {
     }, [reload]),
   );
   return null;
+}
+
+/**
+ * L'entrée vers « Langue » (F0.8). Son libellé est BILINGUE (« Langue ·
+ * Fiteny ») : c'est la porte de sortie de quelqu'un tombé dans une langue
+ * qu'il ne lit pas, elle doit se reconnaître dans les deux.
+ */
+function LienLangue({ langue }: { readonly langue: Language }) {
+  return (
+    <Pressable
+      onPress={() => router.push('/langue')}
+      accessibilityRole="link"
+      style={styles.lienCompte}
+    >
+      <Text style={styles.lienCompteTexte}>
+        {LANGUAGE_LABELS[screenLanguage(langue)].languageEntry}
+      </Text>
+    </Pressable>
+  );
 }
 
 /** L'entrée vers « Mon profil » (F0.5), en attendant l'écran Réglages. */

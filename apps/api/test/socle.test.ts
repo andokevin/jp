@@ -191,7 +191,7 @@ describe('le client Prisma applicatif', () => {
     await base.prisma.user.create({ data: { email } });
     const trouve = await base.prisma.user.findUnique({ where: { email } });
     expect(trouve?.email).toBe(email);
-    expect(trouve?.language).toBe('fr'); // français par défaut
+    expect(trouve?.language).toBe('mg'); // malgache par défaut (F0.8, RL-2)
   });
 });
 

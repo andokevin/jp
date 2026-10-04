@@ -22,12 +22,12 @@ import {
   screenLanguage,
   VERIFICATION_LABELS,
   type ScreenLanguage,
+  initialScreenLanguage,
 } from '@jp/identite';
 import type { Language } from '@jp/i18n';
 
 import { BoutonPrincipal, MessageErreur } from '../../../composants/champs.js';
 import { ESPACE, PALETTE } from '../../../composants/theme.js';
-import { langueDepuisEtiquettes } from '../../../noyau/langue.js';
 import { ordinaire } from '../../../noyau/stockage.js';
 import { BadgeVerifie } from '../../../design/BadgeVerifie.js';
 import { BlocStatut } from '../composants/blocs.js';
@@ -48,7 +48,13 @@ export function EcranVerification(props: {
   const language: ScreenLanguage = useMemo(
     () =>
       screenLanguage(
-        props.initialLanguage ?? langueDepuisEtiquettes(getLocales().map((l) => l.languageTag)),
+        // F0.8 — sans langue donnée, la même décision que le fournisseur
+        // (malgache pour un appareil en anglais, RL-2), pas celle d'un en-tête.
+        props.initialLanguage ??
+          initialScreenLanguage(
+            getLocales().map((l) => l.languageTag),
+            null,
+          ),
       ),
     [props.initialLanguage],
   );

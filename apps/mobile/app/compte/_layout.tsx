@@ -13,14 +13,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { router, Stack } from 'expo-router';
-import { getLocales } from 'expo-localization';
 import type { JetonEnCours } from '@jp/identite';
 
 import { FournisseurCompte } from '../../src/features/reglages/index.js';
 import { PALETTE } from '../../src/composants/theme.js';
 import { baseApi } from '../../src/noyau/config.js';
 import { creerClientApi } from '../../src/noyau/client-api.js';
-import { langueDepuisEtiquettes } from '../../src/noyau/langue.js';
+import { useLangue } from '../../src/noyau/LangueContexte.js';
 import { compteLocal, etatSession, type CompteLocal } from '../../src/noyau/session.js';
 import { ordinaire, secret } from '../../src/noyau/stockage.js';
 
@@ -30,7 +29,7 @@ export default function PileCompte() {
   const jeton = useRef<JetonEnCours | null>(null);
   const [compte, setCompte] = useState<CompteLocal | null>(null);
   const [pret, setPret] = useState(false);
-  const langue = useMemo(() => langueDepuisEtiquettes(getLocales().map((l) => l.languageTag)), []);
+  const { langue } = useLangue();
   const client = useMemo(() => creerClientApi({ base: BASE, langue, jeton }), [langue]);
 
   useEffect(() => {

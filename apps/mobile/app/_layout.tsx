@@ -18,12 +18,24 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { baseApi } from '../src/noyau/config.js';
+import { FournisseurLangue } from '../src/noyau/LangueContexte.js';
+
+const BASE = baseApi(process.env);
+
 export default function Racine() {
   return (
     <SafeAreaProvider>
       {/* Fond clair partout : les icônes système doivent être sombres. */}
       <StatusBar style="dark" />
-      <Stack screenOptions={{ headerShown: false }} />
+      {/*
+       * F0.8 — la langue est un contexte de TOUTE l'application : posée ici,
+       * une fois, pour que chaque route la lise et qu'un changement les
+       * re-rende toutes au même instant (RL-5).
+       */}
+      <FournisseurLangue base={BASE}>
+        <Stack screenOptions={{ headerShown: false }} />
+      </FournisseurLangue>
     </SafeAreaProvider>
   );
 }

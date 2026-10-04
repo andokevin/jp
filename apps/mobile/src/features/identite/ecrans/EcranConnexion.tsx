@@ -11,21 +11,23 @@
  * rien à mémoriser ici, et un retour arrière au milieu d'un code à usage
  * unique ne mènerait nulle part.
  *
- * **Pas de bascule de language**, contrairement au web. La maquette n'en met
- * pas : l'appareil en porte déjà une, et un second sélecteur dans
- * l'application donnerait deux réponses à la même question. L'écran LIT donc
- * la language de l'appareil — et `initialLanguage` reste là pour qu'un appelant
- * puisse forcer, en test comme dans un futur réglage.
- *
- * Conséquence à connaître : un téléphone réglé en français affiche le
- * français, ce qui sera le cas de la plupart. Le malgache est la language
- * d'AUTORITÉ de la maquette — celle sur laquelle les boîtes sont dimensionnées
- * — pas un défaut d'affichage imposé à quelqu'un qui a choisi autre chose.
+ * **La langue vient de l'appelant** depuis F0.8 : la route la lit dans le
+ * fournisseur de langue (`noyau/LangueContexte.tsx`), et `onLanguage` fait
+ * apparaître la bascule MG / FR de `PageAuth`, comme sur le web. Sans
+ * `initialLanguage`, l'écran retombe sur l'appareil — en test, ou monté seul.
+ * Basculer ne perd pas l'étape : l'état du parcours vit dans le hook, pas
+ * dans les libellés.
  */
 import { useMemo } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { getLocales } from 'expo-localization';
-import { screenLanguage, LABELS, withTime, type ScreenLanguage } from '@jp/identite';
+import {
+  screenLanguage,
+  LABELS,
+  withTime,
+  type ScreenLanguage,
+  initialScreenLanguage,
+} from '@jp/identite';
 import { reservationTimer } from '@jp/ui';
 import type { Language } from '@jp/i18n';
 import type { auth } from '@jp/contracts';
@@ -45,7 +47,6 @@ import {
 import { IconeHorloge } from '../../../composants/icones.js';
 import { PALETTE } from '../../../composants/theme.js';
 import { useAuthOtp } from '../hooks/useAuthOtp.js';
-import { langueDepuisEtiquettes } from '../../../noyau/langue.js';
 import { ordinaire } from '../../../noyau/stockage.js';
 
 export function EcranConnexion(props: {
@@ -72,18 +73,26 @@ export function EcranConnexion(props: {
    */
   readonly motif?: 'session-expiree' | 'session-fermee';
   readonly onSession?: (session: auth.SessionResponse) => void;
+  /** La bascule MG / FR (F0.8). Absente : pas de bascule. */
+  readonly onLanguage?: (l: ScreenLanguage) => void;
 }) {
   /*
    * `getLocales()` est synchrone et rend les locales DANS L'ORDRE de
    * préférence de la personne. On ne garde que la première que l'on sait
-   * rendre — le reste du travail est fait par `langueDepuisEtiquettes`, qui
-   * réutilise l'analyseur d'`Accept-Language` plutôt que d'en écrire un
-   * second.
+   * rendre — le reste du travail est fait par `initialScreenLanguage`
+   * (`@jp/identite`), la même décision que le fournisseur de langue : une seule
+   * réponse à « quelle langue ? » dans toute l'application.
    */
   const language: ScreenLanguage = useMemo(
     () =>
       screenLanguage(
-        props.initialLanguage ?? langueDepuisEtiquettes(getLocales().map((l) => l.languageTag)),
+        // F0.8 — sans langue donnée, la même décision que le fournisseur
+        // (malgache pour un appareil en anglais, RL-2), pas celle d'un en-tête.
+        props.initialLanguage ??
+          initialScreenLanguage(
+            getLocales().map((l) => l.languageTag),
+            null,
+          ),
       ),
     [props.initialLanguage],
   );
@@ -103,7 +112,11 @@ export function EcranConnexion(props: {
   const error = state.offline ? null : state.failure;
 
   return (
-    <PageAuth horsLigne={state.offline} texteHorsLigne={t.offline}>
+    <PageAuth
+      horsLigne={state.offline}
+      texteHorsLigne={t.offline}
+      {...(props.onLanguage ? { langue: language, surLangue: props.onLanguage } : {})}
+    >
       {/*
        * Le clavier ne doit jamais recouvrir le champ en cours : sur iOS il se
        * pose PAR-DESSUS la vue, sur Android il redimensionne la fenêtre — d'où

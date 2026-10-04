@@ -1,0 +1,11 @@
+-- F0.8 — le malgache devient la langue par défaut du compte (issue #537).
+-- Spec : docs/specs/F0.8-langue.md §3, règle RL-2.
+--
+-- Seul le DÉFAUT change : aucune ligne existante n'est réécrite. Jusqu'à F0.8
+-- l'inscription n'envoyait pas la langue sous la bonne clé (`langue` au lieu de
+-- `language`) : tous les comptes existants sont en `fr` par défaut, pas par
+-- choix. On ne peut pas savoir ce qu'ils auraient choisi — les basculer tous en
+-- `mg` serait décider à leur place ; le prochain choix explicite (écran
+-- « Langue ») corrigera chacun. `en` reste dans l'énuméré — le retirer demanderait de
+-- recréer le type, pour aucune ligne à protéger.
+ALTER TABLE "app_user" ALTER COLUMN "language" SET DEFAULT 'mg';

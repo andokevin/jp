@@ -124,7 +124,7 @@ carte SIM, première cause historique de perte de compte.
 | `telephone` | `string` **NULL** | **Contact de livraison seulement** *(R-C15)*. **Ni unique ni obligatoire** — un foyer partage un numéro, l'unicité casserait des cas réels |
 | `telephone_verifie_le` | `timestamp` | — |
 | `prenom`, `photo_url` | `string` | Affichage |
-| `langue` | `enum` | `mg` \| `fr` *(⚠️ le code déclare `en` \| `fr` — voir §17)* |
+| `langue` | `enum` | `en` \| `fr` \| `mg`, **défaut `mg`** *(F0.8)*. L'interface ne propose que `mg` et `fr` ; notifications et factures liront cette valeur, jamais la langue de l'appareil |
 | `date_naissance` | `date` | **Requise pour publier une vidéo** *(RB6)*. Vide tant qu'on ne publie pas |
 | `statut` | `enum` | `actif` \| `suspendu` \| `supprime`. **Un compte se ferme par ce champ, jamais par `DELETE`** |
 | `classements_publics` | `bool` | Consentement à apparaître dans les classements |
