@@ -239,6 +239,10 @@ export const EVENEMENTS = {
   inviteRattachee: 'invite.rattachee',
   inviteJetonRefuse: 'invite.jeton_refuse',
   inviteRattachementEchoue: 'invite.rattachement_echoue',
+
+  // ── Blocage (F0.12) — le nombre, jamais qui a bloqué qui ─────────────────
+  blocagePose: 'blocage.pose',
+  blocageRetire: 'blocage.retire',
 } as const;
 
 export type NomEvenement = (typeof EVENEMENTS)[keyof typeof EVENEMENTS];

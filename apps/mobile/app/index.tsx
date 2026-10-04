@@ -25,6 +25,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import {
   ACCOUNT_LABELS,
+  BLOCK_LABELS,
   DATA_SAVER_LABELS,
   GUEST_LABELS,
   guestTokenToAttach,
@@ -381,6 +382,7 @@ function AccueilProvisoire({
           <LienCompte langue={langue} />
           <LienLangue langue={langue} />
           <LienEconomie langue={langue} />
+          <LienBlocages langue={langue} />
           <Pressable onPress={surAppareils} accessibilityRole="button" style={styles.jalonBouton}>
             <Text style={styles.jalonBoutonTexte}>Appareils connectés</Text>
           </Pressable>
@@ -445,6 +447,19 @@ function LienEconomie({ langue }: { readonly langue: Language }) {
       <Text style={styles.lienCompteTexte}>
         {DATA_SAVER_LABELS[screenLanguage(langue)].dataSaverTitle}
       </Text>
+    </Pressable>
+  );
+}
+
+/** L'entrée vers « Personnes bloquées » (F0.12), en attendant l'écran Réglages. */
+function LienBlocages({ langue }: { readonly langue: Language }) {
+  return (
+    <Pressable
+      onPress={() => router.push('/blocages')}
+      accessibilityRole="link"
+      style={styles.lienCompte}
+    >
+      <Text style={styles.lienCompteTexte}>{BLOCK_LABELS[screenLanguage(langue)].title}</Text>
     </Pressable>
   );
 }

@@ -14,9 +14,11 @@ import type { PrismaClient } from '../../genere/prisma/client.js';
 import {
   account,
   auth,
+  block,
   HEADERS,
   idempotencyKeySchema,
   guest,
+  paginationSchema,
   profile,
   settings,
   verification as contratVerification,
@@ -34,11 +36,19 @@ import { compte, SuppressionBloquee } from './compte.js';
 import { profilAcheteur } from './profil.js';
 import { langueCompte } from './langue.js';
 import { economieCompte } from './economie.js';
+import { blocages } from './blocages.js';
 import { recevoirWebhook } from './webhook-didit.js';
 import { PRESTATAIRE_ABSENT } from './prestataire/didit.js';
 import { EVENEMENTS, journal, mesurer, mesures } from '../../observabilite/index.js';
 
 export const routes = [
+  { methode: 'PUT', chemin: '/moi/blocages/:userId', quoi: 'Bloquer une personne (F0.12)' },
+  {
+    methode: 'DELETE',
+    chemin: '/moi/blocages/:userId',
+    quoi: 'Débloquer une personne (F0.12)',
+  },
+  { methode: 'GET', chemin: '/moi/blocages', quoi: 'Les personnes que j’ai bloquées (F0.12)' },
   {
     methode: 'POST',
     chemin: '/invites',
@@ -194,6 +204,7 @@ export function enregistrerRoutes(
   enregistrerRoutesProfil(app, db, limiteur);
   enregistrerRoutesReglages(app, db, limiteur);
   enregistrerRoutesInvite(app, db, limiteur);
+  enregistrerRoutesBlocages(app, db, limiteur);
 
   // 1. Send an OTP
   app.post('/identite/otp/emettre', PUBLIQUE, async (req, reply) => {
@@ -609,6 +620,48 @@ function enregistrerRoutesReglages(app: FastifyInstance, db: PrismaClient, limit
     return reply
       .code(200)
       .send(await economieCompte.definir(db, identite.userId, parse.data.actif));
+  });
+}
+
+/**
+ * F0.12 — `/moi/blocages`. Le `blocker_id` vient TOUJOURS de la session
+ * (D1) : l'adresse ne porte que la personne bloquée.
+ *
+ * Aucune n'est déclarée ouverte : la liste blanche (F0.10) les ferme sans
+ * rien écrire ; `exigerIdentite` donne l'identité typée.
+ */
+function enregistrerRoutesBlocages(app: FastifyInstance, db: PrismaClient, limiteur: Limiteur) {
+  const cible = (req: FastifyRequest) => {
+    const parse = block.BlockParamsSchema.safeParse(req.params);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return parse.data.userId;
+  };
+
+  app.put(block.PATHS.blocage, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const verdict = await limiteur.verifier(`blocage:${identite.userId}`, REGLES.ecriture);
+    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+    const corps = await blocages.bloquer(db, identite.userId, cible(req));
+    mesurer(EVENEMENTS.blocagePose);
+    return reply.code(200).send(corps);
+  });
+
+  app.delete(block.PATHS.blocage, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const verdict = await limiteur.verifier(`blocage:${identite.userId}`, REGLES.ecriture);
+    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+    await blocages.debloquer(db, identite.userId, cible(req));
+    mesurer(EVENEMENTS.blocageRetire);
+    return reply.code(204).send();
+  });
+
+  app.get(block.PATHS.blocages, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const verdict = await limiteur.verifier(`blocages:${identite.userId}`, REGLES.lecture);
+    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+    const parse = paginationSchema.safeParse(req.query);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return reply.code(200).send(await blocages.lister(db, identite.userId, parse.data));
   });
 }
 

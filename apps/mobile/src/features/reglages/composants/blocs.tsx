@@ -164,20 +164,28 @@ export function CarteBlocage({
   );
 }
 
-/** Un lien texte framboise souligné, cible 48 de haut. */
+/**
+ * Un lien texte framboise souligné, cible 48 de haut.
+ *
+ * `role` : `'link'` quand il MÈNE ailleurs, `'button'` quand il AGIT sur
+ * l'écran (« Réessayer », « Afficher plus ») — le lecteur d'écran annonce
+ * l'un ou l'autre, et la personne s'attend à changer d'écran ou non.
+ */
 export function Lien({
   texte,
   surAppui,
   centre,
+  role = 'link',
 }: {
   readonly texte: string;
   readonly surAppui: () => void;
   readonly centre?: boolean;
+  readonly role?: 'link' | 'button';
 }) {
   return (
     <Pressable
       onPress={surAppui}
-      accessibilityRole="link"
+      accessibilityRole={role}
       style={[styles.lien, centre && styles.lienCentre]}
     >
       <Text style={styles.lienTexte}>{texte}</Text>

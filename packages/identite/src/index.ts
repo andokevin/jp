@@ -74,3 +74,9 @@ export * from './data-saver.js';
 // F0.10 — consultation en invité
 export * from './guest-labels.js';
 export * from './guest.js';
+
+// F0.12 — blocage d'un utilisateur
+export * from './block-api.js';
+export * from './block-flow.js';
+export * from './block-hook.js';
+export * from './block-labels.js';
