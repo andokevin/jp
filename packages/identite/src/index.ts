@@ -54,3 +54,11 @@ export * from './account-labels.js';
 export * from './account-api.js';
 export * from './account-flow.js';
 export * from './account-hook.js';
+
+// ── F0.5 — le profil acheteur ───────────────────────────────────────────────
+// `http.ts` : l'appel partagé par les clients de domaine (profil, compte).
+export * from './http.js';
+export * from './profile-labels.js';
+export * from './profile-api.js';
+export * from './profile-flow.js';
+export * from './profile-hook.js';

@@ -15,40 +15,26 @@
  *   le quatrième cas — un 5xx sans corps lisible — ne soit pas pris pour un
  *   refus métier.
  */
-import { HEADERS, account, type ApiError } from '@jp/contracts';
+import { account } from '@jp/contracts';
 import { DEFAULT_LANGUAGE, type Language } from '@jp/i18n';
 
-import { Offline } from './api.js';
+import { ApiRequestFailed, createCaller, type Caller, type ClientOptions } from './http.js';
 
-/** Une réponse d'erreur de l'API, avec son statut. Ce qui est levé par `AccountClient`. */
-export class AccountRequestFailed extends Error {
-  override readonly name = 'AccountRequestFailed';
-  constructor(
-    readonly status: number,
-    /** L'enveloppe telle que lue — `null` si le corps n'était pas du JSON. */
-    readonly body: (Partial<ApiError> & { readonly blocages?: unknown }) | null,
-  ) {
-    super(body?.message ?? `HTTP ${status}`);
-  }
-}
+/**
+ * Une réponse d'erreur de l'API, avec son statut. Ce qui est levé par
+ * `AccountClient` — c'est `ApiRequestFailed` de `http.ts`, sous le nom que
+ * F0.11 lui a donné.
+ */
+export const AccountRequestFailed = ApiRequestFailed;
+export type AccountRequestFailed = ApiRequestFailed;
 
-export interface AccountClientOptions {
-  readonly base: string;
-  readonly language?: Language;
-  readonly token?: () => string | null;
-  readonly fetch?: typeof fetch;
-  readonly newKey?: () => string;
-  readonly dataSaver?: boolean;
-}
+export type AccountClientOptions = ClientOptions;
 
 export class AccountClient {
-  private readonly f: typeof fetch;
-  private readonly newKey: () => string;
+  private readonly call: Caller;
 
   constructor(private readonly options: AccountClientOptions) {
-    // `.bind(globalThis)` : voir `api.ts` (« Illegal invocation » dans un navigateur).
-    this.f = options.fetch ?? globalThis.fetch.bind(globalThis);
-    this.newKey = options.newKey ?? (() => crypto.randomUUID());
+    this.call = createCaller(options);
   }
 
   get language(): Language {
@@ -87,35 +73,5 @@ export class AccountClient {
 
   private parse(raw: unknown): account.AccountStatusResponse {
     return account.AccountStatusResponseSchema.parse(raw);
-  }
-
-  private async call(method: string, path: string, body?: unknown): Promise<unknown> {
-    const headers: Record<string, string> = { [HEADERS.language]: this.language };
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const token = this.options.token?.();
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-    if (method !== 'GET') headers[HEADERS.idempotency] = this.newKey();
-    if (this.options.dataSaver) headers[HEADERS.dataSaver] = '1';
-
-    let response: Response;
-    try {
-      response = await this.f(`${this.options.base}${path}`, {
-        method,
-        headers,
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      });
-    } catch {
-      throw new Offline('pas de connexion');
-    }
-
-    const read: unknown = await response.json().catch(() => null);
-    if (!response.ok) {
-      const enveloppe =
-        read !== null && typeof read === 'object'
-          ? (read as Partial<ApiError> & { blocages?: unknown })
-          : null;
-      throw new AccountRequestFailed(response.status, enveloppe);
-    }
-    return read;
   }
 }
