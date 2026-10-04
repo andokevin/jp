@@ -6,6 +6,12 @@ import { demarrerBase, type BaseDeTest } from './conteneur.js';
 const CHECK = '23514';
 const DOUBLON = '23505';
 const CLE_ETRANGERE = '23503';
+/**
+ * `ON DELETE RESTRICT` lève `restrict_violation` (23001), et non 23503 : la
+ * contrainte est vérifiée tout de suite, pas en fin d'instruction. Recevoir
+ * 23001 prouve que c'est bien RESTRICT qui est posé (voir `socle.test.ts`).
+ */
+const SUPPRESSION_RESTREINTE = '23001';
 
 let base: BaseDeTest;
 
@@ -131,6 +137,6 @@ describe('F0.10 — reservation.guest_session_id désigne une session réelle', 
     );
     await expect(
       base.appli.query(`DELETE FROM guest_session WHERE id = $1`, [id]),
-    ).rejects.toMatchObject({ code: CLE_ETRANGERE });
+    ).rejects.toMatchObject({ code: SUPPRESSION_RESTREINTE });
   });
 });
