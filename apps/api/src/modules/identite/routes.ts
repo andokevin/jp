@@ -16,16 +16,18 @@ import {
   auth,
   HEADERS,
   idempotencyKeySchema,
+  profile,
   verification as contratVerification,
 } from '@jp/contracts';
 import { service } from './service.js';
 import { Limiteur, REGLES } from '../../plateforme/debit.js';
-import { erreurs } from '../../plateforme/erreurs.js';
+import { champsFautifs, erreurs } from '../../plateforme/erreurs.js';
 import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
 import { exigerIdentite, fenetreConfianceOuverte, type Identite } from '../../plateforme/auth.js';
 import { ERREURS } from './erreurs.js';
 import { verification, type DependancesVerification } from './verification.js';
 import { compte, SuppressionBloquee } from './compte.js';
+import { profilAcheteur } from './profil.js';
 import { recevoirWebhook } from './webhook-didit.js';
 import { PRESTATAIRE_ABSENT } from './prestataire/didit.js';
 import { journal, mesures } from '../../observabilite/index.js';
@@ -104,6 +106,12 @@ export const routes = [
     quoi: 'Demander la suppression — 30 jours pour annuler (F0.11)',
   },
   { methode: 'DELETE', chemin: account.PATHS.suppression, quoi: 'Annuler la suppression (F0.11)' },
+  { methode: 'GET', chemin: profile.PATHS.profil, quoi: 'Le profil acheteur (F0.5)' },
+  {
+    methode: 'PUT',
+    chemin: profile.PATHS.profil,
+    quoi: 'Remplacer le profil acheteur — tailles, budget, styles (F0.5)',
+  },
   {
     methode: 'POST',
     chemin: '/prestataires/didit/webhook',
@@ -162,6 +170,7 @@ export function enregistrerRoutes(
   const limiteur = new Limiteur();
   enregistrerRoutesVerification(app, db, limiteur, optionsVerification);
   enregistrerRoutesCompte(app, db, limiteur);
+  enregistrerRoutesProfil(app, db, limiteur);
 
   // 1. Send an OTP
   app.post('/identite/otp/emettre', async (req, reply) => {
@@ -526,6 +535,31 @@ function enregistrerRoutesCompte(app: FastifyInstance, db: PrismaClient, limiteu
   app.delete(account.PATHS.suppression, async (req, reply) => {
     const identite = exigerIdentite(req.identite);
     return reply.code(200).send(await compte.annulerSuppression(db, identite.userId));
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// F0.5 — le profil acheteur
+//
+// Pas d'`executerUneSeuleFois` : `PUT` remplace le profil entier, il est
+// idempotent par nature — rejouer le même formulaire écrit la même ligne
+// (spec F0.5 §5). Une clé stockée ne protégerait de rien.
+// ═══════════════════════════════════════════════════════════════════════════
+
+function enregistrerRoutesProfil(app: FastifyInstance, db: PrismaClient, limiteur: Limiteur) {
+  app.get(profile.PATHS.profil, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    return reply.code(200).send(await profilAcheteur.lire(db, identite.userId));
+  });
+
+  app.put(profile.PATHS.profil, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const verdict = await limiteur.verifier(`profil-acheteur:${identite.userId}`, REGLES.ecriture);
+    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+    // `champs` nomme ce qui est refusé : l'écran défile jusqu'à la section.
+    const parse = profile.BuyerProfileSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return reply.code(200).send(await profilAcheteur.remplacer(db, identite.userId, parse.data));
   });
 }
 

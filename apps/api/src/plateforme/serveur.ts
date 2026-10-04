@@ -26,7 +26,7 @@ import type { PrismaClient } from '../genere/prisma/client.js';
  * servie avec une méthode absente d'ici casse la construction, au lieu de
  * casser silencieusement dans un navigateur six semaines plus tard.
  */
-export const METHODES_SERVIES = ['GET', 'HEAD', 'POST', 'PATCH', 'DELETE'] as const;
+export const METHODES_SERVIES = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 
 declare module 'fastify' {
   interface FastifyRequest {
