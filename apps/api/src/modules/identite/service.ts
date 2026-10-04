@@ -19,6 +19,7 @@ import {
 import { erreurs as erreursPlateforme } from '../../plateforme/erreurs.js';
 import { rattacherInvite } from '../../plateforme/invite.js';
 import { parametresOtp } from './parametres-otp.js';
+import { recuperation } from './recuperation.js';
 import { journaliser, ACTIONS } from '../../plateforme/audit.js';
 import { contexte } from '../../plateforme/contexte.js';
 import { EVENEMENTS, mesurer } from '../../observabilite/index.js';
@@ -179,6 +180,11 @@ export const service = {
     // APRÈS l'ouverture : le rattachement n'a de sens qu'avec un compte qui
     // existe et une session qui tient (spéc D5).
     const rattachees = await reprendreInvite(db, params.guestToken, utilisateur.id);
+
+    // F0.3 (RR-9) — un code reçu sur l'adresse du compte prouve que la
+    // propriétaire lit encore ses courriels : ses demandes de récupération
+    // ouvertes n'ont plus lieu d'être.
+    if (!estNouveau) await recuperation.annulerSurConnexion(db, utilisateur.id);
 
     return {
       // F0.2 — l'ouverture rend désormais LE COUPLE. Les trois champs de

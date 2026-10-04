@@ -117,12 +117,16 @@ describe('D3 — la liste blanche', () => {
     // Ajouter une route publique casse ce test : c'est voulu. Une ouverture
     // est une décision relue, pas un oubli d'`exigerIdentite`.
     expect(app.routesOuvertes()).toEqual([
+      'GET /identite/recuperation/:numero (public)',
       'GET /sante (public)',
       'POST /essai/invite (invite)',
       'POST /identite/connexion (public)',
       'POST /identite/otp/emettre (public)',
       'POST /identite/otp/verifier (public)',
       'POST /identite/rafraichir (public)',
+      'POST /identite/recuperation (public)',
+      'POST /identite/recuperation/:numero/code (public)',
+      'POST /identite/recuperation/:numero/confirmer (public)',
       'POST /invites (public)',
       'POST /prestataires/didit/webhook (public)',
     ]);

@@ -72,6 +72,8 @@ export const CLES = {
    * adresse seulement ; un envoi réussi n'y écrit rien.
    */
   otpRenvoi: 'jp.otp.renvoi',
+  /** F0.3 — le numéro du dernier dossier de récupération : le suivre sans l'avoir noté. */
+  recuperationDossier: 'jp.recuperation.dossier',
   /** F0.10 (RI-7) — l'intention de reprise après inscription, en JSON. */
   inviteIntention: 'jp.invite.intention',
 } as const;

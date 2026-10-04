@@ -49,6 +49,9 @@ const EN = {
   'error.otp_attempts_exhausted': 'Too many wrong attempts. Request a new code.',
   'error.otp_rate_limited': 'Too many requests. Try again in {duration}.',
   'error.email_already_used': 'This email is already in use.',
+  // F0.3 (RR-6) — le motif d'un refus de récupération : il ne dit pas quel point a échoué.
+  'recovery.rejected':
+    'The information you gave does not match the history of this account closely enough.',
   'error.invalid_credentials': 'Email or password is incorrect.',
   'error.invalid_external_token': 'The external token is invalid.',
   'error.email_unverified': 'Please verify your email before continuing.',
@@ -109,6 +112,8 @@ const FR: Messages = {
   'error.otp_attempts_exhausted': 'Trop d’essais incorrects. Demandez un nouveau code.',
   'error.otp_rate_limited': 'Trop de demandes. Réessayez dans {duration}.',
   'error.email_already_used': 'Adresse e-mail déjà utilisée.',
+  'recovery.rejected':
+    'Les informations fournies ne correspondent pas assez à l’historique de ce compte.',
   'error.invalid_credentials': 'E-mail ou mot de passe incorrect.',
   'error.invalid_external_token': 'Le jeton externe est invalide.',
   'error.email_unverified': 'Vérifiez votre e-mail avant de continuer.',
@@ -175,6 +180,7 @@ const MG: Messages = {
   'error.otp_attempts_exhausted': 'Be loatra ny diso. Mangataha kaody vaovao.',
   'error.otp_rate_limited': 'Be loatra ny fangatahana. Andramo afaka {duration}.',
   'error.email_already_used': 'Efa ampiasaina io adiresy mailaka io.',
+  'recovery.rejected': 'Tsy mifanaraka tsara amin’ny tantaran’ity kaonty ity ny zavatra nomenao.',
   'error.invalid_credentials': 'Diso ny mailaka na ny tenimiafina.',
   'error.invalid_external_token': 'Tsy mety ny jeton ivelany.',
   'error.email_unverified': 'Hamarino aloha ny mailakao vao manohy.',

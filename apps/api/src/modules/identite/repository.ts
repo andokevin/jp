@@ -599,6 +599,10 @@ export const depotCompte = {
       UPDATE address SET label = '', neighborhood = '', landmarks = NULL, recipient_phone = NULL,
              deleted_at = COALESCE(deleted_at, ${maintenant})
        WHERE user_id = ${u}::uuid`;
+    // F0.3 — les demandes de récupération portent des adresses, un prénom, un
+    // téléphone déclarés : elles partent avec le compte. Avant la boutique :
+    // une demande ouverte gèlerait son numéro (déclencheur `shop_msisdn_gele`).
+    await db.$executeRaw`DELETE FROM password_recovery_request WHERE target_user_id = ${u}::uuid`;
     // La boutique disparaît ; ses commandes, factures et avis restent.
     await db.$executeRaw`
       UPDATE shop SET deleted_at = COALESCE(deleted_at, ${maintenant}), mobile_money_msisdn = NULL
