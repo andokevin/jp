@@ -92,3 +92,22 @@ export function erreurInterne(correlation: string, langue: Language): ApiError {
     correlation,
   };
 }
+
+/**
+ * Les champs qu'un refus de validation désigne — `champs` de l'enveloppe 400.
+ *
+ * Le chemin Zod devient une clé lisible (`mesures.taille`, `budget.min`) : c'est
+ * elle que l'écran utilise pour défiler jusqu'à la bonne section. Une seule
+ * entrée par chemin, la première : deux messages pour un même champ ne disent
+ * rien de plus à la personne. Un refus sur l'objet entier s'appelle `_`.
+ */
+export function champsFautifs(
+  issues: readonly { readonly path: readonly PropertyKey[]; readonly message: string }[],
+): Record<string, string> {
+  const champs: Record<string, string> = {};
+  for (const issue of issues) {
+    const cle = issue.path.length > 0 ? issue.path.map(String).join('.') : '_';
+    if (!(cle in champs)) champs[cle] = issue.message;
+  }
+  return champs;
+}

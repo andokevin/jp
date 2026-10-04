@@ -45,3 +45,6 @@ export type { LigneResumeBoutique } from './resume-boutique.js';
 
 // ── F0.11 — le compte ───────────────────────────────────────────────────────
 export { compte, STATUTS_VISIBLES } from './compte.js';
+
+// ── F0.5 — le profil acheteur, la porte des futurs lecteurs (fil, filtre, « Je prends »)
+export { profilAcheteur } from './profil.js';
