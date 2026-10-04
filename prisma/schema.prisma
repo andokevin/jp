@@ -39,6 +39,19 @@ enum Gender {
   @@map("gender")
 }
 
+/// F0.5 — la silhouette déclarée dans le profil acheteur. Cinq et non quatre :
+/// sans `round`, une part réelle des acheteuses choisirait une valeur fausse
+/// (spec F0.5 §3). Même liste que `MORPHOLOGIES` de `@jp/contracts`.
+enum Morphology {
+  hourglass
+  pear
+  inverted_triangle
+  rectangle
+  round
+
+  @@map("morphology")
+}
+
 /// Le verrou de la mise en vente (`DP-07`). Une boutique non vérifiée existe,
 /// mais ne publie rien : l'argent partant directement à la boutique, vérifier
 /// APRÈS la vente n'aurait plus aucun sens.
@@ -740,6 +753,25 @@ model BuyerProfile {
   /// place définitive est la table `categorie`. Figer un énuméré maintenant
   /// imposerait une migration à chaque catégorie ajoutée.
   clothingPreferences String[] @default([]) @map("clothing_preferences")
+
+  // ── F0.5 — tout est facultatif ; chaque liste fermée est tenue par un CHECK
+  // de la migration `f0_5_profil_acheteur`, qui répète `@jp/contracts`.
+  /// Une bande lettre (`XS` … `4XL`), jamais la saisie : « 38 » se range en `M`.
+  topSize    String?     @map("top_size")
+  bottomSize String?     @map("bottom_size")
+  /// Pointure EU entière, 34 à 48.
+  shoeSize   Int?        @map("shoe_size") @db.SmallInt
+  morphology Morphology?
+  /// Ariary entiers. Les deux bornes ou aucune, `0 ≤ min ≤ max ≤ 10 000 000`.
+  budgetMin  Int?        @map("budget_min")
+  budgetMax  Int?        @map("budget_max")
+  /// Sous-ensembles de listes fermées, sans doublon : 6 styles, 5 couleurs au plus.
+  styles     String[]    @default([])
+  colors     String[]    @default([])
+  /// Centimètres entiers, 40 à 200.
+  chestCm    Int?        @map("chest_cm") @db.SmallInt
+  waistCm    Int?        @map("waist_cm") @db.SmallInt
+  hipCm      Int?        @map("hip_cm") @db.SmallInt
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)

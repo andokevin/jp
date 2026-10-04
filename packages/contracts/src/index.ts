@@ -38,3 +38,4 @@ export * as exploitation from './exploitation.js';
 export * as verification from './verification.js';
 export * as shop from './shop.js';
 export * as account from './account.js';
+export * as profile from './profile.js';

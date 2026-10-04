@@ -210,12 +210,27 @@ en vente.**
 > **`type_boutique` est supprimé** *(`DP-01`)* : il distinguait `boutique` de
 > `particulier`. Il n'y a plus de vendeur particulier.
 
-## `profil_acheteur` ✅
+## `profil_acheteur` ✅ — `buyer_profile` en base
 
-**Rôle** — ce qui personnalise le fil et fiabilise le choix de taille.
-`taille_haut`, `taille_bas`, `taille_chaussure`, `morphologie`, `budget_min`,
-`budget_max`, `styles` *(json)*, `couleurs` *(json)*.
-**PK = `utilisateur_id`** : un acheteur, un profil.
+**Rôle** — ce qui personnalise le fil et fiabilise le choix de taille *(F0.5,
+`docs/specs/F0.5-profil-acheteur.md`)*. **Tout est facultatif** : un profil
+vide est valide. **Rien n'est public.**
+**PK = `user_id`** : un acheteur, un profil, créé au premier enregistrement.
+
+| Attribut | Type | Rôle |
+|---|---|---|
+| `clothing_preferences` | `text[]` | Types de vêtements *(F0.1)*, 3 au plus — texte libre, la taxonomie est `categorie` |
+| `top_size`, `bottom_size` | `text` **NULL** | Une **bande lettre** `XS` … `4XL`, jamais la saisie : « 38 » se range en `M` |
+| `shoe_size` | `smallint` **NULL** | Pointure EU entière, 34 à 48 |
+| `morphology` | `enum` **NULL** | `hourglass` \| `pear` \| `inverted_triangle` \| `rectangle` \| `round` |
+| `budget_min`, `budget_max` | `integer` **NULL** | Ariary. **Les deux ou aucune**, `0 ≤ min ≤ max ≤ 10 000 000` |
+| `styles` | `text[]` | Sous-ensemble fermé, 6 au plus, sans doublon *(et non plus `json`)* |
+| `colors` | `text[]` | Sous-ensemble d'une palette de 12, 5 au plus, sans doublon *(et non plus `json`)* |
+| `chest_cm`, `waist_cm`, `hip_cm` | `smallint` **NULL** | Centimètres entiers, 40 à 200 |
+
+Chaque liste fermée existe en deux copies — `@jp/contracts` (`profile.ts`) et
+un `CHECK` — que `profil-schema.test.ts` empêche de diverger. L'anonymisation
+*(F0.11)* supprime la ligne entière.
 
 ## `profil_createur` ✅
 
