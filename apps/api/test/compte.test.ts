@@ -548,7 +548,12 @@ describe('compte.anonymiserEchus — ce qui est vidé, ce qui est gardé', () =>
        VALUES (gen_random_uuid(), $1, $2, now() + interval '1 day')`,
       [u.id, `nouvelle-${randomUUID()}@jp.test`],
     );
-    await sql(`INSERT INTO buyer_profile (user_id, updated_at) VALUES ($1, now())`, [u.id]);
+    // F0.5 — mesures et morphologie comprises : la ligne entière doit partir.
+    await sql(
+      `INSERT INTO buyer_profile (user_id, top_size, morphology, chest_cm, styles, updated_at)
+       VALUES ($1, 'M', 'round', 92, ARRAY['wax'], now())`,
+      [u.id],
+    );
     await sql(
       `INSERT INTO notification_preference (user_id, type, channel) VALUES ($1, 'promo', 'push')`,
       [u.id],
