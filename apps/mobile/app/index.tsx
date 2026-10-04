@@ -25,6 +25,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import {
   ACCOUNT_LABELS,
+  DATA_SAVER_LABELS,
   LANGUAGE_LABELS,
   PROFILE_LABELS,
   screenLanguage,
@@ -38,11 +39,13 @@ import { EcranConnexion } from '../src/features/identite/index.js';
 import {
   AppareilsConnectes,
   BandeauCompte,
+  BandeauEconomie,
   FournisseurCompte,
   useContexteCompte,
 } from '../src/features/reglages/index.js';
 import { PALETTE, SERIF } from '../src/composants/theme.js';
 import { baseApi } from '../src/noyau/config.js';
+import { useEconomie } from '../src/noyau/EconomieContexte.js';
 import { useLangue } from '../src/noyau/LangueContexte.js';
 import { CLES } from '../src/noyau/magasin.js';
 import { FileEcritures, MagasinFileAppareil } from '../src/noyau/hors-ligne.js';
@@ -89,7 +92,12 @@ export default function Accueil() {
    */
   const jeton = useRef<JetonEnCours | null>(null);
 
-  const client = useMemo(() => creerClientApi({ base: BASE, langue, jeton }), [langue]);
+  // F0.9 — le client est reconstruit quand le mode change : l'en-tête suit.
+  const { actif: economieDonnees } = useEconomie();
+  const client = useMemo(
+    () => creerClientApi({ base: BASE, langue, economieDonnees, jeton }),
+    [langue, economieDonnees],
+  );
 
   // ── Le démarrage : lire le trousseau, et ne rien afficher avant ───────────
   useEffect(() => {
@@ -248,6 +256,10 @@ function AccueilProvisoire({
   readonly compte: CompteLocal | null;
   readonly surAppareils: () => void;
 }) {
+  // Un compteur de visites, incrémenté quand l'accueil PERD le focus : au
+  // retour, le bandeau « Connexion lente » est remonté (clé changée).
+  const [visite, setVisite] = useState(0);
+  useFocusEffect(useCallback(() => () => setVisite((v) => v + 1), []));
   return (
     // Le bandeau « compte désactivé » (F0.11) est posé ici, au-dessus du
     // contenu, en attendant les onglets de la tranche 1 : il devra alors
@@ -263,6 +275,13 @@ function AccueilProvisoire({
       <SafeAreaView style={styles.page} edges={['top']}>
         <RechargerAuRetour />
         <BandeauCompte surAnnuler={() => router.push('/compte/programmee')} />
+        <BandeauEconomie
+          // Remonté à chaque retour sur l'accueil : la confirmation « activée »
+          // part à la navigation suivante, et la règle est relue (design §3).
+          key={visite}
+          langue={screenLanguage(langue)}
+          surModifier={() => router.push('/economie')}
+        />
         <View style={styles.jalon}>
           <Text style={styles.jalonTitre}>Session ouverte</Text>
           <Text style={styles.jalonTexte}>
@@ -272,6 +291,7 @@ function AccueilProvisoire({
           <LienProfil langue={langue} />
           <LienCompte langue={langue} />
           <LienLangue langue={langue} />
+          <LienEconomie langue={langue} />
           <Pressable onPress={surAppareils} accessibilityRole="button" style={styles.jalonBouton}>
             <Text style={styles.jalonBoutonTexte}>Appareils connectés</Text>
           </Pressable>
@@ -320,6 +340,21 @@ function LienLangue({ langue }: { readonly langue: Language }) {
     >
       <Text style={styles.lienCompteTexte}>
         {LANGUAGE_LABELS[screenLanguage(langue)].languageEntry}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** L'entrée vers « Économie de données » (F0.9), sous « Langue · Fiteny ». */
+function LienEconomie({ langue }: { readonly langue: Language }) {
+  return (
+    <Pressable
+      onPress={() => router.push('/economie')}
+      accessibilityRole="link"
+      style={styles.lienCompte}
+    >
+      <Text style={styles.lienCompteTexte}>
+        {DATA_SAVER_LABELS[screenLanguage(langue)].dataSaverTitle}
       </Text>
     </Pressable>
   );

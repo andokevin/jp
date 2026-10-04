@@ -51,3 +51,6 @@ export { profilAcheteur } from './profil.js';
 
 // ── F0.8 — la langue du compte, pour le futur module notification ──────────
 export { langueCompte } from './langue.js';
+
+// ── F0.9 — le mode économie de données du compte ────────────────────────────
+export { economieCompte } from './economie.js';

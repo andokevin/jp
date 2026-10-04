@@ -53,6 +53,10 @@ export const CLES = {
   universVus: 'jp.univers.vus',
   fileEcritures: 'jp.hors-ligne.file',
   economieDonnees: 'jp.preference.economie',
+  /** F0.9 — échéance (ms) du silence posé par la croix du bandeau « Connexion lente ». */
+  economieSilence: 'jp.preference.economie.silence',
+  /** F0.9 — la dernière copie réussie sur le compte : `adresse:0|1` (`syncStamp`). */
+  economieSynchro: 'jp.preference.economie.synchro',
   /** La langue CHOISIE sur cet appareil (F0.8, RL-3) — absente tant qu'aucun choix explicite. */
   langue: 'jp.preference.langue',
   /** `'1'` : le dernier choix attend d'être envoyé au compte (hors ligne, échec). */

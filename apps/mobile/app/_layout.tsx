@@ -19,6 +19,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { baseApi } from '../src/noyau/config.js';
+import { FournisseurEconomie } from '../src/noyau/EconomieContexte.js';
 import { FournisseurLangue } from '../src/noyau/LangueContexte.js';
 
 const BASE = baseApi(process.env);
@@ -34,7 +35,10 @@ export default function Racine() {
        * re-rende toutes au même instant (RL-5).
        */}
       <FournisseurLangue base={BASE}>
-        <Stack screenOptions={{ headerShown: false }} />
+        {/* F0.9 — l'économie de données, même principe : une source, lue partout. */}
+        <FournisseurEconomie base={BASE}>
+          <Stack screenOptions={{ headerShown: false }} />
+        </FournisseurEconomie>
       </FournisseurLangue>
     </SafeAreaProvider>
   );

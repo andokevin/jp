@@ -11,14 +11,14 @@
  * de l'appareil. L'écoute du réseau, elle, sert aussi à F0.6 : elle vit
  * désormais dans `noyau/abonnements.ts`.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { IdentityClient, useAuthOtp as useFlow, type NetworkSubscription } from '@jp/identite';
 import type { Language } from '@jp/i18n';
 import type { auth } from '@jp/contracts';
 
+import { useEconomie } from '../../../noyau/EconomieContexte.js';
 import { ecouterReseau } from '../../../noyau/abonnements.js';
 import { libelleAppareil } from '../../../noyau/libelle-appareil.js';
-import { CLES, type MagasinLecture } from '../../../noyau/magasin.js';
 
 export interface NativeFlowOptions {
   readonly base: string;
@@ -29,47 +29,12 @@ export interface NativeFlowOptions {
   readonly subscribeNetwork?: NetworkSubscription;
   /** Appelé une fois la session ouverte ET le prénom connu. */
   readonly onSession?: (session: auth.SessionResponse) => void;
-  /**
-   * Le magasin dans lequel on lit la préférence « économie de données »
-   * (`CLES.economieDonnees`). Facultatif : sans magasin, la préférence est
-   * considérée à `false` — comportement historique, aucun changement pour
-   * les tests qui n'en passent pas.
-   *
-   * On lit UNIQUEMENT — d'où `MagasinLecture` (Pick<Magasin, 'lire'>).
-   * Écrire la préférence est le travail d'un écran de réglages, pas du
-   * hook d'authentification.
-   */
-  readonly magasin?: MagasinLecture;
 }
 
 export function useAuthOtp(options: NativeFlowOptions) {
-  // ── Lecture asynchrone de la préférence « économie de données » ──────────
-  //
-  // Le magasin est asynchrone (AsyncStorage). Tant que la lecture n'a pas
-  // rendu, on part sur le défaut historique (`false`) — comportement inchangé
-  // pour l'utilisatrice qui n'a jamais touché la préférence, et pas plus lent
-  // que ce qu'on avait avant l'ajout.
-  //
-  // AsyncStorage ne stocke que du texte : on compare à la string `'true'`.
-  // Toute autre valeur — `null`, `'false'`, une valeur corrompue — retombe
-  // sur le défaut. C'est intentionnel : une préférence illisible ne doit
-  // pas bloquer l'appli, elle doit reprendre le comportement standard.
-  const [dataSaver, setDataSaver] = useState(false);
-  useEffect(() => {
-    if (!options.magasin) return undefined;
-    // Cancel-guard : si le composant est démonté avant que la promesse
-    // se résolve, on ne veut pas appeler setDataSaver sur un hook mort
-    // (React râlerait avec « Can't perform a React state update on an
-    // unmounted component »).
-    let cancelled = false;
-    void options.magasin.lire(CLES.economieDonnees).then((valeur) => {
-      if (cancelled) return;
-      setDataSaver(valeur === 'true');
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [options.magasin]);
+  // F0.9 — la préférence vient du fournisseur (une seule source) : une
+  // bascule vaut tout de suite, le client est reconstruit avec le nouvel en-tête.
+  const dataSaver = useEconomie().actif;
 
   const client = useMemo(
     () =>

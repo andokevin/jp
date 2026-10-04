@@ -14,29 +14,14 @@
  */
 import { forwardRef, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Path, Svg } from 'react-native-svg';
 import { badge, COLORS, MIN_TAP_TARGET, RADIUS, SPACING, TYPOGRAPHY, listRow } from '@jp/ui';
 import type { ConsequenceLine } from '@jp/identite';
 
-import { IconeCadenas } from '../../../composants/icones.js';
+import { IconeCadenas, IconeCroix } from '../../../composants/icones.js';
+import { Coche } from '../../profil/composants/choix.js';
 import { HAUTEUR_CONTROLE, PALETTE } from '../../../composants/theme.js';
 
 const LIGNE = listRow({ touchable: true });
-
-/** Le ✕ des conséquences. Masqué au lecteur d'écran : la phrase dit déjà « sera perdue ». */
-function IconeCroix({ taille, couleur }: { readonly taille: number; readonly couleur: string }) {
-  return (
-    <Svg width={taille} height={taille} viewBox="0 0 24 24">
-      <Path
-        d="M6 6l12 12M18 6 6 18"
-        stroke={couleur}
-        strokeWidth={2.75}
-        strokeLinecap="round"
-        fill="none"
-      />
-    </Svg>
-  );
-}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // A — pastille, lignes
@@ -265,6 +250,47 @@ export function MessageSous({
   );
 }
 
+/**
+ * La ligne à bascule — F0.9 (design §2). Toute la ligne est la cible (≥ 72 dp) ;
+ * la bascule est dessinée avec les jetons plutôt que le `Switch` natif, dont la
+ * cible fait moins de 48 dp sur Android et dont la piste éteinte d'iOS reste
+ * sous 3:1. L'état se lit par quatre signes : place du bouton, piste pleine ou
+ * vide, coche, graisse du titre. Aucune animation : le bouton change de côté en
+ * une image, sans saccade sur un téléphone d'entrée de gamme.
+ */
+export function LigneBascule({
+  titre,
+  aide,
+  active,
+  surAppui,
+}: {
+  readonly titre: string;
+  readonly aide: string;
+  readonly active: boolean;
+  readonly surAppui: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={surAppui}
+      accessibilityRole="switch"
+      accessibilityState={{ checked: active }}
+      accessibilityLabel={titre}
+      accessibilityHint={aide}
+      style={({ pressed }) => [styles.bascule, pressed && styles.lignePressee]}
+    >
+      <View style={styles.ligneTextes}>
+        <Text style={[styles.ligneTitre, active && styles.gras]}>{titre}</Text>
+        <Text style={styles.ligneAide}>{aide}</Text>
+      </View>
+      <View style={[styles.piste, active ? styles.pisteActive : styles.pisteInactive]}>
+        <View style={[styles.bouton, active ? styles.boutonActif : styles.boutonInactif]}>
+          {active ? <Coche taille={12} couleur={COLORS.text} /> : null}
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
 /** Une puce ronde de 8 dp et sa phrase — les trois points de B. */
 export function Point({ children }: { readonly children: ReactNode }) {
   return (
@@ -342,6 +368,40 @@ const styles = StyleSheet.create({
   message: { ...petit, marginTop: SPACING.s },
   messageDiscret: { color: PALETTE.texteSecondaire },
 
+  bascule: {
+    minHeight: 72,
+    paddingVertical: SPACING.m,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.m,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.border,
+  },
+  gras: { fontWeight: '700' },
+  piste: {
+    flexShrink: 0,
+    width: 52,
+    height: 32,
+    borderRadius: RADIUS.round,
+    padding: 4,
+    justifyContent: 'center',
+  },
+  pisteInactive: {
+    borderWidth: 2,
+    borderColor: COLORS.textSecondary,
+    backgroundColor: COLORS.background,
+  },
+  pisteActive: { backgroundColor: COLORS.text },
+  bouton: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  // Inactif : à gauche. 2 dp de contour pris sur la marge de 4.
+  boutonInactif: { alignSelf: 'flex-start', marginLeft: -2, backgroundColor: COLORS.textSecondary },
+  boutonActif: { alignSelf: 'flex-end', backgroundColor: COLORS.textInverse },
   point: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginTop: SPACING.m },
   puce: {
     width: 8,

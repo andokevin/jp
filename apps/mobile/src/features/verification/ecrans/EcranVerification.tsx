@@ -28,7 +28,6 @@ import type { Language } from '@jp/i18n';
 
 import { BoutonPrincipal, MessageErreur } from '../../../composants/champs.js';
 import { ESPACE, PALETTE } from '../../../composants/theme.js';
-import { ordinaire } from '../../../noyau/stockage.js';
 import { BadgeVerifie } from '../../../design/BadgeVerifie.js';
 import { BlocStatut } from '../composants/blocs.js';
 import { PageVerification, Ressort } from '../composants/cadre.js';
@@ -64,9 +63,6 @@ export function EcranVerification(props: {
     base: props.base,
     language,
     token: props.token,
-    // `ordinaire` et non `secret` : la préférence économie de données n'est pas
-    // un secret — le trousseau est pour le jeton, et pour lui seul.
-    magasin: ordinaire,
   });
   const { state, view } = v;
 

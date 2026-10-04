@@ -1,5 +1,5 @@
 /**
- * Contrat — les réglages du compte (F0.8 : la langue)
+ * Contrat — les réglages du compte (F0.8 : la langue ; F0.9 : l'économie de données)
  *
  * Spec : `docs/specs/F0.8-langue.md` §4. Clés JSON en français, identifiants de
  * schéma en anglais — la convention du dépôt.
@@ -22,4 +22,11 @@ export type LanguageRequest = z.infer<typeof LanguageRequestSchema>;
 export const LanguageResponseSchema = z.object({ langue: z.enum(APP_LANGUAGES) });
 export type LanguageResponse = z.infer<typeof LanguageResponseSchema>;
 
-export const PATHS = { langue: '/moi/langue' } as const;
+/** `PUT /moi/economie-donnees` (F0.9). */
+export const DataSaverRequestSchema = z.object({ actif: z.boolean() }).strict();
+export type DataSaverRequest = z.infer<typeof DataSaverRequestSchema>;
+
+export const DataSaverResponseSchema = z.object({ actif: z.boolean() });
+export type DataSaverResponse = z.infer<typeof DataSaverResponseSchema>;
+
+export const PATHS = { langue: '/moi/langue', economie: '/moi/economie-donnees' } as const;

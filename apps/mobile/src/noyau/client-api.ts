@@ -24,6 +24,8 @@ export interface ReferenceJeton {
 export function creerClientApi(options: {
   readonly base: string;
   readonly langue: Language;
+  /** F0.9 — `X-Data-Saver: 1` sur chaque requête quand le mode est actif. */
+  readonly economieDonnees?: boolean;
   /** Remplacé en place par la rotation : personne n'a à reconstruire le client. */
   readonly jeton: ReferenceJeton;
 }): ClientApi {
@@ -31,6 +33,7 @@ export function creerClientApi(options: {
   return new ClientApi({
     base: options.base,
     langue: options.langue,
+    economieDonnees: options.economieDonnees ?? false,
     libelleAppareil: libelleAppareil(),
     session: () => options.jeton.current,
     rafraichir: creerRafraichissement({

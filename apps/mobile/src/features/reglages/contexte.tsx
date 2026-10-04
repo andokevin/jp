@@ -12,7 +12,6 @@ import { createContext, useCallback, useContext, useRef, type ReactNode } from '
 import { screenLanguage, type ClientApi, type ScreenLanguage, type UseAccount } from '@jp/identite';
 import type { Language } from '@jp/i18n';
 
-import { ordinaire } from '../../noyau/stockage.js';
 import { useCompte } from './hooks/useCompte.js';
 
 export interface ValeurCompte {
@@ -41,7 +40,6 @@ export function FournisseurCompte(props: {
   readonly children: ReactNode;
 }) {
   const language = screenLanguage(props.language);
-  // `ordinaire` et non `secret` : l'économie de données n'est pas un secret.
   // Le jeton est rendu par une fonction STABLE. Les appelants écrivent
   // `token={() => jeton.current}` en ligne — une fonction neuve à chaque rendu ;
   // passée telle quelle, elle reconstruirait le client, donc relancerait le
@@ -50,7 +48,7 @@ export function FournisseurCompte(props: {
   const dernierJeton = useRef(props.token);
   dernierJeton.current = props.token;
   const token = useCallback(() => dernierJeton.current(), []);
-  const compte = useCompte({ base: props.base, language, token, magasin: ordinaire });
+  const compte = useCompte({ base: props.base, language, token });
   // Pas de `useMemo` : `compte` est un objet neuf à chaque rendu du hook (son
   // état a changé, c'est pour ça qu'on rend), le mémoriser ne gagnerait rien.
   return (

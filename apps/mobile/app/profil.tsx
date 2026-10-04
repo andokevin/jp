@@ -18,7 +18,7 @@ import { PALETTE } from '../src/composants/theme.js';
 import { baseApi } from '../src/noyau/config.js';
 import { useLangue } from '../src/noyau/LangueContexte.js';
 import { etatSession } from '../src/noyau/session.js';
-import { ordinaire, secret } from '../src/noyau/stockage.js';
+import { secret } from '../src/noyau/stockage.js';
 
 const BASE = baseApi(process.env);
 
@@ -57,7 +57,7 @@ function ProfilPret({
   readonly jeton: { readonly current: string | null };
 }) {
   const token = useCallback(() => jeton.current, [jeton]);
-  const profil = useProfil({ base: BASE, language: langue, token, magasin: ordinaire });
+  const profil = useProfil({ base: BASE, language: langue, token });
   return (
     <EcranProfil profil={profil} langue={screenLanguage(langue)} surRetour={() => router.back()} />
   );

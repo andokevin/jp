@@ -6,12 +6,12 @@
  * qui est natif : construire le client sur l'URL de base, lire le jeton à
  * chaque requête, brancher l'écoute du réseau de l'appareil.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { ProfileClient, useProfile, type NetworkSubscription } from '@jp/identite';
 import type { Language } from '@jp/i18n';
 
+import { useEconomie } from '../../../noyau/EconomieContexte.js';
 import { ecouterReseau } from '../../../noyau/abonnements.js';
-import { CLES, type MagasinLecture } from '../../../noyau/magasin.js';
 
 export interface OptionsProfil {
   readonly base: string;
@@ -20,21 +20,12 @@ export interface OptionsProfil {
   readonly token: () => string | null;
   readonly fetch?: typeof fetch;
   readonly subscribeNetwork?: NetworkSubscription;
-  readonly magasin?: MagasinLecture;
 }
 
 export function useProfil(options: OptionsProfil) {
-  const [economieDonnees, setEconomieDonnees] = useState(false);
-  useEffect(() => {
-    if (!options.magasin) return undefined;
-    let annule = false;
-    void options.magasin.lire(CLES.economieDonnees).then((valeur) => {
-      if (!annule) setEconomieDonnees(valeur === 'true');
-    });
-    return () => {
-      annule = true;
-    };
-  }, [options.magasin]);
+  // F0.9 — la préférence vient du fournisseur (une seule source) : une
+  // bascule vaut tout de suite, le client est reconstruit avec le nouvel en-tête.
+  const economieDonnees = useEconomie().actif;
 
   const client = useMemo(
     () =>
