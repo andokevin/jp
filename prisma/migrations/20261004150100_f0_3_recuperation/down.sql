@@ -1,6 +1,6 @@
--- Inverse de 20261004100100_f0_3_recuperation/migration.sql.
+-- Inverse de 20261004150100_f0_3_recuperation/migration.sql.
 -- À jouer à la main (psql, propriétaire), puis :
---   DELETE FROM _prisma_migrations WHERE migration_name = '20261004100100_f0_3_recuperation';
+--   DELETE FROM _prisma_migrations WHERE migration_name = '20261004150100_f0_3_recuperation';
 BEGIN;
 DROP TRIGGER "shop_msisdn_gele" ON "shop";
 DROP FUNCTION "shop_msisdn_gele_pendant_recuperation"();
