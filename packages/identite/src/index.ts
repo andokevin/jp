@@ -70,3 +70,7 @@ export * from './language.js';
 /** F0.9 — l'économie de données : réseau lent, bandeau, copie sur le compte. */
 export * from './data-saver-labels.js';
 export * from './data-saver.js';
+
+// F0.10 — consultation en invité
+export * from './guest-labels.js';
+export * from './guest.js';

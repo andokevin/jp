@@ -29,6 +29,10 @@ export interface NativeFlowOptions {
   readonly subscribeNetwork?: NetworkSubscription;
   /** Appelé une fois la session ouverte ET le prénom connu. */
   readonly onSession?: (session: auth.SessionResponse) => void;
+  /** F0.10 — le jeton invité à joindre à la vérification du code. */
+  readonly guestToken?: () => string | null;
+  /** F0.10 — le code est vérifié (avant l'étape prénom). */
+  readonly onCodeVerified?: (session: auth.SessionResponse) => void;
 }
 
 export function useAuthOtp(options: NativeFlowOptions) {
@@ -58,6 +62,8 @@ export function useAuthOtp(options: NativeFlowOptions) {
     // moins par tentative. Le bouton reste, l'utilisatrice valide elle-même.
     autoVerifyOnComplete: !dataSaver,
     ...(options.onSession ? { onSession: options.onSession } : {}),
+    ...(options.guestToken ? { guestToken: options.guestToken } : {}),
+    ...(options.onCodeVerified ? { onCodeVerified: options.onCodeVerified } : {}),
   });
 }
 

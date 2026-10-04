@@ -15,8 +15,10 @@ import helmet from '@fastify/helmet';
 import { HEADERS, auth } from '@jp/contracts';
 import { languageFromHeader } from '@jp/i18n';
 import { avecContexte, type Contexte } from './contexte.js';
-import { ErreurMetier, erreurInterne } from './erreurs.js';
+import { ErreurMetier, erreurInterne, erreurs } from './erreurs.js';
 import { jetonDepuisEnTete, verifierJeton, type Identite } from './auth.js';
+import { accesDe, PUBLIQUE } from './acces.js';
+import { verifierJetonInvite, type Invite } from './invite.js';
 import { Limiteur } from './debit.js';
 import type { PrismaClient } from '../genere/prisma/client.js';
 /**
@@ -32,6 +34,12 @@ declare module 'fastify' {
   interface FastifyRequest {
     contexte: Contexte;
     identite: Identite | null;
+    /** F0.10 — posé seulement sur une route `'invite'` appelée sans compte (D4). */
+    invite: Invite | null;
+  }
+  interface FastifyInstance {
+    /** F0.10 — les routes qui n'exigent pas de compte, `"POST /chemin"`, triées. */
+    routesOuvertes: () => readonly string[];
   }
 }
 
@@ -100,6 +108,8 @@ export async function creerServeur(options: OptionsServeur): Promise<FastifyInst
             redact: {
               paths: [
                 'req.headers.authorization',
+                'req.headers["x-guest-session"]',
+                'req.body.guestToken',
                 'req.headers.cookie',
                 'res.headers["set-cookie"]',
                 'req.body.jetonRafraichissement',
@@ -173,9 +183,50 @@ export async function creerServeur(options: OptionsServeur): Promise<FastifyInst
 
     req.contexte = contexte;
     req.identite = identite;
+    req.invite = null;
     // Le client peut citer cet identifiant dans un signalement.
     reply.header(HEADERS.correlation, contexte.correlation);
+
+    // ── F0.10 (D3) — la liste blanche, APRÈS le contexte ─────────────────
+    //
+    // Après : l'erreur 401 doit sortir dans la langue de la requête, avec sa
+    // corrélation. Deux passages libres, et seulement deux :
+    //   · une URL sans route (`url` indéfinie) — c'est au 404 de répondre ;
+    //     la fermer rendrait 401 sur une faute de frappe, et dirait par
+    //     contraste quelles adresses existent ;
+    //   · la route `OPTIONS *` de `@fastify/cors` — la pré-requête ne porte
+    //     jamais de jeton. Elle SEULE : une route OPTIONS déclarée plus tard
+    //     suivra la liste blanche comme les autres.
+    if (req.routeOptions.url === undefined) return;
+    if (req.method === 'OPTIONS' && req.routeOptions.url === '*') return;
+    const acces = accesDe(req.routeOptions.config);
+    if (acces === 'public' || identite) return;
+    // Un jeton de compte PRÉSENTÉ mais refusé n'est pas une invitation à
+    // passer en invité : la personne connectée dont l'accès a expiré doit
+    // rafraîchir sa session, pas réserver sous une identité d'invité.
+    if (acces === 'invite' && jeton === null) {
+      const jetonInvite = req.headers[HEADERS.guestSession.toLowerCase()];
+      req.invite =
+        typeof jetonInvite === 'string' ? await verifierJetonInvite(options.db, jetonInvite) : null;
+      if (req.invite) return;
+    }
+    throw erreurs.nonAuthentifie();
   });
+
+  // ── F0.10 — le registre des routes ouvertes ───────────────────────────
+  //
+  // Tenu à l'enregistrement, pas recalculé : un test compare cette liste à
+  // la liste attendue, ce qui fait d'une route publique ajoutée une
+  // décision relue plutôt qu'un oubli. HEAD est écarté : Fastify le crée
+  // seul pour chaque GET, avec la même configuration.
+  const ouvertes: string[] = [];
+  app.addHook('onRoute', (route) => {
+    const methodes = Array.isArray(route.method) ? route.method : [route.method];
+    const acces = accesDe(route.config);
+    if (acces === 'compte') return;
+    for (const m of methodes) if (m !== 'HEAD') ouvertes.push(`${m} ${route.url} (${acces})`);
+  });
+  app.decorate('routesOuvertes', () => [...ouvertes].sort());
 
   // ── F0.9 (RE-7) — `Vary`, sur TOUTE réponse, erreurs et 404 compris ──────
   //
@@ -257,7 +308,7 @@ export async function creerServeur(options: OptionsServeur): Promise<FastifyInst
   });
 
   // ── Sonde de vie ─────────────────────────────────────────────────────────
-  app.get('/sante', async () => {
+  app.get('/sante', PUBLIQUE, async () => {
     await options.db.$queryRaw`SELECT 1`;
     return { etat: 'ok' };
   });

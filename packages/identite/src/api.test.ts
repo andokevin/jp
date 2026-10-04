@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import { auth } from '@jp/contracts';
 import { IdentityClient, Offline } from './api.js';
 
 // ── Un faux `fetch`, injecté plutôt que simulé ───────────────────────────────
@@ -145,6 +146,19 @@ describe('F0.1 — le client d’identité', () => {
       language: 'mg',
       firstName: 'Hanta',
     });
+  });
+
+  it('F0.10 — joint le jeton invité sous la clé du contrat, et seulement s’il est donné', async () => {
+    const jeton = 'g'.repeat(43);
+    const { f, appels } = fauxFetch([
+      { statut: 200, body: SESSION_NOUVELLE },
+      { statut: 200, body: SESSION_NOUVELLE },
+    ]);
+    const client = new IdentityClient({ base: '', fetch: f });
+    await client.verifyCode({ email: 'hanta.r@gmail.com', code: '482153', guestToken: jeton });
+    await client.verifyCode({ email: 'hanta.r@gmail.com', code: '482153' });
+    expect(auth.verifyOtpSchema.parse(appels[0]?.body)).toMatchObject({ guestToken: jeton });
+    expect(appels[1]?.body).not.toHaveProperty('guestToken');
   });
 
   it('pose le prénom avec le JETON, pas avec le code déjà consommé', async () => {

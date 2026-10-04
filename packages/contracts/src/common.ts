@@ -26,6 +26,8 @@ export const HEADERS = {
   dataSaver: 'X-Data-Saver',
   /** Le libellé que l'appareil se donne — non fiable, borné à 64 caractères (RG-6). */
   deviceLabel: 'X-Device-Label',
+  /** F0.10 — le jeton d'une session invitée, lu seulement par les routes `'invite'` (D4). */
+  guestSession: 'X-Guest-Session',
 } as const;
 
 export const languageSchema = z.enum(LANGUAGES);

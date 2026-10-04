@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { guestToken } from './guest.js';
 
 import { languageSchema } from './common.js';
 
@@ -170,12 +171,16 @@ export const verifyOtpSchema = z.object({
   password: password.optional(),
   // Préférences acheteur (stockées dans profil_acheteur)
   clothingPreferences: clothingPreferences.optional(),
+  // F0.10 (RI-4) — la session invitée à reprendre. Facultatif : un compte
+  // qui n'a rien réservé en invité n'envoie rien.
+  guestToken: guestToken.optional(),
 });
 export type VerifyOtpSchema = z.infer<typeof verifyOtpSchema>;
 
 export const emailLoginSchema = z.object({
   email,
   password: password,
+  guestToken: guestToken.optional(),
 });
 export type EmailLoginSchema = z.infer<typeof emailLoginSchema>;
 
@@ -217,6 +222,12 @@ export const SessionResponseSchema = z.object({
   jetonRafraichissement: refreshToken.optional(),
   rafraichissementExpireLe: z.number().optional(),
   sessionId: z.string().uuid().optional(),
+  /**
+   * F0.10 (RI-4) — combien de réservations de la session invitée sont passées
+   * au compte. Absent quand aucun `guestToken` n'a été envoyé ; `0` quand le
+   * jeton était inconnu, expiré ou déjà repris (RI-5).
+   */
+  guestReservationsAttached: z.number().int().nonnegative().optional(),
 
   user: z.object({
     id: z.string(),
