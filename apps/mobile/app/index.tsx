@@ -29,6 +29,7 @@ import {
   EMAIL_CHANGE_LABELS,
   DATA_SAVER_LABELS,
   GUEST_LABELS,
+  PHONE_LABELS,
   guestTokenToAttach,
   LANGUAGE_LABELS,
   PROFILE_LABELS,
@@ -397,8 +398,10 @@ function AccueilProvisoire({
           <LienCompte langue={langue} />
           <LienLangue langue={langue} />
           <LienEconomie langue={langue} />
+          <LienBoutique langue={langue} />
           <LienBlocages langue={langue} />
           <LienChangementEmail langue={langue} />
+          <LienTelephone langue={langue} />
           <Pressable onPress={surAppareils} accessibilityRole="button" style={styles.jalonBouton}>
             <Text style={styles.jalonBoutonTexte}>Appareils connectés</Text>
           </Pressable>
@@ -467,6 +470,21 @@ function LienEconomie({ langue }: { readonly langue: Language }) {
   );
 }
 
+/** L'entrée vers la pile « /boutique » (F1.1) : « Vendre sur JP », en attendant les onglets. */
+function LienBoutique({ langue }: { readonly langue: Language }) {
+  return (
+    <Pressable
+      onPress={() => router.push('/boutique')}
+      accessibilityRole="link"
+      style={styles.lienCompte}
+    >
+      <Text style={styles.lienCompteTexte}>
+        {screenLanguage(langue) === 'mg' ? 'Hivarotra amin’ny JP' : 'Vendre sur JP'}
+      </Text>
+    </Pressable>
+  );
+}
+
 /** L'entrée vers « Personnes bloquées » (F0.12), en attendant l'écran Réglages. */
 function LienBlocages({ langue }: { readonly langue: Language }) {
   return (
@@ -491,6 +509,19 @@ function LienChangementEmail({ langue }: { readonly langue: Language }) {
       <Text style={styles.lienCompteTexte}>
         {EMAIL_CHANGE_LABELS[screenLanguage(langue)].entry}
       </Text>
+    </Pressable>
+  );
+}
+
+/** L'entrée vers « Mon téléphone » (F0.16), en attendant la commande (F3.3). */
+function LienTelephone({ langue }: { readonly langue: Language }) {
+  return (
+    <Pressable
+      onPress={() => router.push('/telephone')}
+      accessibilityRole="link"
+      style={styles.lienCompte}
+    >
+      <Text style={styles.lienCompteTexte}>{PHONE_LABELS[screenLanguage(langue)].entry}</Text>
     </Pressable>
   );
 }

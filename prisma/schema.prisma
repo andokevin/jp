@@ -856,6 +856,8 @@ model Shop {
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   articles         Article[]
+  /// F1.1 — les photos envoyées, rattachées ou pas encore.
+  photos           ArticlePhoto[]
   extraits         ShopSnippet[]
   membres          TeamMember[]
   directs          LiveStream[]
@@ -1240,6 +1242,8 @@ model Article {
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   variantes      Variant[]
+  /// F1.1 — 1 à 8 photos, dans l'ordre (`article_photo.position`).
+  photos         ArticlePhoto[]
   questions      ArticleQuestion[]
   directs        LiveStreamArticle[]
   contenus       ContentArticle[]
@@ -1250,6 +1254,8 @@ model Article {
   piecesDressing WardrobeItem[]
   aLecranDans    LiveStream[]        @relation("article_a_lecran")
 
+  /// F1.1 (D3) — la cible de la clé étrangère composée de `article_photo`.
+  @@unique([id, shopId], map: "article_id_shop_id_key")
   @@index([shopId, status])
   @@index([expiryDate])
   @@index([universeKey, status])
@@ -1291,6 +1297,33 @@ model Variant {
 
   @@unique([articleId, taille, couleur])
   @@map("variant")
+}
+
+/// F1.1 (D3) — une photo d'article, réduite en trois tailles (RA-5).
+///
+/// Elle arrive AVANT son article (D2) : d'abord à la boutique seule, puis
+/// rattachée par la création. La clé étrangère vers l'article est COMPOSÉE
+/// `(article_id, shop_id)` : la base refuse la photo d'une boutique sur
+/// l'article d'une autre.
+model ArticlePhoto {
+  id String @id @default(uuid(7)) @db.Uuid
+
+  shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  shopId String @map("shop_id") @db.Uuid
+
+  article   Article? @relation(fields: [articleId, shopId], references: [id, shopId], onDelete: Restrict, map: "article_photo_article_shop_fkey")
+  articleId String?  @map("article_id") @db.Uuid
+
+  /// 0 à 7, l'ordre de la fiche. `NULL` tant que non rattachée (`CHECK`).
+  position Int? @db.SmallInt
+
+  /// Le préfixe des trois fichiers dans le stockage — jamais une URL (D4).
+  storageKey String @map("storage_key")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([articleId, position], map: "article_photo_article_position_key")
+  @@map("article_photo")
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -1731,7 +1764,9 @@ model StockMovement {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@index([variantId, createdAt])
-  @@map("mouvement_stock")
+  /// F1.1 — la table est renommée depuis l'étape 2c ; le modèle visait encore
+  /// `mouvement_stock`. En ajout seul pour `jp_app` (D6).
+  @@map("stock_movement")
 }
 
 /// Les questions publiques sous une fiche. Publiques et non privées : la

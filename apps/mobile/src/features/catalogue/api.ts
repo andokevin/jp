@@ -1,0 +1,128 @@
+/**
+ * Le client du catalogue côté boutique — F1.1
+ *
+ * Même forme que les clients de `@jp/identite` (langue, jeton lu à chaque
+ * appel, `Offline` distingué d'un refus), avec deux différences :
+ *
+ * - la clé d'idempotence est **fournie par l'appelant** : un envoi rejoué
+ *   après une coupure garde la sienne (RB10, `useEnvoiUnique`) ;
+ * - une photo part en **corps binaire**, pas en JSON.
+ */
+import { article, HEADERS, type ApiError, type Page } from '@jp/contracts';
+import { DEFAULT_LANGUAGE, type Language } from '@jp/i18n';
+import { ApiRequestFailed, Offline } from '@jp/identite';
+
+export interface OptionsCatalogue {
+  readonly base: string;
+  readonly language: Language;
+  readonly token: () => string | null;
+  readonly fetch?: typeof fetch;
+  readonly nouvelleCle?: () => string;
+}
+
+type Corps = { readonly json: unknown } | { readonly binaire: Blob; readonly type: string };
+
+export class ClientCatalogue {
+  private readonly f: typeof fetch;
+  private readonly nouvelleCle: () => string;
+
+  constructor(private readonly options: OptionsCatalogue) {
+    this.f = options.fetch ?? globalThis.fetch.bind(globalThis);
+    this.nouvelleCle = options.nouvelleCle ?? (() => crypto.randomUUID());
+  }
+
+  /** Un appel : la clé est celle donnée, ou une neuve pour toute écriture. */
+  private async appeler(
+    methode: string,
+    chemin: string,
+    corps?: Corps,
+    cle?: string,
+  ): Promise<unknown> {
+    const entetes: Record<string, string> = {
+      [HEADERS.language]: this.options.language ?? DEFAULT_LANGUAGE,
+    };
+    const jeton = this.options.token();
+    if (jeton) entetes['Authorization'] = `Bearer ${jeton}`;
+    if (methode !== 'GET') entetes[HEADERS.idempotency] = cle ?? this.nouvelleCle();
+    let body: string | Blob | undefined;
+    if (corps && 'json' in corps) {
+      entetes['Content-Type'] = 'application/json';
+      body = JSON.stringify(corps.json);
+    } else if (corps) {
+      entetes['Content-Type'] = corps.type;
+      body = corps.binaire;
+    }
+    let reponse: Response;
+    try {
+      reponse = await this.f(`${this.options.base}${chemin}`, {
+        method: methode,
+        headers: entetes,
+        ...(body !== undefined ? { body } : {}),
+      });
+    } catch {
+      throw new Offline('pas de connexion');
+    }
+    const lu: unknown = await reponse.json().catch(() => null);
+    if (!reponse.ok) {
+      const enveloppe = lu !== null && typeof lu === 'object' ? (lu as Partial<ApiError>) : null;
+      throw new ApiRequestFailed(reponse.status, enveloppe);
+    }
+    return lu;
+  }
+
+  /** La boutique du compte, ou `null` (404 : pas encore ouverte). */
+  async boutique(): Promise<article.ShopOwn | null> {
+    try {
+      return article.ShopOwnSchema.parse(await this.appeler('GET', article.PATHS.boutique));
+    } catch (e) {
+      if (e instanceof ApiRequestFailed && e.status === 404) return null;
+      throw e;
+    }
+  }
+
+  async ouvrirBoutique(nom: string, cle?: string): Promise<article.ShopOwn> {
+    return article.ShopOwnSchema.parse(
+      await this.appeler('POST', article.PATHS.boutique, { json: { name: nom } }, cle),
+    );
+  }
+
+  /** D2 — une photo, sous la clé de son premier essai. */
+  async televerserPhoto(octets: Blob, type: string, cle: string): Promise<article.PhotoUploaded> {
+    return article.PhotoUploadedSchema.parse(
+      await this.appeler('POST', article.PATHS.photos, { binaire: octets, type }, cle),
+    );
+  }
+
+  async creer(saisie: article.ArticleCreate, cle?: string): Promise<article.ArticleOwn> {
+    return article.ArticleOwnSchema.parse(
+      await this.appeler('POST', article.PATHS.articles, { json: saisie }, cle),
+    );
+  }
+
+  async creerExpress(saisie: article.ArticleExpress, cle?: string): Promise<article.ArticleOwn> {
+    return article.ArticleOwnSchema.parse(
+      await this.appeler('POST', article.PATHS.express, { json: saisie }, cle),
+    );
+  }
+
+  async lister(curseur?: string): Promise<Page<article.ArticleListItem>> {
+    const suite = curseur ? `?curseur=${encodeURIComponent(curseur)}` : '';
+    return article.ArticleListSchema.parse(
+      await this.appeler('GET', `${article.PATHS.articles}${suite}`),
+    );
+  }
+
+  async lire(id: string): Promise<article.ArticleOwn> {
+    return article.ArticleOwnSchema.parse(await this.appeler('GET', article.articlePath(id)));
+  }
+
+  async modifier(
+    id: string,
+    patch: article.ArticlePatch,
+    cle?: string,
+  ): Promise<article.ArticleOwn> {
+    return article.ArticleOwnSchema.parse(
+      await this.appeler('PATCH', article.articlePath(id), { json: patch }, cle),
+    );
+  }
+}

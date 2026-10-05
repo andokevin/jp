@@ -5,7 +5,31 @@
  * Jamais de message générique : « code invalide » sans motif est un défaut,
  * pas une simplification.
  */
+import { ErreurMetier } from '../../plateforme/erreurs.js';
 
-export const ERREURS = {} as const satisfies Record<string, string>;
+export const ERREURS = {
+  // ── Boutique (F1.1, RA-1) ────────────────────────────────────────────────
+
+  /** Une route `/boutique/*` appelée par un compte sans boutique. */
+  BOUTIQUE_ABSENTE: () => new ErreurMetier('BOUTIQUE_ABSENTE', 403, 'error.shop_absent'),
+
+  /** DP-02 — un compte qui a déjà acheté est un compte acheteur, pour toujours. */
+  COMPTE_ACHETEUR: () => new ErreurMetier('COMPTE_ACHETEUR', 409, 'error.buyer_account'),
+
+  // ── Article (F1.1) ───────────────────────────────────────────────────────
+
+  /** R-Y1 — un univers fermé ne reçoit pas d'article. */
+  UNIVERS_FERME: () => new ErreurMetier('UNIVERS_FERME', 409, 'error.universe_closed'),
+
+  /** RA-5 — un corps qui n'est pas une image lisible. */
+  PHOTO_INVALIDE: () => new ErreurMetier('PHOTO_INVALIDE', 400, 'error.photo_invalid'),
+
+  /**
+   * D3 — une photo inconnue, d'une autre boutique ou déjà rattachée à un autre
+   * article : la même réponse pour les trois, qui ne dit rien des photos des
+   * autres.
+   */
+  PHOTO_INDISPONIBLE: () => new ErreurMetier('PHOTO_INDISPONIBLE', 409, 'error.photo_unavailable'),
+} as const;
 
 export type CodeErreur = keyof typeof ERREURS;

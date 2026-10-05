@@ -53,6 +53,10 @@ const EN = {
   'recovery.rejected':
     'The information you gave does not match the history of this account closely enough.',
   'error.invalid_credentials': 'Email or password is incorrect.',
+  // F0.16 — téléphone.
+  'error.phone_absent': 'Enter your phone number first.',
+  'error.sms_unavailable': 'The SMS could not be sent. You can continue without it.',
+  'sms.phone_code': 'JP: your code is {code}. It expires in {minutes} min.',
   // F0.15 — changement d'adresse email.
   'notification.email_change.title': 'Your JP email address was changed',
   'notification.email_change.body':
@@ -82,6 +86,13 @@ const EN = {
   'compte.suppression_bloquee': 'Your account cannot be deleted yet. See what to settle first.',
   'compte.suppression_absente': 'There is no deletion to cancel.',
   'compte.suspendu': 'Your account was suspended by JP: you cannot change it yourself.',
+  // ── Catalogue (F1.1) ─────────────────────────────────────────────────────
+  'error.shop_absent': 'Open your shop on JP first.',
+  'error.buyer_account': 'This account buys on JP. A shop needs its own account.',
+  'error.universe_closed': 'This universe is not open yet.',
+  'error.photo_invalid': 'This photo cannot be read. Choose another one.',
+  'error.photo_unavailable': 'A photo is missing. Send it again.',
+  'catalogue.provisional_name': 'Item of {date}',
 } as const;
 
 type Messages = Record<keyof typeof EN, string>;
@@ -122,6 +133,9 @@ const FR: Messages = {
   'recovery.rejected':
     'Les informations fournies ne correspondent pas assez à l’historique de ce compte.',
   'error.invalid_credentials': 'E-mail ou mot de passe incorrect.',
+  'error.phone_absent': 'Saisissez d’abord votre numéro.',
+  'error.sms_unavailable': 'Le SMS n’a pas pu partir. Vous pouvez continuer sans.',
+  'sms.phone_code': 'JP : votre code est {code}. Il expire dans {minutes} min.',
   'error.email_change_absent': 'Cette demande n’est plus valable. Recommencez.',
   'notification.email_change.title': 'L’adresse de votre compte JP a changé',
   'notification.email_change.body':
@@ -151,6 +165,12 @@ const FR: Messages = {
     'Suppression impossible pour l’instant. Voyez ce qu’il reste à régler.',
   'compte.suppression_absente': 'Il n’y a aucune suppression à annuler.',
   'compte.suspendu': 'Votre compte est suspendu par JP : vous ne pouvez pas le modifier.',
+  'error.shop_absent': 'Ouvrez d’abord votre boutique.',
+  'error.buyer_account': 'Ce compte achète sur JP. Une boutique a son propre compte.',
+  'error.universe_closed': 'Cet univers n’est pas encore ouvert.',
+  'error.photo_invalid': 'Photo illisible. Choisissez-en une autre.',
+  'error.photo_unavailable': 'Une photo manque. Renvoyez-la.',
+  'catalogue.provisional_name': 'Article du {date}',
 };
 
 /**
@@ -195,6 +215,9 @@ const MG: Messages = {
   'error.email_already_used': 'Efa ampiasaina io adiresy mailaka io.',
   'recovery.rejected': 'Tsy mifanaraka tsara amin’ny tantaran’ity kaonty ity ny zavatra nomenao.',
   'error.invalid_credentials': 'Diso ny mailaka na ny tenimiafina.',
+  'error.phone_absent': 'Ampidiro aloha ny laharanao.',
+  'error.sms_unavailable': 'Tsy lasa ny SMS. Afaka manohy ianao.',
+  'sms.phone_code': 'JP : {code} no kaodinao. Lany afaka {minutes} min.',
   'error.email_change_absent': 'Tsy manan-kery intsony ity fangatahana ity. Avereno.',
   'notification.email_change.title': 'Niova ny adiresin’ny kaonty JP-nao',
   'notification.email_change.body':
@@ -222,6 +245,12 @@ const MG: Messages = {
     'Tsy azo fafana aloha ny kaontinao. Jereo izay mbola tokony havaha.',
   'compte.suppression_absente': 'Tsy misy famafana hofoanana.',
   'compte.suspendu': 'Nampiatoin’ny JP ny kaontinao : tsy azonao ovaina irery.',
+  'error.shop_absent': 'Sokafy aloha ny fivarotanao.',
+  'error.buyer_account': 'Mividy amin’ny JP ity kaonty ity. Mila kaonty manokana ny fivarotana.',
+  'error.universe_closed': 'Mbola tsy misokatra ity sehatra ity.',
+  'error.photo_invalid': 'Tsy voavaky ny sary. Misafidiana hafa.',
+  'error.photo_unavailable': 'Misy sary tsy tonga. Alefaso indray.',
+  'catalogue.provisional_name': 'Entana tamin’ny {date}',
 };
 
 export const CATALOGS: Record<Language, Messages> = { en: EN, fr: FR, mg: MG };

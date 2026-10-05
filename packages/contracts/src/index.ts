@@ -44,3 +44,5 @@ export * as guest from './guest.js';
 export * as block from './block.js';
 export * as recovery from './recovery.js';
 export * as emailChange from './email-change.js';
+export * as phone from './phone.js';
+export * as article from './article.js';

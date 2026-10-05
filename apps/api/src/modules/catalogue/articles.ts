@@ -1,0 +1,324 @@
+/**
+ * Les articles d'une boutique — F1.1 (RA-2 à RA-7, D2, D3, D5)
+ *
+ * Un article naît en BROUILLON, avec une variante `taille_unique` et le
+ * mouvement d'entrée de sa quantité (stock). Ses photos, téléversées avant,
+ * lui sont rattachées dans l'ordre reçu.
+ */
+import { article as contrat, decodeCursor, type Page } from '@jp/contracts';
+import { translate, type Language } from '@jp/i18n';
+import type { Prisma, PrismaClient } from '../../genere/prisma/client.js';
+import { erreurs } from '../../plateforme/erreurs.js';
+import { enPage } from '../../plateforme/pagination.js';
+import type { Stockage } from '../../plateforme/stockage.js';
+import { service as stock } from '../stock/index.js';
+import { ERREURS } from './erreurs.js';
+import { urlsPhoto } from './photos.js';
+import { estUuid } from './uuid.js';
+
+/** Ce que la fiche lit en base — une seule forme, pour `lire` et `lister`. */
+const SELECTION = {
+  id: true,
+  universeKey: true,
+  name: true,
+  description: true,
+  priceAriary: true,
+  status: true,
+  categoryId: true,
+  brand: true,
+  material: true,
+  createdAt: true,
+  photos: { select: { id: true, storageKey: true }, orderBy: { position: 'asc' } },
+  variantes: {
+    select: { id: true, taille: true, couleur: true, stockQuantity: true, reservedQuantity: true },
+    orderBy: { createdAt: 'asc' },
+  },
+} as const satisfies Prisma.ArticleSelect;
+
+type Ligne = Prisma.ArticleGetPayload<{ select: typeof SELECTION }>;
+
+/** R-A3 — épuisé : aucune variante n'a de disponible (stock moins réservé). */
+function epuiseDe(l: Pick<Ligne, 'variantes'>): boolean {
+  return l.variantes.every((v) => v.stockQuantity - v.reservedQuantity <= 0);
+}
+
+/** RA-2 — la règle partagée avec l'écran. */
+function manqueDe(l: Ligne): contrat.MissingField[] {
+  return contrat.missingToPublish({
+    photoCount: l.photos.length,
+    name: l.name,
+    priceAriary: l.priceAriary,
+    categoryId: l.categoryId,
+  });
+}
+
+function versFiche(stockage: Stockage, l: Ligne): contrat.ArticleOwn {
+  return {
+    id: l.id,
+    universeKey: l.universeKey,
+    name: l.name,
+    description: l.description,
+    priceAriary: l.priceAriary,
+    status: l.status,
+    categoryId: l.categoryId,
+    brand: l.brand,
+    material: l.material,
+    photos: l.photos.map((p) => ({ id: p.id, urls: urlsPhoto(stockage, p.storageKey) })),
+    variants: l.variantes.map((v) => ({
+      id: v.id,
+      size: v.taille,
+      color: v.couleur,
+      stock: v.stockQuantity,
+      reserved: v.reservedQuantity,
+    })),
+    soldOut: epuiseDe(l),
+    missingToPublish: manqueDe(l),
+    createdAt: l.createdAt.toISOString(),
+  };
+}
+
+/** C1 — la vignette « liste » de la première photo, jamais le détail. */
+function versLigneListe(stockage: Stockage, l: Ligne): contrat.ArticleListItem {
+  const premiere = l.photos[0];
+  return {
+    id: l.id,
+    name: l.name,
+    priceAriary: l.priceAriary,
+    status: l.status,
+    photo: premiere ? urlsPhoto(stockage, premiere.storageKey).list : null,
+    stock: l.variantes.reduce((total, v) => total + v.stockQuantity, 0),
+    soldOut: epuiseDe(l),
+    missingToPublish: manqueDe(l),
+  };
+}
+
+/** R-Y1 — un univers fermé ne reçoit pas d'article. Lu en base : il s'ouvre sans déploiement. */
+async function exigerUniversOuvert(db: Prisma.TransactionClient, cle: string) {
+  const u = await db.universe.findUnique({ where: { key: cle }, select: { isOpen: true } });
+  if (!u?.isOpen) throw ERREURS.UNIVERS_FERME();
+}
+
+/** Une catégorie inconnue est une faute de la requête, pas une erreur de clé étrangère (500). */
+async function exigerCategorie(db: Prisma.TransactionClient, id: string | null | undefined) {
+  if (!id) return;
+  const c = await db.category.findUnique({ where: { id }, select: { id: true } });
+  if (!c) throw erreurs.requeteInvalide({ categoryId: 'inconnue' });
+}
+
+/**
+ * D3 — verrouille les photos citées, dans l'ordre de leurs identifiants (deux
+ * créations concurrentes ne s'interbloquent pas). Chacune doit appartenir à
+ * la boutique et être libre — ou déjà rattachée à `articleId`, pour une
+ * modification. Sinon 409 `PHOTO_INDISPONIBLE`, la même réponse pour une
+ * photo inconnue, d'une autre boutique ou rattachée ailleurs.
+ */
+async function verrouillerPhotos(
+  tx: Prisma.TransactionClient,
+  shopId: string,
+  ids: readonly string[],
+  articleId: string | null,
+) {
+  const tries = [...ids].sort();
+  const lignes = await tx.$queryRaw<{ id: string; article_id: string | null }[]>`
+    SELECT id, article_id FROM article_photo
+     WHERE id = ANY(${tries}::uuid[]) AND shop_id = ${shopId}::uuid
+     ORDER BY id
+     FOR UPDATE`;
+  const libres = lignes.filter((l) => l.article_id === null || l.article_id === articleId);
+  if (libres.length !== ids.length) throw ERREURS.PHOTO_INDISPONIBLE();
+}
+
+/**
+ * RA-5 — pose les photos de `articleId` dans l'ordre reçu. Celles qui ne sont
+ * plus citées sont DÉTACHÉES, pas effacées : la boutique peut les reprendre.
+ * L'unicité des positions est différée (migration F1.1) : l'échange de deux
+ * photos passe dans la transaction.
+ */
+async function poserPhotos(
+  tx: Prisma.TransactionClient,
+  articleId: string,
+  ids: readonly string[],
+) {
+  await tx.articlePhoto.updateMany({
+    where: { articleId, id: { notIn: [...ids] } },
+    data: { articleId: null, position: null },
+  });
+  for (const [position, id] of ids.entries()) {
+    await tx.articlePhoto.update({ where: { id }, data: { articleId, position } });
+  }
+}
+
+/** La ligne d'un article de `shopId`, ou 404 — un article d'une autre boutique n'existe pas. */
+async function lireLigne(db: Prisma.TransactionClient, shopId: string, articleId: string) {
+  const l = await db.article.findFirst({
+    where: { id: articleId, shopId, deletedAt: null },
+    select: SELECTION,
+  });
+  if (!l) throw erreurs.introuvable();
+  return l;
+}
+
+/**
+ * RA-4 — le nom provisoire d'un article express : « Article du 5 oct.
+ * 14:32 », à l'heure de Madagascar. Vrai et daté : la boutique le retrouve
+ * dans sa liste après le direct.
+ */
+export function nomProvisoire(maintenant: Date, langue: Language): string {
+  const locale = langue === 'en' ? 'en-GB' : 'fr-FR';
+  const options = { timeZone: 'Indian/Antananarivo' } as const;
+  // Le jour et l'heure formatés séparément puis joints par une espace : le
+  // format combiné d'`Intl` change de ponctuation d'une version d'ICU à
+  // l'autre (« 5 oct., 14:32 »), et ce nom reste dans la fiche.
+  const jour = new Intl.DateTimeFormat(locale, { ...options, day: 'numeric', month: 'short' });
+  const heure = new Intl.DateTimeFormat(locale, { ...options, hour: '2-digit', minute: '2-digit' });
+  const date = `${jour.format(maintenant)} ${heure.format(maintenant)}`;
+  return translate('catalogue.provisional_name', langue, { date }).slice(0, contrat.NAME_MAX);
+}
+
+/** Taille d'une page de « Mes articles ». */
+const TAILLE_PAGE = 20;
+
+/** La saisie commune à la création complète et express. */
+interface Creation {
+  readonly universeKey: string;
+  readonly name: string;
+  readonly priceAriary: number;
+  readonly photoIds: readonly string[];
+  readonly quantity: number;
+  readonly description?: string | undefined;
+  readonly categoryId?: string | undefined;
+  readonly brand?: string | undefined;
+  readonly material?: string | undefined;
+}
+
+export const articles = {
+  /**
+   * RA-2, RA-4 — dans une transaction : univers ouvert → photos verrouillées →
+   * article en brouillon → photos posées dans l'ordre → variante
+   * `taille_unique` → entrée en stock (RA-7).
+   */
+  async creer(
+    db: PrismaClient,
+    stockage: Stockage,
+    shopId: string,
+    auteurId: string,
+    saisie: Creation,
+  ): Promise<contrat.ArticleOwn> {
+    const ligne = await db.$transaction(async (tx) => {
+      await exigerUniversOuvert(tx, saisie.universeKey);
+      await exigerCategorie(tx, saisie.categoryId);
+      await verrouillerPhotos(tx, shopId, saisie.photoIds, null);
+      const a = await tx.article.create({
+        data: {
+          shopId,
+          universeKey: saisie.universeKey,
+          name: saisie.name,
+          description: saisie.description ?? null,
+          priceAriary: saisie.priceAriary,
+          categoryId: saisie.categoryId ?? null,
+          brand: saisie.brand ?? null,
+          material: saisie.material ?? null,
+        },
+        select: { id: true },
+      });
+      await poserPhotos(tx, a.id, saisie.photoIds);
+      const v = await tx.variant.create({ data: { articleId: a.id }, select: { id: true } });
+      await stock.entree(tx, v.id, saisie.quantity, auteurId, `article:${a.id}`);
+      return lireLigne(tx, shopId, a.id);
+    });
+    return versFiche(stockage, ligne);
+  },
+
+  /** RA-4 — trois champs ; le nom est provisoire, le reste se complète après le direct. */
+  async creerExpress(
+    db: PrismaClient,
+    stockage: Stockage,
+    shopId: string,
+    auteurId: string,
+    saisie: contrat.ArticleExpress,
+    langue: Language,
+    maintenant: Date = new Date(),
+  ): Promise<contrat.ArticleOwn> {
+    return articles.creer(db, stockage, shopId, auteurId, {
+      universeKey: saisie.universeKey,
+      name: nomProvisoire(maintenant, langue),
+      priceAriary: saisie.priceAriary,
+      photoIds: [saisie.photoId],
+      quantity: saisie.quantity,
+    });
+  },
+
+  async lire(
+    db: PrismaClient,
+    stockage: Stockage,
+    shopId: string,
+    articleId: string,
+  ): Promise<contrat.ArticleOwn> {
+    if (!estUuid(articleId)) throw erreurs.introuvable();
+    return versFiche(stockage, await lireLigne(db, shopId, articleId));
+  },
+
+  /**
+   * « Mes articles », du plus récent au plus ancien. Le curseur porte le
+   * dernier identifiant vu : les identifiants (UUID v7) suivent l'ordre de
+   * création. Un curseur illisible rend la première page.
+   */
+  async lister(
+    db: PrismaClient,
+    stockage: Stockage,
+    shopId: string,
+    curseur: string | undefined,
+  ): Promise<Page<contrat.ArticleListItem>> {
+    const position = curseur ? decodeCursor(curseur) : null;
+    const apres =
+      position && typeof position['i'] === 'string' && estUuid(position['i'])
+        ? position['i']
+        : null;
+    const lot = await db.article.findMany({
+      where: { shopId, deletedAt: null, ...(apres ? { id: { lt: apres } } : {}) },
+      orderBy: { id: 'desc' },
+      take: TAILLE_PAGE + 1,
+      select: SELECTION,
+    });
+    const page = enPage(lot, TAILLE_PAGE, (l) => ({ i: l.id }));
+    return {
+      elements: page.elements.map((l) => versLigneListe(stockage, l)),
+      curseurSuivant: page.curseurSuivant,
+    };
+  },
+
+  /** Modifie un article de `shopId` ; `null` efface un facultatif. Les photos sont reposées dans l'ordre reçu. */
+  async modifier(
+    db: PrismaClient,
+    stockage: Stockage,
+    shopId: string,
+    articleId: string,
+    patch: contrat.ArticlePatch,
+  ): Promise<contrat.ArticleOwn> {
+    if (!estUuid(articleId)) throw erreurs.introuvable();
+    const ligne = await db.$transaction(async (tx) => {
+      const trouve = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM article
+         WHERE id = ${articleId}::uuid AND shop_id = ${shopId}::uuid AND deleted_at IS NULL
+         FOR UPDATE`;
+      if (!trouve[0]) throw erreurs.introuvable();
+      if (patch.categoryId) await exigerCategorie(tx, patch.categoryId);
+      if (patch.photoIds) {
+        await verrouillerPhotos(tx, shopId, patch.photoIds, articleId);
+        await poserPhotos(tx, articleId, patch.photoIds);
+      }
+      const data: Prisma.ArticleUncheckedUpdateInput = {};
+      if (patch.name !== undefined) data.name = patch.name;
+      if (patch.priceAriary !== undefined) data.priceAriary = patch.priceAriary;
+      if (patch.description !== undefined) data.description = patch.description;
+      if (patch.categoryId !== undefined) data.categoryId = patch.categoryId;
+      if (patch.brand !== undefined) data.brand = patch.brand;
+      if (patch.material !== undefined) data.material = patch.material;
+      if (Object.keys(data).length > 0) {
+        await tx.article.update({ where: { id: articleId }, data });
+      }
+      return lireLigne(tx, shopId, articleId);
+    });
+    return versFiche(stockage, ligne);
+  },
+};

@@ -22,6 +22,7 @@ import { describe, expect, it } from 'vitest';
 import { LANGUAGES, variablesOf, type MessageKey } from '@jp/i18n';
 
 import { ERREURS } from '../src/modules/identite/erreurs.js';
+import { ERREURS as CATALOGUE } from '../src/modules/catalogue/erreurs.js';
 import { erreurs, ErreurMetier } from '../src/plateforme/erreurs.js';
 
 /** Toutes les erreurs du dépôt, construites avec des arguments plausibles. */
@@ -32,6 +33,8 @@ const TOUTES: readonly (readonly [string, ErreurMetier])[] = [
   ['OTP_DEBIT_DEPASSE', ERREURS.OTP_DEBIT_DEPASSE('60s')],
   ['EMAIL_DEJA_UTILISE', ERREURS.EMAIL_DEJA_UTILISE()],
   ['IDENTIFIANTS_INCORRECTS', ERREURS.IDENTIFIANTS_INCORRECTS()],
+  ['TELEPHONE_ABSENT', ERREURS.TELEPHONE_ABSENT()],
+  ['SMS_INDISPONIBLE', ERREURS.SMS_INDISPONIBLE()],
   ['CHANGEMENT_ABSENT', ERREURS.CHANGEMENT_ABSENT()],
   ['EMAIL_INDISPONIBLE', ERREURS.EMAIL_INDISPONIBLE()],
   ['CONTESTATION_INVALIDE', ERREURS.CONTESTATION_INVALIDE()],
@@ -39,6 +42,12 @@ const TOUTES: readonly (readonly [string, ErreurMetier])[] = [
   ['EMAIL_NON_VERIFIE', ERREURS.EMAIL_NON_VERIFIE()],
   ['REJEU_DETECTE', ERREURS.REJEU_DETECTE()],
   ['REVERIFICATION_REQUISE', ERREURS.REVERIFICATION_REQUISE()],
+  // F1.1 — le catalogue.
+  ['BOUTIQUE_ABSENTE', CATALOGUE.BOUTIQUE_ABSENTE()],
+  ['COMPTE_ACHETEUR', CATALOGUE.COMPTE_ACHETEUR()],
+  ['UNIVERS_FERME', CATALOGUE.UNIVERS_FERME()],
+  ['PHOTO_INVALIDE', CATALOGUE.PHOTO_INVALIDE()],
+  ['PHOTO_INDISPONIBLE', CATALOGUE.PHOTO_INDISPONIBLE()],
   ['REQUETE_INVALIDE', erreurs.requeteInvalide()],
   ['NON_AUTHENTIFIE', erreurs.nonAuthentifie()],
   ['NON_AUTORISE', erreurs.nonAutorise()],

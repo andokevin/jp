@@ -345,6 +345,7 @@ passer par une revue.
 | **`variante`** | La déclinaison taille × couleur, **et le stock** |
 | **`reservation`** | **La table la plus sensible du schéma.** Elle porte `RB1` |
 | **`mouvement_stock`** | Le journal de toute variation de stock |
+| `article_photo` | Les photos d'un article, réduites en trois tailles *(F1.1)* |
 | `categorie` | L'arborescence de classement |
 | `question_article` | Les questions publiques sous une fiche |
 | `alerte_stock` | « Prévenez-moi quand ça revient » |
@@ -404,6 +405,20 @@ transaction, les deux `CHECK`, et l'index partiel.
 `quantite_stock` produit une ligne.**
 `type` *(`entree` \| `vente` \| `retour` \| `correction` \| `expiration`)*,
 `quantite_delta`, `reference`, `auteur_id`.
+Table `stock_movement` en base. **En ajout seul** pour le rôle applicatif
+*(F1.1, D6)* : un mouvement ne se corrige que par un autre mouvement.
+
+## `article_photo` ✅ — *F1.1*
+
+**Rôle** — une photo d'article, envoyée **avant** son article *(D2)* puis
+rattachée par la création.
+
+| Attribut | Rôle |
+|---|---|
+| `shop_id` | La boutique qui l'a envoyée. IDX partiel `WHERE article_id IS NULL` |
+| `article_id`, `position` | **Les deux ou aucun** *(`CHECK`)*. Position 0 à 7, **UK(`article_id`, `position`) différée** — réordonner échange des positions |
+| **FK(`article_id`, `shop_id`) → `article`(`id`, `shop_id`)** | **La base refuse la photo d'une boutique sur l'article d'une autre** |
+| `storage_key` | Le préfixe des trois fichiers WebP (160, 480, 1080) — jamais une URL, ni l'original |
 
 ## `categorie` ✅
 Arborescence : `parent_id`, `nom_mg`, `nom_fr`, `position`.

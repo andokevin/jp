@@ -314,6 +314,24 @@ export async function creerServeur(options: OptionsServeur): Promise<FastifyInst
       });
     }
 
+    // F1.1 — un refus de Fastify lui-même, AVANT tout gestionnaire : type de
+    // contenu non annoncé (415), corps trop gros (413), corps illisible
+    // (400). C'est une faute de la requête, pas un incident : son statut est
+    // gardé, avec l'enveloppe ordinaire. Seuls les codes `FST_` en 4xx — une
+    // erreur quelconque qui porterait un `statusCode` reste un 500.
+    const { code, statusCode } = erreur as { code?: unknown; statusCode?: unknown };
+    if (
+      typeof code === 'string' &&
+      code.startsWith('FST_') &&
+      typeof statusCode === 'number' &&
+      statusCode >= 400 &&
+      statusCode < 500
+    ) {
+      return reply
+        .status(statusCode)
+        .send(erreurs.requeteInvalide().versReponse(langue, correlation));
+    }
+
     // Inattendue : on journalise TOUT, on ne divulgue RIEN.
     req.log.error({ err: erreur, correlation }, 'erreur non gérée');
     return reply.status(500).send(erreurInterne(correlation, langue));

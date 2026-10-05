@@ -39,9 +39,11 @@ export const gender = z.enum(['femme', 'homme', 'autre'], {
 });
 
 // ⬇️ Téléphone (contact de livraison, PAS un identifiant)
-export const phone = z
-  .string()
-  .regex(/^0[0-9]{9}$/, { message: 'Le téléphone doit contenir 10 chiffres et commencer par 0.' });
+// F0.16 (D1) — le format stocké : national, préfixe mobile 032 à 039, le même
+// que `phone.normaliserTelephone` et que le CHECK `app_user_telephone_format`.
+export const phone = z.string().regex(/^03[2-9][0-9]{7}$/, {
+  message: 'Le téléphone doit être un numéro mobile malgache : 03X suivi de 7 chiffres.',
+});
 
 // ⬇️ Date de naissance (obligatoire pour publier des vidéos — RB6)
 export const birthDate = z.coerce
