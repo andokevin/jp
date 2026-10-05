@@ -252,3 +252,26 @@ export function urlWeb(env: Record<string, string | undefined>): string {
   }
   return (brut || 'http://localhost:5173').replace(/\/+$/, '');
 }
+
+// ── Les fichiers (F1.1, D4) ──────────────────────────────────────────────────
+
+export const CLES_MEDIAS = { dossier: 'MEDIAS_DOSSIER', url: 'MEDIAS_URL' } as const;
+
+/**
+ * Le stockage disque des photos : un dossier et l'adresse publique sous
+ * laquelle `GET /medias/*` le sert. Défauts de développement : `./medias`,
+ * servi par l'API locale. **En production, refusé** tant qu'aucun stockage
+ * objet n'est branché : des photos sur le disque d'une instance seraient
+ * perdues au prochain déploiement, et invisibles des autres instances.
+ */
+export function configMedias(env: Record<string, string | undefined>): {
+  readonly dossier: string;
+  readonly urlBase: string;
+} {
+  const dossier = env[CLES_MEDIAS.dossier]?.trim() || './medias';
+  const url = env[CLES_MEDIAS.url]?.trim();
+  if (env['NODE_ENV'] === 'production' && !url) {
+    throw new Error(`${CLES_MEDIAS.url} est obligatoire en production (photos d'article, F1.1).`);
+  }
+  return { dossier, urlBase: (url || 'http://127.0.0.1:3000/medias').replace(/\/+$/, '') };
+}

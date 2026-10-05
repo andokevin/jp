@@ -20,9 +20,12 @@ import {
   originesAutorisees,
   dureeJetonAcces,
   configVerification,
+  configMedias,
   urlWeb,
 } from './plateforme/config.js';
 import { enregistrerRoutes } from './modules/identite/routes.js';
+import { enregistrerRoutesCatalogue } from './modules/catalogue/routes.js';
+import { enregistrerMedias, stockageDisque } from './plateforme/stockage.js';
 import { dependancesVerification, type OptionsVerification } from './modules/identite/index.js';
 import { empilerDecision } from './jobs/verification.js';
 import { Redis } from 'ioredis';
@@ -135,6 +138,10 @@ const CONFIANCE_PROXY =
       ? Number(confiance)
       : confiance === 'true';
 
+// F1.1 (D4) — les photos d'article, sur le disque en développement.
+const MEDIAS = configMedias(process.env);
+const STOCKAGE = stockageDisque(MEDIAS);
+
 const app = await creerServeur({
   db: base,
   origines: ORIGINES,
@@ -144,6 +151,9 @@ const app = await creerServeur({
   // seize : cette fonction est l'unique endroit où la liste s'allonge.
   modules: (fastify, prisma) => {
     enregistrerRoutes(fastify, prisma, verification, limiteur);
+    enregistrerRoutesCatalogue(fastify, prisma, limiteur, STOCKAGE);
+    // D4 — le dossier des photos, servi tant qu'aucun stockage objet n'existe.
+    enregistrerMedias(fastify, MEDIAS.dossier);
   },
 });
 
