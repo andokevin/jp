@@ -10,7 +10,12 @@
  */
 import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { article as contrat, HEADERS, idempotencyKeySchema } from '@jp/contracts';
+import {
+  article as contrat,
+  HEADERS,
+  idempotencyKeySchema,
+  stock as contratStock,
+} from '@jp/contracts';
 import type { PrismaClient } from '../../genere/prisma/client.js';
 import { exigerIdentite } from '../../plateforme/auth.js';
 import { contexte } from '../../plateforme/contexte.js';
@@ -22,6 +27,7 @@ import type { Stockage } from '../../plateforme/stockage.js';
 import { articles } from './articles.js';
 import { boutique } from './boutique.js';
 import { televerser } from './photos.js';
+import { stockBoutique } from './stock.js';
 
 /** Les routes du domaine. Remplies au fil des fonctionnalités. */
 export const routes = [
@@ -41,6 +47,26 @@ export const routes = [
     methode: 'PUT',
     chemin: contrat.PATHS.grille,
     quoi: 'Remplacer la grille de variantes d’un article (F1.2)',
+  },
+  {
+    methode: 'GET',
+    chemin: contratStock.PATHS.stock,
+    quoi: 'Mon stock, le plus bas d’abord (F1.6)',
+  },
+  {
+    methode: 'PUT',
+    chemin: contratStock.PATHS.variante,
+    quoi: 'Corriger la quantité d’une variante, avec un motif (F1.6)',
+  },
+  {
+    methode: 'PUT',
+    chemin: contratStock.PATHS.seuil,
+    quoi: 'Le seuil d’alerte d’une variante (F1.6)',
+  },
+  {
+    methode: 'GET',
+    chemin: contratStock.PATHS.mouvements,
+    quoi: 'L’historique d’une variante (F1.6)',
   },
 ] as const;
 
@@ -237,6 +263,68 @@ export function enregistrerRoutesCatalogue(
       .code(200)
       .send(
         await articles.fixerGrille(db, stockage, shopId, identite.userId, idDe(req), parse.data),
+      );
+  });
+
+  // ── Le stock (F1.6) ─────────────────────────────────────────────────────
+  // Sans clé d'idempotence : une quantité CIBLE et le stock attendu (RS-4) —
+  // un envoi rejoué trouve sa cible atteinte et n'écrit rien.
+
+  app.get(contratStock.PATHS.stock, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    const q = req.query as { filtre?: unknown; curseur?: unknown };
+    const filtre = contratStock.STOCK_FILTERS.find((f) => f === q.filtre) ?? 'all';
+    return reply
+      .code(200)
+      .send(
+        await stockBoutique.lister(
+          db,
+          stockage,
+          shopId,
+          filtre,
+          typeof q.curseur === 'string' ? q.curseur : undefined,
+        ),
+      );
+  });
+
+  app.put(contratStock.PATHS.variante, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    await exigerDebit(limiteur, `stock:${identite.userId}`);
+    const parse = contratStock.StockSetSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return reply
+      .code(200)
+      .send(
+        await stockBoutique.corriger(db, stockage, shopId, identite.userId, idDe(req), parse.data),
+      );
+  });
+
+  app.put(contratStock.PATHS.seuil, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    await exigerDebit(limiteur, `stock:${identite.userId}`);
+    const parse = contratStock.StockThresholdSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return reply
+      .code(200)
+      .send(await stockBoutique.fixerSeuil(db, stockage, shopId, idDe(req), parse.data.threshold));
+  });
+
+  app.get(contratStock.PATHS.mouvements, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    const curseur = (req.query as { curseur?: unknown }).curseur;
+    return reply
+      .code(200)
+      .send(
+        await stockBoutique.mouvements(
+          db,
+          shopId,
+          idDe(req),
+          typeof curseur === 'string' ? curseur : undefined,
+        ),
       );
   });
 }
