@@ -172,8 +172,7 @@ const FR: Messages = {
   'error.universe_closed': 'Cet univers n’est pas encore ouvert.',
   'error.photo_invalid': 'Photo illisible. Choisissez-en une autre.',
   'error.photo_unavailable': 'Une photo manque. Renvoyez-la.',
-  'error.variant_reserved':
-    '{variant} : {reserved} réservée(s) par des clientes, la quantité ne peut pas descendre plus bas.',
+  'error.variant_reserved': '{variant} : {reserved} réservée(s) par des clientes, pas moins.',
   'catalogue.provisional_name': 'Article du {date}',
 };
 
