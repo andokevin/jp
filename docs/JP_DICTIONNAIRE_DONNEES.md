@@ -376,8 +376,12 @@ passer par une revue.
 | **`quantite_stock`** | **LA vérité** *(D2)* |
 | **`quantite_reservee`** | `CHECK (>= 0)` et **`CHECK (<= quantite_stock)`** — **le dernier filet contre la survente, même en cas de bogue applicatif** |
 | `seuil_alerte` | Alerte stock bas |
+| `archived_at` | *(F1.2, RV-6)* Retirée de la grille : **archivée, jamais supprimée** — une commande, un panier, un mouvement la citent. `CHECK (archived_at IS NULL OR (stock_quantity = 0 AND reserved_quantity = 0))`. Remise dans une grille, elle est réactivée |
 
 > `disponible = quantite_stock − quantite_reservee`
+>
+> *(F1.2)* Bornes en `CHECK` : taille 1 à 20 caractères (`taille_unique` sans
+> taille), couleur 30 au plus (vide sans couleur). Table `variant` en base.
 
 ## `reservation` ✅ — *la table la plus sensible*
 

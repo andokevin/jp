@@ -1285,6 +1285,11 @@ model Variant {
   reservedQuantity Int @default(0) @map("reserved_quantity")
   alertThreshold   Int @default(0) @map("alert_threshold")
 
+  /// F1.2 (RV-6) — retirée de la grille : archivée, jamais supprimée (une
+  /// commande, un panier, un mouvement la citent). `CHECK` : une archivée n'a
+  /// ni stock ni réservation. Remise dans une grille, elle est réactivée.
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz(6)
+
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
