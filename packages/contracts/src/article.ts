@@ -1,7 +1,7 @@
 /**
- * Contrat — la boutique et ses articles (F1.1)
+ * Contrat — la boutique, ses articles et leurs variantes (F1.1, F1.2)
  *
- * Spec : `docs/specs/F1.1-article.md`. Ce que le serveur valide et ce que
+ * Specs : `docs/specs/F1.1-article.md`, `docs/specs/F1.2-variantes.md`. Ce que le serveur valide et ce que
  * l'écran infère : les **règles partagées** y vivent aussi, une seule fois —
  * le lien d'une boutique (`slugDe`, D1) et ce qui manque pour publier
  * (`missingToPublish`, RA-2). Un écran qui recalculerait l'une ou l'autre à sa
@@ -96,6 +96,149 @@ const photoIds = z
   .max(PHOTOS_MAX)
   .refine((ids) => new Set(ids).size === ids.length, { message: 'doublon' });
 
+// ── Les variantes (F1.2, RV-1 à RV-8) ──────────────────────────────────────
+
+/**
+ * La taille d'un article sans taille. **Une valeur et non `NULL`** : la taille
+ * fait partie de l'unicité `(article_id, taille, couleur)`, et `NULL` n'est
+ * jamais égal à `NULL` en SQL.
+ */
+export const SIZE_ONE = 'taille_unique';
+export const SIZE_MAX = 20;
+export const COLOR_MAX = 30;
+/** RV-1 — dix tailles × six couleurs : au-delà, ce n'est plus un article. */
+export const GRID_MAX = 60;
+
+/** Les tailles en lettres (`S`, `xl`, `3XL`), qu'on écrit en majuscules. */
+const TAILLE_LETTRES = /^(\d*)(X*)([SML])$/;
+
+/**
+ * RV-1 — `m` et ` M ` donnent `M`, `xxl` donne `XXL` ; « 38 » et « 4 ans »
+ * restent tels quels, espaces réduits. Une taille vide vaut `taille_unique`.
+ */
+export function normaliserTaille(brut: string): string {
+  const t = brut.trim().replace(/\s+/g, ' ');
+  if (t.length === 0 || t.toLowerCase() === SIZE_ONE) return SIZE_ONE;
+  return TAILLE_LETTRES.test(t.toUpperCase()) ? t.toUpperCase() : t;
+}
+
+/** RV-1 — `bleu  CIEL` donne `Bleu ciel`. Une couleur vide reste vide (« sans couleur »). */
+export function normaliserCouleur(brut: string): string {
+  const c = brut.trim().replace(/\s+/g, ' ').toLocaleLowerCase('fr');
+  const premiere = [...c][0];
+  return premiere ? premiere.toLocaleUpperCase('fr') + c.slice(premiere.length) : '';
+}
+
+/** L'identité d'une variante dans une grille : sa taille et sa couleur, normalisées. */
+export function cleVariante(taille: string, couleur: string): string {
+  return JSON.stringify([normaliserTaille(taille), normaliserCouleur(couleur)]);
+}
+
+/** Le rang d'une taille en lettres : XS −2, S −1, M 0, L 1, XL 2, 3XL 4. `null` sinon. */
+function rangLettres(t: string): number | null {
+  const m = TAILLE_LETTRES.exec(t);
+  if (!m) return null;
+  const [, chiffre = '', x = '', base] = m;
+  // « 3XL » s'écrit avec un seul X ; « 3XXL » ne veut rien dire.
+  if (chiffre && x.length !== 1) return null;
+  const nbX = chiffre ? Number(chiffre) : x.length;
+  if (base === 'M') return nbX === 0 ? 0 : null;
+  return base === 'S' ? -1 - nbX : 1 + nbX;
+}
+
+/** Le nombre en tête d'une taille chiffrée (« 38 », « 4 ans », « 36,5 »), ou `null`. */
+function nombreEnTete(t: string): number | null {
+  const m = /^(\d+(?:[.,]\d+)?)/.exec(t);
+  return m?.[1] ? Number(m[1].replace(',', '.')) : null;
+}
+
+/**
+ * RV-8 — l'ordre du vêtement : `taille_unique`, puis XXS … XXL, 3XL…, puis les
+ * tailles chiffrées croissantes, puis le reste par ordre alphabétique. Pour
+ * `Array.prototype.sort`, sur des tailles normalisées.
+ */
+export function comparerTailles(a: string, b: string): number {
+  const groupe = (t: string): readonly [number, number] => {
+    if (t === SIZE_ONE) return [0, 0];
+    const lettres = rangLettres(t);
+    if (lettres !== null) return [1, lettres];
+    const n = nombreEnTete(t);
+    return n !== null ? [2, n] : [3, 0];
+  };
+  const [ga, ra] = groupe(a);
+  const [gb, rb] = groupe(b);
+  if (ga !== gb) return ga - gb;
+  if (ra !== rb) return ra - rb;
+  return a.localeCompare(b, 'fr', { numeric: true });
+}
+
+/** « M · Bleu », « M », « Bleu » ; `—` pour la variante d'un article sans taille ni couleur. */
+export function libelleVariante(taille: string, couleur: string): string {
+  return (
+    [taille === SIZE_ONE ? '' : taille, couleur].filter((x) => x.length > 0).join(' · ') || '—'
+  );
+}
+
+export const GRID_PROBLEMS = [
+  'vide',
+  'trop',
+  'doublon',
+  'taille_partielle',
+  'couleur_partielle',
+] as const;
+export type GridProblem = (typeof GRID_PROBLEMS)[number];
+
+/**
+ * RV-1, RV-2 — ce qui rend une grille inacceptable, ou `null`. Sur des cases
+ * normalisées ; appelée par le schéma (donc le serveur) et par l'écran.
+ */
+export function problemeGrille(
+  cases: readonly { readonly size: string; readonly color: string }[],
+): GridProblem | null {
+  if (cases.length === 0) return 'vide';
+  if (cases.length > GRID_MAX) return 'trop';
+  const cles = new Set(cases.map((c) => cleVariante(c.size, c.color)));
+  if (cles.size !== cases.length) return 'doublon';
+  const avecTaille = cases.filter((c) => c.size !== SIZE_ONE).length;
+  if (avecTaille > 0 && avecTaille < cases.length) return 'taille_partielle';
+  const avecCouleur = cases.filter((c) => c.color.length > 0).length;
+  if (avecCouleur > 0 && avecCouleur < cases.length) return 'couleur_partielle';
+  return null;
+}
+
+/** Une case de la grille : taille et couleur facultatives, normalisées à la lecture (D2). */
+export const VariantCellSchema = z
+  .object({
+    size: z
+      .string()
+      .max(SIZE_MAX * 2)
+      .default('')
+      .transform(normaliserTaille)
+      .pipe(z.string().min(1).max(SIZE_MAX)),
+    color: z
+      .string()
+      .max(COLOR_MAX * 2)
+      .default('')
+      .transform(normaliserCouleur)
+      .pipe(z.string().max(COLOR_MAX)),
+    quantity: quantitySchema,
+  })
+  .strict();
+export type VariantCell = z.infer<typeof VariantCellSchema>;
+
+const grilleSchema = z
+  .array(VariantCellSchema)
+  .min(1)
+  .max(GRID_MAX)
+  .superRefine((cases, ctx) => {
+    const probleme = problemeGrille(cases);
+    if (probleme) ctx.addIssue({ code: 'custom', message: probleme });
+  });
+
+/** `PUT /boutique/articles/:id/variantes` — la grille entière (D1). */
+export const VariantGridSchema = z.object({ variants: grilleSchema }).strict();
+export type VariantGrid = z.infer<typeof VariantGridSchema>;
+
 // ── L'article ───────────────────────────────────────────────────────────────
 
 export const ARTICLE_STATUSES = ['draft', 'online', 'hidden', 'sold_out'] as const;
@@ -108,14 +251,20 @@ export const ArticleCreateSchema = z
     name: texte(NAME_MAX),
     priceAriary: priceSchema,
     photoIds,
-    /** RA-7 — la quantité de l'unique variante `taille_unique`. */
-    quantity: quantitySchema,
+    /** RA-7 — la quantité de l'unique variante `taille_unique`… */
+    quantity: quantitySchema.optional(),
+    /** …ou la grille (F1.2, RV-7). L'une ou l'autre, jamais les deux. */
+    variants: grilleSchema.optional(),
     description: texte(DESCRIPTION_MAX).optional(),
     categoryId: z.uuid().optional(),
     brand: texteCourt.optional(),
     material: texteCourt.optional(),
   })
-  .strict();
+  .strict()
+  .refine((a) => (a.quantity === undefined) !== (a.variants === undefined), {
+    path: ['variants'],
+    message: 'quantite_ou_grille',
+  });
 export type ArticleCreate = z.infer<typeof ArticleCreateSchema>;
 
 /** `POST /boutique/articles/express` — RA-4 : trois champs, le reste après le direct. */
@@ -171,13 +320,15 @@ export function missingToPublish(fiche: {
 export const ArticlePhotoSchema = z.object({ id: z.uuid(), urls: PhotoUrlsSchema });
 export type ArticlePhoto = z.infer<typeof ArticlePhotoSchema>;
 
-/** Une variante vue par sa boutique. `size` vaut `taille_unique` sans taille. */
+/** Une variante ACTIVE vue par sa boutique, dans l'ordre de la grille (RV-8). `size` vaut `taille_unique` sans taille. */
 export const VariantOwnSchema = z.object({
   id: z.uuid(),
   size: z.string(),
   color: z.string(),
   stock: z.number().int(),
   reserved: z.number().int(),
+  /** RV-5 — rien de disponible (stock moins réservé) : barrée, pas cachée. */
+  soldOut: z.boolean(),
 });
 export type VariantOwn = z.infer<typeof VariantOwnSchema>;
 
@@ -223,9 +374,16 @@ export const PATHS = {
   articles: '/boutique/articles',
   express: '/boutique/articles/express',
   article: '/boutique/articles/:id',
+  /** F1.2 (D1) — la grille entière. */
+  grille: '/boutique/articles/:id/variantes',
 } as const;
 
 /** L'adresse d'UN article de sa boutique. */
 export function articlePath(id: string): string {
   return `${PATHS.articles}/${encodeURIComponent(id)}`;
+}
+
+/** F1.2 — l'adresse de la grille d'UN article. */
+export function grillePath(id: string): string {
+  return `${articlePath(id)}/variantes`;
 }

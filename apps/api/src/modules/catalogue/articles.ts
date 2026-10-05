@@ -1,9 +1,9 @@
 /**
- * Les articles d'une boutique — F1.1 (RA-2 à RA-7, D2, D3, D5)
+ * Les articles d'une boutique — F1.1 (RA-2 à RA-7, D2, D3, D5), F1.2 (RV-1 à RV-8)
  *
  * Un article naît en BROUILLON, avec une variante `taille_unique` et le
- * mouvement d'entrée de sa quantité (stock). Ses photos, téléversées avant,
- * lui sont rattachées dans l'ordre reçu.
+ * mouvement d'entrée de sa quantité — ou avec sa grille de variantes (F1.2).
+ * Ses photos, téléversées avant, lui sont rattachées dans l'ordre reçu.
  */
 import { article as contrat, decodeCursor, type Page } from '@jp/contracts';
 import { translate, type Language } from '@jp/i18n';
@@ -15,6 +15,7 @@ import { service as stock } from '../stock/index.js';
 import { ERREURS } from './erreurs.js';
 import { urlsPhoto } from './photos.js';
 import { estUuid } from './uuid.js';
+import { fixerGrille } from './variantes.js';
 
 /** Ce que la fiche lit en base — une seule forme, pour `lire` et `lister`. */
 const SELECTION = {
@@ -29,7 +30,9 @@ const SELECTION = {
   material: true,
   createdAt: true,
   photos: { select: { id: true, storageKey: true }, orderBy: { position: 'asc' } },
+  // F1.2 — les actives seulement : une archivée n'est plus dans la grille (RV-6).
   variantes: {
+    where: { archivedAt: null },
     select: { id: true, taille: true, couleur: true, stockQuantity: true, reservedQuantity: true },
     orderBy: { createdAt: 'asc' },
   },
@@ -37,9 +40,22 @@ const SELECTION = {
 
 type Ligne = Prisma.ArticleGetPayload<{ select: typeof SELECTION }>;
 
-/** R-A3 — épuisé : aucune variante n'a de disponible (stock moins réservé). */
+type LigneVariante = Ligne['variantes'][number];
+
+/** RV-5 — rien de disponible (stock moins réservé). */
+const varianteEpuisee = (v: LigneVariante) => v.stockQuantity - v.reservedQuantity <= 0;
+
+/** R-A3 — épuisé : aucune variante active n'a de disponible. */
 function epuiseDe(l: Pick<Ligne, 'variantes'>): boolean {
-  return l.variantes.every((v) => v.stockQuantity - v.reservedQuantity <= 0);
+  return l.variantes.every(varianteEpuisee);
+}
+
+/** RV-8 — l'ordre de la grille de la vendeuse : taille, puis couleur. */
+function dansLOrdre(variantes: readonly LigneVariante[]): LigneVariante[] {
+  return [...variantes].sort(
+    (a, b) =>
+      contrat.comparerTailles(a.taille, b.taille) || a.couleur.localeCompare(b.couleur, 'fr'),
+  );
 }
 
 /** RA-2 — la règle partagée avec l'écran. */
@@ -64,12 +80,13 @@ function versFiche(stockage: Stockage, l: Ligne): contrat.ArticleOwn {
     brand: l.brand,
     material: l.material,
     photos: l.photos.map((p) => ({ id: p.id, urls: urlsPhoto(stockage, p.storageKey) })),
-    variants: l.variantes.map((v) => ({
+    variants: dansLOrdre(l.variantes).map((v) => ({
       id: v.id,
       size: v.taille,
       color: v.couleur,
       stock: v.stockQuantity,
       reserved: v.reservedQuantity,
+      soldOut: varianteEpuisee(v),
     })),
     soldOut: epuiseDe(l),
     missingToPublish: manqueDe(l),
@@ -184,7 +201,10 @@ interface Creation {
   readonly name: string;
   readonly priceAriary: number;
   readonly photoIds: readonly string[];
-  readonly quantity: number;
+  /** RV-7 — la quantité d'une variante `taille_unique`… */
+  readonly quantity?: number | undefined;
+  /** …ou la grille (F1.2). Le schéma garantit l'une ou l'autre. */
+  readonly variants?: readonly contrat.VariantCell[] | undefined;
   readonly description?: string | undefined;
   readonly categoryId?: string | undefined;
   readonly brand?: string | undefined;
@@ -195,7 +215,7 @@ export const articles = {
   /**
    * RA-2, RA-4 — dans une transaction : univers ouvert → photos verrouillées →
    * article en brouillon → photos posées dans l'ordre → variante
-   * `taille_unique` → entrée en stock (RA-7).
+   * `taille_unique` et entrée en stock (RA-7), ou la grille (F1.2, RV-7).
    */
   async creer(
     db: PrismaClient,
@@ -222,8 +242,12 @@ export const articles = {
         select: { id: true },
       });
       await poserPhotos(tx, a.id, saisie.photoIds);
-      const v = await tx.variant.create({ data: { articleId: a.id }, select: { id: true } });
-      await stock.entree(tx, v.id, saisie.quantity, auteurId, `article:${a.id}`);
+      if (saisie.variants) {
+        await fixerGrille(tx, a.id, auteurId, saisie.variants);
+      } else {
+        const v = await tx.variant.create({ data: { articleId: a.id }, select: { id: true } });
+        await stock.entree(tx, v.id, saisie.quantity ?? 0, auteurId, `article:${a.id}`);
+      }
       return lireLigne(tx, shopId, a.id);
     });
     return versFiche(stockage, ligne);
@@ -285,6 +309,32 @@ export const articles = {
       elements: page.elements.map((l) => versLigneListe(stockage, l)),
       curseurSuivant: page.curseurSuivant,
     };
+  },
+
+  /**
+   * F1.2 (D1, D4) — remplace la grille de l'article : article verrouillé (il
+   * est à `shopId`, sinon 404), puis `fixerGrille`. Une variante réservée
+   * sous sa cible ou retirée : 409 `VARIANTE_RESERVEE`, rien n'est écrit.
+   */
+  async fixerGrille(
+    db: PrismaClient,
+    stockage: Stockage,
+    shopId: string,
+    auteurId: string,
+    articleId: string,
+    grille: contrat.VariantGrid,
+  ): Promise<contrat.ArticleOwn> {
+    if (!estUuid(articleId)) throw erreurs.introuvable();
+    const ligne = await db.$transaction(async (tx) => {
+      const trouve = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM article
+         WHERE id = ${articleId}::uuid AND shop_id = ${shopId}::uuid AND deleted_at IS NULL
+         FOR UPDATE`;
+      if (!trouve[0]) throw erreurs.introuvable();
+      await fixerGrille(tx, articleId, auteurId, grille.variants);
+      return lireLigne(tx, shopId, articleId);
+    });
+    return versFiche(stockage, ligne);
   },
 
   /** Modifie un article de `shopId` ; `null` efface un facultatif. Les photos sont reposées dans l'ordre reçu. */

@@ -9,7 +9,9 @@
  * fonction reçoit la transaction de l'appelant — la quantité et son mouvement
  * réussissent ou échouent ensemble.
  */
+import { article } from '@jp/contracts';
 import type { Prisma } from '../../genere/prisma/client.js';
+import { ERREURS } from './erreurs.js';
 
 export const service = {
   /**
@@ -41,5 +43,57 @@ export const service = {
         ...(reference ? { reference } : {}),
       },
     });
+  },
+
+  /**
+   * F1.2 (RV-3, RV-4, D6) — porte le stock de la variante à `cible` et écrit
+   * l'écart comme un mouvement d'ajustement. Rend l'écart (0 : rien n'est
+   * écrit). La ligne est verrouillée (`FOR UPDATE`) : le réservé ne bouge pas
+   * entre la lecture et l'écriture. Une cible sous le réservé est refusée
+   * (`VARIANTE_RESERVEE`) — les `CHECK` le refuseraient aussi, sans dire
+   * quelle variante.
+   */
+  async ajuster(
+    tx: Prisma.TransactionClient,
+    variantId: string,
+    cible: number,
+    auteurId: string | null,
+    reference?: string,
+  ): Promise<number> {
+    if (!Number.isInteger(cible) || cible < 0) {
+      throw new RangeError(`quantité cible invalide : ${cible}`);
+    }
+    const lignes = await tx.$queryRaw<
+      {
+        stock_quantity: number;
+        reserved_quantity: number;
+        taille: string;
+        couleur: string;
+        name: string;
+      }[]
+    >`
+      SELECT v.stock_quantity, v.reserved_quantity, v.taille, v.couleur, a.name
+        FROM variant v JOIN article a ON a.id = v.article_id
+       WHERE v.id = ${variantId}::uuid
+       FOR UPDATE OF v`;
+    const v = lignes[0];
+    if (!v) throw new Error(`variante inconnue : ${variantId}`);
+    if (cible < v.reserved_quantity) {
+      const libelle = article.libelleVariante(v.taille, v.couleur);
+      throw ERREURS.VARIANTE_RESERVEE(libelle === '—' ? v.name : libelle, v.reserved_quantity);
+    }
+    const ecart = cible - v.stock_quantity;
+    if (ecart === 0) return 0;
+    await tx.variant.update({ where: { id: variantId }, data: { stockQuantity: cible } });
+    await tx.stockMovement.create({
+      data: {
+        variantId,
+        type: 'adjustment',
+        quantityDelta: ecart,
+        authorId: auteurId,
+        ...(reference ? { reference } : {}),
+      },
+    });
+    return ecart;
   },
 };
