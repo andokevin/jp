@@ -14,7 +14,7 @@ import { article as contrat, HEADERS, idempotencyKeySchema } from '@jp/contracts
 import type { PrismaClient } from '../../genere/prisma/client.js';
 import { exigerIdentite } from '../../plateforme/auth.js';
 import { contexte } from '../../plateforme/contexte.js';
-import type { Limiteur} from '../../plateforme/debit.js';
+import type { Limiteur } from '../../plateforme/debit.js';
 import { REGLES } from '../../plateforme/debit.js';
 import { champsFautifs, erreurs } from '../../plateforme/erreurs.js';
 import { executerUneSeuleFois } from '../../plateforme/idempotence.js';

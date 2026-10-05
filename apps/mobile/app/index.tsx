@@ -398,6 +398,7 @@ function AccueilProvisoire({
           <LienCompte langue={langue} />
           <LienLangue langue={langue} />
           <LienEconomie langue={langue} />
+          <LienBoutique langue={langue} />
           <LienBlocages langue={langue} />
           <LienChangementEmail langue={langue} />
           <LienTelephone langue={langue} />
@@ -464,6 +465,21 @@ function LienEconomie({ langue }: { readonly langue: Language }) {
     >
       <Text style={styles.lienCompteTexte}>
         {DATA_SAVER_LABELS[screenLanguage(langue)].dataSaverTitle}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** L'entrée vers la pile « /boutique » (F1.1) : « Vendre sur JP », en attendant les onglets. */
+function LienBoutique({ langue }: { readonly langue: Language }) {
+  return (
+    <Pressable
+      onPress={() => router.push('/boutique')}
+      accessibilityRole="link"
+      style={styles.lienCompte}
+    >
+      <Text style={styles.lienCompteTexte}>
+        {screenLanguage(langue) === 'mg' ? 'Hivarotra amin’ny JP' : 'Vendre sur JP'}
       </Text>
     </Pressable>
   );

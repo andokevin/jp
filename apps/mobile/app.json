@@ -19,7 +19,14 @@
       "expo-secure-store",
       "expo-status-bar",
       "expo-localization",
-      "expo-system-ui"
+      "expo-system-ui",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "JP ouvre vos photos pour les mettre sur la fiche d’un article.",
+          "cameraPermission": "JP ouvre l’appareil photo pour photographier un article."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true
