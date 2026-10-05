@@ -6,7 +6,7 @@
  *
  * F1.1 — la pile `/boutique` : ouvrir sa boutique, « Mes articles », la fiche
  * et la création express. F1.2 — la grille de variantes, ouverte depuis la
- * fiche.
+ * fiche. F1.6 — l'écran « Stock ».
  */
 
 export const DOMAINE = 'catalogue' as const;
@@ -19,4 +19,5 @@ export { EcranMesArticles } from './ecrans/EcranMesArticles.js';
 export { EcranArticle } from './ecrans/EcranArticle.js';
 export { EcranExpress } from './ecrans/EcranExpress.js';
 export { EcranGrille } from './ecrans/EcranGrille.js';
+export { EcranStock } from './ecrans/EcranStock.js';
 export { LIBELLES_ARTICLE, type LibellesArticle } from './libelles.js';

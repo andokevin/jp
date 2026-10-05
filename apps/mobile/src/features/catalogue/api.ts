@@ -1,5 +1,5 @@
 /**
- * Le client du catalogue côté boutique — F1.1, F1.2
+ * Le client du catalogue côté boutique — F1.1, F1.2, F1.6
  *
  * Même forme que les clients de `@jp/identite` (langue, jeton lu à chaque
  * appel, `Offline` distingué d'un refus), avec deux différences :
@@ -8,7 +8,7 @@
  *   après une coupure garde la sienne (RB10, `useEnvoiUnique`) ;
  * - une photo part en **corps binaire**, pas en JSON.
  */
-import { article, HEADERS, type ApiError, type Page } from '@jp/contracts';
+import { article, HEADERS, stock, type ApiError, type Page } from '@jp/contracts';
 import { DEFAULT_LANGUAGE, type Language } from '@jp/i18n';
 import { ApiRequestFailed, Offline } from '@jp/identite';
 
@@ -130,6 +130,38 @@ export class ClientCatalogue {
   async fixerGrille(id: string, grille: article.VariantGrid): Promise<article.ArticleOwn> {
     return article.ArticleOwnSchema.parse(
       await this.appeler('PUT', article.grillePath(id), { json: grille }),
+    );
+  }
+
+  // ── Le stock (F1.6) ─────────────────────────────────────────────────────
+
+  /** RS-1 — une page de l'écran « Stock », la plus basse en premier. */
+  async stock(filtre: stock.StockFilter, curseur?: string): Promise<Page<stock.StockRow>> {
+    const q = new URLSearchParams({ filtre, ...(curseur ? { curseur } : {}) });
+    return stock.StockListSchema.parse(await this.appeler('GET', `${stock.PATHS.stock}?${q}`));
+  }
+
+  /** RS-3, RS-4 — une quantité cible, son motif, le stock vu. Rend la ligne à jour. */
+  async corrigerStock(id: string, saisie: stock.StockSet): Promise<stock.StockRow> {
+    return stock.StockRowSchema.parse(
+      await this.appeler('PUT', stock.variantePath(id), { json: saisie }),
+    );
+  }
+
+  /** RS-6 — le seuil d'alerte d'une variante. */
+  async fixerSeuil(id: string, seuil: number): Promise<stock.StockRow> {
+    return stock.StockRowSchema.parse(
+      await this.appeler('PUT', `${stock.variantePath(id)}/seuil`, {
+        json: { threshold: seuil },
+      }),
+    );
+  }
+
+  /** RS-5 — l'historique d'une variante, du plus récent au plus ancien. */
+  async mouvements(id: string, curseur?: string): Promise<Page<stock.StockMovement>> {
+    const suite = curseur ? `?curseur=${encodeURIComponent(curseur)}` : '';
+    return stock.StockMovementListSchema.parse(
+      await this.appeler('GET', `${stock.variantePath(id)}/mouvements${suite}`),
     );
   }
 }

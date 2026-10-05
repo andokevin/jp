@@ -3,7 +3,7 @@
  *
  * Une ligne par article : la vignette « liste » (jamais le détail, C1), le
  * nom, le prix, la quantité et la pastille d'état. Deux actions en tête :
- * « Nouvel article » et « Création express ».
+ * « Nouvel article » et « Création express » ; puis le lien « Stock » (F1.6).
  */
 import { FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { article, Page } from '@jp/contracts';
@@ -24,6 +24,8 @@ export function EcranMesArticles(props: {
   readonly surRecharger: () => void;
   readonly surNouvel: () => void;
   readonly surExpress: () => void;
+  /** F1.6 — l'écran « Stock ». */
+  readonly surStock: () => void;
   readonly surOuvrir: (id: string) => void;
   readonly surRetour: () => void;
 }) {
@@ -45,6 +47,9 @@ export function EcranMesArticles(props: {
       />
       <Pressable onPress={props.surExpress} accessibilityRole="button" style={styles.secondaire}>
         <Text style={styles.secondaireTexte}>⚡ {l.express}</Text>
+      </Pressable>
+      <Pressable onPress={props.surStock} accessibilityRole="link" style={styles.secondaire}>
+        <Text style={styles.secondaireTexte}>{l.stock} ›</Text>
       </Pressable>
       {liste.etat === 'chargement' ? <Text style={styles.gris}>{l.chargement}</Text> : null}
       {liste.etat === 'erreur' ? (
