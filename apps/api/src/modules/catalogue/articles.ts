@@ -246,7 +246,7 @@ export const articles = {
         await fixerGrille(tx, a.id, auteurId, saisie.variants);
       } else {
         const v = await tx.variant.create({ data: { articleId: a.id }, select: { id: true } });
-        await stock.entree(tx, v.id, saisie.quantity ?? 0, auteurId, `article:${a.id}`);
+        await stock.entree(tx, v.id, saisie.quantity ?? 0, auteurId, 'creation');
       }
       return lireLigne(tx, shopId, a.id);
     });

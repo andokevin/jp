@@ -19,6 +19,17 @@ export const ERREURS = {
     new ErreurMetier('VARIANTE_RESERVEE', 409, 'error.variant_reserved', {
       variables: { variant: variante, reserved },
     }),
+
+  // ── L'écran « Stock » (F1.6) ─────────────────────────────────────────────
+
+  /**
+   * RS-4 — le stock a bougé depuis que l'écran l'a lu (une vente, une
+   * expiration) : la correction n'écrase rien, l'écran relit `current`.
+   */
+  STOCK_MODIFIE: (actuel: number) =>
+    new ErreurMetier('STOCK_MODIFIE', 409, 'error.stock_changed', {
+      variables: { current: actuel },
+    }),
 } as const;
 
 export type CodeErreur = keyof typeof ERREURS;

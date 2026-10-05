@@ -51,6 +51,7 @@ const TOUTES: readonly (readonly [string, ErreurMetier])[] = [
   ['PHOTO_INDISPONIBLE', CATALOGUE.PHOTO_INDISPONIBLE()],
   // F1.2 — le stock.
   ['VARIANTE_RESERVEE', STOCK.VARIANTE_RESERVEE('M Bleu', 2)],
+  ['STOCK_MODIFIE', STOCK.STOCK_MODIFIE(3)],
   ['REQUETE_INVALIDE', erreurs.requeteInvalide()],
   ['NON_AUTHENTIFIE', erreurs.nonAuthentifie()],
   ['NON_AUTORISE', erreurs.nonAutorise()],

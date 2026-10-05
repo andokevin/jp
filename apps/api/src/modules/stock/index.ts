@@ -14,6 +14,8 @@
  */
 
 export { service } from './service.js';
+// F1.6 — l'alerte de rupture, pour le travail `alertes-stock`.
+export * as alertes from './alertes.js';
 export { routes } from './routes.js';
 export { ERREURS } from './erreurs.js';
 export type { CodeErreur } from './erreurs.js';
