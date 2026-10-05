@@ -19,6 +19,7 @@ import {
   idempotencyKeySchema,
   guest,
   paginationSchema,
+  emailChange,
   profile,
   recovery,
   settings,
@@ -39,6 +40,7 @@ import { langueCompte } from './langue.js';
 import { economieCompte } from './economie.js';
 import { blocages } from './blocages.js';
 import { recuperation } from './recuperation.js';
+import { changementEmail } from './changementEmail.js';
 import {
   delaiLisible,
   empreinteAdresse,
@@ -62,6 +64,36 @@ export const routes = [
     methode: 'POST',
     chemin: '/identite/recuperation/:numero/confirmer',
     quoi: 'Confirmation : l’adresse du compte change (F0.3)',
+  },
+  {
+    methode: 'GET',
+    chemin: '/moi/email/changement',
+    quoi: 'Mon changement d’adresse en cours (F0.15)',
+  },
+  {
+    methode: 'POST',
+    chemin: '/moi/email/changement',
+    quoi: 'Commencer un changement d’adresse : code à l’ancienne (F0.15)',
+  },
+  {
+    methode: 'POST',
+    chemin: '/moi/email/changement/ancienne',
+    quoi: 'Code de l’ancienne adresse (F0.15)',
+  },
+  {
+    methode: 'POST',
+    chemin: '/moi/email/changement/nouvelle',
+    quoi: 'Nouvelle adresse : code à la nouvelle (F0.15)',
+  },
+  {
+    methode: 'POST',
+    chemin: '/moi/email/changement/confirmer',
+    quoi: 'Code de la nouvelle adresse : la bascule (F0.15)',
+  },
+  {
+    methode: 'POST',
+    chemin: '/identite/email/contester',
+    quoi: 'Contester un changement d’adresse depuis l’ancienne (F0.15)',
   },
   { methode: 'PUT', chemin: '/moi/blocages/:userId', quoi: 'Bloquer une personne (F0.12)' },
   {
@@ -232,6 +264,7 @@ export function enregistrerRoutes(
   enregistrerRoutesInvite(app, db, limiteur);
   enregistrerRoutesBlocages(app, db, limiteur);
   enregistrerRoutesRecuperation(app, db, limiteur);
+  enregistrerRoutesChangementEmail(app, db, limiteur);
 
   // 1. Send an OTP
   app.post('/identite/otp/emettre', PUBLIQUE, async (req, reply) => {
@@ -778,6 +811,114 @@ function enregistrerRoutesRecuperation(app: FastifyInstance, db: PrismaClient, l
     });
     if (!verdict.autorise) throw refuser(reply, verdict.attendreS);
     return reply.code(200).send(await recuperation.confirmer(db, numero, parse.data.code));
+  });
+}
+
+/**
+ * F0.15 (D8) — les plafonds du changement d'adresse. Un code part à chaque
+ * démarrage et à chaque nouvelle adresse : même débit qu'un code ordinaire
+ * (F0.14), par compte. Saisir un code : 5 par 10 minutes, en plus du plafond
+ * de saisies par code. Contester : public, par réseau `/24`.
+ */
+export const PLAFONDS_CHANGEMENT_EMAIL = {
+  envoiMinute: { max: 1, fenetreMs: 60_000 },
+  envoiHeure: { max: 5, fenetreMs: 3_600_000 },
+  saisie: { max: 5, fenetreMs: 600_000 },
+  contester: { max: 10, fenetreMs: 3_600_000 },
+} as const;
+
+/**
+ * F0.15 — `/moi/email/changement` (le compte connecté) et la contestation,
+ * publique : elle arrive par un lien de courriel, sans session.
+ *
+ * Pas d'`executerUneSeuleFois` : chaque pas est gardé par l'état de la
+ * demande, relu sous verrou — rejouer un pas déjà fait rend
+ * `CHANGEMENT_ABSENT`, jamais un double effet.
+ */
+function enregistrerRoutesChangementEmail(
+  app: FastifyInstance,
+  db: PrismaClient,
+  limiteur: Limiteur,
+) {
+  const refuser = (reply: { header: (k: string, v: string) => unknown }, attendreS: number) => {
+    reply.header('retry-after', String(attendreS));
+    return erreurs.debitDepasse(delaiLisible(attendreS));
+  };
+  const envoi = async (
+    reply: { header: (k: string, v: string) => unknown },
+    userId: string,
+    quoi: 'debut' | 'nouvelle',
+  ) => {
+    const verdict = await limiteur.consommer([
+      {
+        nom: 'minute',
+        cle: `changement-email:${quoi}:m:${userId}`,
+        regle: PLAFONDS_CHANGEMENT_EMAIL.envoiMinute,
+      },
+      {
+        nom: 'heure',
+        cle: `changement-email:${quoi}:h:${userId}`,
+        regle: PLAFONDS_CHANGEMENT_EMAIL.envoiHeure,
+      },
+    ]);
+    if (!verdict.autorise) throw refuser(reply, verdict.attendreS);
+  };
+  const saisie = async (reply: { header: (k: string, v: string) => unknown }, userId: string) => {
+    const verdict = await limiteur.verifier(
+      `changement-email:saisie:${userId}`,
+      PLAFONDS_CHANGEMENT_EMAIL.saisie,
+    );
+    if (!verdict.autorise) throw refuser(reply, verdict.attendreS);
+  };
+
+  app.get(emailChange.PATHS.changement, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    return reply.code(200).send(await changementEmail.lire(db, identite.userId));
+  });
+
+  app.post(emailChange.PATHS.changement, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    await envoi(reply, identite.userId, 'debut');
+    return reply.code(202).send(await changementEmail.commencer(db, identite.userId));
+  });
+
+  app.post(emailChange.PATHS.ancienne, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const parse = emailChange.EmailChangeCodeSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    await saisie(reply, identite.userId);
+    const corps = await changementEmail.verifierAncienne(db, identite.userId, parse.data.code);
+    return reply.code(200).send(corps);
+  });
+
+  app.post(emailChange.PATHS.nouvelle, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const parse = emailChange.EmailChangeNewSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    await envoi(reply, identite.userId, 'nouvelle');
+    const corps = await changementEmail.choisirNouvelle(db, identite.userId, parse.data.newEmail);
+    return reply.code(202).send(corps);
+  });
+
+  app.post(emailChange.PATHS.confirmer, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const parse = emailChange.EmailChangeCodeSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    await saisie(reply, identite.userId);
+    const corps = await changementEmail.confirmer(db, identite.userId, parse.data.code);
+    return reply.code(200).send(corps);
+  });
+
+  app.post(emailChange.PATHS.contester, PUBLIQUE, async (req, reply) => {
+    const parse = emailChange.EmailContestSchema.safeParse(req.body);
+    // Un lien mal formé reçoit la réponse d'un lien inconnu : rien à apprendre.
+    if (!parse.success) throw ERREURS.CONTESTATION_INVALIDE();
+    const verdict = await limiteur.verifier(
+      `changement-email:contester:${reseauIp(req.ip || 'inconnue')}`,
+      PLAFONDS_CHANGEMENT_EMAIL.contester,
+    );
+    if (!verdict.autorise) throw refuser(reply, verdict.attendreS);
+    return reply.code(200).send(await changementEmail.contester(db, parse.data.token));
   });
 }
 

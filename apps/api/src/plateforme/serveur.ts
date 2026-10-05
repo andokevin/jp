@@ -117,6 +117,8 @@ export async function creerServeur(options: OptionsServeur): Promise<FastifyInst
                 'req.headers.authorization',
                 'req.headers["x-guest-session"]',
                 'req.body.guestToken',
+                // F0.15 — le lien de contestation rend une adresse de compte.
+                'req.body.token',
                 'req.headers.cookie',
                 'res.headers["set-cookie"]',
                 'req.body.jetonRafraichissement',

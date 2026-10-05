@@ -30,6 +30,21 @@ export const ERREURS = {
   IDENTIFIANTS_INCORRECTS: () =>
     new ErreurMetier('IDENTIFIANTS_INCORRECTS', 401, 'error.invalid_credentials'),
 
+  // ── Changement d'adresse email (F0.15) ─────────────────────────────────────
+
+  /** Aucune demande ouverte à ce pas (jamais commencée, expirée, remplacée). */
+  CHANGEMENT_ABSENT: () => new ErreurMetier('CHANGEMENT_ABSENT', 409, 'error.email_change_absent'),
+
+  /**
+   * RE-3 — la nouvelle adresse est prise. Ne dit PAS pourquoi : levée
+   * seulement après le code de la nouvelle adresse (spec F0.15).
+   */
+  EMAIL_INDISPONIBLE: () => new ErreurMetier('EMAIL_INDISPONIBLE', 409, 'error.email_unavailable'),
+
+  /** RE-5 — lien inconnu, déjà utilisé, ou plus de sept jours. Une seule réponse. */
+  CONTESTATION_INVALIDE: () =>
+    new ErreurMetier('CONTESTATION_INVALIDE', 400, 'error.contest_invalid'),
+
   TOKEN_EXTERNE_INVALIDE: () =>
     new ErreurMetier('TOKEN_EXTERNE_INVALIDE', 401, 'error.invalid_external_token'),
 

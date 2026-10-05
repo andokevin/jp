@@ -571,6 +571,9 @@ export const depotCompte = {
     await db.$executeRaw`DELETE FROM external_identity WHERE user_id = ${u}::uuid`;
     await db.$executeRaw`DELETE FROM otp_code WHERE email = ${emailActuel}`;
     await db.$executeRaw`DELETE FROM email_change_request WHERE user_id = ${u}::uuid`;
+    // F0.15 (revue C3) — les avertissements de sécurité portent des adresses
+    // et, jusqu'à l'envoi, un lien de contestation.
+    await db.$executeRaw`DELETE FROM notification WHERE recipient_id = ${u}::uuid AND type LIKE 'securite.%'`;
     // Préférences et intentions, sans valeur de preuve.
     await db.$executeRaw`DELETE FROM buyer_profile WHERE user_id = ${u}::uuid`;
     await db.$executeRaw`DELETE FROM notification_preference WHERE user_id = ${u}::uuid`;

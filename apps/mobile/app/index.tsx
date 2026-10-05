@@ -26,6 +26,7 @@ import { router, useFocusEffect } from 'expo-router';
 import {
   ACCOUNT_LABELS,
   BLOCK_LABELS,
+  EMAIL_CHANGE_LABELS,
   DATA_SAVER_LABELS,
   GUEST_LABELS,
   guestTokenToAttach,
@@ -397,6 +398,7 @@ function AccueilProvisoire({
           <LienLangue langue={langue} />
           <LienEconomie langue={langue} />
           <LienBlocages langue={langue} />
+          <LienChangementEmail langue={langue} />
           <Pressable onPress={surAppareils} accessibilityRole="button" style={styles.jalonBouton}>
             <Text style={styles.jalonBoutonTexte}>Appareils connectés</Text>
           </Pressable>
@@ -474,6 +476,21 @@ function LienBlocages({ langue }: { readonly langue: Language }) {
       style={styles.lienCompte}
     >
       <Text style={styles.lienCompteTexte}>{BLOCK_LABELS[screenLanguage(langue)].title}</Text>
+    </Pressable>
+  );
+}
+
+/** L'entrée vers « Changer mon email » (F0.15), en attendant l'écran Réglages. */
+function LienChangementEmail({ langue }: { readonly langue: Language }) {
+  return (
+    <Pressable
+      onPress={() => router.push('/changement-email')}
+      accessibilityRole="link"
+      style={styles.lienCompte}
+    >
+      <Text style={styles.lienCompteTexte}>
+        {EMAIL_CHANGE_LABELS[screenLanguage(langue)].entry}
+      </Text>
     </Pressable>
   );
 }

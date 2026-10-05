@@ -232,3 +232,23 @@ export function configVerification(
     urlBase: lire(CLES_VERIFICATION.urlBase) || 'https://verification.didit.me',
   };
 }
+
+// ── Changement d'adresse email (F0.15) ───────────────────────────────────────
+
+export const CLE_URL_WEB = 'JP_URL_WEB';
+
+/**
+ * L'adresse publique du site web, où mène le lien de contestation (spec
+ * F0.15 D5). Défaut : le Vite local — le lien n'est affiché qu'en
+ * développement tant qu'aucun envoyeur de courriel n'existe. Sans barre
+ * oblique finale.
+ */
+export function urlWeb(env: Record<string, string | undefined>): string {
+  const brut = env[CLE_URL_WEB]?.trim();
+  // En production, un lien vers `localhost` dans un courriel serait un lien
+  // mort : la contestation (RE-5) deviendrait impossible sans que rien ne le dise.
+  if (!brut && env['NODE_ENV'] === 'production') {
+    throw new Error(`${CLE_URL_WEB} est obligatoire en production (lien de contestation, F0.15).`);
+  }
+  return (brut || 'http://localhost:5173').replace(/\/+$/, '');
+}

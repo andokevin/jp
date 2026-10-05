@@ -121,6 +121,7 @@ describe('D3 — la liste blanche', () => {
       'GET /sante (public)',
       'POST /essai/invite (invite)',
       'POST /identite/connexion (public)',
+      'POST /identite/email/contester (public)',
       'POST /identite/otp/emettre (public)',
       'POST /identite/otp/verifier (public)',
       'POST /identite/rafraichir (public)',

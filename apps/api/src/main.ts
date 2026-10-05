@@ -16,7 +16,12 @@
  */
 import { creerServeur, arretPropre } from './plateforme/serveur.js';
 import { db, fermerDb } from './plateforme/db.js';
-import { originesAutorisees, dureeJetonAcces, configVerification } from './plateforme/config.js';
+import {
+  originesAutorisees,
+  dureeJetonAcces,
+  configVerification,
+  urlWeb,
+} from './plateforme/config.js';
 import { enregistrerRoutes } from './modules/identite/routes.js';
 import { dependancesVerification, type OptionsVerification } from './modules/identite/index.js';
 import { empilerDecision } from './jobs/verification.js';
@@ -92,6 +97,10 @@ const verification: OptionsVerification | undefined = cfgVerification
       empiler: empilerDecision,
     }
   : undefined;
+
+// F0.15 — lue ici pour son effet : sans JP_URL_WEB en production, le service
+// refuse de démarrer plutôt que d'envoyer des liens de contestation morts.
+urlWeb(process.env);
 
 // F0.14 (D2) — le débit sur Redis quand il est là : toutes les instances de
 // l'API partagent alors les mêmes compteurs, et un redémarrage ne les remet

@@ -175,6 +175,14 @@ export async function memoriserCompte(compte: CompteLocal, magasin: Magasin): Pr
 }
 
 /**
+ * F0.15 — l'adresse du compte a changé : la session reste, l'adresse rangée
+ * suit (la preuve d'identité par code des appareils l'utilise, F0.2).
+ */
+export async function changerEmailCompte(magasin: Magasin, email: string): Promise<void> {
+  await magasin.ecrire(CLES.email, email);
+}
+
+/**
  * Rend `null` tant qu'aucune session n'a été ouverte sur cet appareil.
  *
  * **Le doute sur le mot de passe répond « non »**, et ce n'est pas arbitraire :

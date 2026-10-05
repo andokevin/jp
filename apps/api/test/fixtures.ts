@@ -63,8 +63,18 @@ export async function poserOtp(
   code: string,
   expiresAt: Date = new Date(Date.now() + 5 * 60_000),
 ): Promise<string> {
+  // Le code posé doit être le DERNIER de sa clé : c'est lui que `verifierCode`
+  // lit (`createdAt` décroissant). Un code émis par le service dans la même
+  // milliseconde ferait égalité, et l'ordre deviendrait aléatoire — le test
+  // B2 de F0.15 échouait ainsi une fois sur quelques-unes en CI.
+  const precedent = await prisma.otpCode.findFirst({
+    where: { email },
+    orderBy: { createdAt: 'desc' },
+    select: { createdAt: true },
+  });
+  const createdAt = new Date(Math.max(Date.now(), (precedent?.createdAt.getTime() ?? 0) + 1));
   const otp = await prisma.otpCode.create({
-    data: { email, codeHash: hashOtp(code), expiresAt },
+    data: { email, codeHash: hashOtp(code), expiresAt, createdAt },
   });
   return otp.id;
 }
