@@ -375,7 +375,8 @@ passer par une revue.
 | `sku` | Référence boutique |
 | **`quantite_stock`** | **LA vérité** *(D2)* |
 | **`quantite_reservee`** | `CHECK (>= 0)` et **`CHECK (<= quantite_stock)`** — **le dernier filet contre la survente, même en cas de bogue applicatif** |
-| `seuil_alerte` | Alerte stock bas |
+| `seuil_alerte` | Alerte stock bas — `alert_threshold`, `CHECK (0 à 9 999)` *(F1.6, RS-6)* |
+| `low_stock_alerted_at` | *(F1.6, D3)* L'alerte de seuil est partie pour ce franchissement ; levée quand le disponible repasse au-dessus. Index d'expression partiel `(stock − réservé − seuil) WHERE archived_at IS NULL AND low_stock_alerted_at IS NULL` pour le balayage |
 | `archived_at` | *(F1.2, RV-6)* Retirée de la grille : **archivée, jamais supprimée** — une commande, un panier, un mouvement la citent. `CHECK (archived_at IS NULL OR (stock_quantity = 0 AND reserved_quantity = 0))`. Remise dans une grille, elle est réactivée |
 
 > `disponible = quantite_stock − quantite_reservee`

@@ -1290,6 +1290,12 @@ model Variant {
   /// ni stock ni réservation. Remise dans une grille, elle est réactivée.
   archivedAt DateTime? @map("archived_at") @db.Timestamptz(6)
 
+  /// F1.6 (RS-7, D3) — l'alerte de seuil a été envoyée pour ce franchissement.
+  /// Levée par le balayage quand le disponible repasse au-dessus du seuil.
+  /// Index partiels `variant_a_alerter_idx` et `variant_alerte_posee_idx`
+  /// (migration, hors Prisma : un index d'expression ne se déclare pas ici).
+  lowStockAlertedAt DateTime? @map("low_stock_alerted_at") @db.Timestamptz(6)
+
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
