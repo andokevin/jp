@@ -23,6 +23,7 @@
 import pg from 'pg';
 import { PARAMETERS, validate } from '../packages/contracts/src/exploitation.js';
 import { UNIVERSES } from '../packages/contracts/src/universes.js';
+import { CATEGORIES } from '../packages/contracts/src/category.js';
 
 try {
   process.loadEnvFile();
@@ -92,6 +93,22 @@ try {
     .map((u) => u.name)
     .join(', ');
   console.log(`✓ univers : ${uPoses} posés, ${uInchanges} déjà présents — ouverts : ${ouverts}`);
+
+  // ── F1.7 (D4) — les catégories de référence ───────────────────────────────
+  // À l'inverse des paramètres, une correction du contrat DOIT arriver en
+  // base : insertion ou mise à jour. Les groupes passent avant leurs feuilles
+  // (l'ordre de `CATEGORIES`) : la clé étrangère `parent_id` est satisfaite.
+  for (const c of CATEGORIES) {
+    await client.query(
+      `INSERT INTO category (id, parent_id, universe_key, name_fr, name_mg, name_en, position)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (id) DO UPDATE SET parent_id = EXCLUDED.parent_id,
+         universe_key = EXCLUDED.universe_key, name_fr = EXCLUDED.name_fr,
+         name_mg = EXCLUDED.name_mg, name_en = EXCLUDED.name_en, position = EXCLUDED.position`,
+      [c.id, c.parentId, c.universeKey, c.fr, c.mg, c.en, c.position],
+    );
+  }
+  console.log(`✓ catégories : ${CATEGORIES.length} à jour`);
 } finally {
   await client.end();
 }

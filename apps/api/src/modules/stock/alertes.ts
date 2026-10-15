@@ -71,7 +71,7 @@ export async function balayer(
         JOIN app_user u ON u.id = s.user_id
        WHERE v.archived_at IS NULL AND v.low_stock_alerted_at IS NULL
          AND v.stock_quantity - v.reserved_quantity - v.alert_threshold <= 0
-         AND a.status IN ('online', 'sold_out') AND a.deleted_at IS NULL
+         AND a.status = 'online' AND a.deleted_at IS NULL
          AND s.deleted_at IS NULL
          AND v.id > ${apres}::uuid
        ORDER BY v.id

@@ -357,7 +357,8 @@ passer par une revue.
 | `boutique_id` | IDX(`boutique_id`, `statut`) |
 | **`univers_cle`** | **Immuable** *(R-Y1)*, garanti par **déclencheur** — une contrainte `CHECK` ne peut pas comparer l'ancienne et la nouvelle valeur. Changer l'univers changerait les règles de litige et la commission **après** une commande |
 | `prix_ariary`, `prix_barre_ariary` | **Entiers** *(D6)* |
-| `statut` | `brouillon` \| `en_ligne` \| `masque` \| `epuise` |
+| `statut` | `brouillon` \| `en_ligne` \| `masque` \| `epuise`. *(F1.7, RE-1, D2)* `epuise` n'est **jamais écrit** — `CHECK (status <> 'sold_out')` : il est calculé sur le disponible des variantes actives |
+| `published_at` | *(F1.7, D3)* La **première** mise en ligne ; la vitrine trie par elle. `CHECK` : publié ⇒ daté ; un déclencheur refuse de la réécrire une fois posée |
 | `piece_unique` | Un seul exemplaire *(F1.14)*. **Le moteur d'urgence naturel du direct**, sans fausse rareté *(RB9)*. *(La mention « le cas du particulier » est périmée — l'acteur n'existe plus, `DP-01`.)* Garanti par déclencheur : `quantite_stock > 1` est refusé |
 | `type_vente` | `stock` \| `precommande` |
 | `etat_vetement` | `neuf_etiquette` \| `tres_bon` \| `bon` \| `correct` |
@@ -426,7 +427,11 @@ rattachée par la création.
 | `storage_key` | Le préfixe des trois fichiers WebP (160, 480, 1080) — jamais une URL, ni l'original |
 
 ## `categorie` ✅
-Arborescence : `parent_id`, `nom_mg`, `nom_fr`, `position`.
+Arborescence : `parent_id`, `nom_mg`, `nom_fr`, `position`. *(F1.7, D4)*
+`universe_key` (FK `universe`) et `name_mg` ajoutés. **La liste de référence
+vit dans le contrat** (`category.CATEGORIES`, identifiants fixes) et le seed
+l'écrit en insertion ou mise à jour. Un article ne se range que dans une
+**feuille** de son univers. Table `category` en base.
 
 ## `question_article` ✅
 `texte`, `reponse_texte`, `statut` *(`publiee` \| `masquee`, R-X1)*.

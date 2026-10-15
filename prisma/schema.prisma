@@ -1159,7 +1159,9 @@ model Universe {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  articles Article[]
+  articles   Article[]
+  /// F1.7 (D4) — les catégories de référence de l'univers.
+  categories Category[]
 
   @@index([isOpen, rank])
   @@map("universe")
@@ -1195,7 +1197,12 @@ model Article {
   priceAriary         Int  @map("price_ariary")
   originalPriceAriary Int? @map("original_price_ariary")
 
+  /// F1.7 (RE-1, D2) — `draft`, `online`, `hidden` seulement : `CHECK` refuse
+  /// `sold_out`, calculé sur le disponible.
   status   ArticleStatus @default(draft)
+  /// F1.7 (D3) — la première mise en ligne ; la vitrine trie par elle.
+  /// `CHECK` : publié ⇒ daté. Un déclencheur refuse de la réécrire.
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(6)
   saleType SaleType      @default(stock) @map("sale_type")
 
   /// Un seul exemplaire (F1.14) : pas de sélecteur de quantité, une seule
@@ -1747,13 +1754,21 @@ model Category {
   parentId String?    @map("parent_id") @db.Uuid
   enfants  Category[] @relation("arborescence")
 
+  /// F1.7 (D4) — une catégorie appartient à un univers ; un article ne se
+  /// range que dans une feuille de SON univers (RE-6).
+  universe    Universe @relation(fields: [universeKey], references: [key], onDelete: Restrict)
+  universeKey String   @map("universe_key")
+
   nameFr   String @map("name_fr")
+  /// F1.7 — le malgache, langue par défaut des comptes (F0.8).
+  nameMg   String @map("name_mg")
   nameEn   String @map("name_en")
   position Int    @default(0)
 
   articles Article[]
 
   @@index([parentId, position])
+  @@index([universeKey, parentId, position])
   @@map("category")
 }
 

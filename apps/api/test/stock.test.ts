@@ -108,7 +108,10 @@ const historique = (entetes: Record<string, string>, id: string, query = '') =>
   });
 
 const enLigne = (articleId: string) =>
-  base.prisma.article.update({ where: { id: articleId }, data: { status: 'online' } });
+  base.prisma.article.update({
+    where: { id: articleId },
+    data: { status: 'online', publishedAt: new Date() },
+  });
 
 const notifications = (userId: string) =>
   base.prisma.notification.findMany({
