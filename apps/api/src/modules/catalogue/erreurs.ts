@@ -5,6 +5,7 @@
  * Jamais de message générique : « code invalide » sans motif est un défaut,
  * pas une simplification.
  */
+import type { article } from '@jp/contracts';
 import { ErreurMetier } from '../../plateforme/erreurs.js';
 
 export const ERREURS = {
@@ -30,6 +31,21 @@ export const ERREURS = {
    * autres.
    */
   PHOTO_INDISPONIBLE: () => new ErreurMetier('PHOTO_INDISPONIBLE', 409, 'error.photo_unavailable'),
+
+  // ── États (F1.7) ─────────────────────────────────────────────────────────
+
+  /**
+   * RE-3, RE-7 — mettre en ligne (ou garder en ligne) une fiche incomplète.
+   * Les champs manquants sont nommés : l'écran sait quoi demander.
+   */
+  ARTICLE_INCOMPLET: (manque: readonly article.MissingField[]) =>
+    new ErreurMetier('ARTICLE_INCOMPLET', 409, 'error.article_incomplete', {
+      champs: Object.fromEntries(manque.map((m) => [m, 'manquant'])),
+    }),
+
+  /** RE-2 — une transition qui n'existe pas (brouillon → masqué). */
+  TRANSITION_INTERDITE: () =>
+    new ErreurMetier('TRANSITION_INTERDITE', 409, 'error.transition_forbidden'),
 } as const;
 
 export type CodeErreur = keyof typeof ERREURS;

@@ -12,11 +12,13 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import {
   article as contrat,
+  category as contratCategorie,
   HEADERS,
   idempotencyKeySchema,
   stock as contratStock,
 } from '@jp/contracts';
 import type { PrismaClient } from '../../genere/prisma/client.js';
+import { PUBLIQUE } from '../../plateforme/acces.js';
 import { exigerIdentite } from '../../plateforme/auth.js';
 import { contexte } from '../../plateforme/contexte.js';
 import type { Limiteur } from '../../plateforme/debit.js';
@@ -47,6 +49,16 @@ export const routes = [
     methode: 'PUT',
     chemin: contrat.PATHS.grille,
     quoi: 'Remplacer la grille de variantes d’un article (F1.2)',
+  },
+  {
+    methode: 'PATCH',
+    chemin: contrat.PATHS.statut(),
+    quoi: 'Mettre en ligne, masquer, repasser en brouillon (F1.7)',
+  },
+  {
+    methode: 'GET',
+    chemin: contratCategorie.PATHS.categories,
+    quoi: 'Les catégories de référence d’un univers, public (F1.7)',
   },
   {
     methode: 'GET',
@@ -264,6 +276,33 @@ export function enregistrerRoutesCatalogue(
       .send(
         await articles.fixerGrille(db, stockage, shopId, identite.userId, idDe(req), parse.data),
       );
+  });
+
+  // ── Les états (F1.7) ────────────────────────────────────────────────────
+  // D5 — sans clé d'idempotence : l'état CIBLE, rejouer ne change rien.
+
+  app.patch(contrat.PATHS.statut(), async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    await exigerDebit(limiteur, `articles:${identite.userId}`);
+    const parse = contrat.ArticleStatusChangeSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    const r = await articles.changerEtat(db, stockage, shopId, idDe(req), parse.data.status);
+    return reply.code(200).send(r.fiche);
+  });
+
+  /**
+   * D4 — public : la liste ne dit rien de personne et ne change qu'avec un
+   * déploiement, d'où un jour de cache. Un univers inconnu rend une liste vide.
+   */
+  app.get(contratCategorie.PATHS.categories, PUBLIQUE, async (req, reply) => {
+    const univers = (req.query as { univers?: unknown }).univers;
+    return reply
+      .code(200)
+      .header('cache-control', 'public, max-age=86400')
+      .send({
+        categories: contratCategorie.categoriesDe(typeof univers === 'string' ? univers : ''),
+      });
   });
 
   // ── Le stock (F1.6) ─────────────────────────────────────────────────────

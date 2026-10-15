@@ -98,6 +98,8 @@ const EN = {
   'stock.alert_low': '{article}: only {available} left',
   'stock.alert_out': '{article}: sold out',
   'stock.alert_body': 'Restock it or update the quantity in Stock.',
+  'error.article_incomplete': 'Complete the item before publishing it.',
+  'error.transition_forbidden': 'This item cannot take this state.',
   'catalogue.provisional_name': 'Item of {date}',
 } as const;
 
@@ -182,6 +184,8 @@ const FR: Messages = {
   'stock.alert_low': '{article} : plus que {available}',
   'stock.alert_out': '{article} : en rupture',
   'stock.alert_body': 'Réassortez ou corrigez la quantité dans Stock.',
+  'error.article_incomplete': 'Complétez la fiche avant de la mettre en ligne.',
+  'error.transition_forbidden': 'Cet état n’est pas possible ici.',
   'catalogue.provisional_name': 'Article du {date}',
 };
 
@@ -269,6 +273,8 @@ const MG: Messages = {
   'stock.alert_low': '{article} : {available} sisa',
   'stock.alert_out': '{article} : lany',
   'stock.alert_body': 'Ampio na ahitsio ny isa ao amin’ny Tahiry.',
+  'error.article_incomplete': 'Fenoy aloha ny antsipiriany vao asehoy.',
+  'error.transition_forbidden': 'Tsy azo atao eto io toe-javatra io.',
   'catalogue.provisional_name': 'Entana tamin’ny {date}',
 };
 
