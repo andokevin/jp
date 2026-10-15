@@ -28,40 +28,45 @@ export interface CategoryRef {
   readonly position: number;
 }
 
-/** `01920000-0000-7000-8000-000000000NNN` : NNN = 1xx Mode, 2xx Beauté. */
+/**
+ * `01920000-0000-7000-8000-000000000NNN` : NNN = 1xx Mode, 2xx Beauté. En
+ * Mode, chaque groupe a son dizaine (`x01`, `x11`…) et ses feuilles suivent :
+ * F1.18 (gabarits de mesure) et les fonctionnalités suivantes les citent.
+ */
 const id = (n: number) => `01920000-0000-7000-8000-${String(n).padStart(12, '0')}`;
 
 type Ligne = readonly [n: number, parent: number | null, fr: string, mg: string, en: string];
 
 const MODE: readonly Ligne[] = [
-  [100, null, 'Vêtements', 'Akanjo', 'Clothing'],
-  [101, 100, 'Hauts et chemisiers', 'Akanjo ambony', 'Tops and blouses'],
-  [102, 100, 'Robes', 'Rôba', 'Dresses'],
-  [103, 100, 'Jupes', 'Zipo', 'Skirts'],
-  [104, 100, 'Pantalons', 'Pataloha', 'Trousers'],
-  [105, 100, 'Shorts', 'Pataloha fohy', 'Shorts'],
-  [106, 100, 'Combinaisons', 'Kombinezona', 'Jumpsuits'],
-  [107, 100, 'Vestes et manteaux', 'Palitao', 'Jackets and coats'],
-  [108, 100, 'Pulls et gilets', 'Akanjo mafana', 'Knitwear'],
-  [109, 100, 'Ensembles', 'Akanjo mitambatra', 'Sets'],
-  [110, 100, 'Lingerie et nuit', 'Atin’akanjo', 'Lingerie and nightwear'],
-  [111, 100, 'Maillots de bain', 'Akanjo filomanosana', 'Swimwear'],
-  [112, 100, 'Tenues traditionnelles', 'Akanjo nentim-paharazana', 'Traditional wear'],
-  [120, null, 'Enfants', 'Ankizy', 'Children'],
-  [121, 120, 'Fille', 'Zazavavy', 'Girls'],
-  [122, 120, 'Garçon', 'Zazalahy', 'Boys'],
-  [123, 120, 'Bébé', 'Zazakely', 'Babies'],
-  [130, null, 'Chaussures', 'Kiraro', 'Shoes'],
-  [131, 130, 'Sandales et tongs', 'Kapa sy sandaly', 'Sandals and flip-flops'],
-  [132, 130, 'Chaussures fermées', 'Kiraro mihidy', 'Closed shoes'],
-  [133, 130, 'Baskets', 'Kiraro fanatanjahantena', 'Trainers'],
-  [134, 130, 'Talons', 'Kiraro avo ombelahy', 'Heels'],
-  [140, null, 'Accessoires', 'Kojakoja', 'Accessories'],
-  [141, 140, 'Bijoux', 'Firavaka', 'Jewellery'],
-  [142, 140, 'Sacs', 'Kitapo', 'Bags'],
-  [143, 140, 'Ceintures', 'Fehikibo', 'Belts'],
-  [144, 140, 'Foulards et chapeaux', 'Saroka sy satroka', 'Scarves and hats'],
-  [145, 140, 'Lunettes', 'Solomaso', 'Eyewear'],
+  [101, null, 'Femme', 'Vehivavy', 'Women'],
+  [102, 101, 'Robes', 'Rôba', 'Dresses'],
+  [103, 101, 'Hauts', 'Akanjo ambony', 'Tops'],
+  [104, 101, 'Pantalons et jupes', 'Pataloha sy zipo', 'Trousers and skirts'],
+  [105, 101, 'Ensembles', 'Akanjo mitambatra', 'Sets'],
+  [106, 101, 'Lingerie', 'Atin’akanjo', 'Lingerie'],
+  [107, 101, 'Maillots de bain', 'Akanjo filomanosana', 'Swimwear'],
+  [108, 101, 'Vestes et manteaux', 'Palitao', 'Jackets and coats'],
+  [109, 101, 'Tenues traditionnelles', 'Akanjo nentim-paharazana', 'Traditional wear'],
+  [111, null, 'Homme', 'Lehilahy', 'Men'],
+  [112, 111, 'Chemises et t-shirts', 'Lobaka sy akanjo fohy', 'Shirts and T-shirts'],
+  [113, 111, 'Pantalons', 'Pataloha', 'Trousers'],
+  [114, 111, 'Ensembles', 'Akanjo mitambatra', 'Sets'],
+  [115, 111, 'Vestes', 'Palitao', 'Jackets'],
+  [116, 111, 'Tenues traditionnelles', 'Akanjo nentim-paharazana', 'Traditional wear'],
+  [121, null, 'Enfant', 'Ankizy', 'Children'],
+  [122, 121, 'Fille', 'Zazavavy', 'Girls'],
+  [123, 121, 'Garçon', 'Zazalahy', 'Boys'],
+  [124, 121, 'Bébé', 'Zazakely', 'Babies'],
+  [131, null, 'Chaussures', 'Kiraro', 'Shoes'],
+  [132, 131, 'Chaussures femme', 'Kiraro vehivavy', 'Women’s shoes'],
+  [133, 131, 'Chaussures homme', 'Kiraro lehilahy', 'Men’s shoes'],
+  [134, 131, 'Chaussures enfant', 'Kiraro ankizy', 'Children’s shoes'],
+  [141, null, 'Accessoires', 'Kojakoja', 'Accessories'],
+  [142, 141, 'Sacs', 'Kitapo', 'Bags'],
+  [143, 141, 'Bijoux', 'Firavaka', 'Jewellery'],
+  [144, 141, 'Ceintures', 'Fehikibo', 'Belts'],
+  [145, 141, 'Foulards et chapeaux', 'Saroka sy satroka', 'Scarves and hats'],
+  [146, 141, 'Lunettes', 'Solomaso', 'Eyewear'],
 ];
 
 const BEAUTE: readonly Ligne[] = [
