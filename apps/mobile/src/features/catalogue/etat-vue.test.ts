@@ -76,17 +76,18 @@ describe('F1.7 — design §3, la catégorie', () => {
   it('les groupes et leurs feuilles, dans l’ordre de la liste', () => {
     const g = groupesDe(mode);
     expect(g.map((x) => x.groupe.fr)).toEqual([
-      'Vêtements',
-      'Enfants',
+      'Femme',
+      'Homme',
+      'Enfant',
       'Chaussures',
       'Accessoires',
     ]);
-    expect(g[0]!.feuilles[1]!.fr).toBe('Robes');
+    expect(g[0]!.feuilles[0]!.fr).toBe('Robes');
   });
 
   it('le chemin dans la langue de l’écran ; rien pour une catégorie inconnue', () => {
-    expect(cheminCategorie(mode, ROBES, 'fr')).toBe('Vêtements · Robes');
-    expect(cheminCategorie(mode, ROBES, 'mg')).toBe('Akanjo · Rôba');
+    expect(cheminCategorie(mode, ROBES, 'fr')).toBe('Femme · Robes');
+    expect(cheminCategorie(mode, ROBES, 'mg')).toBe('Vehivavy · Rôba');
     expect(cheminCategorie(mode, null, 'fr')).toBeNull();
   });
 });

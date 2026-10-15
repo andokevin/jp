@@ -17,7 +17,7 @@ let jpeg: Buffer;
 const stockage = stockageMemoire();
 
 const ROBES = '01920000-0000-7000-8000-000000000102';
-const VETEMENTS = '01920000-0000-7000-8000-000000000100';
+const FEMME = '01920000-0000-7000-8000-000000000101';
 const SOINS = '01920000-0000-7000-8000-000000000201';
 
 beforeAll(async () => {
@@ -175,7 +175,7 @@ describe('F1.7 — RE-1, « épuisé » est calculé', () => {
 describe('F1.7 — RE-6, RE-7, la catégorie', () => {
   it('un groupe, une catégorie d’un autre univers ou inconnue : 400 sur categoryId', async () => {
     const v = await vendeuse();
-    for (const categoryId of [VETEMENTS, SOINS, '01920000-0000-7000-8000-000000000999']) {
+    for (const categoryId of [FEMME, SOINS, '01920000-0000-7000-8000-000000000999']) {
       const r = await creer(v.entetes, { categoryId });
       expect(r.statusCode, categoryId).toBe(400);
       expect(r.json().champs).toMatchObject({ categoryId: 'invalide' });
