@@ -11,7 +11,7 @@ import {
 } from './category.js';
 
 const ROBES = '01920000-0000-7000-8000-000000000102';
-const VETEMENTS = '01920000-0000-7000-8000-000000000100';
+const FEMME = '01920000-0000-7000-8000-000000000101';
 const SOINS = '01920000-0000-7000-8000-000000000201';
 
 describe('F1.7 — D4, la liste', () => {
@@ -56,7 +56,7 @@ describe('F1.7 — RE-6, une feuille de son univers', () => {
   });
 
   it('pas un groupe, pas un autre univers, pas un inconnu', () => {
-    expect(estFeuille(VETEMENTS, 'mode')).toBe(false);
+    expect(estFeuille(FEMME, 'mode')).toBe(false);
     expect(estFeuille(SOINS, 'mode')).toBe(false);
     expect(estFeuille(SOINS, 'beaute')).toBe(true);
     expect(estFeuille('01920000-0000-7000-8000-000000000999', 'mode')).toBe(false);
