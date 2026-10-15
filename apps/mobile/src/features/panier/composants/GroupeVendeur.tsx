@@ -1,0 +1,169 @@
+/**
+ * F3.1 — une boutique du panier (design §6) : en-tête, ses lignes, puis ses
+ * frais et son total (F3.2). Les frais sont PAR boutique : l'acheteuse voit
+ * ce que chaque livraison coûte avant d'arriver au total.
+ */
+import { useState } from 'react';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { article, type cart } from '@jp/contracts';
+
+import { PALETTE, RAYONS } from '../../../composants/theme.js';
+import { MinuteurReservation, type LibellesAchat } from '../../achat/index.js';
+import type { LibellesPanier } from '../libelles.js';
+import { montant, texteLivraison } from '../panier-vue.js';
+
+export function GroupeVendeur(props: {
+  readonly l: LibellesPanier;
+  readonly la: LibellesAchat;
+  readonly groupe: cart.CartGroup;
+  readonly recuMs: number;
+  readonly surRetirer: (reservationId: string) => Promise<void>;
+  readonly surArticle: (articleId: string) => void;
+}) {
+  const { l, groupe: g } = props;
+  const livraison = texteLivraison(g.delivery, l);
+  return (
+    <View style={styles.carte}>
+      <View style={styles.entete}>
+        {g.shop.logoUrl ? (
+          <Image source={{ uri: g.shop.logoUrl }} style={styles.logo} />
+        ) : (
+          <View style={[styles.logo, styles.initiale]}>
+            <Text style={styles.initialeTexte}>{g.shop.nom.slice(0, 1).toUpperCase()}</Text>
+          </View>
+        )}
+        <Text style={styles.boutique} accessibilityRole="header" numberOfLines={1}>
+          {g.shop.nom}
+        </Text>
+        {g.shop.verifiee ? <Text style={styles.badge}>✓ {l.verifiee}</Text> : null}
+      </View>
+      {g.lines.map((ligne) => (
+        <LignePanier
+          key={ligne.reservation.id}
+          l={l}
+          la={props.la}
+          ligne={ligne}
+          recuMs={props.recuMs}
+          surRetirer={props.surRetirer}
+          surArticle={props.surArticle}
+        />
+      ))}
+      <View style={styles.pied}>
+        <View style={styles.rangee}>
+          <Text style={[styles.gris, livraison.alerte && styles.alerte]}>{livraison.texte}</Text>
+          <Text style={[styles.gris, livraison.alerte && styles.alerte]}>{livraison.montant}</Text>
+        </View>
+        <View style={styles.rangee}>
+          <Text style={styles.texte}>{l.totalBoutique}</Text>
+          <Text style={styles.fort}>
+            {g.totalAriary === null
+              ? `${montant(g.subtotalAriary)} Ar + …`
+              : `${montant(g.totalAriary)} Ar`}
+          </Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function LignePanier(props: {
+  readonly l: LibellesPanier;
+  readonly la: LibellesAchat;
+  readonly ligne: cart.CartLine;
+  readonly recuMs: number;
+  readonly surRetirer: (reservationId: string) => Promise<void>;
+  readonly surArticle: (articleId: string) => void;
+}) {
+  const { l, ligne } = props;
+  const r = ligne.reservation;
+  const [enCours, setEnCours] = useState(false);
+  const variante = article.libelleVariante(ligne.size, ligne.color);
+  const retirer = async () => {
+    if (enCours) return;
+    setEnCours(true);
+    try {
+      await props.surRetirer(r.id);
+    } catch {
+      // La ligne reste ; le panier relu dit ce qu'il en est.
+      setEnCours(false);
+    }
+  };
+  return (
+    <View style={[styles.ligne, enCours && styles.estompee]}>
+      <Pressable onPress={() => props.surArticle(ligne.articleId)} accessibilityRole="link">
+        {ligne.thumbUrl ? (
+          <Image source={{ uri: ligne.thumbUrl }} style={styles.vignette} />
+        ) : (
+          <View style={[styles.vignette, styles.sansImage]} />
+        )}
+      </Pressable>
+      <View style={styles.corps}>
+        <Text style={styles.nom} numberOfLines={2}>
+          {ligne.name}
+        </Text>
+        <Text style={styles.gris}>
+          {[variante === '—' ? null : variante, `× ${r.quantity}`].filter(Boolean).join(' · ')}
+        </Text>
+        <MinuteurReservation l={props.la} reservation={r} recuMs={props.recuMs} />
+      </View>
+      <View style={styles.droite}>
+        <Text style={styles.fort}>{montant(ligne.lineTotalAriary)} Ar</Text>
+        {r.suspended ? (
+          <Text style={styles.gris}>{l.enPaiement}</Text>
+        ) : (
+          <Pressable
+            onPress={() => void retirer()}
+            disabled={enCours}
+            accessibilityRole="button"
+            accessibilityLabel={l.retirerLibelle.replace('{article}', ligne.name)}
+            style={styles.cible}
+          >
+            <Text style={styles.lien}>{l.retirer}</Text>
+          </Pressable>
+        )}
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  carte: {
+    gap: 12,
+    padding: 16,
+    marginBottom: 16,
+    borderRadius: RAYONS.carte,
+    borderWidth: 1,
+    borderColor: PALETTE.bordure,
+    backgroundColor: PALETTE.fond,
+  },
+  entete: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  logo: { width: 32, height: 32, borderRadius: 16 },
+  initiale: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: PALETTE.fondIdentite,
+  },
+  initialeTexte: { fontSize: 15, fontWeight: '700', color: PALETTE.identite },
+  boutique: { flexShrink: 1, fontSize: 16, fontWeight: '700', color: PALETTE.texte },
+  badge: { fontSize: 13, color: PALETTE.succes },
+  ligne: { flexDirection: 'row', gap: 12 },
+  estompee: { opacity: 0.5 },
+  vignette: { width: 64, height: 64, borderRadius: RAYONS.carte },
+  sansImage: { backgroundColor: PALETTE.fondBandeau },
+  corps: { flex: 1, gap: 4 },
+  droite: { alignItems: 'flex-end', gap: 4 },
+  nom: { fontSize: 15, fontWeight: '600', color: PALETTE.texte },
+  pied: {
+    gap: 6,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: PALETTE.bordure,
+  },
+  rangee: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
+  texte: { fontSize: 15, color: PALETTE.texte },
+  fort: { fontSize: 15, fontWeight: '700', color: PALETTE.texte },
+  gris: { flexShrink: 1, fontSize: 13, lineHeight: 18, color: PALETTE.texteSecondaire },
+  alerte: { color: PALETTE.danger },
+  cible: { minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'flex-end' },
+  lien: { fontSize: 14, fontWeight: '600', color: PALETTE.action },
+});

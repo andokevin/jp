@@ -43,6 +43,7 @@ import type { auth } from '@jp/contracts';
 import type { Language } from '@jp/i18n';
 
 import { LIBELLES_ADRESSES } from '../src/features/livraison/index.js';
+import { LIBELLES_PANIER } from '../src/features/panier/index.js';
 import { EcranConnexion } from '../src/features/identite/index.js';
 import { AccueilInvite } from '../src/features/invite/index.js';
 import {
@@ -411,6 +412,7 @@ function AccueilProvisoire({
             L’accueil arrive avec la tranche 1. Les deux secrets sont rangés dans le trousseau de
             l’appareil, et le jeton d’accès se renouvelle tout seul.
           </Text>
+          <LienPanier langue={langue} />
           <LienProfil langue={langue} />
           <LienCompte langue={langue} />
           <LienLangue langue={langue} />
@@ -540,6 +542,19 @@ function LienTelephone({ langue }: { readonly langue: Language }) {
       style={styles.lienCompte}
     >
       <Text style={styles.lienCompteTexte}>{PHONE_LABELS[screenLanguage(langue)].entry}</Text>
+    </Pressable>
+  );
+}
+
+/** L'entrée vers « Mon panier » (F3.1), en attendant les onglets de la tranche 1. */
+function LienPanier({ langue }: { readonly langue: Language }) {
+  return (
+    <Pressable
+      onPress={() => router.push('/panier')}
+      accessibilityRole="link"
+      style={styles.lienCompte}
+    >
+      <Text style={styles.lienCompteTexte}>{LIBELLES_PANIER[screenLanguage(langue)].entree}</Text>
     </Pressable>
   );
 }
