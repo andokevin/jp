@@ -1,6 +1,6 @@
 /**
  * Les libellés du catalogue côté boutique — F1.1, design §6 ; F1.2, design §5 ;
- * F1.6, design §5
+ * F1.6, design §5 ; F1.7, design §4
  *
  * MG et FR seulement : ce sont les mots d'un écran, pas des messages du
  * serveur. ⚠ **Le malgache est proposé, non certifié** : il attend une
@@ -84,6 +84,16 @@ export interface LibellesArticle {
   readonly voirPlus: string;
   readonly aucuneVariante: string;
   readonly mois: readonly string[];
+  // ── F1.7 — états et catégorie (design §4) ───────────────────────────────
+  readonly categorie: string;
+  readonly aChoisir: string;
+  readonly mettreEnLigne: string;
+  readonly masquer: string;
+  readonly brouillonRetour: string;
+  readonly pretPublier: string;
+  readonly expEnLigne: string;
+  readonly expEpuise: string;
+  readonly expMasque: string;
 }
 
 const FR: LibellesArticle = {
@@ -163,6 +173,15 @@ const FR: LibellesArticle = {
   plusAncien: 'Plus ancien',
   voirPlus: 'Voir plus',
   aucuneVariante: 'Aucune variante ici.',
+  categorie: 'Catégorie',
+  aChoisir: 'À choisir',
+  mettreEnLigne: 'Mettre en ligne',
+  masquer: 'Masquer',
+  brouillonRetour: 'Repasser en brouillon',
+  pretPublier: 'Prêt à être mis en ligne.',
+  expEnLigne: 'Visible dans votre vitrine.',
+  expEpuise: 'En ligne, mais plus rien n’est disponible : réassortez dans Stock.',
+  expMasque: 'Caché de votre vitrine ; les commandes en cours le voient encore.',
   mois: [
     'janv.',
     'févr.',
@@ -253,6 +272,15 @@ const MG: LibellesArticle = {
   plusAncien: 'Taloha kokoa',
   voirPlus: 'Hijery bebe kokoa',
   aucuneVariante: 'Tsy misy karazany eto.',
+  categorie: 'Sokajy',
+  aChoisir: 'Mbola hofidiana',
+  mettreEnLigne: 'Asehoy',
+  masquer: 'Afeno',
+  brouillonRetour: 'Avereno ho drafitra',
+  pretPublier: 'Vonona haseho.',
+  expEnLigne: 'Hita ao amin’ny fivarotanao.',
+  expEpuise: 'Aseho, fa tsy misy intsony : ampio ao amin’ny Tahiry.',
+  expMasque: 'Miafina ; mbola hitan’ny baiko efa natao.',
   mois: ['Jan', 'Feb', 'Mar', 'Apr', 'Mey', 'Jon', 'Jol', 'Aog', 'Sep', 'Okt', 'Nov', 'Des'],
 };
 
@@ -268,9 +296,4 @@ export function phrasePourPublier(
 ): string | null {
   if (manque.length === 0) return null;
   return `${l.ilManque} ${manque.map((m) => l.manque[m]).join(', ')}.`;
-}
-
-/** Le libellé d'un état d'article, pour la pastille de la liste. */
-export function libelleEtat(l: LibellesArticle, etat: article.ArticleStatus): string {
-  return { draft: l.brouillon, online: l.enLigne, hidden: l.masque, sold_out: l.epuise }[etat];
 }
