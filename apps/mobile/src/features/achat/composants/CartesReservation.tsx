@@ -1,8 +1,8 @@
 /** F1.10 — la carte de file et la carte « expirée » (design §1, §2). */
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { BoutonPrincipal } from '../../identite/composants/champs.js';
-import { PALETTE, RAYONS } from '../../identite/theme.js';
+import { BoutonPrincipal } from '../../../composants/champs.js';
+import { PALETTE, RAYONS } from '../../../composants/theme.js';
 import { texteFile, type LibellesAchat } from '../libelles.js';
 
 export function CarteFile(props: {

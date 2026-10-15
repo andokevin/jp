@@ -13,7 +13,7 @@ import { useEffect } from 'react';
 import { AccessibilityInfo, StyleSheet, Text, View } from 'react-native';
 import type { reservation } from '@jp/contracts';
 
-import { PALETTE, RAYONS } from '../../identite/theme.js';
+import { PALETTE, RAYONS } from '../../../composants/theme.js';
 import { useMinuteur } from '../hooks/useMinuteur.js';
 import { annonce, type LibellesAchat } from '../libelles.js';
 
