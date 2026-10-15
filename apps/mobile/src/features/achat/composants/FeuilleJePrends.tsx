@@ -24,7 +24,7 @@ import { PALETTE, RAYONS } from '../../../composants/theme.js';
 import * as f from '../feuille.js';
 import type { Issue } from '../hooks/useReservation.js';
 import type { LibellesAchat } from '../libelles.js';
-import { CarteFile } from './CartesReservation.js';
+import { CarteExpiree, CarteFile } from './CartesReservation.js';
 import { MinuteurReservation } from './MinuteurReservation.js';
 
 export interface ArticleFeuille {
@@ -98,13 +98,7 @@ export function FeuilleJePrends(props: {
   // La réservation relue (minuteur, file servie, expirée) fait avancer l'étape.
   useEffect(() => {
     const r = props.reservationCourante;
-    setEtat((e) => {
-      if (e.etape !== 'reservee' && e.etape !== 'enFile') return e;
-      if (!r || r.id !== e.reservation.id) return e;
-      if (r.status === 'active') return { etape: 'reservee', reservation: r };
-      if (r.status === 'queued') return { etape: 'enFile', reservation: r };
-      return f.etatInitial(variantes, props.preferee);
-    });
+    setEtat((e) => f.apresRelecture(e, r, variantes, props.preferee));
   }, [props.reservationCourante, variantes, props.preferee]);
 
   // Revue — le garde du double appui est une référence, posée de façon
@@ -203,6 +197,14 @@ export function FeuilleJePrends(props: {
             l={l}
             position={etat.reservation.position ?? 1}
             surQuitter={props.surAnnuler}
+          />
+        ) : null}
+        {etat.etape === 'expiree' ? (
+          <CarteExpiree
+            l={l}
+            article={props.article.name}
+            enCours={false}
+            surReprendre={() => void envoyer()}
           />
         ) : null}
         {etat.etape === 'rupture' ? (

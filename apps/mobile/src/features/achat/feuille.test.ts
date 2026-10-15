@@ -4,6 +4,7 @@ import { ApiRequestFailed, Offline } from '@jp/identite';
 
 import {
   appliquerPreferee,
+  apresRelecture,
   autresDisponibles,
   resteApresRupture,
   changerQuantite,
@@ -29,7 +30,7 @@ const M = V('m', 'M', 3);
 const L = V('l', 'L', 20);
 const TOUTES = [S, M, L];
 
-const R = (status: 'active' | 'queued') => ({
+const R = (status: 'active' | 'queued' | 'expired' | 'cancelled') => ({
   id: '0192f0a0-0000-7000-8000-000000000001',
   variantId: 'm',
   quantity: 1,
@@ -138,5 +139,30 @@ describe('F1.15 — la réponse décide (RA-6)', () => {
     const e = issue(enVol, { ok: false, erreur: new Offline('x') });
     expect(e).toMatchObject({ etape: 'erreur', horsLigne: true });
     expect(peutEnvoyer(e, TOUTES)).toBe(true);
+  });
+});
+
+describe('F3.10 — la réservation expire sous les yeux', () => {
+  const reservee = { etape: 'reservee', reservation: R('active') } as const;
+
+  it('relue « expired » → la carte « Reprendre » ; annulée → retour au choix', () => {
+    expect(apresRelecture(reservee, R('expired'), TOUTES, 'm')).toEqual({
+      etape: 'expiree',
+      reservation: R('expired'),
+    });
+    expect(apresRelecture(reservee, R('cancelled'), TOUTES, 'm').etape).toBe('choix');
+  });
+
+  it('une autre réservation relue, ou aucune : rien ne bouge', () => {
+    const autre = { ...R('expired'), id: '0192f0a0-0000-7000-8000-000000000002' };
+    expect(apresRelecture(reservee, autre, TOUTES, 'm')).toBe(reservee);
+    expect(apresRelecture(reservee, null, TOUTES, 'm')).toBe(reservee);
+  });
+
+  it('« Reprendre » renvoie la même demande — même épuisée à l’écran, le serveur tranche', () => {
+    const expiree = apresRelecture(reservee, R('expired'), TOUTES, 'm');
+    const epuisee = [S, V('m', 'M', 0), L];
+    expect(peutEnvoyer(expiree, epuisee)).toBe(true);
+    expect(envoyer(expiree, epuisee)).toEqual({ etape: 'envoi', variantId: 'm', quantite: 1 });
   });
 });

@@ -74,6 +74,8 @@ interface Variante {
   /** F1.15 (RA-3) — la boutique peut encaisser : vérifiée, mobile money enregistré. */
   readonly encaisse: boolean;
   readonly article: string;
+  /** F3.10 — l'identifiant de l'article : la notification mène à sa fiche. */
+  readonly article_id: string;
   readonly shop_id: string;
 }
 
@@ -88,7 +90,7 @@ async function verrouiller(
 ): Promise<Variante | null> {
   const [v] = await tx.$queryRaw<Variante[]>`
     SELECT v.id, v.stock_quantity AS stock, v.reserved_quantity AS reserve,
-           a.name AS article, a.shop_id,
+           a.name AS article, a.id AS article_id, a.shop_id,
            (v.archived_at IS NULL AND a.status = 'online' AND a.deleted_at IS NULL
             AND s.deleted_at IS NULL AND NOT s.sales_frozen) AS vendable,
            a.direct_purchase_enabled AS achat_fiche,
@@ -150,13 +152,17 @@ async function duPorteur(
 
 // ── Notifications ───────────────────────────────────────────────────────────
 
-/** Une notification in-app à un compte (D5) ; l'invité n'a pas de boîte. */
+/**
+ * Une notification in-app à un compte (D5) ; l'invité n'a pas de boîte.
+ * F3.10 (D2) — elle porte de quoi reprendre : l'article (sa fiche), la
+ * variante et la quantité demandées. « Reprendre » renvoie la même demande.
+ */
 async function notifier(
   tx: Prisma.TransactionClient,
   userId: string | null,
   cle: 'reservation_expired' | 'reservation_yours',
-  article: string,
-  reservationId: string,
+  v: Pick<Variante, 'id' | 'article' | 'article_id'>,
+  r: { readonly id: string; readonly quantity: number },
 ) {
   if (!userId) return;
   const u = await tx.user.findUnique({ where: { id: userId }, select: { language: true } });
@@ -167,8 +173,13 @@ async function notifier(
       type: cle === 'reservation_expired' ? 'reservation.expiree' : 'reservation.servie',
       channel: 'in_app',
       title: translate(`notification.${cle}.title`, langue),
-      body: translate(`notification.${cle}.body`, langue, { article }),
-      data: { reservationId },
+      body: translate(`notification.${cle}.body`, langue, { article: v.article }),
+      data: {
+        reservationId: r.id,
+        articleId: v.article_id,
+        variantId: v.id,
+        quantity: r.quantity,
+      },
     },
   });
 }
@@ -217,7 +228,7 @@ async function servirFile(
       data: { reservedQuantity: { increment: tete.quantity } },
     });
     disponible -= tete.quantity;
-    await notifier(tx, tete.user_id, 'reservation_yours', v.article, tete.id);
+    await notifier(tx, tete.user_id, 'reservation_yours', v, tete);
   }
 }
 
@@ -251,7 +262,7 @@ async function assainir(
       data: { reservedQuantity: { decrement: rendu } },
     });
   }
-  for (const e of echues) await notifier(tx, e.user_id, 'reservation_expired', v.article, e.id);
+  for (const e of echues) await notifier(tx, e.user_id, 'reservation_expired', v, e);
   const limiteFile = new Date(maintenant.getTime() - r.fileMaxS * 1000);
   await tx.$executeRaw`
     UPDATE reservation SET status = 'expired', updated_at = now()
