@@ -13,6 +13,7 @@ import type { reservation as contrat } from '@jp/contracts';
 import { translate, type Language } from '@jp/i18n';
 import type { Prisma, PrismaClient } from '../../genere/prisma/client.js';
 import { erreurs } from '../../plateforme/erreurs.js';
+import { encaissementOuvertSql } from '../identite/index.js';
 import { ERREURS } from './erreurs.js';
 
 /** Qui réserve : un compte, ou une session invitée (F0.10). Jamais les deux. */
@@ -91,7 +92,7 @@ async function verrouiller(
            (v.archived_at IS NULL AND a.status = 'online' AND a.deleted_at IS NULL
             AND s.deleted_at IS NULL AND NOT s.sales_frozen) AS vendable,
            a.direct_purchase_enabled AS achat_fiche,
-           (s.verification_status = 'verified' AND s.mobile_money_msisdn IS NOT NULL) AS encaisse
+           ${encaissementOuvertSql('s')} AS encaisse
       FROM variant v
       JOIN article a ON a.id = v.article_id
       JOIN shop s ON s.id = a.shop_id

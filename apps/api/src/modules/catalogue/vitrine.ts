@@ -10,7 +10,7 @@ import { Prisma, type PrismaClient } from '../../genere/prisma/client.js';
 import { erreurs } from '../../plateforme/erreurs.js';
 import { depuisCurseur, enPage } from '../../plateforme/pagination.js';
 import type { Stockage } from '../../plateforme/stockage.js';
-import { resumeBoutique, SELECT_RESUME_BOUTIQUE } from '../identite/index.js';
+import { encaissementOuvert, resumeBoutique, SELECT_RESUME_BOUTIQUE } from '../identite/index.js';
 import { ERREURS } from './erreurs.js';
 import { urlsPhoto } from './photos.js';
 import { estUuid } from './uuid.js';
@@ -392,7 +392,7 @@ export async function fiche(
   const listed = l.status === 'online';
   // F1.15 (RA-3) — la même règle que le moteur de réservation (`verrouiller`) ;
   // `achat.test.ts` éprouve les deux ensemble, cas par cas (revue).
-  const paymentOpen = l.shop.verificationStatus === 'verified' && l.shop.mobileMoneyMsisdn !== null;
+  const paymentOpen = encaissementOuvert(l.shop);
   return {
     id: l.id,
     boutique: resumeBoutique(l.shop),
