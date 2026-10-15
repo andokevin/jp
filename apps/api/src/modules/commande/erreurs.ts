@@ -5,7 +5,31 @@
  * Jamais de message générique : « code invalide » sans motif est un défaut,
  * pas une simplification.
  */
+import { ErreurMetier } from '../../plateforme/erreurs.js';
 
-export const ERREURS = {} as const satisfies Record<string, string>;
+export const ERREURS = {
+  /** F3.7 (RC-2) — aucune réservation active de cette boutique : rien à commander. */
+  PANIER_VIDE: () => new ErreurMetier('PANIER_VIDE', 409, 'error.order_nothing'),
+
+  /** F3.7 (RC-3, P4) — pas de tarif pour la zone de l'adresse. */
+  NE_LIVRE_PAS_ICI: () => new ErreurMetier('NE_LIVRE_PAS_ICI', 409, 'error.order_not_deliverable'),
+
+  /** F3.7 (RC-5) — une réservation de la boutique est suspendue : un paiement court. */
+  COMMANDE_EN_PAIEMENT: () =>
+    new ErreurMetier('COMMANDE_EN_PAIEMENT', 409, 'error.order_in_payment'),
+
+  /** F3.7 (RC-1) — la boutique est gelée ou n'encaisse pas. */
+  ENCAISSEMENT_INDISPONIBLE: () =>
+    new ErreurMetier('ENCAISSEMENT_INDISPONIBLE', 409, 'error.payment_unavailable'),
+
+  /** F3.7 (RC-7) — une transition que la machine ne liste pas. */
+  TRANSITION_INTERDITE: (de: string, vers: string) =>
+    new ErreurMetier('TRANSITION_INTERDITE', 409, 'error.order_transition', {
+      variables: { from: de, to: vers },
+    }),
+
+  /** F3.7 (RC-7) — le statut a bougé entre la lecture et l'écriture. */
+  COMMANDE_MODIFIEE: () => new ErreurMetier('COMMANDE_MODIFIEE', 409, 'error.order_changed'),
+} as const;
 
 export type CodeErreur = keyof typeof ERREURS;

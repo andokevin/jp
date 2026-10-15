@@ -1,0 +1,100 @@
+/**
+ * F3.7 — la microcopie de la commande. Source : spec F3.7 §6.
+ * Malagasy à relire par l'équipe.
+ *
+ * **Jamais** « votre argent est gardé par JP » (R-E1, RB12, `D-02`) ni
+ * « vous payez directement la boutique » (DP-07 révisé, F4.1).
+ */
+import type { order } from '@jp/contracts';
+import type { ScreenLanguage } from '@jp/identite';
+
+export interface LibellesCommande {
+  readonly titre: string;
+  readonly liste: string;
+  readonly entree: string;
+  readonly numero: string;
+  /** Lecteur d'écran : « Commande numéro {numero} » */
+  readonly numeroLibelle: string;
+  readonly appuiLong: string;
+  readonly statuts: Readonly<Record<order.OrderStatus, string>>;
+  readonly verifiee: string;
+  readonly sousTotal: string;
+  readonly livraison: string;
+  readonly offerte: string;
+  readonly total: string;
+  readonly paiementBientot: string;
+  readonly vide: string;
+  readonly commander: string;
+  readonly envoi: string;
+  readonly erreur: string;
+  readonly horsLigne: string;
+  readonly reessayer: string;
+}
+
+export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande>> = {
+  fr: {
+    titre: 'Ma commande',
+    liste: 'Mes commandes',
+    entree: 'Mes commandes',
+    numero: 'Commande',
+    numeroLibelle: 'Commande numéro {numero}',
+    appuiLong:
+      'Appui long sur le numéro pour le copier. Donnez-le à la boutique en cas de question.',
+    statuts: {
+      draft: 'Brouillon',
+      awaiting_payment: 'En attente de paiement',
+      paid: 'Payée',
+      awaiting_threshold: 'En attente du seuil',
+      preparing: 'En préparation',
+      shipped: 'Expédiée',
+      delivered: 'Livrée',
+      confirmed: 'Reçue',
+      cancelled: 'Annulée',
+      refunded: 'Remboursée',
+    },
+    verifiee: 'Boutique vérifiée — identité et compte Mobile Money contrôlés par JP.',
+    sousTotal: 'Sous-total',
+    livraison: 'Livraison',
+    offerte: 'Offerte',
+    total: 'Total',
+    paiementBientot: 'Le paiement Mobile Money s’ouvre à l’étape suivante.',
+    vide: 'Aucune commande pour l’instant.',
+    commander: 'Commander · {montant} Ar',
+    envoi: 'Un instant…',
+    erreur: 'Une erreur est survenue.',
+    horsLigne: 'Pas de connexion.',
+    reessayer: 'Réessayer',
+  },
+  mg: {
+    titre: 'Ny kaomandiko',
+    liste: 'Ireo kaomandiko',
+    entree: 'Ireo kaomandiko',
+    numero: 'Kaomandy',
+    numeroLibelle: 'Kaomandy laharana {numero}',
+    appuiLong: 'Tsindrio ela ny laharana raha hadika. Omeo ny fivarotana raha misy fanontaniana.',
+    statuts: {
+      draft: 'Drafitra',
+      awaiting_payment: 'Miandry fandoavana',
+      paid: 'Voaloa',
+      awaiting_threshold: 'Miandry ny fetra',
+      preparing: 'Am-panomanana',
+      shipped: 'Nalefa',
+      delivered: 'Tonga',
+      confirmed: 'Voaray',
+      cancelled: 'Nofoanana',
+      refunded: 'Naverina ny vola',
+    },
+    verifiee: 'Fivarotana voamarina — ny mombamomba sy ny kaonty Mobile Money dia nojeren’ny JP.',
+    sousTotal: 'Vidiny',
+    livraison: 'Fandefasana',
+    offerte: 'Maimaim-poana',
+    total: 'Totaliny',
+    paiementBientot: 'Amin’ny dingana manaraka no misokatra ny fandoavana Mobile Money.',
+    vide: 'Mbola tsy misy kaomandy.',
+    commander: 'Hanao kaomandy · {montant} Ar',
+    envoi: 'Kely monja…',
+    erreur: 'Nisy olana.',
+    horsLigne: 'Tsy misy fifandraisana.',
+    reessayer: 'Andramo indray',
+  },
+};

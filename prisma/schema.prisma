@@ -2221,6 +2221,9 @@ model Reservation {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  /// F3.7 — les lignes de commande qui la paient (une vivante au plus, D3).
+  lignesCommande OrderLine[]
+
   @@index([variantId, status])
   @@index([userId, status])
   @@map("reservation")
@@ -2383,6 +2386,10 @@ model OrderLine {
   shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
   shopId String @map("shop_id") @db.Uuid
 
+  /// F3.7 (D3) — la réservation que cette ligne paiera ; F4.1 la consomme.
+  reservation   Reservation? @relation(fields: [reservationId], references: [id], onDelete: Restrict)
+  reservationId String?      @map("reservation_id") @db.Uuid
+
   quantity     Int
   /// **FIGÉ à la commande.**
   unitPrice    Int @map("unit_price")
@@ -2405,6 +2412,7 @@ model OrderLine {
 
   @@index([orderId])
   @@index([shopId, createdAt])
+  @@index([reservationId])
   @@map("order_line")
 }
 

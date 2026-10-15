@@ -10,6 +10,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { screenLanguage } from '@jp/identite';
 
 import { LIBELLES_ACHAT } from '../src/features/achat/index.js';
+import { useClientCommande } from '../src/features/commande/index.js';
 import { useCarnet } from '../src/features/livraison/index.js';
 import {
   adresseChoisie,
@@ -20,6 +21,7 @@ import {
 import { PALETTE } from '../src/composants/theme.js';
 import { baseApi } from '../src/noyau/config.js';
 import { useLangue } from '../src/noyau/LangueContexte.js';
+import { useEnvoiUnique } from '../src/noyau/useEnvoiUnique.js';
 import { etatSession } from '../src/noyau/session.js';
 import { secret } from '../src/noyau/stockage.js';
 
@@ -72,6 +74,17 @@ function EcranAvecSession({ lireJeton }: { readonly lireJeton: () => string | nu
   // Carnet en lecture : on attend (`undefined`) ; illisible : panier sans frais.
   const adresseId = carnet.etat.etat === 'chargement' ? undefined : (choisie?.id ?? null);
   const panier = usePanier({ base: BASE, language: langue, token, adresseId });
+  const commandes = useClientCommande({ base: BASE, language: langue, token });
+  const envoyer = useEnvoiUnique();
+
+  // F3.7 — une commande par boutique ; même boutique et même adresse, même
+  // clé tant que l'envoi n'a pas abouti (coupure, nouvel appui).
+  const commander = async (shopId: string) => {
+    if (!choisie) return;
+    const saisie = { shopId, addressId: choisie.id };
+    const c = await envoyer(saisie, (cle) => commandes.creer(saisie, cle));
+    router.push({ pathname: '/commande/[id]', params: { id: c.id } });
+  };
 
   return (
     <EcranPanier
@@ -86,6 +99,7 @@ function EcranAvecSession({ lireJeton }: { readonly lireJeton: () => string | nu
       }}
       surRetour={() => (router.canGoBack() ? router.back() : router.replace('/'))}
       surArticle={(id) => router.push({ pathname: '/article/[id]', params: { id } })}
+      surCommander={commander}
       // F3.10 — la même demande, renvoyée par la fiche (reprise, D4).
       surReprendre={(x) =>
         router.push({

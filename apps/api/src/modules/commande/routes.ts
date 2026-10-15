@@ -8,29 +8,88 @@
  * `plateforme/acces.ts`). Retirer une ligne, c'est annuler la réservation
  * (`DELETE /reservations/:id`, F1.10) : pas de route de plus.
  */
-import type { FastifyInstance } from 'fastify';
-import { cart as contrat } from '@jp/contracts';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { cart as contrat, HEADERS, idempotencyKeySchema, order } from '@jp/contracts';
 import type { PrismaClient } from '../../genere/prisma/client.js';
 import { exigerIdentite } from '../../plateforme/auth.js';
 import { champsFautifs, erreurs } from '../../plateforme/erreurs.js';
+import { Limiteur, REGLES } from '../../plateforme/debit.js';
+import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
 import type { Stockage } from '../../plateforme/stockage.js';
+import * as commandes from './commandes.js';
 import * as panier from './panier.js';
 
 /** Les routes du domaine. Remplies au fil des fonctionnalités. */
 export const routes = [
   { methode: 'GET', chemin: '/panier', quoi: 'Mon panier et son récapitulatif (F3.1, F3.2)' },
+  { methode: 'POST', chemin: '/commandes', quoi: 'Commander une boutique du panier (F3.7)' },
+  { methode: 'GET', chemin: '/commandes', quoi: 'Mes commandes (F3.7)' },
+  { methode: 'GET', chemin: '/commandes/:id', quoi: 'Ma commande (F3.7)' },
 ] as const;
+
+function lireCle(req: FastifyRequest): string {
+  const brut = req.headers[HEADERS.idempotency.toLowerCase()];
+  const parse = idempotencyKeySchema.safeParse(typeof brut === 'string' ? brut : undefined);
+  if (!parse.success) throw erreurs.cleIdempotenceManquante();
+  return parse.data;
+}
 
 export function enregistrerRoutesCommande(
   app: FastifyInstance,
   db: PrismaClient,
   stockage: Stockage,
+  limiteur: Limiteur = new Limiteur(),
 ): void {
+  const langue = (req: FastifyRequest) => req.contexte?.language ?? 'fr';
+
   app.get(contrat.PATHS.panier, async (req, reply) => {
     const identite = exigerIdentite(req.identite);
     const q = contrat.CartQuerySchema.safeParse(req.query);
     if (!q.success) throw erreurs.requeteInvalide(champsFautifs(q.error.issues));
-    const langue = req.contexte?.language ?? 'fr';
-    return reply.code(200).send(await panier.lire(db, stockage, identite.userId, q.data, langue));
+    return reply
+      .code(200)
+      .send(await panier.lire(db, stockage, identite.userId, q.data, langue(req)));
+  });
+
+  // ── F3.7 — la commande ─────────────────────────────────────────────────
+
+  app.post(order.PATHS.commandes, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const verdict = await limiteur.verifier(`commande:${identite.userId}`, REGLES.ecriture);
+    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+    const r = await executerUneSeuleFois(
+      db,
+      {
+        cle: lireCle(req),
+        methode: 'POST',
+        chemin: order.PATHS.commandes,
+        corps: req.body,
+        utilisateurId: identite.userId,
+      },
+      async () => {
+        const saisie = order.OrderCreateSchema.safeParse(req.body);
+        if (!saisie.success) throw erreurs.requeteInvalide(champsFautifs(saisie.error.issues));
+        const { creee, commande } = await commandes.creer(
+          db,
+          stockage,
+          identite.userId,
+          saisie.data,
+          langue(req),
+        );
+        return { status: creee ? 201 : 200, corps: commande };
+      },
+    );
+    return reply.code(r.status).send(r.corps);
+  });
+
+  app.get(order.PATHS.commandes, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    return reply.code(200).send(await commandes.lister(db, stockage, identite.userId));
+  });
+
+  app.get('/commandes/:id', async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id } = req.params as { id: string };
+    return reply.code(200).send(await commandes.lire(db, stockage, identite.userId, id));
   });
 }

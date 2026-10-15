@@ -157,7 +157,7 @@ const app = await creerServeur({
     enregistrerRoutesCatalogue(fastify, prisma, limiteur, STOCKAGE);
     enregistrerRoutesReservation(fastify, prisma, limiteur);
     enregistrerRoutesLivraison(fastify, prisma, limiteur);
-    enregistrerRoutesCommande(fastify, prisma, STOCKAGE);
+    enregistrerRoutesCommande(fastify, prisma, STOCKAGE, limiteur);
     // D4 — le dossier des photos, servi tant qu'aucun stockage objet n'existe.
     enregistrerMedias(fastify, MEDIAS.dossier);
   },
