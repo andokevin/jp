@@ -1,13 +1,23 @@
 /** F5.2 — statuts de livraison partagés. Spec : docs/specs/F5.2-statuts-livraison.md §6 */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { article, cart, notification, order, payment, shipping, storefront } from '@jp/contracts';
+import {
+  article,
+  cart,
+  dispute,
+  notification,
+  order,
+  payment,
+  shipping,
+  storefront,
+} from '@jp/contracts';
 import { creerServeur } from '../src/plateforme/serveur.js';
 import { Limiteur } from '../src/plateforme/debit.js';
 import { stockageMemoire } from '../src/plateforme/stockage.js';
 import { enregistrerRoutesCatalogue } from '../src/modules/catalogue/routes.js';
 import { enregistrerRoutesCommande } from '../src/modules/commande/routes.js';
 import { enregistrerRoutesNotification } from '../src/modules/notification/routes.js';
+import { enregistrerRoutesLitige } from '../src/modules/litige/routes.js';
 import { service as commandeService } from '../src/modules/commande/index.js';
 import type { DependancesPaiement } from '../src/modules/paiement/paiements.js';
 import { enregistrerRoutesPaiement } from '../src/modules/paiement/routes.js';
@@ -77,6 +87,7 @@ beforeAll(async () => {
       enregistrerRoutesPaiement(f, db, DEPS, new Limiteur());
       enregistrerRoutesCatalogue(f, db, new Limiteur(), stockageMemoire('https://m.test'));
       enregistrerRoutesNotification(f, db, new Limiteur());
+      enregistrerRoutesLitige(f, db, stockageMemoire('https://m.test'), new Limiteur());
     },
   });
   await app.ready();
@@ -720,5 +731,173 @@ describe('Lot MVP 3 — la boîte de notifications', () => {
     expect((await lire(x.boutique)).json().unread).toBe(0);
     expect((await boite(x.boutique)).items.every((n) => n.read)).toBe(true);
     expect((await lire(x.boutique, ['pas-un-uuid'])).statusCode).toBe(400);
+  });
+});
+
+// ── Lot MVP 4 — le signalement (docs/specs/F6.3-signalement.md §6) ───────────
+
+const signaler = (entetes: Record<string, string>, id: string, corps: object) =>
+  app.inject({
+    method: 'POST',
+    url: dispute.PATHS.ouvrir(id),
+    headers: { ...entetes, 'idempotency-key': crypto.randomUUID() },
+    payload: corps,
+  });
+const repondre = (entetes: Record<string, string>, disputeId: string, corps: object) =>
+  app.inject({
+    method: 'POST',
+    url: dispute.PATHS.messages(disputeId),
+    headers: { ...entetes, 'idempotency-key': crypto.randomUUID() },
+    payload: corps,
+  });
+const regler = (entetes: Record<string, string>, disputeId: string) =>
+  app.inject({
+    method: 'POST',
+    url: dispute.PATHS.resoudre(disputeId),
+    headers: { ...entetes, 'idempotency-key': crypto.randomUUID() },
+  });
+const PROBLEME = { reason: 'damaged', description: 'La robe est arrivée déchirée au col.' };
+
+/** Une commande payée puis expédiée : on peut signaler. */
+async function partie() {
+  const x = await payee();
+  await avancer(x.boutique, x.commande.id, { status: 'preparing' });
+  await avancer(x.boutique, x.commande.id, { status: 'shipped' });
+  return x;
+}
+
+describe('Lot MVP 4 — le signalement (F6.3, F6.4)', () => {
+  it('RS-1 — rien n’est parti : impossible ; la boutique et un tiers : 404', async () => {
+    const x = await payee();
+    const tot = await signaler(x.a.entetes, x.commande.id, PROBLEME);
+    expect([tot.statusCode, tot.json().code]).toEqual([409, 'SIGNALEMENT_IMPOSSIBLE']);
+    await avancer(x.boutique, x.commande.id, { status: 'preparing' });
+    await avancer(x.boutique, x.commande.id, { status: 'shipped' });
+    expect((await signaler(x.boutique, x.commande.id, PROBLEME)).statusCode).toBe(404);
+    const y = await payee();
+    expect((await signaler(y.a.entetes, x.commande.id, PROBLEME)).statusCode).toBe(404);
+    expect(
+      (await signaler(x.a.entetes, x.commande.id, { reason: 'damaged', description: 'court' }))
+        .statusCode,
+    ).toBe(400);
+  });
+
+  it('ouvert : compte dans la note, la boutique prévenue ; un seul dossier ouvert (RS-2)', async () => {
+    const x = await partie();
+    const r = await signaler(x.a.entetes, x.commande.id, PROBLEME);
+    expect(r.statusCode).toBe(201);
+    const d = dispute.DisputeSchema.parse(r.json());
+    expect(d).toMatchObject({
+      status: 'open',
+      role: 'buyer',
+      countsInScore: true,
+      reason: 'damaged',
+    });
+    expect(d.messages).toHaveLength(1);
+    const ligne = await base.prisma.orderDispute.findUniqueOrThrow({ where: { id: d.id } });
+    expect(ligne.shopId).toBe(x.commande.shop.id);
+    expect(
+      await base.prisma.notification.count({
+        where: { recipientId: x.vendeuse, type: 'signalement.opened' },
+      }),
+    ).toBe(1);
+    const encore = await signaler(x.a.entetes, x.commande.id, PROBLEME);
+    expect([encore.statusCode, encore.json().code]).toEqual([409, 'DOSSIER_DEJA_OUVERT']);
+  });
+
+  it('le fil : la boutique répond (en discussion), propose ; seule elle propose', async () => {
+    const x = await partie();
+    const d = dispute.DisputeSchema.parse(
+      (await signaler(x.a.entetes, x.commande.id, PROBLEME)).json(),
+    );
+    const faux = await repondre(x.a.entetes, d.id, { text: 'Je propose…', proposition: true });
+    expect([faux.statusCode, faux.json().code]).toEqual([403, 'PROPOSITION_RESERVEE']);
+    await repondre(x.boutique, d.id, { text: 'Désolée, je regarde.' });
+    const p = dispute.DisputeSchema.parse(
+      (
+        await repondre(x.boutique, d.id, {
+          text: 'Je vous renvoie une robe neuve.',
+          proposition: true,
+        })
+      ).json(),
+    );
+    expect(p.status).toBe('discussing');
+    expect(p.role).toBe('shop');
+    expect(p.messages.map((m) => [m.kind, m.mine])).toEqual([
+      ['message', false],
+      ['message', true],
+      ['proposition', true],
+    ]);
+    // La même vue des deux côtés, « mine » relatif.
+    const vue = dispute.DisputeSchema.parse(
+      (
+        await app.inject({
+          method: 'GET',
+          url: dispute.PATHS.ouvrir(x.commande.id),
+          headers: x.a.entetes,
+        })
+      ).json(),
+    );
+    expect(vue.messages.map((m) => m.mine)).toEqual([true, false, false]);
+  });
+
+  it('RS-6 — seule l’acheteuse règle ; réglé : ne compte plus, fil clos, rejouable', async () => {
+    const x = await partie();
+    const d = dispute.DisputeSchema.parse(
+      (await signaler(x.a.entetes, x.commande.id, PROBLEME)).json(),
+    );
+    const parBoutique = await regler(x.boutique, d.id);
+    expect([parBoutique.statusCode, parBoutique.json().code]).toEqual([403, 'RESOLUTION_RESERVEE']);
+    const r = dispute.DisputeSchema.parse((await regler(x.a.entetes, d.id)).json());
+    expect([r.status, r.countsInScore, r.resolvedAt !== null]).toEqual(['resolved', false, true]);
+    expect((await regler(x.a.entetes, d.id)).json().resolvedAt).toBe(r.resolvedAt);
+    const clos = await repondre(x.boutique, d.id, { text: 'Merci' });
+    expect([clos.statusCode, clos.json().code]).toEqual([409, 'SIGNALEMENT_CLOS']);
+    // Un nouveau problème peut être signalé ensuite.
+    expect((await signaler(x.a.entetes, x.commande.id, PROBLEME)).statusCode).toBe(201);
+  });
+
+  it('la base : on ne cesse pas de compter sans régler ; les messages ne se réécrivent pas', async () => {
+    const x = await partie();
+    const d = dispute.DisputeSchema.parse(
+      (await signaler(x.a.entetes, x.commande.id, PROBLEME)).json(),
+    );
+    await expect(
+      base.appli.query(`UPDATE order_dispute SET counts_in_score = false WHERE id = $1`, [d.id]),
+    ).rejects.toMatchObject({ code: '23514' });
+    await expect(
+      base.appli.query(`UPDATE dispute_message SET text = 'autre'`),
+    ).rejects.toMatchObject({
+      code: '42501',
+    });
+  });
+
+  it('F6.4 — une photo : trois WebP, jointe sous la clé de son auteur', async () => {
+    const x = await partie();
+    const png = await (
+      await import('sharp')
+    )
+      .default({
+        create: { width: 40, height: 30, channels: 3, background: '#c33' },
+      })
+      .png()
+      .toBuffer();
+    const envoi = await app.inject({
+      method: 'POST',
+      url: dispute.PATHS.photos,
+      headers: {
+        ...x.a.entetes,
+        'idempotency-key': crypto.randomUUID(),
+        'content-type': 'image/png',
+      },
+      payload: png,
+    });
+    expect(envoi.statusCode).toBe(201);
+    const photo = dispute.DisputePhotoSchema.parse(envoi.json());
+    const d = dispute.DisputeSchema.parse(
+      (await signaler(x.a.entetes, x.commande.id, { ...PROBLEME, photoIds: [photo.id] })).json(),
+    );
+    expect(d.messages[0]?.photos).toEqual([photo.urls]);
+    expect(photo.urls.thumb).toContain(`litiges/${x.a.id}/${photo.id}`);
   });
 });

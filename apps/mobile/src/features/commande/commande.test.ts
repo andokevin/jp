@@ -39,6 +39,7 @@ function commande(lines: order.OrderLine[]): order.Order {
     timeline: [],
     shippingMethod: null,
     announcedDeliveryBy: null,
+    dispute: null,
   };
 }
 

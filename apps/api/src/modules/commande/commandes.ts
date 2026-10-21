@@ -60,6 +60,12 @@ export const SELECT_COMMANDE = {
   cancelledBy: true,
   cancelReason: true,
   announcedDeliveryBy: true,
+  // F6.3 — le dernier signalement, pour les deux écrans de commande.
+  signalements: {
+    orderBy: { createdAt: 'desc' },
+    take: 1,
+    select: { id: true, status: true },
+  },
   buyerId: true,
   // F5.2 — la frise : « Payée » (le paiement confirmé), puis les étapes déclarées.
   paiements: {
@@ -162,6 +168,7 @@ export function vue(stockage: Stockage, o: LigneCommande): contrat.Order {
     timeline: frise(o),
     shippingMethod: moyenDeclare(o.expedition?.declaredMethod ?? null),
     announcedDeliveryBy: o.announcedDeliveryBy?.toISOString().slice(0, 10) ?? null,
+    dispute: o.signalements[0] ?? null,
   };
 }
 

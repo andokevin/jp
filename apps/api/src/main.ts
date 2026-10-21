@@ -32,6 +32,7 @@ import { enregistrerRoutesCommande } from './modules/commande/routes.js';
 import { clientPapi } from './modules/paiement/papi.js';
 import { enregistrerRoutesPaiement } from './modules/paiement/routes.js';
 import { enregistrerRoutesNotification } from './modules/notification/routes.js';
+import { enregistrerRoutesLitige } from './modules/litige/routes.js';
 import { enregistrerMedias, stockageDisque } from './plateforme/stockage.js';
 import { dependancesVerification, type OptionsVerification } from './modules/identite/index.js';
 import { empilerDecision } from './jobs/verification.js';
@@ -178,6 +179,7 @@ const app = await creerServeur({
     enregistrerRoutesCommande(fastify, prisma, STOCKAGE, limiteur);
     enregistrerRoutesPaiement(fastify, prisma, PAIEMENT, limiteur);
     enregistrerRoutesNotification(fastify, prisma, limiteur);
+    enregistrerRoutesLitige(fastify, prisma, STOCKAGE, limiteur);
     // D4 — le dossier des photos, servi tant qu'aucun stockage objet n'existe.
     enregistrerMedias(fastify, MEDIAS.dossier);
   },

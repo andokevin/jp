@@ -22,6 +22,7 @@ import {
   useClientCommande,
   useCommandeBoutique,
 } from '../../../src/features/commande/index.js';
+import { LIBELLES_LITIGE, lienSignalement } from '../../../src/features/litige/index.js';
 
 export default function CommandeRecue() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -40,6 +41,18 @@ export default function CommandeRecue() {
       pourBoutique
       surRetour={() => router.back()}
       frise={c ? etapesFrise(c, l, 'boutique') : []}
+      signalement={
+        c && lienSignalement(c, LIBELLES_LITIGE[langue], true)
+          ? {
+              libelle: lienSignalement(c, LIBELLES_LITIGE[langue], true) ?? '',
+              surAppui: () =>
+                router.push({
+                  pathname: '/boutique/commandes/signalement/[id]',
+                  params: { id: c.id },
+                }),
+            }
+          : null
+      }
       remise={
         c && remiseOuverte(c)
           ? {
