@@ -75,3 +75,17 @@ export function useCommandes(o: AccesCommande) {
 
 export type UseCommande = ReturnType<typeof useCommande>;
 export type UseCommandes = ReturnType<typeof useCommandes>;
+
+/** F3.9 — les commandes reçues par la boutique de la session. */
+export function useCommandesBoutique(o: AccesCommande) {
+  const client = useClientCommande(o);
+  return useLecture<order.ShopOrderList>(useCallback(() => client.listerBoutique(), [client]));
+}
+
+/** F3.9 — une commande reçue. */
+export function useCommandeBoutique(o: AccesCommande, id: string) {
+  const client = useClientCommande(o);
+  return useLecture<order.Order>(useCallback(() => client.lireBoutique(id), [client, id]));
+}
+
+export type UseCommandesBoutique = ReturnType<typeof useCommandesBoutique>;

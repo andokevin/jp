@@ -5,6 +5,7 @@
  */
 import { useRef } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
+import { order } from '@jp/contracts';
 import { screenLanguage } from '@jp/identite';
 
 import {
@@ -66,14 +67,23 @@ function Vue(props: { readonly id: string; readonly lireJeton: () => string | nu
           ? {
               proposee: annulable(c),
               ouverte: a.ouverte,
-              motif: a.motif,
               enCours: a.enCours,
               erreur: a.erreur ? erreurAnnulation(a.erreur, l) : null,
+              lienLibelle: l.annuler,
+              titre: l.annulerTitre,
               consequence: consequence(c, l),
+              avertissement: null,
+              motifTitre: l.motifTitre,
+              motifs: order.BUYER_CANCEL_REASONS.map((m) => ({ code: m, libelle: l.motifs[m] })),
+              motif: a.motif,
+              note: null,
+              confirmerLibelle: l.confirmerAnnulation,
+              confirmerActif: true,
+              garderLibelle: l.garder,
               phraseAnnulee: phraseAnnulee(c, l),
               ouvrir: a.ouvrir,
               fermer: a.fermer,
-              choisir: a.choisir,
+              choisir: (m) => a.choisir(m as order.BuyerCancelReason),
               confirmer: () => void a.confirmer(),
             }
           : null

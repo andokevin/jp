@@ -74,6 +74,26 @@ export class ClientCommande {
     );
   }
 
+  /** F3.9 — les commandes payées de MA boutique, et ses annulations des 30 jours. */
+  async listerBoutique(): Promise<order.ShopOrderList> {
+    return order.ShopOrderListSchema.parse(await this.appeler('GET', order.PATHS.boutique));
+  }
+
+  async lireBoutique(id: string): Promise<order.Order> {
+    return order.OrderSchema.parse(await this.appeler('GET', order.PATHS.boutiqueCommande(id)));
+  }
+
+  /** F3.9 — la boutique annule : motif obligatoire, texte pour « Autre ». */
+  async annulerBoutique(
+    id: string,
+    saisie: order.ShopOrderCancel,
+    cle: string,
+  ): Promise<order.Order> {
+    return order.OrderSchema.parse(
+      await this.appeler('POST', order.PATHS.boutiqueAnnuler(id), { corps: saisie, cle }),
+    );
+  }
+
   /**
    * F4.1 — `POST /commandes/:id/paiement` : le lien Papi à ouvrir. Une
    * tentative vivante est rendue telle quelle (un seul lien).

@@ -58,6 +58,41 @@ export const OrderCancelSchema = z
   .strict();
 export type OrderCancel = z.infer<typeof OrderCancelSchema>;
 
+/**
+ * F3.9 — la boutique annule une commande PAYÉE, jamais encore partie. Le motif
+ * est **obligatoire** (elle est en position de force) ; « Autre » exige un
+ * texte.
+ */
+export const ANNULABLE_PAR_BOUTIQUE = [
+  'paid',
+  'awaiting_threshold',
+  'preparing',
+] as const satisfies readonly OrderStatus[];
+
+export const peutAnnulerBoutique = (s: OrderStatus): boolean =>
+  (ANNULABLE_PAR_BOUTIQUE as readonly OrderStatus[]).includes(s);
+
+export const SHOP_CANCEL_REASONS = [
+  'stock_epuise',
+  'article_abime',
+  'erreur_prix',
+  'autre',
+] as const;
+export type ShopCancelReason = (typeof SHOP_CANCEL_REASONS)[number];
+
+/** `POST /boutique/commandes/:id/annuler`. */
+export const ShopOrderCancelSchema = z
+  .object({
+    reason: z.enum(SHOP_CANCEL_REASONS),
+    note: z.string().trim().min(1).max(200).optional(),
+  })
+  .strict()
+  .refine((x) => x.reason !== 'autre' || x.note !== undefined, {
+    path: ['note'],
+    message: 'Précisez le motif.',
+  });
+export type ShopOrderCancel = z.infer<typeof ShopOrderCancelSchema>;
+
 export const OrderCancellationSchema = z.object({
   by: z.enum(['buyer', 'shop']),
   /** Le code du motif, ou `null` (l'acheteuse n'en a pas donné). */
@@ -105,6 +140,18 @@ export type Order = z.infer<typeof OrderSchema>;
 export const OrderListSchema = z.object({ items: z.array(OrderSchema) });
 export type OrderList = z.infer<typeof OrderListSchema>;
 
+/**
+ * F3.9 — `GET /boutique/commandes` : les commandes payées de la boutique (et
+ * leur suite), les plus récentes d'abord ; et ses annulations des 30 derniers
+ * jours, pour l'avertissement (F6.2 en fera un score).
+ */
+export const ShopOrderListSchema = z.object({
+  items: z.array(OrderSchema),
+  cancelledByShop30d: z.number().int().min(0),
+  orders30d: z.number().int().min(0),
+});
+export type ShopOrderList = z.infer<typeof ShopOrderListSchema>;
+
 /** « #1042 » — la forme dite et affichée. */
 export const formatNumero = (numero: string): string => `#${numero}`;
 
@@ -112,4 +159,7 @@ export const PATHS = {
   commandes: '/commandes',
   commande: (id: string) => `/commandes/${encodeURIComponent(id)}`,
   annuler: (id: string) => `/commandes/${encodeURIComponent(id)}/annuler`,
+  boutique: '/boutique/commandes',
+  boutiqueCommande: (id: string) => `/boutique/commandes/${encodeURIComponent(id)}`,
+  boutiqueAnnuler: (id: string) => `/boutique/commandes/${encodeURIComponent(id)}/annuler`,
 } as const;

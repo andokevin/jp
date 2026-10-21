@@ -1,4 +1,7 @@
-/** F3.8 — l'acheteuse annule. Spec : docs/specs/F3.8-annulation-acheteuse.md §5 */
+/**
+ * F3.8 — l'acheteuse annule ; F3.9 — la boutique annule.
+ * Specs : docs/specs/F3.8-annulation-acheteuse.md §5, F3.9-annulation-boutique.md §6
+ */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { order, payment, shipping } from '@jp/contracts';
@@ -134,9 +137,11 @@ async function uneCommande(stock = 5) {
     payload: { shopId: shop.id, addressId: a.adresse },
   });
   expect(rep.statusCode).toBe(201);
+  const sv = await ouvrirUneSession(base.prisma, v.id);
   return {
     a,
     vendeuse: v.id,
+    boutique: enTeteBearer(sv.jetonAcces),
     variant,
     reservationId: r.reservation.id,
     commande: order.OrderSchema.parse(rep.json()),
@@ -343,5 +348,94 @@ describe('F3.8 — refus et rejeu (RA-3, RA-4)', () => {
         where: { paymentId: p.paymentId, type: 'annulation' },
       }),
     ).toBe(2);
+  });
+});
+
+const annulerBoutique = (entetes: Record<string, string>, id: string, corps: object) =>
+  app.inject({
+    method: 'POST',
+    url: order.PATHS.boutiqueAnnuler(id),
+    headers: { ...entetes, 'idempotency-key': crypto.randomUUID() },
+    payload: corps,
+  });
+
+describe('F3.9 — la boutique annule', () => {
+  it('RB-1, RB-2 — payée : remboursée, motif et note gardés, pièces en vente, acheteuse prévenue', async () => {
+    const x = await uneCommande(5);
+    const p = await payer(x.a.entetes, x.commande.id, x.commande.number);
+    const rep = await annulerBoutique(x.boutique, x.commande.id, {
+      reason: 'autre',
+      note: 'Tache sur le tissu',
+    });
+    expect(rep.statusCode).toBe(200);
+    const c = order.OrderSchema.parse(rep.json());
+    expect(c.status).toBe('refunded');
+    expect(c.cancellation).toMatchObject({ by: 'shop', reason: 'autre' });
+    const o = await base.prisma.salesOrder.findUniqueOrThrow({ where: { id: x.commande.id } });
+    expect(o.cancelNote).toBe('Tache sur le tissu');
+    expect((await variante(x.variant.id)).stockQuantity).toBe(5);
+    expect(
+      await base.prisma.ledgerEntry.count({
+        where: { paymentId: p.paymentId, type: 'remboursement_du', amount: 53_000 },
+      }),
+    ).toBe(1);
+    expect(
+      await base.prisma.notification.count({
+        where: { recipientId: x.a.id, type: 'commande.annulee' },
+      }),
+    ).toBe(1);
+  });
+
+  it('RB-3 — motif obligatoire ; « Autre » sans texte : 400', async () => {
+    const x = await uneCommande();
+    await payer(x.a.entetes, x.commande.id, x.commande.number);
+    expect((await annulerBoutique(x.boutique, x.commande.id, {})).statusCode).toBe(400);
+    const r = await annulerBoutique(x.boutique, x.commande.id, { reason: 'autre' });
+    expect([r.statusCode, r.json().champs?.note]).toEqual([400, 'Précisez le motif.']);
+  });
+
+  it('RB-4 — jamais payée : invisible (404) ; d’une autre boutique : 404 ; expédiée : refus', async () => {
+    const x = await uneCommande();
+    expect(
+      (await annulerBoutique(x.boutique, x.commande.id, { reason: 'stock_epuise' })).statusCode,
+    ).toBe(404);
+    const y = await uneCommande();
+    await payer(y.a.entetes, y.commande.id, y.commande.number);
+    expect(
+      (await annulerBoutique(x.boutique, y.commande.id, { reason: 'stock_epuise' })).statusCode,
+    ).toBe(404);
+    await base.prisma.salesOrder.update({
+      where: { id: y.commande.id },
+      data: { status: 'shipped' },
+    });
+    const r = await annulerBoutique(y.boutique, y.commande.id, { reason: 'stock_epuise' });
+    expect([r.statusCode, r.json().code]).toEqual([409, 'COMMANDE_EXPEDIEE']);
+  });
+
+  it('RB-5 — la liste : payées seulement, et ses annulations des 30 jours', async () => {
+    const x = await uneCommande();
+    await payer(x.a.entetes, x.commande.id, x.commande.number);
+    let liste = order.ShopOrderListSchema.parse(
+      (await app.inject({ method: 'GET', url: order.PATHS.boutique, headers: x.boutique })).json(),
+    );
+    expect(liste.items.map((c) => c.id)).toEqual([x.commande.id]);
+    expect([liste.orders30d, liste.cancelledByShop30d]).toEqual([1, 0]);
+    await annulerBoutique(x.boutique, x.commande.id, { reason: 'erreur_prix' });
+    liste = order.ShopOrderListSchema.parse(
+      (await app.inject({ method: 'GET', url: order.PATHS.boutique, headers: x.boutique })).json(),
+    );
+    expect([liste.orders30d, liste.cancelledByShop30d]).toEqual([1, 1]);
+    const une = await app.inject({
+      method: 'GET',
+      url: order.PATHS.boutiqueCommande(x.commande.id),
+      headers: x.boutique,
+    });
+    expect(une.json().cancellation).toMatchObject({ by: 'shop', reason: 'erreur_prix' });
+  });
+
+  it('sans boutique : BOUTIQUE_ABSENTE', async () => {
+    const a = await acheteuse();
+    const r = await app.inject({ method: 'GET', url: order.PATHS.boutique, headers: a.entetes });
+    expect([r.statusCode, r.json().code]).toEqual([403, 'BOUTIQUE_ABSENTE']);
   });
 });

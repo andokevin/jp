@@ -46,8 +46,20 @@ export interface LibellesCommande {
   readonly garder: string;
   readonly annuleeParVous: string;
   readonly annuleeParBoutique: string;
+  readonly annuleeParAcheteuse: string;
+  readonly rembourseeBoutique: string;
   readonly rembourseeTexte: string;
   readonly dejaExpediee: string;
+  /** F3.9 — la boutique annule. */
+  readonly recues: string;
+  readonly recuesVide: string;
+  readonly compteAnnulations: string;
+  readonly avertissementScore: string;
+  readonly annulerRembourser: string;
+  readonly consequenceBoutique: string;
+  readonly motifObligatoire: string;
+  readonly motifsBoutique: Readonly<Record<order.ShopCancelReason, string>>;
+  readonly precisez: string;
   readonly vide: string;
   readonly commander: string;
   readonly envoi: string;
@@ -110,8 +122,25 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
     garder: 'Garder ma commande',
     annuleeParVous: 'Vous avez annulé cette commande.',
     annuleeParBoutique: 'La boutique a annulé cette commande.',
+    annuleeParAcheteuse: 'L’acheteuse a annulé cette commande.',
+    rembourseeBoutique: 'JP rembourse {montant} Ar à l’acheteuse.',
     rembourseeTexte: 'JP vous rembourse {montant} Ar.',
     dejaExpediee: 'Déjà expédiée : l’annulation n’est plus possible.',
+    recues: 'Commandes reçues',
+    recuesVide: 'Aucune commande payée pour l’instant.',
+    compteAnnulations: 'Vous avez annulé {n} commande(s) sur {m} ces 30 derniers jours.',
+    avertissementScore: 'Les annulations répétées font baisser votre score de confiance.',
+    annulerRembourser: 'Annuler et rembourser {montant} Ar',
+    consequenceBoutique:
+      'L’acheteuse est remboursée de {montant} Ar par JP ; l’article retourne en vente.',
+    motifObligatoire: 'Motif (obligatoire)',
+    motifsBoutique: {
+      stock_epuise: 'Stock épuisé',
+      article_abime: 'Article abîmé',
+      erreur_prix: 'Erreur de prix',
+      autre: 'Autre',
+    },
+    precisez: 'Précisez le motif',
     vide: 'Aucune commande pour l’instant.',
     commander: 'Commander · {montant} Ar',
     envoi: 'Un instant…',
@@ -171,8 +200,24 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
     garder: 'Hotazonina ny kaomandiko',
     annuleeParVous: 'Nofoananao ity kaomandy ity.',
     annuleeParBoutique: 'Nofoanan’ny fivarotana ity kaomandy ity.',
+    annuleeParAcheteuse: 'Nofoanan’ny mpividy ity kaomandy ity.',
+    rembourseeBoutique: 'Averin’i JP amin’ny mpividy ny {montant} Ar.',
     rembourseeTexte: 'Averin’i JP aminao ny {montant} Ar.',
     dejaExpediee: 'Efa nalefa : tsy azo foanana intsony.',
+    recues: 'Kaomandy voaray',
+    recuesVide: 'Mbola tsy misy kaomandy voaloa.',
+    compteAnnulations: 'Kaomandy {n} tamin’ny {m} no nofoananao tao anatin’ny 30 andro.',
+    avertissementScore: 'Mampihena ny isa fitokisana anao ny fanafoanana matetika.',
+    annulerRembourser: 'Hofoanana sy haverina ny {montant} Ar',
+    consequenceBoutique: 'Averin’i JP amin’ny mpividy ny {montant} Ar ; hamidy indray ny entana.',
+    motifObligatoire: 'Antony (tsy maintsy)',
+    motifsBoutique: {
+      stock_epuise: 'Lany ny entana',
+      article_abime: 'Simba ny entana',
+      erreur_prix: 'Diso vidiny',
+      autre: 'Hafa',
+    },
+    precisez: 'Lazao ny antony',
     vide: 'Mbola tsy misy kaomandy.',
     commander: 'Hanao kaomandy · {montant} Ar',
     envoi: 'Kely monja…',

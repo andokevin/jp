@@ -132,6 +132,8 @@ const EN = {
   'notification.order_refund_due.body': 'Order #{number} sold out before payment: JP refunds you.',
   'notification.order_cancelled_buyer.title': 'Order cancelled',
   'notification.order_cancelled_buyer.body': 'The buyer cancelled order #{number}.',
+  'notification.order_cancelled_shop.title': 'Order cancelled by the shop',
+  'notification.order_cancelled_shop.body': 'Order #{number} is cancelled: JP refunds you.',
   'catalogue.provisional_name': 'Item of {date}',
 } as const;
 
@@ -249,6 +251,8 @@ const FR: Messages = {
   'notification.order_refund_due.body': '#{number} épuisée avant paiement : JP vous rembourse.',
   'notification.order_cancelled_buyer.title': 'Commande annulée',
   'notification.order_cancelled_buyer.body': 'L’acheteuse a annulé la commande #{number}.',
+  'notification.order_cancelled_shop.title': 'Commande annulée par la boutique',
+  'notification.order_cancelled_shop.body': 'Commande #{number} annulée : JP vous rembourse.',
   'catalogue.provisional_name': 'Article du {date}',
 };
 
@@ -370,6 +374,8 @@ const MG: Messages = {
   'notification.order_refund_due.body': 'Lany ny #{number} : averin’i JP ny volanao.',
   'notification.order_cancelled_buyer.title': 'Nofoanana ny kaomandy',
   'notification.order_cancelled_buyer.body': 'Nofoanan’ny mpividy ny kaomandy #{number}.',
+  'notification.order_cancelled_shop.title': 'Nofoanan’ny fivarotana',
+  'notification.order_cancelled_shop.body': 'Nofoanana ny #{number} : averin’i JP ny vola.',
   'catalogue.provisional_name': 'Entana tamin’ny {date}',
 };
 

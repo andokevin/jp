@@ -18,16 +18,26 @@ export function consequence(c: Pick<order.Order, 'status' | 'totalAriary'>, l: L
     : l.annulerApresPaiement.replace('{montant}', ar(c.totalAriary));
 }
 
-/** La phrase d'une commande annulée ou remboursée ; `null` sinon. */
+/**
+ * La phrase d'une commande annulée ou remboursée ; `null` sinon. Du point de
+ * vue de qui la lit : l'acheteuse (« Vous avez annulé… JP vous rembourse »)
+ * ou la boutique (« L'acheteuse a annulé… JP rembourse l'acheteuse »).
+ */
 export function phraseAnnulee(
   c: Pick<order.Order, 'status' | 'totalAriary' | 'cancellation'>,
   l: LibellesCommande,
+  pointDeVue: 'acheteuse' | 'boutique' = 'acheteuse',
 ): string | null {
   if (!c.cancellation) return null;
-  const qui = c.cancellation.by === 'buyer' ? l.annuleeParVous : l.annuleeParBoutique;
-  return c.status === 'refunded'
-    ? `${qui} ${l.rembourseeTexte.replace('{montant}', ar(c.totalAriary))}`
-    : qui;
+  const parSoi = (c.cancellation.by === 'buyer') === (pointDeVue === 'acheteuse');
+  const qui = parSoi
+    ? l.annuleeParVous
+    : pointDeVue === 'acheteuse'
+      ? l.annuleeParBoutique
+      : l.annuleeParAcheteuse;
+  if (c.status !== 'refunded') return qui;
+  const rembourse = pointDeVue === 'acheteuse' ? l.rembourseeTexte : l.rembourseeBoutique;
+  return `${qui} ${rembourse.replace('{montant}', ar(c.totalAriary))}`;
 }
 
 export function erreurAnnulation(e: unknown, l: LibellesCommande): string {
@@ -35,3 +45,34 @@ export function erreurAnnulation(e: unknown, l: LibellesCommande): string {
   const code = e instanceof ApiRequestFailed ? e.body?.code : undefined;
   return code === 'COMMANDE_EXPEDIEE' ? l.dejaExpediee : l.erreur;
 }
+
+// ── F3.9 — la boutique ────────────────────────────────────────────────────────
+
+/** Le lien « Annuler et rembourser » : seulement une commande payée, pas encore partie. */
+export const annulableBoutique = (c: Pick<order.Order, 'status'>): boolean =>
+  order.peutAnnulerBoutique(c.status);
+
+/** RB-3 — le motif est obligatoire, et « Autre » exige un texte. */
+export function saisieBoutique(
+  motif: order.ShopCancelReason | null,
+  note: string,
+): order.ShopOrderCancel | null {
+  if (!motif) return null;
+  const n = note.trim();
+  if (motif === 'autre') return n ? { reason: motif, note: n.slice(0, 200) } : null;
+  return { reason: motif };
+}
+
+/** « Vous avez annulé 2 commande(s) sur 10… » — `null` sans annulation. */
+export function compteAnnulations(
+  liste: Pick<order.ShopOrderList, 'cancelledByShop30d' | 'orders30d'>,
+  l: LibellesCommande,
+): string | null {
+  if (liste.cancelledByShop30d === 0) return null;
+  return `${l.compteAnnulations
+    .replace('{n}', String(liste.cancelledByShop30d))
+    .replace('{m}', String(liste.orders30d))} ${l.avertissementScore}`;
+}
+
+export const consequenceBoutique = (c: Pick<order.Order, 'totalAriary'>, l: LibellesCommande) =>
+  l.consequenceBoutique.replace('{montant}', ar(c.totalAriary));
