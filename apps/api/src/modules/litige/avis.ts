@@ -10,7 +10,7 @@
  * RV-1) ; dans une transaction, l'avis (l'unicité de `order_id` tranche un
  * double envoi, RV-3) et la boutique prévenue.
  */
-import { dispute as contrat } from '@jp/contracts';
+import type { dispute as contrat } from '@jp/contracts';
 import { translate, type Language } from '@jp/i18n';
 import type { PrismaClient } from '../../genere/prisma/client.js';
 import { erreurs } from '../../plateforme/erreurs.js';
