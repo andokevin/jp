@@ -45,6 +45,7 @@ import type { Language } from '@jp/i18n';
 import { LIBELLES_ADRESSES } from '../src/features/livraison/index.js';
 import { LIBELLES_PANIER } from '../src/features/panier/index.js';
 import { LIBELLES_COMMANDE } from '../src/features/commande/index.js';
+import { LIBELLES_NOTIFICATIONS } from '../src/features/notifications/index.js';
 import { EcranConnexion } from '../src/features/identite/index.js';
 import { AccueilInvite } from '../src/features/invite/index.js';
 import {
@@ -415,6 +416,7 @@ function AccueilProvisoire({
           </Text>
           <LienPanier langue={langue} />
           <LienCommandes langue={langue} />
+          <LienNotifications langue={langue} />
           <LienProfil langue={langue} />
           <LienCompte langue={langue} />
           <LienLangue langue={langue} />
@@ -557,6 +559,21 @@ function LienPanier({ langue }: { readonly langue: Language }) {
       style={styles.lienCompte}
     >
       <Text style={styles.lienCompteTexte}>{LIBELLES_PANIER[screenLanguage(langue)].entree}</Text>
+    </Pressable>
+  );
+}
+
+/** L'entrée vers la boîte de notifications (lot MVP 3). */
+function LienNotifications({ langue }: { readonly langue: Language }) {
+  return (
+    <Pressable
+      onPress={() => router.push('/notifications')}
+      accessibilityRole="link"
+      style={styles.lienCompte}
+    >
+      <Text style={styles.lienCompteTexte}>
+        {LIBELLES_NOTIFICATIONS[screenLanguage(langue)].entree}
+      </Text>
     </Pressable>
   );
 }
