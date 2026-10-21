@@ -79,7 +79,11 @@ async function unArticle(
 
 describe('F1.11 — l’en-tête (RV-1, RV-2, RV-3, RV-7)', () => {
   it('sans compte, par slug et par identifiant : la même vitrine, en cache 30 s', async () => {
-    const { s } = await uneBoutique({ description: 'Robes de Tana', averageShippingDelay: 30 });
+    const { s } = await uneBoutique({
+      description: 'Robes de Tana',
+      averageShippingDelay: 30,
+      shippingDelaySample: 3,
+    });
     await unArticle(s.id);
     const parSlug = await lire(contrat.PATHS.storefront(s.slug));
     const parId = await lire(contrat.PATHS.storefront(s.id));
@@ -95,6 +99,7 @@ describe('F1.11 — l’en-tête (RV-1, RV-2, RV-3, RV-7)', () => {
       salesCount: 0,
       rating: { average: null, count: 0 },
       averageShippingDelayH: 30,
+      shippingDelay: { hours: 30, days: 2, source: 'measured', sample: 3 },
     });
     expect(v.articles.elements).toHaveLength(1);
   });
