@@ -603,3 +603,78 @@ export async function notifier(
     throw e;
   }
 }
+
+// ── F4.10 — le rattrapage (RB10) ────────────────────────────────────────────────
+
+/** Une tentative plus jeune que ça est laissée à l'acheteuse et à la notification. */
+const DELAI_RATTRAPAGE_MS = 2 * 60_000;
+/** Une tentative sans lien après ce délai : le processus est tombé entre deux étapes. */
+const DELAI_SANS_LIEN_MS = 10 * 60_000;
+/** Par passage : assez pour le pilote, borné pour ne pas saturer Papi. */
+const PAR_PASSAGE = 200;
+
+export interface BilanRattrapage {
+  readonly relues: number;
+  readonly abandonnees: number;
+  /** `true` : Papi n'a pas répondu, le passage s'est arrêté (le suivant reprend). */
+  readonly interrompu: boolean;
+}
+
+/**
+ * F4.10 (RB10) — **le filet de fond**. Toutes les deux minutes, chaque
+ * tentative encore vivante depuis plus de 2 minutes est relue chez Papi et
+ * appliquée — la notification perdue, l'acheteuse qui a fermé l'application,
+ * le lien échu sans retour : rien ne reste en suspens.
+ *
+ * Une tentative **sans lien** (le processus est tombé entre sa création et la
+ * réponse de Papi) que Papi ne connaît pas après 10 minutes : échouée, les
+ * réservations reprennent leur minuteur — l'acheteuse peut repayer.
+ *
+ * Papi muet : le passage s'arrête net, sans rien écrire ; le suivant reprend.
+ */
+export async function rattraper(
+  db: PrismaClient,
+  deps: DependancesPaiement,
+  maintenant: Date = new Date(),
+): Promise<BilanRattrapage> {
+  const tentatives = await db.payment.findMany({
+    where: {
+      provider: 'papi',
+      status: { in: ['initiated', 'awaiting_operator'] },
+      createdAt: { lt: new Date(maintenant.getTime() - DELAI_RATTRAPAGE_MS) },
+    },
+    orderBy: { createdAt: 'asc' },
+    take: PAR_PASSAGE,
+    select: SELECT_TENTATIVE,
+  });
+  let relues = 0;
+  let abandonnees = 0;
+  for (const t of tentatives) {
+    if (!t.merchantReference) continue;
+    let etat: EtatLien | null;
+    try {
+      etat = await deps.prestataire.relire(t.merchantReference);
+    } catch (e) {
+      if (e instanceof PrestataireIndisponible) return { relues, abandonnees, interrompu: true };
+      throw e;
+    }
+    relues += 1;
+    if (etat) {
+      await appliquer(db, t.id, etat, maintenant);
+      continue;
+    }
+    const orpheline =
+      t.linkUrl === null && t.createdAt.getTime() < maintenant.getTime() - DELAI_SANS_LIEN_MS;
+    if (!orpheline) continue;
+    const echouee = await db.$transaction(async (tx) => {
+      const { count } = await tx.payment.updateMany({
+        where: { id: t.id, status: 'initiated', linkUrl: null },
+        data: { status: 'failed', failureReason: 'lien jamais créé' },
+      });
+      if (count === 1) await reprendreTout(tx, t.orderId, maintenant);
+      return count === 1;
+    }, OPTIONS_TX);
+    if (echouee) abandonnees += 1;
+  }
+  return { relues, abandonnees, interrompu: false };
+}

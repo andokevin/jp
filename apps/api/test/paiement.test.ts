@@ -400,3 +400,72 @@ describe('F4.1 — D5 : payé après l’expiration de la réservation', () => {
     ).toBe(1);
   });
 });
+
+// ── F4.10 — le rattrapage (docs/specs/F4.10-rattrapage-paiements.md) ──────────
+
+describe('F4.10 — le filet de fond (RB10)', () => {
+  const dans = (minutes: number) => new Date(Date.now() + minutes * 60_000);
+  const tentative = (orderId: string) =>
+    base.prisma.payment.findFirstOrThrow({
+      where: { orderId },
+      orderBy: { createdAt: 'desc' },
+      select: { status: true, failureReason: true, order: { select: { status: true } } },
+    });
+
+  it('notification perdue : la tentative récente est laissée, la suivante relue et confirmée', async () => {
+    const { a, commande } = await uneCommande();
+    await payer(a.entetes, commande.id);
+    papi.payer(reference(commande.number));
+    // Moins de 2 minutes : laissée à la notification et à l'acheteuse.
+    await paiements.rattraper(base.prisma, DEPS, new Date());
+    expect((await tentative(commande.id)).status).toBe('awaiting_operator');
+    const bilan = await paiements.rattraper(base.prisma, DEPS, dans(3));
+    expect(bilan.interrompu).toBe(false);
+    const t = await tentative(commande.id);
+    expect([t.status, t.order.status]).toEqual(['confirmed', 'paid']);
+  });
+
+  it('lien jamais créé (processus tombé) : échouée après 10 minutes, le minuteur repart', async () => {
+    const { a, commande } = await uneCommande();
+    await payer(a.entetes, commande.id);
+    // La coupure : la tentative existe, mais ni lien ni référence connue de Papi.
+    await base.prisma.payment.updateMany({
+      where: { orderId: commande.id },
+      data: {
+        status: 'initiated',
+        linkUrl: null,
+        linkExpiresAt: null,
+        notificationTokenHash: null,
+        merchantReference: `JP-${commande.number}-coupee`,
+      },
+    });
+    await paiements.rattraper(base.prisma, DEPS, dans(5));
+    expect((await tentative(commande.id)).status).toBe('initiated');
+    const bilan = await paiements.rattraper(base.prisma, DEPS, dans(11));
+    expect(bilan.abandonnees).toBeGreaterThanOrEqual(1);
+    expect(await tentative(commande.id)).toMatchObject({
+      status: 'failed',
+      failureReason: 'lien jamais créé',
+    });
+    const suspendues = await base.prisma.reservation.count({
+      where: { userId: a.id, suspendedSince: { not: null } },
+    });
+    expect(suspendues).toBe(0);
+    // L'acheteuse repaie : une nouvelle tentative, un nouveau lien.
+    const r = await payer(a.entetes, commande.id);
+    expect(r.json().paymentUrl).toContain(reference(commande.number, 2));
+  });
+
+  it('Papi muet : le passage s’arrête sans rien écrire', async () => {
+    const { a, commande } = await uneCommande();
+    await payer(a.entetes, commande.id);
+    papi.panne = true;
+    try {
+      const bilan = await paiements.rattraper(base.prisma, DEPS, dans(3));
+      expect(bilan.interrompu).toBe(true);
+    } finally {
+      papi.panne = false;
+    }
+    expect((await tentative(commande.id)).status).toBe('awaiting_operator');
+  });
+});
