@@ -8,7 +8,12 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { screenLanguage } from '@jp/identite';
 
 import {
+  annulable,
   boutonPaiement,
+  consequence,
+  erreurAnnulation,
+  phraseAnnulee,
+  useAnnulation,
   EcranCommande,
   erreurPaiement,
   etapePaiement,
@@ -39,6 +44,7 @@ function Vue(props: { readonly id: string; readonly lireJeton: () => string | nu
   const c = commande.etat.etat === 'pret' ? commande.etat.donnee : null;
   const p = usePaiement(client, props.id, c?.status ?? null, commande.reessayer);
   const etape = c ? etapePaiement(c, p.vue, p.revenu) : 'aucune';
+  const a = useAnnulation(client, props.id, commande.reessayer);
   return (
     <EcranCommande
       l={l}
@@ -52,6 +58,23 @@ function Vue(props: { readonly id: string; readonly lireJeton: () => string | nu
               enCours: p.enCours,
               erreur: p.erreur ? erreurPaiement(p.erreur, l) : null,
               surPayer: () => void p.payer(),
+            }
+          : null
+      }
+      annulation={
+        c
+          ? {
+              proposee: annulable(c),
+              ouverte: a.ouverte,
+              motif: a.motif,
+              enCours: a.enCours,
+              erreur: a.erreur ? erreurAnnulation(a.erreur, l) : null,
+              consequence: consequence(c, l),
+              phraseAnnulee: phraseAnnulee(c, l),
+              ouvrir: a.ouvrir,
+              fermer: a.fermer,
+              choisir: a.choisir,
+              confirmer: () => void a.confirmer(),
             }
           : null
       }

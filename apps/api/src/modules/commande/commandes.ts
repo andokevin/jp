@@ -47,7 +47,7 @@ async function tauxCommission(tx: Prisma.TransactionClient): Promise<number> {
 
 // ── La vue ──────────────────────────────────────────────────────────────────
 
-const SELECT_COMMANDE = {
+export const SELECT_COMMANDE = {
   id: true,
   numero: true,
   status: true,
@@ -56,6 +56,9 @@ const SELECT_COMMANDE = {
   total: true,
   addressId: true,
   createdAt: true,
+  cancelledAt: true,
+  cancelledBy: true,
+  cancelReason: true,
   lignes: {
     orderBy: { createdAt: 'asc' },
     select: {
@@ -83,7 +86,7 @@ const SELECT_COMMANDE = {
 
 type LigneCommande = Prisma.SalesOrderGetPayload<{ select: typeof SELECT_COMMANDE }>;
 
-function vue(stockage: Stockage, o: LigneCommande): contrat.Order {
+export function vue(stockage: Stockage, o: LigneCommande): contrat.Order {
   const premiere = o.lignes[0];
   if (!premiere) throw new Error(`commande sans ligne : ${o.id}`);
   return {
@@ -110,6 +113,10 @@ function vue(stockage: Stockage, o: LigneCommande): contrat.Order {
     totalAriary: o.total,
     addressId: o.addressId,
     createdAt: o.createdAt.toISOString(),
+    cancellation:
+      o.cancelledAt && (o.cancelledBy === 'buyer' || o.cancelledBy === 'shop')
+        ? { by: o.cancelledBy, reason: o.cancelReason, at: o.cancelledAt.toISOString() }
+        : null,
   };
 }
 

@@ -30,6 +30,10 @@ export const ERREURS = {
 
   /** F3.7 (RC-7) — le statut a bougé entre la lecture et l'écriture. */
   COMMANDE_MODIFIEE: () => new ErreurMetier('COMMANDE_MODIFIEE', 409, 'error.order_changed'),
+
+  /** F3.8 (RA-3) — déjà expédiée : c'est un retour (F5.8), plus une annulation. */
+  COMMANDE_EXPEDIEE: () =>
+    new ErreurMetier('COMMANDE_EXPEDIEE', 409, 'error.order_already_shipped'),
 } as const;
 
 export type CodeErreur = keyof typeof ERREURS;

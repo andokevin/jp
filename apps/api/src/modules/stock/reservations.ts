@@ -672,3 +672,59 @@ export async function vendreSansReservation(
   if (w) await servirFile(tx, w, await reglages(tx), maintenant);
   return true;
 }
+
+/**
+ * F3.8 — une commande annulée avant paiement rend ses réservations, **même
+ * suspendues** (un paiement ouvert puis abandonné) : `cancelled`, réservé
+ * rendu, file servie. Déjà terminée : rien à faire.
+ */
+export async function libererPourCommande(
+  tx: Prisma.TransactionClient,
+  id: string,
+  maintenant: Date = new Date(),
+): Promise<void> {
+  const v = await verrouillerExistante(tx, (await lireLigne(tx, id)).variant_id);
+  const l = await lireLigne(tx, id);
+  if (l.status !== 'active' && l.status !== 'queued') return;
+  await tx.reservation.update({
+    where: { id },
+    data: { status: 'cancelled', suspendedSince: null },
+  });
+  const libere = l.status === 'active' ? l.quantity : 0;
+  if (libere > 0) {
+    await tx.variant.update({
+      where: { id: v.id },
+      data: { reservedQuantity: { decrement: libere } },
+    });
+  }
+  await servirFile(tx, { ...v, reserve: v.reserve - libere }, await reglages(tx), maintenant);
+}
+
+/**
+ * F3.8 / F3.9 — une commande payée puis annulée avant expédition : la pièce
+ * n'est jamais partie, elle retourne en vente. Stock rendu, un mouvement
+ * `return_movement` (somme des mouvements = stock), file servie.
+ */
+export async function remettreEnVente(
+  tx: Prisma.TransactionClient,
+  variantId: string,
+  quantite: number,
+  reference: string,
+  maintenant: Date = new Date(),
+): Promise<void> {
+  const v = await verrouillerExistante(tx, variantId);
+  await tx.variant.update({
+    where: { id: v.id },
+    data: { stockQuantity: { increment: quantite } },
+  });
+  await tx.stockMovement.create({
+    data: {
+      variantId: v.id,
+      type: 'return_movement',
+      quantityDelta: quantite,
+      authorId: null,
+      reference,
+    },
+  });
+  await servirFile(tx, { ...v, stock: v.stock + quantite }, await reglages(tx), maintenant);
+}

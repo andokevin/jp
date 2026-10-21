@@ -2351,6 +2351,13 @@ model SalesOrder {
 
   buyerNote String? @map("buyer_note")
 
+  /// F3.8 / F3.9 — qui a annulé (`buyer` | `shop`, `CHECK`), quand, pourquoi.
+  /// Le motif est un code ; la note, un texte libre (« Autre », 200 au plus).
+  cancelledAt  DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  cancelledBy  String?   @map("cancelled_by")
+  cancelReason String?   @map("cancel_reason")
+  cancelNote   String?   @map("cancel_note")
+
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 

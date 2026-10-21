@@ -18,3 +18,8 @@ export { LIBELLES_COMMANDE, type LibellesCommande } from './libelles.js';
 export { usePaiement, type UsePaiement } from './hooks/usePaiement.js';
 export { boutonPaiement, erreurPaiement, etapePaiement, phrasePaiement } from './paiement-vue.js';
 export type { BlocPaiement } from './ecrans/EcranCommande.js';
+
+// F3.8 — l'acheteuse annule.
+export { useAnnulation, type UseAnnulation } from './hooks/useAnnulation.js';
+export { annulable, consequence, erreurAnnulation, phraseAnnulee } from './annulation-vue.js';
+export type { BlocAnnulation } from './ecrans/EcranCommande.js';

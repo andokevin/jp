@@ -67,6 +67,13 @@ export class ClientCommande {
     return order.OrderListSchema.parse(await this.appeler('GET', order.PATHS.commandes));
   }
 
+  /** F3.8 — `POST /commandes/:id/annuler` : la commande annulée (ou remboursée). */
+  async annuler(id: string, saisie: order.OrderCancel, cle: string): Promise<order.Order> {
+    return order.OrderSchema.parse(
+      await this.appeler('POST', order.PATHS.annuler(id), { corps: saisie, cle }),
+    );
+  }
+
   /**
    * F4.1 — `POST /commandes/:id/paiement` : le lien Papi à ouvrir. Une
    * tentative vivante est rendue telle quelle (un seul lien).
