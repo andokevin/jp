@@ -165,8 +165,6 @@ async function payer(entetes: Record<string, string>, id: string, numero: string
   return payment.PaymentViewSchema.parse(v.json());
 }
 
-const variante = (id: string) => base.prisma.variant.findUniqueOrThrow({ where: { id } });
-
 const avancer = (entetes: Record<string, string>, id: string, corps: object) =>
   app.inject({
     method: 'POST',
