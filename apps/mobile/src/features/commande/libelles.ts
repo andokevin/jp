@@ -60,6 +60,18 @@ export interface LibellesCommande {
   readonly motifObligatoire: string;
   readonly motifsBoutique: Readonly<Record<order.ShopCancelReason, string>>;
   readonly precisez: string;
+  /** F5.2 — la frise et ses gestes. */
+  readonly suivi: string;
+  readonly etapes: Readonly<Record<order.TimelineStepStatus, string>>;
+  readonly parVous: string;
+  readonly parBoutique: string;
+  readonly parAcheteuse: string;
+  readonly jaiRecu: string;
+  readonly actions: Readonly<Record<'preparing' | 'shipped' | 'delivered', string>>;
+  readonly moyenTitre: string;
+  readonly moyens: Readonly<Record<order.ShippingMethod, string>>;
+  readonly avertissementExpedition: string;
+  readonly moisCourts: readonly string[];
   readonly vide: string;
   readonly commander: string;
   readonly envoi: string;
@@ -141,6 +153,41 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
       autre: 'Autre',
     },
     precisez: 'Précisez le motif',
+    suivi: 'Suivi',
+    etapes: {
+      paid: 'Payée',
+      preparing: 'En préparation',
+      shipped: 'Expédiée',
+      delivered: 'Livrée',
+      confirmed: 'Reçue',
+    },
+    parVous: 'par vous',
+    parBoutique: 'par {boutique}',
+    parAcheteuse: 'par l’acheteuse',
+    jaiRecu: 'J’ai reçu mon colis',
+    actions: {
+      preparing: 'Commencer la préparation',
+      shipped: 'Marquer expédiée',
+      delivered: 'Marquer livrée',
+    },
+    moyenTitre: 'Comment part le colis ? (facultatif)',
+    moyens: { coursier: 'Coursier', transporteur: 'Transporteur', main_propre: 'Main propre' },
+    avertissementExpedition:
+      'Déclarez « Expédiée » seulement quand le colis est parti : l’acheteuse est prévenue.',
+    moisCourts: [
+      'janv.',
+      'févr.',
+      'mars',
+      'avr.',
+      'mai',
+      'juin',
+      'juil.',
+      'août',
+      'sept.',
+      'oct.',
+      'nov.',
+      'déc.',
+    ],
     vide: 'Aucune commande pour l’instant.',
     commander: 'Commander · {montant} Ar',
     envoi: 'Un instant…',
@@ -218,6 +265,45 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
       autre: 'Hafa',
     },
     precisez: 'Lazao ny antony',
+    suivi: 'Fanaraha-maso',
+    etapes: {
+      paid: 'Voaloa',
+      preparing: 'Am-panomanana',
+      shipped: 'Nalefa',
+      delivered: 'Tonga',
+      confirmed: 'Voaray',
+    },
+    parVous: 'nataonao',
+    parBoutique: 'nataon’i {boutique}',
+    parAcheteuse: 'nataon’ny mpividy',
+    jaiRecu: 'Voarako ny entana',
+    actions: {
+      preparing: 'Hanomboka hanomana',
+      shipped: 'Lazaina fa nalefa',
+      delivered: 'Lazaina fa tonga',
+    },
+    moyenTitre: 'Ahoana no handefasana azy ? (tsy voatery)',
+    moyens: {
+      coursier: 'Mpitondra entana',
+      transporteur: 'Fiara fitaterana',
+      main_propre: 'Atolotra mivantana',
+    },
+    avertissementExpedition:
+      'Lazao hoe « Nalefa » rehefa lasa tokoa ny entana : ampahafantarina ny mpividy.',
+    moisCourts: [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'Mey',
+      'Jon',
+      'Jol',
+      'Aog',
+      'Sep',
+      'Okt',
+      'Nov',
+      'Des',
+    ],
     vide: 'Mbola tsy misy kaomandy.',
     commander: 'Hanao kaomandy · {montant} Ar',
     envoi: 'Kely monja…',

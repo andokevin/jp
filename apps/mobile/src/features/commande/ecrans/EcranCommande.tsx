@@ -9,6 +9,10 @@
  * F3.8 — « Annuler la commande » : un lien discret, puis un panneau qui dit
  * la conséquence AVANT l'appui (RB7), les motifs (facultatifs), un bouton
  * rouge et « Garder ma commande ».
+ *
+ * F5.2 — la frise « Suivi » (la même des deux côtés) et le geste de
+ * livraison : l'étape suivante pour la boutique, « J'ai reçu mon colis » pour
+ * l'acheteuse.
  */
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { order } from '@jp/contracts';
@@ -18,6 +22,7 @@ import { PALETTE, RAYONS } from '../../../composants/theme.js';
 import { PageVerification } from '../../verification/composants/cadre.js';
 import { montant, texteFrais, texteLigne } from '../commande-vue.js';
 import type { UseCommande } from '../hooks/useCommande.js';
+import type { EtapeFrise } from '../frise-vue.js';
 import type { LibellesCommande } from '../libelles.js';
 
 /** F4.1 — ce que la route a calculé pour le bloc de paiement. */
@@ -61,6 +66,19 @@ export interface BlocAnnulation {
   readonly confirmer: () => void;
 }
 
+/** F5.2 — le geste de livraison, calculé par la route. */
+export interface BlocLivraison {
+  readonly bouton: string;
+  readonly avertissement: string | null;
+  readonly moyenTitre: string | null;
+  readonly moyens: readonly { readonly code: string; readonly libelle: string }[];
+  readonly moyen: string | null;
+  readonly choisirMoyen: (code: string) => void;
+  readonly enCours: boolean;
+  readonly erreur: string | null;
+  readonly surAppui: () => void;
+}
+
 export function EcranCommande(props: {
   readonly l: LibellesCommande;
   readonly commande: UseCommande;
@@ -69,6 +87,8 @@ export function EcranCommande(props: {
   readonly annulation?: BlocAnnulation | null;
   /** F3.9 — vue par la boutique : ni la phrase sur elle-même, ni le titre acheteuse. */
   readonly pourBoutique?: boolean;
+  readonly frise?: readonly EtapeFrise[];
+  readonly livraison?: BlocLivraison | null;
 }) {
   const { l } = props;
   const e = props.commande.etat;
@@ -94,6 +114,8 @@ export function EcranCommande(props: {
         </View>
       ) : (
         <Detail
+          frise={props.frise ?? []}
+          livraison={props.livraison ?? null}
           pourBoutique={props.pourBoutique ?? false}
           l={l}
           c={e.donnee}
@@ -111,7 +133,11 @@ function Detail({
   paiement,
   annulation,
   pourBoutique,
+  frise,
+  livraison,
 }: {
+  readonly frise: readonly EtapeFrise[];
+  readonly livraison: BlocLivraison | null;
   readonly pourBoutique: boolean;
   readonly l: LibellesCommande;
   readonly c: order.Order;
@@ -156,6 +182,45 @@ function Detail({
           <Text style={styles.total}>{montant(c.totalAriary)}</Text>
         </View>
       </View>
+      {frise.length > 0 ? <Frise l={l} etapes={frise} /> : null}
+      {livraison ? (
+        <View style={styles.colonne} accessibilityLiveRegion="polite">
+          {livraison.avertissement ? (
+            <Text style={styles.petitGauche}>{livraison.avertissement}</Text>
+          ) : null}
+          {livraison.moyenTitre ? (
+            <>
+              <Text style={styles.petitGauche}>{livraison.moyenTitre}</Text>
+              <View style={styles.puces} accessibilityRole="radiogroup">
+                {livraison.moyens.map((m) => {
+                  const choisi = livraison.moyen === m.code;
+                  return (
+                    <Pressable
+                      key={m.code}
+                      onPress={() => livraison.choisirMoyen(m.code)}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: choisi }}
+                      style={[styles.puce, choisi && styles.puceAction]}
+                    >
+                      <Text style={[styles.puceTexte, choisi && styles.puceTexteAction]}>
+                        {m.libelle}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </>
+          ) : null}
+          <BoutonPrincipal
+            libelle={livraison.bouton}
+            libelleAttente={l.envoi}
+            enCours={livraison.enCours}
+            actif={!livraison.enCours}
+            surAppui={livraison.surAppui}
+          />
+          {livraison.erreur ? <MessageErreur texte={livraison.erreur} /> : null}
+        </View>
+      ) : null}
       {paiement ? (
         <View style={styles.colonne} accessibilityLiveRegion="polite">
           {paiement.bouton ? (
@@ -246,6 +311,37 @@ function Detail({
   );
 }
 
+/** F5.2 — la frise verticale : faites (point plein), courante (point accent), à venir (gris). */
+function Frise(props: { readonly l: LibellesCommande; readonly etapes: readonly EtapeFrise[] }) {
+  return (
+    <View style={styles.carte} accessibilityRole="list">
+      <Text style={styles.fort} accessibilityRole="header">
+        {props.l.suivi}
+      </Text>
+      {props.etapes.map((e) => (
+        <View key={e.statut} style={styles.etape} accessibilityRole="text">
+          <View
+            style={[
+              styles.point,
+              e.etat === 'fait' && styles.pointFait,
+              e.etat === 'courant' && styles.pointCourant,
+            ]}
+          />
+          <View style={styles.flexible}>
+            <Text style={[styles.texte, e.etat === 'avenir' && styles.avenir]}>{e.libelle}</Text>
+            {e.date ? (
+              <Text style={styles.petitGauche}>
+                {e.date}
+                {e.auteur ? ` · ${e.auteur}` : ''}
+              </Text>
+            ) : null}
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 function Rangee(props: { readonly texte: string; readonly valeur: string }) {
   return (
     <View style={styles.rangee}>
@@ -309,6 +405,19 @@ const styles = StyleSheet.create({
   },
   boutonDangerTexte: { fontSize: 16, fontWeight: '700', color: PALETTE.texteInverse },
   eteint: { opacity: 0.6 },
+  etape: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, minHeight: 36 },
+  point: {
+    width: 12,
+    height: 12,
+    marginTop: 5,
+    borderRadius: 6,
+    backgroundColor: PALETTE.bordure,
+  },
+  pointFait: { backgroundColor: PALETTE.identite },
+  pointCourant: { backgroundColor: PALETTE.action },
+  avenir: { color: PALETTE.texteSecondaire },
+  puceAction: { borderColor: PALETTE.action },
+  puceTexteAction: { fontWeight: '700', color: PALETTE.action },
   avertissement: {
     fontSize: 14,
     lineHeight: 20,

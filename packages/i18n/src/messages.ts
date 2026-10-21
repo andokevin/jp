@@ -134,6 +134,14 @@ const EN = {
   'notification.order_cancelled_buyer.body': 'The buyer cancelled order #{number}.',
   'notification.order_cancelled_shop.title': 'Order cancelled by the shop',
   'notification.order_cancelled_shop.body': 'Order #{number} is cancelled: JP refunds you.',
+  'notification.order_preparing.title': 'Being prepared',
+  'notification.order_preparing.body': 'The shop is preparing order #{number}.',
+  'notification.order_shipped.title': 'Shipped',
+  'notification.order_shipped.body': 'The shop says order #{number} has left.',
+  'notification.order_delivered.title': 'Delivered',
+  'notification.order_delivered.body': 'The shop says order #{number} is delivered.',
+  'notification.order_confirmed.title': 'Received',
+  'notification.order_confirmed.body': 'The buyer received order #{number}.',
   'catalogue.provisional_name': 'Item of {date}',
 } as const;
 
@@ -253,6 +261,14 @@ const FR: Messages = {
   'notification.order_cancelled_buyer.body': 'L’acheteuse a annulé la commande #{number}.',
   'notification.order_cancelled_shop.title': 'Commande annulée par la boutique',
   'notification.order_cancelled_shop.body': 'Commande #{number} annulée : JP vous rembourse.',
+  'notification.order_preparing.title': 'En préparation',
+  'notification.order_preparing.body': 'La boutique prépare la commande #{number}.',
+  'notification.order_shipped.title': 'Expédiée',
+  'notification.order_shipped.body': 'La boutique dit avoir expédié la #{number}.',
+  'notification.order_delivered.title': 'Livrée',
+  'notification.order_delivered.body': 'La boutique dit avoir livré la #{number}.',
+  'notification.order_confirmed.title': 'Reçue',
+  'notification.order_confirmed.body': 'L’acheteuse a reçu la commande #{number}.',
   'catalogue.provisional_name': 'Article du {date}',
 };
 
@@ -376,6 +392,14 @@ const MG: Messages = {
   'notification.order_cancelled_buyer.body': 'Nofoanan’ny mpividy ny kaomandy #{number}.',
   'notification.order_cancelled_shop.title': 'Nofoanan’ny fivarotana',
   'notification.order_cancelled_shop.body': 'Nofoanana ny #{number} : averin’i JP ny vola.',
+  'notification.order_preparing.title': 'Am-panomanana',
+  'notification.order_preparing.body': 'Manomana ny kaomandy #{number} ny fivarotana.',
+  'notification.order_shipped.title': 'Nalefa',
+  'notification.order_shipped.body': 'Nalefan’ny fivarotana ny #{number}.',
+  'notification.order_delivered.title': 'Tonga',
+  'notification.order_delivered.body': 'Tonga ny #{number}, hoy ny fivarotana.',
+  'notification.order_confirmed.title': 'Voaray',
+  'notification.order_confirmed.body': 'Voarain’ny mpividy ny #{number}.',
   'catalogue.provisional_name': 'Entana tamin’ny {date}',
 };
 

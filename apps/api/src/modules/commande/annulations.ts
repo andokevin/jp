@@ -22,7 +22,8 @@
  */
 import { order as contrat } from '@jp/contracts';
 import { translate, type Language, type MessageKey } from '@jp/i18n';
-import { Prisma, type PrismaClient } from '../../genere/prisma/client.js';
+import type { Prisma } from '../../genere/prisma/client.js';
+import { type PrismaClient } from '../../genere/prisma/client.js';
 import { erreurs } from '../../plateforme/erreurs.js';
 import type { Stockage } from '../../plateforme/stockage.js';
 import { estUuid } from '../../plateforme/uuid.js';
@@ -31,6 +32,13 @@ import { reservations } from '../stock/index.js';
 import { SELECT_COMMANDE, vue } from './commandes.js';
 import { ERREURS } from './erreurs.js';
 import { changerStatut } from './machine.js';
+import {
+  filtreAcheteuse,
+  filtreBoutique,
+  verrouiller,
+  VISIBLES_BOUTIQUE,
+  type CommandeVerrouillee,
+} from './verrou.js';
 
 const OPTIONS_TX = { maxWait: 10_000, timeout: 15_000 } as const;
 const LISTE_MAX = 50;
@@ -90,13 +98,6 @@ async function contrePasser(
       holderId: buyerId,
     },
   });
-}
-
-interface CommandeVerrouillee {
-  readonly status: contrat.OrderStatus;
-  readonly numero: string;
-  readonly buyer_id: string;
-  readonly shop_user_id: string;
 }
 
 /** Le cœur, sous le verrou de la commande déjà pris par l'appelant. */
@@ -171,28 +172,6 @@ async function annuler(
   });
 }
 
-/** Les filtres de `verrouiller` : la commande de l'acheteuse, ou une commande de la boutique. */
-const filtreAcheteuse = (userId: string) => Prisma.sql`o.buyer_id = ${userId}::uuid`;
-const filtreBoutique = (shopId: string) =>
-  Prisma.sql`EXISTS (SELECT 1 FROM order_line l
-                      WHERE l.order_id = o.id AND l.shop_id = ${shopId}::uuid)`;
-
-/** La commande verrouillée, avec ses deux parties. */
-async function verrouiller(
-  tx: Prisma.TransactionClient,
-  orderId: string,
-  filtre: Prisma.Sql,
-): Promise<CommandeVerrouillee | undefined> {
-  const [o] = await tx.$queryRaw<CommandeVerrouillee[]>`
-    SELECT o.status, o.numero, o.buyer_id,
-           (SELECT s.user_id FROM order_line l JOIN shop s ON s.id = l.shop_id
-             WHERE l.order_id = o.id LIMIT 1) AS shop_user_id
-      FROM sales_order o
-     WHERE o.id = ${orderId}::uuid AND ${filtre}
-       FOR UPDATE OF o`;
-  return o;
-}
-
 async function relire(db: PrismaClient, stockage: Stockage, orderId: string) {
   const lue = await db.salesOrder.findUniqueOrThrow({
     where: { id: orderId },
@@ -229,18 +208,6 @@ export async function annulerParAcheteuse(
 }
 
 // ── F3.9 — la boutique ────────────────────────────────────────────────────────
-
-/** Les commandes que la boutique voit : payées et leur suite (RB-4). */
-const VISIBLES_BOUTIQUE = [
-  'paid',
-  'awaiting_threshold',
-  'preparing',
-  'shipped',
-  'delivered',
-  'confirmed',
-  'cancelled',
-  'refunded',
-] as const satisfies readonly contrat.OrderStatus[];
 
 /**
  * `GET /boutique/commandes` — RB-4, RB-5 : les siennes, les plus récentes

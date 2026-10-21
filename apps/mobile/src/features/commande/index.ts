@@ -38,3 +38,9 @@ export {
   consequenceBoutique,
   saisieBoutique,
 } from './annulation-vue.js';
+
+// F5.2 — la frise de livraison.
+export { useLivraison } from './hooks/useLivraison.js';
+export { actionBoutique, etapesFrise, receptionProposee, dateHeure } from './frise-vue.js';
+export type { EtapeFrise } from './frise-vue.js';
+export type { BlocLivraison } from './ecrans/EcranCommande.js';
