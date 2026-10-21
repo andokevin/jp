@@ -119,6 +119,8 @@ const EN = {
   'error.dispute_closed': 'This report is settled: you can only read it.',
   'error.dispute_proposal_shop': 'Only the shop can propose a solution.',
   'error.dispute_resolve_buyer': 'Only the buyer can say it is settled.',
+  'error.review_not_possible': 'Confirm receipt before leaving a review.',
+  'error.review_already': 'You have already reviewed this order.',
   'error.payment_provider_unavailable': 'Payment is unavailable right now. Try again shortly.',
   'error.order_not_payable': 'This order can no longer be paid.',
   'error.order_reservation_expired': 'Your reservation has expired. Order again from your cart.',
@@ -166,6 +168,8 @@ const EN = {
   'notification.dispute_proposal.body': 'The shop proposes a solution for #{number}.',
   'notification.dispute_resolved.title': 'Problem settled',
   'notification.dispute_resolved.body': 'The buyer says #{number} is settled.',
+  'notification.review_received.title': 'New review',
+  'notification.review_received.body': 'Order #{number} rated {note}/5.',
   'catalogue.provisional_name': 'Item of {date}',
 } as const;
 
@@ -270,6 +274,8 @@ const FR: Messages = {
   'error.dispute_closed': 'Ce signalement est réglé : il se lit seulement.',
   'error.dispute_proposal_shop': 'Seule la boutique propose une solution.',
   'error.dispute_resolve_buyer': 'Seule l’acheteuse dit que c’est réglé.',
+  'error.review_not_possible': 'Confirmez la réception avant de noter.',
+  'error.review_already': 'Vous avez déjà noté cette commande.',
   'error.payment_provider_unavailable': 'Paiement indisponible pour l’instant. Réessayez bientôt.',
   'error.order_not_payable': 'Cette commande ne peut plus être payée.',
   'error.order_reservation_expired': 'Votre réservation a expiré. Recommandez depuis le panier.',
@@ -317,6 +323,8 @@ const FR: Messages = {
   'notification.dispute_proposal.body': 'La boutique propose une solution pour la #{number}.',
   'notification.dispute_resolved.title': 'Problème réglé',
   'notification.dispute_resolved.body': 'L’acheteuse dit que la #{number} est réglée.',
+  'notification.review_received.title': 'Nouvel avis',
+  'notification.review_received.body': 'La #{number} a reçu {note}/5.',
   'catalogue.provisional_name': 'Article du {date}',
 };
 
@@ -424,6 +432,8 @@ const MG: Messages = {
   'error.dispute_closed': 'Vita ity fitarainana ity : vakiana fotsiny.',
   'error.dispute_proposal_shop': 'Ny fivarotana ihany no manolotra.',
   'error.dispute_resolve_buyer': 'Ny mpividy ihany no milaza fa vita.',
+  'error.review_not_possible': 'Hamarino aloha fa voaray.',
+  'error.review_already': 'Efa nanome naoty ianao.',
   'error.payment_provider_unavailable': 'Tsy azo andoavana aloha. Andramo indray afaka kelikely.',
   'error.order_not_payable': 'Tsy azo aloa intsony ity kaomandy ity.',
   'error.order_reservation_expired':
@@ -472,6 +482,8 @@ const MG: Messages = {
   'notification.dispute_proposal.body': 'Nanolotra vahaolana ho an’ny #{number} ny fivarotana.',
   'notification.dispute_resolved.title': 'Voavaha',
   'notification.dispute_resolved.body': 'Voavaha ny #{number}, hoy ny mpividy.',
+  'notification.review_received.title': 'Hevitra vaovao',
+  'notification.review_received.body': 'Nahazo {note}/5 ny #{number}.',
   'catalogue.provisional_name': 'Entana tamin’ny {date}',
 };
 

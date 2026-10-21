@@ -43,6 +43,21 @@ export interface LibellesLitige {
       string
     >
   >;
+  /** F6.1 — l'avis. */
+  readonly avisEntree: string;
+  /** « Votre avis : {etoiles} » */
+  readonly avisDonne: string;
+  readonly avisTitre: string;
+  readonly avisNote: string;
+  readonly avisTaille: string;
+  readonly tailles: Readonly<Record<dispute.SizeFit, string>>;
+  readonly avisCommentaire: string;
+  readonly avisPublier: string;
+  readonly avisPied: string;
+  readonly avisMerci: string;
+  /** Lecteur d'écran : « {n} étoiles sur 5 » */
+  readonly etoilesLu: string;
+  readonly erreursAvis: Readonly<Record<'AVIS_IMPOSSIBLE' | 'AVIS_DEJA_LAISSE', string>>;
   readonly erreur: string;
   readonly horsLigne: string;
   readonly reessayer: string;
@@ -90,6 +105,21 @@ export const LIBELLES_LITIGE: Readonly<Record<ScreenLanguage, LibellesLitige>> =
       RESOLUTION_RESERVEE: 'Seule l’acheteuse dit que c’est réglé.',
       PHOTO_INVALIDE: 'Cette photo ne se lit pas. Choisissez-en une autre.',
     },
+    avisEntree: 'Donner mon avis',
+    avisDonne: 'Votre avis : {etoiles}',
+    avisTitre: 'Votre avis',
+    avisNote: 'Votre note',
+    avisTaille: 'Comment taille cet article ?',
+    tailles: { runs_small: 'Taille petit', true_to_size: 'Conforme', runs_large: 'Taille grand' },
+    avisCommentaire: 'Un commentaire (facultatif)',
+    avisPublier: 'Publier mon avis',
+    avisPied: 'Votre prénom sera affiché, jamais vos coordonnées.',
+    avisMerci: 'Merci ! Votre avis est publié sur la vitrine de la boutique.',
+    etoilesLu: '{n} étoiles sur 5',
+    erreursAvis: {
+      AVIS_IMPOSSIBLE: 'Confirmez la réception avant de noter.',
+      AVIS_DEJA_LAISSE: 'Vous avez déjà noté cette commande.',
+    },
     erreur: 'Une erreur est survenue.',
     horsLigne: 'Pas de connexion.',
     reessayer: 'Réessayer',
@@ -132,6 +162,21 @@ export const LIBELLES_LITIGE: Readonly<Record<ScreenLanguage, LibellesLitige>> =
       PROPOSITION_RESERVEE: 'Ny fivarotana ihany no manolotra.',
       RESOLUTION_RESERVEE: 'Ny mpividy ihany no milaza fa vita.',
       PHOTO_INVALIDE: 'Tsy voavaky ity sary ity. Misafidiana hafa.',
+    },
+    avisEntree: 'Hanome hevitra',
+    avisDonne: 'Ny hevitrao : {etoiles}',
+    avisTitre: 'Ny hevitrao',
+    avisNote: 'Ny naotinao',
+    avisTaille: 'Manao ahoana ny habeny ?',
+    tailles: { runs_small: 'Kely loatra', true_to_size: 'Mety tsara', runs_large: 'Lehibe loatra' },
+    avisCommentaire: 'Fanamarihana (tsy voatery)',
+    avisPublier: 'Avoahy ny hevitro',
+    avisPied: 'Ny anaranao ihany no aseho, tsy ny laharanao.',
+    avisMerci: 'Misaotra ! Navoaka eo amin’ny fivarotana ny hevitrao.',
+    etoilesLu: 'kintana {n} amin’ny 5',
+    erreursAvis: {
+      AVIS_IMPOSSIBLE: 'Hamarino aloha fa voaray.',
+      AVIS_DEJA_LAISSE: 'Efa nanome naoty ianao.',
     },
     erreur: 'Nisy olana.',
     horsLigne: 'Tsy misy tambajotra.',

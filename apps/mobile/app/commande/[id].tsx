@@ -28,7 +28,7 @@ import {
   useCommande,
   usePaiement,
 } from '../../src/features/commande/index.js';
-import { LIBELLES_LITIGE, lienSignalement } from '../../src/features/litige/index.js';
+import { LIBELLES_LITIGE, lienAvis, lienSignalement } from '../../src/features/litige/index.js';
 import { AvecSession } from '../../src/noyau/AvecSession.js';
 import { baseApi } from '../../src/noyau/config.js';
 import { useLangue } from '../../src/noyau/LangueContexte.js';
@@ -58,6 +58,16 @@ function Vue(props: { readonly id: string; readonly lireJeton: () => string | nu
       commande={commande}
       surRetour={() => (router.canGoBack() ? router.back() : router.replace('/'))}
       frise={c ? etapesFrise(c, l, 'acheteuse') : []}
+      avis={
+        c && lienAvis(c, LIBELLES_LITIGE[screenLanguage(langue)])
+          ? {
+              libelle: lienAvis(c, LIBELLES_LITIGE[screenLanguage(langue)])?.libelle ?? '',
+              surAppui: lienAvis(c, LIBELLES_LITIGE[screenLanguage(langue)])?.actif
+                ? () => router.push({ pathname: '/commande/avis/[id]', params: { id: c.id } })
+                : null,
+            }
+          : null
+      }
       signalement={
         c && lienSignalement(c, LIBELLES_LITIGE[screenLanguage(langue)], false)
           ? {

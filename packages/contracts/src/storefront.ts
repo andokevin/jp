@@ -90,6 +90,8 @@ export const StorefrontReviewSchema = z.object({
   authorName: z.string().nullable(),
   /** La réponse de la boutique, s'il y en a une. */
   reply: z.string().nullable(),
+  /** F6.1 — comment taille l'article ; défaut `null` (serveur plus ancien). */
+  sizeFit: z.enum(['runs_small', 'true_to_size', 'runs_large']).nullable().default(null),
   createdAt: instant,
 });
 export type StorefrontReview = z.infer<typeof StorefrontReviewSchema>;

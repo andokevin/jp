@@ -26,6 +26,12 @@ export const ERREURS = {
   /** F6.3 (RS-6) — seule l'acheteuse dit que c'est réglé. */
   RESOLUTION_RESERVEE: () =>
     new ErreurMetier('RESOLUTION_RESERVEE', 403, 'error.dispute_resolve_buyer'),
+
+  /** F6.1 (RV-1) — seule une commande reçue se note. */
+  AVIS_IMPOSSIBLE: () => new ErreurMetier('AVIS_IMPOSSIBLE', 409, 'error.review_not_possible'),
+
+  /** F6.1 (RV-3) — une commande ne se note qu'une fois. */
+  AVIS_DEJA_LAISSE: () => new ErreurMetier('AVIS_DEJA_LAISSE', 409, 'error.review_already'),
 } as const;
 
 export type CodeErreur = keyof typeof ERREURS;

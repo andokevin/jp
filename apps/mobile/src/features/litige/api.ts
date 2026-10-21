@@ -87,6 +87,13 @@ export class ClientLitige {
     );
   }
 
+  /** F6.1 — l'avis sur une commande reçue. */
+  async noter(orderId: string, saisie: dispute.ReviewCreate, cle: string) {
+    return dispute.MyReviewSchema.parse(
+      await this.appeler('POST', dispute.PATHS.avis(orderId), { corps: { json: saisie }, cle }),
+    );
+  }
+
   /** F6.4 — une photo (JPEG préparé sur le téléphone), avant son message. */
   async envoyerPhoto(octets: Blob, type: string, cle: string): Promise<dispute.DisputePhoto> {
     return dispute.DisputePhotoSchema.parse(

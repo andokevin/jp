@@ -16,9 +16,17 @@ export { EcranSignalement } from './ecrans/EcranSignalement.js';
 export { useSignalement, type UseSignalement } from './hooks/useSignalement.js';
 export { LIBELLES_LITIGE, type LibellesLitige } from './libelles.js';
 export {
+  erreurAvis,
   erreurLitige,
+  etoiles,
+  lienAvis,
   lienSignalement,
   mentionDossier,
+  saisieAvis,
   saisieOuverture,
   signalable,
 } from './vue.js';
+
+// F6.1 — les avis vérifiés.
+export { EcranAvis } from './ecrans/EcranAvis.js';
+export { useAvis, type UseAvis } from './hooks/useAvis.js';
