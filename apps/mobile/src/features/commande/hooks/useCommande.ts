@@ -89,3 +89,11 @@ export function useCommandeBoutique(o: AccesCommande, id: string) {
 }
 
 export type UseCommandesBoutique = ReturnType<typeof useCommandesBoutique>;
+
+/** F5.1 — le bordereau d'une commande reçue. */
+export function useBordereau(o: AccesCommande, id: string) {
+  const client = useClientCommande(o);
+  return useLecture<order.PackingSlip>(useCallback(() => client.bordereau(id), [client, id]));
+}
+
+export type UseBordereau = ReturnType<typeof useBordereau>;

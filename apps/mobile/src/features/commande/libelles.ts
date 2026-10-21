@@ -72,6 +72,20 @@ export interface LibellesCommande {
   readonly moyens: Readonly<Record<order.ShippingMethod, string>>;
   readonly avertissementExpedition: string;
   readonly moisCourts: readonly string[];
+  /** F5.1 — le bordereau. */
+  readonly bordereau: string;
+  readonly bordereauEntree: string;
+  readonly recopier: string;
+  readonly pour: string;
+  readonly telephone: string;
+  readonly verifieSms: string;
+  readonly nonVerifieSms: string;
+  readonly sansTelephone: string;
+  readonly adresse: string;
+  readonly sansAdresse: string;
+  readonly pieces: string;
+  readonly noteAcheteuse: string;
+  readonly moyenDeclare: string;
   readonly vide: string;
   readonly commander: string;
   readonly envoi: string;
@@ -174,6 +188,19 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
     moyens: { coursier: 'Coursier', transporteur: 'Transporteur', main_propre: 'Main propre' },
     avertissementExpedition:
       'Déclarez « Expédiée » seulement quand le colis est parti : l’acheteuse est prévenue.',
+    bordereau: 'Bordereau',
+    bordereauEntree: 'Bordereau de préparation',
+    recopier: 'Recopiez le numéro en gros sur le colis.',
+    pour: 'Pour',
+    telephone: 'Téléphone',
+    verifieSms: 'vérifié par SMS',
+    nonVerifieSms: 'non vérifié',
+    sansTelephone: 'Pas de numéro',
+    adresse: 'Adresse',
+    sansAdresse: 'Pas d’adresse : convenez du point de remise avec l’acheteuse.',
+    pieces: '{n} pièce(s) dans le colis',
+    noteAcheteuse: 'Note de l’acheteuse',
+    moyenDeclare: 'Moyen déclaré',
     moisCourts: [
       'janv.',
       'févr.',
@@ -290,6 +317,19 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
     },
     avertissementExpedition:
       'Lazao hoe « Nalefa » rehefa lasa tokoa ny entana : ampahafantarina ny mpividy.',
+    bordereau: 'Taratasy fandefasana',
+    bordereauEntree: 'Taratasy fanomanana',
+    recopier: 'Soraty lehibe eo amin’ny entana ny laharana.',
+    pour: 'Ho an’i',
+    telephone: 'Finday',
+    verifieSms: 'voamarina tamin’ny SMS',
+    nonVerifieSms: 'tsy voamarina',
+    sansTelephone: 'Tsy misy laharana',
+    adresse: 'Adiresy',
+    sansAdresse: 'Tsy misy adiresy : ifanaraha amin’ny mpividy ny toerana handraisana.',
+    pieces: 'Entana {n} ao anaty fonosana',
+    noteAcheteuse: 'Hafatry ny mpividy',
+    moyenDeclare: 'Fomba nambara',
     moisCourts: [
       'Jan',
       'Feb',

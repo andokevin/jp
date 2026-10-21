@@ -17,6 +17,7 @@ import { Limiteur, REGLES } from '../../plateforme/debit.js';
 import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
 import type { Stockage } from '../../plateforme/stockage.js';
 import * as annulations from './annulations.js';
+import * as bordereau from './bordereau.js';
 import * as commandes from './commandes.js';
 import * as expeditions from './expeditions.js';
 import * as panier from './panier.js';
@@ -41,6 +42,11 @@ export const routes = [
     quoi: 'Déclarer l’étape suivante de la livraison (F5.2)',
   },
   { methode: 'POST', chemin: '/commandes/:id/recue', quoi: 'J’ai reçu mon colis (F5.2)' },
+  {
+    methode: 'GET',
+    chemin: '/boutique/commandes/:id/bordereau',
+    quoi: 'Le bordereau de préparation (F5.1)',
+  },
 ] as const;
 
 function lireCle(req: FastifyRequest): string {
@@ -242,5 +248,17 @@ export function enregistrerRoutesCommande(
       }),
     );
     return reply.code(r.status).send(r.corps);
+  });
+
+  // ── F5.1 — le bordereau ────────────────────────────────────────────────
+
+  app.get('/boutique/commandes/:id/bordereau', async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id } = req.params as { id: string };
+    // RBo-4 — une adresse personnelle : jamais en cache, ni chez un relais.
+    return reply
+      .code(200)
+      .header('Cache-Control', 'no-store')
+      .send(await bordereau.lireBordereau(db, identite.userId, id));
   });
 }

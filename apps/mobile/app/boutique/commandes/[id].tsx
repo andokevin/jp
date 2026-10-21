@@ -39,6 +39,18 @@ export default function CommandeRecue() {
       pourBoutique
       surRetour={() => router.back()}
       frise={c ? etapesFrise(c, l, 'boutique') : []}
+      bordereau={
+        c && c.timeline.length > 0 && c.status !== 'cancelled' && c.status !== 'refunded'
+          ? {
+              libelle: l.bordereauEntree,
+              surAppui: () =>
+                router.push({
+                  pathname: '/boutique/commandes/bordereau/[id]',
+                  params: { id: c.id },
+                }),
+            }
+          : null
+      }
       livraison={
         geste
           ? {
