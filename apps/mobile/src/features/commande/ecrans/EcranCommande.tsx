@@ -20,7 +20,7 @@ import { order } from '@jp/contracts';
 import { BoutonPrincipal, ChampTexte, MessageErreur } from '../../../composants/champs.js';
 import { PALETTE, RAYONS } from '../../../composants/theme.js';
 import { PageVerification } from '../../verification/composants/cadre.js';
-import { montant, texteFrais, texteLigne } from '../commande-vue.js';
+import { montant, texteAnnonce, texteFrais, texteLigne } from '../commande-vue.js';
 import type { UseCommande } from '../hooks/useCommande.js';
 import type { EtapeFrise } from '../frise-vue.js';
 import type { LibellesCommande } from '../libelles.js';
@@ -191,6 +191,7 @@ function Detail({
           <Text style={styles.total}>{l.total}</Text>
           <Text style={styles.total}>{montant(c.totalAriary)}</Text>
         </View>
+        {texteAnnonce(c, l) ? <Text style={styles.petitGauche}>{texteAnnonce(c, l)}</Text> : null}
       </View>
       {frise.length > 0 ? <Frise l={l} etapes={frise} /> : null}
       {[remise, bordereau].map((lien) =>

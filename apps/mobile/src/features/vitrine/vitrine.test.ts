@@ -28,6 +28,7 @@ const entete = (o: Partial<storefront.StorefrontHeader> = {}): storefront.Storef
   rating: { average: null, count: 0 },
   followersCount: 1240,
   averageShippingDelayH: 40,
+  shippingDelay: { hours: 40, days: 2, source: 'measured', sample: 5 },
   live: { now: null, next: null },
   ...o,
 });
@@ -52,11 +53,14 @@ describe('F1.11 — l’en-tête (design §1, RV-7)', () => {
   it('avec des avis : la moyenne à la virgule, le nombre ; un jour au singulier', () => {
     const [note, , delai] = colonnes(
       fr,
-      entete({ rating: { average: 4.8, count: 126 }, averageShippingDelayH: 5 }),
+      entete({
+        rating: { average: 4.8, count: 126 },
+        shippingDelay: { hours: 5, days: 1, source: 'measured', sample: 4 },
+      }),
     );
     expect(note).toEqual({ valeur: '4,8 ★', legende: '126 avis', lu: '4,8 sur 5, 126 avis' });
     expect(delai?.valeur).toBe('1 jour');
-    expect(colonnes(fr, entete({ averageShippingDelayH: null }))[2]?.valeur).toBe('—');
+    expect(colonnes(fr, entete({ shippingDelay: null }))[2]?.valeur).toBe('—');
   });
 
   it('« Sur JP depuis septembre 2026 » ; l’initiale sans accent ; le lien lisible', () => {

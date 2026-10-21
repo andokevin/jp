@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { order } from '@jp/contracts';
 
 import { ClientCommande } from './api.js';
-import { montant, resume, texteFrais, texteLigne } from './commande-vue.js';
+import { montant, resume, texteAnnonce, texteFrais, texteLigne } from './commande-vue.js';
 import { LIBELLES_COMMANDE } from './libelles.js';
 
 const fr = LIBELLES_COMMANDE.fr;
@@ -38,6 +38,7 @@ function commande(lines: order.OrderLine[]): order.Order {
     cancellation: null,
     timeline: [],
     shippingMethod: null,
+    announcedDeliveryBy: null,
   };
 }
 
@@ -113,5 +114,15 @@ describe('ClientCommande', () => {
       status: 409,
       body: { code: 'NE_LIVRE_PAS_ICI' },
     });
+  });
+});
+
+describe('F5.9 — la livraison annoncée, figée à l’achat (RD-4)', () => {
+  it('rappelée tant que le colis n’est pas arrivé', () => {
+    expect(texteAnnonce({ announcedDeliveryBy: '2026-08-16', status: 'shipped' }, fr)).toBe(
+      'Livraison annoncée vers le 16 août',
+    );
+    expect(texteAnnonce({ announcedDeliveryBy: '2026-08-16', status: 'confirmed' }, fr)).toBeNull();
+    expect(texteAnnonce({ announcedDeliveryBy: null, status: 'paid' }, fr)).toBeNull();
   });
 });

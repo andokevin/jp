@@ -1,11 +1,13 @@
 /** F5.2 — statuts de livraison partagés. Spec : docs/specs/F5.2-statuts-livraison.md §6 */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { order, payment, shipping } from '@jp/contracts';
+import { article, cart, order, payment, shipping, storefront } from '@jp/contracts';
 import { creerServeur } from '../src/plateforme/serveur.js';
 import { Limiteur } from '../src/plateforme/debit.js';
 import { stockageMemoire } from '../src/plateforme/stockage.js';
+import { enregistrerRoutesCatalogue } from '../src/modules/catalogue/routes.js';
 import { enregistrerRoutesCommande } from '../src/modules/commande/routes.js';
+import { service as commandeService } from '../src/modules/commande/index.js';
 import type { DependancesPaiement } from '../src/modules/paiement/paiements.js';
 import { enregistrerRoutesPaiement } from '../src/modules/paiement/routes.js';
 import type {
@@ -72,6 +74,7 @@ beforeAll(async () => {
     modules: (f, db) => {
       enregistrerRoutesCommande(f, db, stockageMemoire('https://m.test'), new Limiteur());
       enregistrerRoutesPaiement(f, db, DEPS, new Limiteur());
+      enregistrerRoutesCatalogue(f, db, new Limiteur(), stockageMemoire('https://m.test'));
     },
   });
   await app.ready();
@@ -515,5 +518,149 @@ describe('F5.11 — le fil de remise', () => {
     await expect(base.appli.query(`DELETE FROM handover_message`)).rejects.toMatchObject({
       code: '42501',
     });
+  });
+});
+
+// ── F5.9 — le délai avant l'achat (docs/specs/F5.9-delai-avant-achat.md §6) ───
+
+const HEURE = 3_600_000;
+
+/** Une commande payée puis expédiée, la paie datée `heures` avant l'expédition. */
+async function expediee(heures: number, x?: Awaited<ReturnType<typeof uneCommande>>) {
+  const y = x ?? (await payee());
+  await avancer(y.boutique, y.commande.id, { status: 'preparing' });
+  await avancer(y.boutique, y.commande.id, { status: 'shipped' });
+  const [e] = await base.prisma.$queryRaw<{ at: Date }[]>`
+    SELECT e.occurred_at AS at FROM shipment_event e JOIN shipment s ON s.id = e.shipment_id
+     WHERE s.order_id = ${y.commande.id}::uuid AND e.status = 'shipped'`;
+  await base.prisma.$executeRaw`
+    UPDATE payment SET updated_at = ${new Date(e!.at.getTime() - heures * HEURE)}
+     WHERE order_id = ${y.commande.id}::uuid AND status = 'confirmed'`;
+  return y;
+}
+
+const boutiqueDe = (x: { commande: order.Order }) =>
+  base.prisma.shop.findUniqueOrThrow({
+    where: { id: x.commande.shop.id },
+    select: { averageShippingDelay: true, shippingDelaySample: true },
+  });
+
+/** Une autre commande payée de la même boutique : une acheteuse neuve, le même article. */
+async function encoreUne(x: Awaited<ReturnType<typeof uneCommande>>) {
+  const a = await acheteuse();
+  const r = await reservations.reserver(
+    base.prisma,
+    { userId: a.id },
+    { variantId: x.variant.id, quantity: 1, origin: 'catalogue' },
+  );
+  expect(r.reservation.id).toBeTruthy();
+  const rep = await app.inject({
+    method: 'POST',
+    url: order.PATHS.commandes,
+    headers: { ...a.entetes, 'idempotency-key': crypto.randomUUID() },
+    payload: { shopId: x.commande.shop.id, addressId: a.adresse },
+  });
+  const commande = order.OrderSchema.parse(rep.json());
+  await payer(a.entetes, commande.id, commande.number);
+  return { ...x, a, commande };
+}
+
+describe('F5.9 — le délai mesuré (RD-1, RD-2)', () => {
+  it('sous 3 expéditions : pas de moyenne ; dès 3 : la moyenne en heures arrondies', async () => {
+    const x = await uneCommande(10);
+    await payer(x.a.entetes, x.commande.id, x.commande.number);
+    await expediee(20, x);
+    await expediee(30, await encoreUne(x));
+    await commandeService.delais.recalculer(base.prisma);
+    expect(await boutiqueDe(x)).toEqual({ averageShippingDelay: null, shippingDelaySample: 2 });
+
+    await expediee(41, await encoreUne(x));
+    await commandeService.delais.recalculer(base.prisma);
+    // (20 + 30 + 41) / 3 = 30,33… → 31 heures.
+    expect(await boutiqueDe(x)).toEqual({ averageShippingDelay: 31, shippingDelaySample: 3 });
+
+    const fiche = storefront.ArticlePublicSchema.parse(
+      (
+        await app.inject({ method: 'GET', url: storefront.PATHS.article(x.variant.articleId) })
+      ).json(),
+    );
+    expect(fiche.shippingDelay).toEqual({ hours: 31, days: 2, source: 'measured', sample: 3 });
+    // Rejoué : rien ne change.
+    expect(await commandeService.delais.recalculer(base.prisma)).toBe(0);
+  });
+});
+
+describe('F5.9 — le délai déclaré et la promesse (RD-2 à RD-4)', () => {
+  it('la boutique déclare 2 jours : la fiche le dit, le panier date, la commande fige', async () => {
+    const x = await uneCommande();
+    const r = await app.inject({
+      method: 'PUT',
+      url: shipping.PATHS.delaiDeclare,
+      headers: { ...x.boutique, 'idempotency-key': crypto.randomUUID() },
+      payload: { days: 2 },
+    });
+    expect(r.statusCode).toBe(200);
+    expect(article.ShopOwnSchema.parse(r.json())).toMatchObject({
+      declaredShippingDays: 2,
+      measuredShippingDays: null,
+    });
+
+    const fiche = storefront.ArticlePublicSchema.parse(
+      (
+        await app.inject({ method: 'GET', url: storefront.PATHS.article(x.variant.articleId) })
+      ).json(),
+    );
+    expect(fiche.shippingDelay).toEqual({ hours: 48, days: 2, source: 'declared', sample: 0 });
+
+    const a = await acheteuse();
+    await reservations.reserver(
+      base.prisma,
+      { userId: a.id },
+      { variantId: x.variant.id, quantity: 1, origin: 'catalogue' },
+    );
+    const panier = cart.CartSchema.parse(
+      (
+        await app.inject({
+          method: 'GET',
+          url: `${cart.PATHS.panier}?adresse=${a.adresse}`,
+          headers: a.entetes,
+        })
+      ).json(),
+    );
+    const attendu = shipping.livreVers(new Date(), 2, 1);
+    expect(panier.groups[0]).toMatchObject({
+      shippingDelay: { days: 2, source: 'declared' },
+      deliveredBy: attendu,
+    });
+    const c = order.OrderSchema.parse(
+      (
+        await app.inject({
+          method: 'POST',
+          url: order.PATHS.commandes,
+          headers: { ...a.entetes, 'idempotency-key': crypto.randomUUID() },
+          payload: { shopId: x.commande.shop.id, addressId: a.adresse },
+        })
+      ).json(),
+    );
+    expect(c.announcedDeliveryBy).toBe(attendu);
+    const fige = await base.prisma.salesOrder.findUniqueOrThrow({
+      where: { id: c.id },
+      select: { announcedShippingDays: true },
+    });
+    expect(fige.announcedShippingDays).toBe(2);
+  });
+
+  it('le délai déclaré : 1 à 14 jours ; une acheteuse sans boutique : 403', async () => {
+    const x = await uneCommande();
+    const put = (entetes: Record<string, string>, days: unknown) =>
+      app.inject({
+        method: 'PUT',
+        url: shipping.PATHS.delaiDeclare,
+        headers: { ...entetes, 'idempotency-key': crypto.randomUUID() },
+        payload: { days },
+      });
+    expect((await put(x.boutique, 15)).statusCode).toBe(400);
+    expect((await put(x.a.entetes, 2)).statusCode).toBe(403);
+    expect((await put(x.boutique, null)).json().declaredShippingDays).toBeNull();
   });
 });

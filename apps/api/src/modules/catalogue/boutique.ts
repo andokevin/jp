@@ -7,8 +7,8 @@
  * boutique » — le `shop_id` ne vient JAMAIS de l'adresse ni du corps.
  */
 import { randomBytes } from 'node:crypto';
-import { article as contrat } from '@jp/contracts';
-import type { PrismaClient } from '../../genere/prisma/client.js';
+import { article as contrat, shipping } from '@jp/contracts';
+import type { Prisma, PrismaClient } from '../../genere/prisma/client.js';
 import { ERREURS } from './erreurs.js';
 import { estUuid } from '../../plateforme/uuid.js';
 
@@ -45,8 +45,30 @@ async function champEnConflit(
   return deja ? 'user' : 'slug';
 }
 
-/** F1.11 (D3) — la description rejoint la vue de la propriétaire. */
-const VUE = { id: true, name: true, slug: true, description: true } as const;
+/** F1.11 (D3) — la description rejoint la vue de la propriétaire ; F5.9, ses délais. */
+const VUE = {
+  id: true,
+  name: true,
+  slug: true,
+  description: true,
+  averageShippingDelay: true,
+  shippingDelaySample: true,
+  declaredShippingDays: true,
+} as const;
+
+type LigneVue = Prisma.ShopGetPayload<{ select: typeof VUE }>;
+
+function vue(b: LigneVue): contrat.ShopOwn {
+  const d = shipping.delaiAnnonce(b);
+  return {
+    id: b.id,
+    name: b.name,
+    slug: b.slug,
+    description: b.description,
+    declaredShippingDays: b.declaredShippingDays,
+    measuredShippingDays: d?.source === 'measured' ? d.days : null,
+  };
+}
 
 export const boutique = {
   /**
@@ -60,7 +82,7 @@ export const boutique = {
     nom: string,
   ): Promise<{ readonly boutique: contrat.ShopOwn; readonly creee: boolean }> {
     const existante = await db.shop.findUnique({ where: { userId }, select: VUE });
-    if (existante) return { boutique: existante, creee: false };
+    if (existante) return { boutique: vue(existante), creee: false };
     const achat = await db.salesOrder.findFirst({
       where: { buyerId: userId },
       select: { id: true },
@@ -76,14 +98,14 @@ export const boutique = {
       const slug = essai === 0 ? racine : `${racine}-${suffixe()}`;
       try {
         const creee = await db.shop.create({ data: { userId, name: nom, slug }, select: VUE });
-        return { boutique: creee, creee: true };
+        return { boutique: vue(creee), creee: true };
       } catch (e) {
         const champ = await champEnConflit(db, e, userId);
         // Deux demandes simultanées du même compte : la seconde perd la course
         // et rend la boutique de la première.
         if (champ === 'user') {
           const gagnante = await db.shop.findUnique({ where: { userId }, select: VUE });
-          if (gagnante) return { boutique: gagnante, creee: false };
+          if (gagnante) return { boutique: vue(gagnante), creee: false };
         }
         if (champ !== 'slug') throw e;
       }
@@ -93,7 +115,23 @@ export const boutique = {
 
   /** La boutique de `userId`, ou `null`. */
   async lire(db: PrismaClient, userId: string): Promise<contrat.ShopOwn | null> {
-    return db.shop.findFirst({ where: { userId, deletedAt: null }, select: VUE });
+    const b = await db.shop.findFirst({ where: { userId, deletedAt: null }, select: VUE });
+    return b ? vue(b) : null;
+  },
+
+  /** F5.9 (RD-2) — le délai que la boutique annonce ; `null` le retire. Rend sa boutique. */
+  async fixerDelaiDeclare(
+    db: PrismaClient,
+    userId: string,
+    saisie: shipping.DeclaredShippingDelay,
+  ): Promise<contrat.ShopOwn> {
+    const { count } = await db.shop.updateMany({
+      where: { userId, deletedAt: null },
+      data: { declaredShippingDays: saisie.days },
+    });
+    if (count === 0) throw ERREURS.BOUTIQUE_ABSENTE();
+    const b = await db.shop.findFirstOrThrow({ where: { userId, deletedAt: null }, select: VUE });
+    return vue(b);
   },
 
   /** La boutique de `userId`, ou 403 `BOUTIQUE_ABSENTE`. Appelée par toute route `/boutique/*`. */

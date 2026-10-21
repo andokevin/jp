@@ -13,6 +13,7 @@
  */
 import { z } from 'zod';
 import { ReservationSchema } from './reservation.js';
+import { dateCalendaire, ShippingDelaySchema } from './shipping.js';
 import { ShopSummarySchema } from './shop.js';
 
 const montant = z.number().int().min(0);
@@ -59,6 +60,10 @@ export const CartGroupSchema = z.object({
   delivery: CartDeliverySchema,
   /** Sous-total + frais ; `null` tant que les frais ne sont pas connus. */
   totalAriary: montant.nullable(),
+  /** F5.9 (RD-2) — le délai de préparation de la boutique ; `null` : pas encore connu. */
+  shippingDelay: ShippingDelaySchema.nullable(),
+  /** F5.9 (RD-3) — « Livré vers le … » (`AAAA-MM-JJ`) : délai connu et adresse livrable. */
+  deliveredBy: dateCalendaire.nullable(),
 });
 export type CartGroup = z.infer<typeof CartGroupSchema>;
 

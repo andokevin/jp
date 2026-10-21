@@ -13,6 +13,7 @@ import {
   prochaineRelectureMs,
   texteConfirmations,
   texteLivraison,
+  texteEstimation,
 } from './panier-vue.js';
 
 const fr = LIBELLES_PANIER.fr;
@@ -54,6 +55,8 @@ function panier(
       subtotalAriary: 10_000,
       delivery: g.delivery,
       totalAriary: total,
+      shippingDelay: null,
+      deliveredBy: null,
     })),
     lineCount: groupes.reduce((n, g) => n + g.lines.length, 0),
     subtotalAriary: 10_000,
@@ -213,5 +216,56 @@ describe('ClientPanier', () => {
       },
     });
     await expect(client.lire(null)).rejects.toMatchObject({ name: 'Offline' });
+  });
+});
+
+describe('F5.9 — « Livré vers le » (RD-3)', () => {
+  const fr = LIBELLES_PANIER.fr;
+  const livrable = {
+    status: 'livrable',
+    zone: { id: '01920000-0000-7000-8000-00000000d001', name: 'Tana centre' },
+    amountAriary: 3_000,
+    transitDays: 1,
+  } as const;
+
+  it('mesuré : la date et la décomposition', () => {
+    expect(
+      texteEstimation(
+        {
+          shippingDelay: { hours: 40, days: 2, source: 'measured', sample: 8 },
+          deliveredBy: '2026-08-16',
+          delivery: livrable,
+        },
+        fr,
+      ),
+    ).toBe('Livré vers le 16 août (préparation 2 j + transport 1 j)');
+  });
+
+  it('déclaré : dit comme tel ; sans adresse : rien ; sans délai : pas encore connu', () => {
+    expect(
+      texteEstimation(
+        {
+          shippingDelay: { hours: 72, days: 3, source: 'declared', sample: 0 },
+          deliveredBy: '2026-10-25',
+          delivery: livrable,
+        },
+        fr,
+      ),
+    ).toBe(
+      'Livré vers le 25 oct. (préparation 3 j + transport 1 j, délai annoncé par la boutique)',
+    );
+    expect(
+      texteEstimation(
+        {
+          shippingDelay: { hours: 72, days: 3, source: 'declared', sample: 0 },
+          deliveredBy: null,
+          delivery: { status: 'sansAdresse' },
+        },
+        fr,
+      ),
+    ).toBeNull();
+    expect(
+      texteEstimation({ shippingDelay: null, deliveredBy: null, delivery: livrable }, fr),
+    ).toBe(fr.delaiInconnu);
   });
 });

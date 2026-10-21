@@ -49,6 +49,30 @@ export function texteLivraison(
   }
 }
 
+/** « 24 oct. » — une date calendaire `AAAA-MM-JJ`, sans fuseau à convertir. */
+export function dateCourte(jour: string, mois: readonly string[]): string {
+  const [, m, j] = jour.split('-');
+  return `${Number(j)} ${mois[Number(m) - 1] ?? ''}`;
+}
+
+/**
+ * F5.9 (RD-3) — la ligne d'estimation d'une boutique : « Livré vers le 24 oct.
+ * (préparation 2 j + transport 1 j) », la mention du délai déclaré, ou
+ * « pas encore connu ». `null` tant que l'adresse manque (les frais le disent).
+ */
+export function texteEstimation(
+  g: Pick<cart.CartGroup, 'shippingDelay' | 'deliveredBy' | 'delivery'>,
+  l: LibellesPanier,
+): string | null {
+  if (!g.shippingDelay) return l.delaiInconnu;
+  if (!g.deliveredBy || g.delivery.status !== 'livrable') return null;
+  const detail = l.decomposition
+    .replace('{p}', String(g.shippingDelay.days))
+    .replace('{t}', String(g.delivery.transitDays));
+  const annonce = g.shippingDelay.source === 'declared' ? `, ${l.delaiAnnonceBoutique}` : '';
+  return `${l.livreVers.replace('{date}', dateCourte(g.deliveredBy, l.moisCourts))} (${detail}${annonce})`;
+}
+
 /** Pourquoi le total n'est pas encore payable ; `null` : rien ne bloque. */
 export function motifBlocage(c: cart.Cart): 'vide' | 'sansAdresse' | 'nonLivrable' | null {
   if (c.groups.length === 0) return 'vide';

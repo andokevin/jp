@@ -22,3 +22,21 @@ export function resume(o: order.Order): string {
   if (!premiere) return '';
   return autres.length === 0 ? premiere.name : `${premiere.name} +${autres.length}`;
 }
+
+/**
+ * F5.9 (RD-4) — « Livraison annoncée vers le 24 oct. » : la promesse figée à
+ * l'achat, tant que le colis n'est pas arrivé ; `null` ensuite ou sans annonce.
+ */
+export function texteAnnonce(
+  c: Pick<order.Order, 'announcedDeliveryBy' | 'status'>,
+  l: LibellesCommande,
+): string | null {
+  if (!c.announcedDeliveryBy) return null;
+  if (
+    !['awaiting_payment', 'paid', 'awaiting_threshold', 'preparing', 'shipped'].includes(c.status)
+  ) {
+    return null;
+  }
+  const [, m, j] = c.announcedDeliveryBy.split('-');
+  return l.livraisonAnnoncee.replace('{date}', `${Number(j)} ${l.moisCourts[Number(m) - 1] ?? ''}`);
+}

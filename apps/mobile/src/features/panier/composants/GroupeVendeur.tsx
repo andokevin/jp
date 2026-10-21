@@ -12,7 +12,7 @@ import { BoutonPrincipal, MessageErreur } from '../../../composants/champs.js';
 import { PALETTE, RAYONS } from '../../../composants/theme.js';
 import { MinuteurReservation, type LibellesAchat } from '../../achat/index.js';
 import type { LibellesPanier } from '../libelles.js';
-import { montant, texteLivraison } from '../panier-vue.js';
+import { montant, texteEstimation, texteLivraison } from '../panier-vue.js';
 
 export function GroupeVendeur(props: {
   readonly l: LibellesPanier;
@@ -26,6 +26,7 @@ export function GroupeVendeur(props: {
 }) {
   const { l, groupe: g } = props;
   const livraison = texteLivraison(g.delivery, l);
+  const estimation = texteEstimation(g, l);
   const [enCours, setEnCours] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
   // La garde du double appui est une ref, lue à l'instant de l'appui.
@@ -82,6 +83,7 @@ export function GroupeVendeur(props: {
           <Text style={[styles.gris, livraison.alerte && styles.alerte]}>{livraison.texte}</Text>
           <Text style={[styles.gris, livraison.alerte && styles.alerte]}>{livraison.montant}</Text>
         </View>
+        {estimation ? <Text style={styles.gris}>{estimation}</Text> : null}
         <View style={styles.rangee}>
           <Text style={styles.texte}>{l.totalBoutique}</Text>
           <Text style={styles.fort}>

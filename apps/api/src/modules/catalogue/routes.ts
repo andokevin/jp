@@ -19,6 +19,7 @@ import {
   storefront as contratVitrine,
   stock as contratStock,
   dashboard as contratTableau,
+  shipping as contratLivraison,
   share,
 } from '@jp/contracts';
 import { translate } from '@jp/i18n';
@@ -67,6 +68,11 @@ export const routes = [
     methode: 'PATCH',
     chemin: contratVitrine.PATHS.description,
     quoi: 'Présentation « À propos » (F1.11)',
+  },
+  {
+    methode: 'PUT',
+    chemin: contratLivraison.PATHS.delaiDeclare,
+    quoi: 'Délai d’expédition annoncé par la boutique (F5.9)',
   },
   { methode: 'GET', chemin: '/boutiques/:ref/vitrine', quoi: 'Vitrine publique (F1.11)' },
   { methode: 'GET', chemin: '/boutiques/:ref/articles', quoi: 'Grille publique (F1.11)' },
@@ -481,6 +487,33 @@ export function enregistrerRoutesCatalogue(
         if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
         await vitrine.fixerDescription(db, identite.userId, parse.data);
         return { status: 200, corps: await boutique.lire(db, identite.userId) };
+      },
+    );
+    return reply.code(r.status).send(r.corps);
+  });
+
+  /** F5.9 (RD-2) — le délai d'expédition annoncé par la boutique ; rend sa boutique. */
+  app.put(contratLivraison.PATHS.delaiDeclare, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const cle = lireCle(req);
+    await boutique.exiger(db, identite.userId);
+    const r = await executerUneSeuleFois(
+      db,
+      {
+        cle,
+        methode: 'PUT',
+        chemin: contratLivraison.PATHS.delaiDeclare,
+        corps: req.body,
+        utilisateurId: identite.userId,
+      },
+      async () => {
+        await exigerDebit(limiteur, `boutique:${identite.userId}`);
+        const parse = contratLivraison.DeclaredShippingDelaySchema.safeParse(req.body);
+        if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+        return {
+          status: 200,
+          corps: await boutique.fixerDelaiDeclare(db, identite.userId, parse.data),
+        };
       },
     );
     return reply.code(r.status).send(r.corps);

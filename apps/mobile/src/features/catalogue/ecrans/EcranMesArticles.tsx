@@ -42,6 +42,8 @@ export function EcranMesArticles(props: {
     readonly surVoir: () => void;
     readonly surPartager: () => void;
     readonly surPresentation: () => void;
+    /** F5.9 — le délai d'expédition annoncé. */
+    readonly surDelai: () => void;
   };
 }) {
   const { l, liste } = props;
@@ -62,6 +64,7 @@ export function EcranMesArticles(props: {
             { libelle: l.voirVitrine, surAppui: props.vitrine.surVoir },
             { libelle: l.partagerLien, surAppui: props.vitrine.surPartager },
             { libelle: l.presentation, surAppui: props.vitrine.surPresentation },
+            { libelle: l.delai, surAppui: props.vitrine.surDelai },
           ].map((b) => (
             <Pressable
               key={b.libelle}

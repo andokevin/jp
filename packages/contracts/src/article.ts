@@ -94,6 +94,10 @@ export const ShopOwnSchema = z.object({
   slug: z.string().min(1),
   /** F1.11 (D3) — « À propos ». Défaut `null` : un serveur plus ancien ne l'envoie pas. */
   description: z.string().nullable().default(null),
+  /** F5.9 (RD-2) — le délai que la boutique annonce elle-même (jours). */
+  declaredShippingDays: z.number().int().min(1).nullable().default(null),
+  /** F5.9 (RD-1) — son délai mesuré, s'il l'est (3 expéditions au moins). */
+  measuredShippingDays: z.number().int().min(1).nullable().default(null),
 });
 export type ShopOwn = z.infer<typeof ShopOwnSchema>;
 

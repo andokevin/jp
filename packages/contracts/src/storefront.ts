@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { CLOTHING_CONDITIONS, PhotoUploadedSchema, universeKey } from './article.js';
 import { MeasurementsSchema } from './measure.js';
 import { pageSchema } from './common.js';
+import { ShippingDelaySchema } from './shipping.js';
 import { ShopSummarySchema } from './shop.js';
 
 // ── L'en-tête (RV-2, RV-7) ──────────────────────────────────────────────────
@@ -40,6 +41,8 @@ export const StorefrontHeaderSchema = z.object({
   followersCount: z.number().int().min(0),
   /** D6 — en heures ; l'écran l'arrondit en jours (`delaiEnJours`). */
   averageShippingDelayH: z.number().int().min(0).nullable(),
+  /** F5.9 (RD-2) — mesuré dès 3 expéditions, sinon déclaré ; `null` : pas encore connu. */
+  shippingDelay: ShippingDelaySchema.nullable(),
   /**
    * F1.19 (RC-1, RC-2) — le direct en cours (bandeau, la grille jamais
    * masquée) et le prochain prévu. Défaut : un serveur plus ancien ne
@@ -157,6 +160,8 @@ export const ArticlePublicSchema = z.object({
   paymentOpen: z.boolean(),
   /** F1.15 (RA-7, F5.9) — affiché avant le bouton ; en heures (F1.11 D6). */
   averageShippingDelayH: z.number().int().min(0).nullable(),
+  /** F5.9 (RD-2, RD-3) — mesuré ou déclaré (dit comme tel) ; `null` : pas encore connu. */
+  shippingDelay: ShippingDelaySchema.nullable(),
   /** `false` pour un article masqué : joignable par son lien, absent des listes (RE-5). */
   listed: z.boolean(),
 });

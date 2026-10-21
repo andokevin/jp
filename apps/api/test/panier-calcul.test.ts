@@ -38,6 +38,8 @@ function groupe(lignes: [number, number][], frais: number | null | 'sans'): Grou
         : frais === null
           ? { status: 'nonLivrable', zone }
           : { status: 'livrable', zone, amountAriary: frais, transitDays: 1 },
+    shippingDelay: null,
+    deliveredBy: null,
   };
 }
 

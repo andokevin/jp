@@ -44,8 +44,8 @@ export function colonnes(l: LibellesVitrine, h: storefront.StorefrontHeader): re
             legende: legendeNote,
             lu: `${l.surCinq.replace('{n}', uneDecimale(h.rating.average))}, ${legendeNote}`,
           };
-  const jours =
-    h.averageShippingDelayH === null ? null : storefront.delaiEnJours(h.averageShippingDelayH);
+  // F5.9 (RD-2) — mesuré, ou déclaré par la boutique ; « — » sinon.
+  const jours = h.shippingDelay?.days ?? null;
   const delai = jours === null ? '—' : jours === 1 ? l.jour : l.jours.replace('{n}', String(jours));
   const abonnes = nombre(h.followersCount);
   return [

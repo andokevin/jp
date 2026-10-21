@@ -13,7 +13,7 @@
  *   4. avec une adresse : les frais de chaque boutique (F3.5) ;
  *   5. `recapituler` — les montants, en entiers, ici et nulle part ailleurs.
  */
-import type { cart as contrat } from '@jp/contracts';
+import { shipping, type cart as contrat } from '@jp/contracts';
 import type { Language } from '@jp/i18n';
 import { add, ariary, multiply, ZERO } from '@jp/money';
 import type { PrismaClient } from '../../genere/prisma/client.js';
@@ -31,6 +31,9 @@ export interface GroupeBrut {
   readonly shop: contrat.CartGroup['shop'];
   readonly lines: readonly LigneBrute[];
   readonly delivery: contrat.CartDelivery;
+  /** F5.9 — le délai annoncé et la date estimée, calculés par `lire` (horloge). */
+  readonly shippingDelay: contrat.CartGroup['shippingDelay'];
+  readonly deliveredBy: contrat.CartGroup['deliveredBy'];
 }
 
 /**
@@ -54,6 +57,8 @@ export function recapituler(
       lines,
       subtotalAriary: sousTotal,
       delivery: g.delivery,
+      shippingDelay: g.shippingDelay,
+      deliveredBy: g.deliveredBy,
       totalAriary:
         g.delivery.status === 'livrable' ? add(sousTotal, ariary(g.delivery.amountAriary)) : null,
     };
@@ -125,7 +130,14 @@ export async function lire(
           name: true,
           priceAriary: true,
           photos: { select: { storageKey: true }, orderBy: { position: 'asc' }, take: 1 },
-          shop: { select: SELECT_RESUME_BOUTIQUE },
+          shop: {
+            select: {
+              ...SELECT_RESUME_BOUTIQUE,
+              averageShippingDelay: true,
+              shippingDelaySample: true,
+              declaredShippingDays: true,
+            },
+          },
         },
       },
     },
@@ -134,13 +146,24 @@ export async function lire(
 
   // Une Map garde l'ordre d'insertion : les boutiques suivent leur plus
   // ancienne réservation, et les lignes le leur.
-  const parBoutique = new Map<string, { shop: contrat.CartGroup['shop']; lines: LigneBrute[] }>();
+  const parBoutique = new Map<
+    string,
+    {
+      shop: contrat.CartGroup['shop'];
+      lines: LigneBrute[];
+      shippingDelay: contrat.CartGroup['shippingDelay'];
+    }
+  >();
   for (const r of actives) {
     const v = parId.get(r.variantId);
     if (!v || (seulement && v.article.shop.id !== seulement)) continue;
     const a = v.article;
     const photo = a.photos[0];
-    const groupe = parBoutique.get(a.shop.id) ?? { shop: resumeBoutique(a.shop), lines: [] };
+    const groupe = parBoutique.get(a.shop.id) ?? {
+      shop: resumeBoutique(a.shop),
+      lines: [],
+      shippingDelay: shipping.delaiAnnonce(a.shop),
+    };
     groupe.lines.push({
       reservation: r,
       articleId: a.id,
@@ -154,12 +177,17 @@ export async function lire(
   }
 
   const groupes = await Promise.all(
-    [...parBoutique.values()].map(async (g): Promise<GroupeBrut> => ({
-      ...g,
-      delivery: addressId
+    [...parBoutique.values()].map(async (g): Promise<GroupeBrut> => {
+      const delivery: contrat.CartDelivery = addressId
         ? versLivraison(await livraison.frais(db, userId, { shopId: g.shop.id, addressId }, langue))
-        : { status: 'sansAdresse' },
-    })),
+        : { status: 'sansAdresse' };
+      // F5.9 (RD-3) — une date seulement si le délai et l'adresse sont connus.
+      const deliveredBy =
+        g.shippingDelay && delivery.status === 'livrable'
+          ? shipping.livreVers(maintenant, g.shippingDelay.days, delivery.transitDays)
+          : null;
+      return { ...g, delivery, deliveredBy };
+    }),
   );
   return recapituler(groupes, addressId);
 }

@@ -5,7 +5,7 @@
  * projection écrit ses champs un à un : rien de privé ne sort par un
  * `select` trop large (le réservé, le statut de vérification, le msisdn).
  */
-import { article, storefront as contrat, type Page } from '@jp/contracts';
+import { article, shipping, storefront as contrat, type Page } from '@jp/contracts';
 import { Prisma, type PrismaClient } from '../../genere/prisma/client.js';
 import { erreurs } from '../../plateforme/erreurs.js';
 import { depuisCurseur, enPage } from '../../plateforme/pagination.js';
@@ -35,6 +35,8 @@ const SELECT_ENTETE = {
   salesFrozen: true,
   followersCount: true,
   averageShippingDelay: true,
+  shippingDelaySample: true,
+  declaredShippingDays: true,
   score: { select: { score: true, honoredSalesCount: true } },
 } as const satisfies Prisma.ShopSelect;
 
@@ -114,6 +116,7 @@ async function entete(
     },
     followersCount: s.followersCount,
     averageShippingDelayH: s.averageShippingDelay,
+    shippingDelay: shipping.delaiAnnonce(s),
     live: {
       now: enCours,
       next: prochain
@@ -414,6 +417,8 @@ export async function fiche(
           ...SELECT_RESUME_BOUTIQUE,
           salesFrozen: true,
           averageShippingDelay: true,
+          shippingDelaySample: true,
+          declaredShippingDays: true,
           // F1.15 (RA-3) — lu pour un booléen, jamais renvoyé.
           mobileMoneyMsisdn: true,
         },
@@ -468,6 +473,7 @@ export async function fiche(
     directPurchase: l.directPurchaseEnabled,
     paymentOpen,
     averageShippingDelayH: l.shop.averageShippingDelay,
+    shippingDelay: shipping.delaiAnnonce(l.shop),
     listed,
   };
 }

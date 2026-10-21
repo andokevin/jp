@@ -184,7 +184,88 @@ export const DeliveryFeeSchema = z.discriminatedUnion('deliverable', [
 ]);
 export type DeliveryFee = z.infer<typeof DeliveryFeeSchema>;
 
+// ── F5.9 — le délai annoncé avant l'achat (RD-1 à RD-4) ─────────────────────
+
+/** RD-2 — le délai est « mesuré » à partir de 3 expéditions. */
+export const SHIPPING_DELAY_MIN_SAMPLE = 3;
+/** RD-2 — le délai déclaré par la boutique : 1 à 14 jours. */
+export const DECLARED_SHIPPING_DAYS_MAX = 14;
+
+/**
+ * F5.9 — le délai de préparation que voit l'acheteuse : mesuré sur les
+ * expéditions passées, ou déclaré par la boutique (et dit comme tel).
+ */
+export const ShippingDelaySchema = z.object({
+  hours: z.number().int().min(0),
+  /** Arrondi au-dessus, 1 au moins. */
+  days: z.number().int().min(1),
+  source: z.enum(['measured', 'declared']),
+  /** Le nombre d'expéditions derrière la moyenne (0 pour un délai déclaré seul). */
+  sample: z.number().int().min(0),
+});
+export type ShippingDelay = z.infer<typeof ShippingDelaySchema>;
+
+/** Le délai en heures, en jours pour l'écran : arrondi au-dessus, 1 au moins. */
+const enJours = (heures: number): number => Math.max(1, Math.ceil(heures / 24));
+
+/**
+ * RD-2 — **la règle**, en un seul endroit : mesuré dès 3 expéditions, sinon
+ * déclaré, sinon `null` (« pas encore connu »).
+ */
+export function delaiAnnonce(s: {
+  readonly averageShippingDelay: number | null;
+  readonly shippingDelaySample: number;
+  readonly declaredShippingDays: number | null;
+}): ShippingDelay | null {
+  if (s.averageShippingDelay !== null && s.shippingDelaySample >= SHIPPING_DELAY_MIN_SAMPLE) {
+    return {
+      hours: s.averageShippingDelay,
+      days: enJours(s.averageShippingDelay),
+      source: 'measured',
+      sample: s.shippingDelaySample,
+    };
+  }
+  if (s.declaredShippingDays !== null) {
+    return {
+      hours: s.declaredShippingDays * 24,
+      days: s.declaredShippingDays,
+      source: 'declared',
+      sample: s.shippingDelaySample,
+    };
+  }
+  return null;
+}
+
+/** Madagascar : UTC+3, sans heure d'été. */
+const DECALAGE_MG_MS = 3 * 60 * 60 * 1000;
+
+/**
+ * RD-3 — « Livré vers le … » : aujourd'hui (à Madagascar) + préparation +
+ * transport, en jours calendaires. Rend `AAAA-MM-JJ`.
+ */
+export function livreVers(maintenant: Date, joursPreparation: number, joursTransport: number) {
+  const mg = new Date(maintenant.getTime() + DECALAGE_MG_MS);
+  const jour = new Date(
+    Date.UTC(
+      mg.getUTCFullYear(),
+      mg.getUTCMonth(),
+      mg.getUTCDate() + joursPreparation + joursTransport,
+    ),
+  );
+  return jour.toISOString().slice(0, 10);
+}
+
+/** Une date calendaire `AAAA-MM-JJ`. */
+export const dateCalendaire = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+/** `PUT /moi/boutique/delai` — `null` retire le délai déclaré. */
+export const DeclaredShippingDelaySchema = z.object({
+  days: z.number().int().min(1).max(DECLARED_SHIPPING_DAYS_MAX).nullable(),
+});
+export type DeclaredShippingDelay = z.infer<typeof DeclaredShippingDelaySchema>;
+
 export const PATHS = {
   tarifs: '/boutique/tarifs-livraison',
   frais: '/livraison/frais',
+  delaiDeclare: '/moi/boutique/delai',
 } as const;

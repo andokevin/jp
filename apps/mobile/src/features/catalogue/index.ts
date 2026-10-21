@@ -29,6 +29,7 @@ export { EcranExpress } from './ecrans/EcranExpress.js';
 export { EcranGrille } from './ecrans/EcranGrille.js';
 export { EcranStock } from './ecrans/EcranStock.js';
 export { EcranPresentation } from './ecrans/EcranPresentation.js';
+export { EcranDelai, JOURS_DELAI } from './ecrans/EcranDelai.js';
 export { EcranCategorie } from './ecrans/EcranCategorie.js';
 export { PastilleEtat } from './composants/PastilleEtat.js';
 export { LIBELLES_ARTICLE, type LibellesArticle } from './libelles.js';
