@@ -236,8 +236,74 @@ export const PackingSlipSchema = z.object({
   pieces: z.number().int().min(1),
   buyerNote: z.string().nullable(),
   shippingMethod: z.enum(SHIPPING_METHODS).nullable(),
+  /** F5.11 (RF-7) — le point de remise convenu ; `null` tant que rien n'est convenu. */
+  handover: z
+    .object({
+      location: z.string(),
+      time: z.iso.datetime({ offset: true }),
+    })
+    .nullable(),
 });
 export type PackingSlip = z.infer<typeof PackingSlipSchema>;
+
+// ── F5.11 — le fil de remise ─────────────────────────────────────────────────
+
+/** RF-3 — le lieu : texte libre, sans autocomplétion (R-L2). */
+export const HANDOVER_LOCATION_MAX = 200;
+/** RF-5 — un message. */
+export const HANDOVER_MESSAGE_MAX = 500;
+/** RF-3 — un moment proposé : dans le futur, à 60 jours au plus. */
+export const HANDOVER_HORIZON_DAYS = 60;
+
+/**
+ * F5.11 — le fil, **vu par qui le lit** (D4) : `mine`, `proposedByMe`, le nom
+ * de l'autre partie. Aucun identifiant de compte n'en sort.
+ */
+export const HandoverThreadSchema = z.object({
+  orderId: z.uuid(),
+  number: z.string().min(1),
+  /** RF-2 — `false` : reçue, annulée ou remboursée, le fil se lit seulement. */
+  open: z.boolean(),
+  /** La boutique pour l'acheteuse, le prénom de l'acheteuse pour la boutique. */
+  counterpart: z.object({ name: z.string().nullable() }),
+  point: z
+    .object({
+      location: z.string(),
+      time: z.iso.datetime({ offset: true }),
+      proposedByMe: z.boolean(),
+      /** RF-4 — à renvoyer avec l'accord : on accepte ce qu'on a lu. */
+      proposedAt: z.iso.datetime({ offset: true }),
+      agreedAt: z.iso.datetime({ offset: true }).nullable(),
+    })
+    .nullable(),
+  /** Les 100 derniers, du plus ancien au plus récent. */
+  messages: z.array(
+    z.object({
+      id: z.uuid(),
+      mine: z.boolean(),
+      text: z.string(),
+      at: z.iso.datetime({ offset: true }),
+    }),
+  ),
+});
+export type HandoverThread = z.infer<typeof HandoverThreadSchema>;
+
+export const HandoverMessageCreateSchema = z.object({
+  text: z.string().trim().min(1).max(HANDOVER_MESSAGE_MAX),
+});
+export type HandoverMessageCreate = z.infer<typeof HandoverMessageCreateSchema>;
+
+/** Le futur et l'horizon se vérifient côté serveur, contre son horloge. */
+export const HandoverPointProposeSchema = z.object({
+  location: z.string().trim().min(2).max(HANDOVER_LOCATION_MAX),
+  time: z.iso.datetime({ offset: true }),
+});
+export type HandoverPointPropose = z.infer<typeof HandoverPointProposeSchema>;
+
+export const HandoverAgreeSchema = z.object({
+  proposedAt: z.iso.datetime({ offset: true }),
+});
+export type HandoverAgree = z.infer<typeof HandoverAgreeSchema>;
 
 /** « #1042 » — la forme dite et affichée. */
 export const formatNumero = (numero: string): string => `#${numero}`;
@@ -252,4 +318,8 @@ export const PATHS = {
   boutiqueStatut: (id: string) => `/boutique/commandes/${encodeURIComponent(id)}/statut`,
   recue: (id: string) => `/commandes/${encodeURIComponent(id)}/recue`,
   bordereau: (id: string) => `/boutique/commandes/${encodeURIComponent(id)}/bordereau`,
+  remise: (id: string) => `/commandes/${encodeURIComponent(id)}/remise`,
+  remiseMessages: (id: string) => `/commandes/${encodeURIComponent(id)}/remise/messages`,
+  remisePoint: (id: string) => `/commandes/${encodeURIComponent(id)}/remise/point`,
+  remiseAccord: (id: string) => `/commandes/${encodeURIComponent(id)}/remise/accord`,
 } as const;

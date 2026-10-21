@@ -32,7 +32,7 @@ export function useClientCommande(o: AccesCommande): ClientCommande {
   );
 }
 
-function useLecture<T>(lire: () => Promise<T>) {
+export function useLecture<T>(lire: () => Promise<T>) {
   const [etat, setEtat] = useState<Lecture<T>>({ etat: 'chargement' });
   const tour = useRef(0);
   const relire = useCallback(() => {
@@ -60,7 +60,7 @@ function useLecture<T>(lire: () => Promise<T>) {
     setEtat({ etat: 'chargement' });
     relire();
   }, [relire]);
-  return { etat, reessayer };
+  return { etat, reessayer, relire };
 }
 
 export function useCommande(o: AccesCommande, id: string) {

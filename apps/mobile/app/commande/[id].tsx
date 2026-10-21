@@ -11,6 +11,7 @@ import { screenLanguage } from '@jp/identite';
 import {
   etapesFrise,
   receptionProposee,
+  remiseOuverte,
   useLivraison,
   annulable,
   boutonPaiement,
@@ -56,6 +57,15 @@ function Vue(props: { readonly id: string; readonly lireJeton: () => string | nu
       commande={commande}
       surRetour={() => (router.canGoBack() ? router.back() : router.replace('/'))}
       frise={c ? etapesFrise(c, l, 'acheteuse') : []}
+      remise={
+        c && remiseOuverte(c)
+          ? {
+              libelle: l.remiseEntree,
+              surAppui: () =>
+                router.push({ pathname: '/commande/remise/[id]', params: { id: c.id } }),
+            }
+          : null
+      }
       livraison={
         c && receptionProposee(c)
           ? {

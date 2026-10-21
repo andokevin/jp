@@ -1,8 +1,9 @@
 /**
- * Commande — le verrou partagé (F3.8, F3.9, F5.2)
+ * Commande — le verrou partagé (F3.8, F3.9, F5.2, F5.11)
  *
- * Annuler, avancer la livraison, confirmer la réception : **le même verrou
- * de ligne** (`FOR UPDATE` sur `sales_order`), pris avec le filtre de qui agit.
+ * Annuler, avancer la livraison, confirmer la réception, écrire dans le fil
+ * de remise : **le même verrou de ligne** (`FOR UPDATE` sur `sales_order`),
+ * pris avec le filtre de qui agit.
  * Deux gestes simultanés sur une commande passent l'un après l'autre, et le
  * second lit le statut laissé par le premier : une annulation et une
  * expédition ne peuvent pas réussir toutes les deux (RA-5).
@@ -34,6 +35,11 @@ export const filtreAcheteuse = (userId: string) => Prisma.sql`o.buyer_id = ${use
 export const filtreBoutique = (shopId: string) =>
   Prisma.sql`EXISTS (SELECT 1 FROM order_line l
                       WHERE l.order_id = o.id AND l.shop_id = ${shopId}::uuid)`;
+/** F5.11 — l'une ou l'autre partie : l'acheteuse, ou la titulaire de la boutique. */
+export const filtrePartie = (userId: string) =>
+  Prisma.sql`(o.buyer_id = ${userId}::uuid
+              OR EXISTS (SELECT 1 FROM order_line l JOIN shop s ON s.id = l.shop_id
+                          WHERE l.order_id = o.id AND s.user_id = ${userId}::uuid))`;
 
 /** La commande verrouillée, avec ses deux parties. */
 export async function verrouiller(

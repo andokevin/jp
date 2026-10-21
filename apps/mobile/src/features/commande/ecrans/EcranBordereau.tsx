@@ -12,6 +12,7 @@ import { MessageErreur } from '../../../composants/champs.js';
 import { PALETTE, RAYONS } from '../../../composants/theme.js';
 import { PageVerification } from '../../verification/composants/cadre.js';
 import { adresseBordereau, ligneBordereau, telephoneBordereau } from '../bordereau-vue.js';
+import { dateHeure } from '../frise-vue.js';
 import type { UseBordereau } from '../hooks/useCommande.js';
 import type { LibellesCommande } from '../libelles.js';
 
@@ -84,6 +85,15 @@ function Bordereau({ l, b }: { readonly l: LibellesCommande; readonly b: order.P
           <Text style={styles.texte}>{l.sansAdresse}</Text>
         )}
       </Bloc>
+
+      {b.handover ? (
+        <Bloc titre={l.remiseConvenuBordereau}>
+          <Text style={styles.grand} selectable>
+            {b.handover.location}
+          </Text>
+          <Text style={styles.texte}>{dateHeure(b.handover.time, l)}</Text>
+        </Bloc>
+      ) : null}
 
       <Bloc titre={l.pieces.replace('{n}', String(b.pieces))}>
         {b.lines.map((x, k) => (

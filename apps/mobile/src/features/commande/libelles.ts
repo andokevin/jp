@@ -86,6 +86,34 @@ export interface LibellesCommande {
   readonly pieces: string;
   readonly noteAcheteuse: string;
   readonly moyenDeclare: string;
+  /** F5.11 — le fil de remise. */
+  readonly remise: string;
+  readonly remiseEntree: string;
+  readonly remiseAucun: string;
+  readonly remiseProposePar: string;
+  readonly remiseProposeParVous: string;
+  readonly remiseConvenu: string;
+  readonly remiseConvenuBordereau: string;
+  readonly remiseAccord: string;
+  readonly remiseAutre: string;
+  readonly remiseProposer: string;
+  readonly remiseLieu: string;
+  readonly remiseLieuAide: string;
+  readonly remiseJour: string;
+  readonly remiseHeure: string;
+  readonly aujourdhui: string;
+  readonly demain: string;
+  readonly joursCourts: readonly string[];
+  readonly remiseMessage: string;
+  readonly remiseEnvoyer: string;
+  readonly remiseVide: string;
+  readonly remiseFerme: string;
+  readonly remiseActualiser: string;
+  readonly laBoutique: string;
+  readonly lAcheteuse: string;
+  readonly remiseErreurs: Readonly<
+    Record<'FIL_FERME' | 'POINT_CONVENU' | 'PROPOSITION_CHANGEE' | 'MOMENT_HORS_DELAI', string>
+  >;
   readonly vide: string;
   readonly commander: string;
   readonly envoi: string;
@@ -201,6 +229,36 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
     pieces: '{n} pièce(s) dans le colis',
     noteAcheteuse: 'Note de l’acheteuse',
     moyenDeclare: 'Moyen déclaré',
+    remise: 'Point de remise',
+    remiseEntree: 'Point de remise',
+    remiseAucun: 'Aucun lieu proposé pour l’instant.',
+    remiseProposePar: 'Proposé par {nom}.',
+    remiseProposeParVous: 'Vous l’avez proposé : {nom} doit accepter.',
+    remiseConvenu: 'Convenu le {date}.',
+    remiseConvenuBordereau: 'Point de remise convenu',
+    remiseAccord: 'Nous sommes d’accord',
+    remiseAutre: 'Proposer autre chose',
+    remiseProposer: 'Proposer',
+    remiseLieu: 'Lieu',
+    remiseLieuAide: 'Quartier et repères',
+    remiseJour: 'Jour',
+    remiseHeure: 'Heure',
+    aujourdhui: 'Aujourd’hui',
+    demain: 'Demain',
+    joursCourts: ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'],
+    remiseMessage: 'Votre message',
+    remiseEnvoyer: 'Envoyer',
+    remiseVide: 'Aucun message pour l’instant.',
+    remiseFerme: 'Ce fil est clos : il se lit seulement.',
+    remiseActualiser: 'Actualiser',
+    laBoutique: 'la boutique',
+    lAcheteuse: 'l’acheteuse',
+    remiseErreurs: {
+      FIL_FERME: 'Ce fil est clos : il se lit seulement.',
+      POINT_CONVENU: 'Le point est déjà convenu.',
+      PROPOSITION_CHANGEE: 'La proposition vient de changer : relisez-la.',
+      MOMENT_HORS_DELAI: 'Choisissez un moment à venir, dans les 60 jours.',
+    },
     moisCourts: [
       'janv.',
       'févr.',
@@ -330,6 +388,36 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
     pieces: 'Entana {n} ao anaty fonosana',
     noteAcheteuse: 'Hafatry ny mpividy',
     moyenDeclare: 'Fomba nambara',
+    remise: 'Toerana fifanaterana',
+    remiseEntree: 'Toerana fifanaterana',
+    remiseAucun: 'Mbola tsy misy toerana natolotra.',
+    remiseProposePar: 'Natolotr’i {nom}.',
+    remiseProposeParVous: 'Ianao no nanolotra : {nom} no manaiky.',
+    remiseConvenu: 'Nifanarahana ny {date}.',
+    remiseConvenuBordereau: 'Toerana nifanarahana',
+    remiseAccord: 'Manaiky izahay',
+    remiseAutre: 'Hanolotra hafa',
+    remiseProposer: 'Atolory',
+    remiseLieu: 'Toerana',
+    remiseLieuAide: 'Fokontany sy marika',
+    remiseJour: 'Andro',
+    remiseHeure: 'Ora',
+    aujourdhui: 'Androany',
+    demain: 'Rahampitso',
+    joursCourts: ['alah.', 'alats.', 'tal.', 'alar.', 'alak.', 'zom.', 'asab.'],
+    remiseMessage: 'Ny hafatrao',
+    remiseEnvoyer: 'Alefa',
+    remiseVide: 'Mbola tsy misy hafatra.',
+    remiseFerme: 'Mihidy ity resaka ity : vakiana fotsiny.',
+    remiseActualiser: 'Havaozina',
+    laBoutique: 'ny fivarotana',
+    lAcheteuse: 'ny mpividy',
+    remiseErreurs: {
+      FIL_FERME: 'Mihidy ity resaka ity : vakiana fotsiny.',
+      POINT_CONVENU: 'Efa nifanarahana ny toerana.',
+      PROPOSITION_CHANGEE: 'Niova ny tolo-kevitra : vakio indray.',
+      MOMENT_HORS_DELAI: 'Misafidiana fotoana ao anatin’ny 60 andro.',
+    },
     moisCourts: [
       'Jan',
       'Feb',

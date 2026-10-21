@@ -701,6 +701,8 @@ model User {
   interactions            Interaction[]
   signalementsCommande    OrderDispute[]            @relation("ouvreur_signalement")
   messagesLitige          DisputeMessage[]
+  messagesRemise          HandoverMessage[]
+  propositionsRemise      HandoverThread[]
   avisEcrits              Review[]
   signalementsEmis        Report[]                  @relation("signaleur")
   signalementsAffectes    Report[]                  @relation("affecte_signalement")
@@ -2469,13 +2471,13 @@ model Payment {
   method PaymentMethod?
   /// `CHECK > 0`.
   amount Int
-  status PaymentStatus @default(initiated)
+  status PaymentStatus  @default(initiated)
 
   /// F4.1 — le prestataire (`papi`) et la référence qu'on lui envoie
   /// (« JP-1042-1 », une par tentative, unique) : la notification et la
   /// relecture retrouvent la ligne par elle.
-  provider          String?   @map("provider")
-  merchantReference String?   @unique @map("merchant_reference")
+  provider              String?   @map("provider")
+  merchantReference     String?   @unique @map("merchant_reference")
   /// F4.1 (D3) — SHA-256 du jeton de notification remis par le prestataire ;
   /// jamais le jeton lui-même. `CHECK` : lien, échéance et jeton ensemble.
   notificationTokenHash String?   @map("notification_token_hash")
@@ -2615,15 +2617,44 @@ model HandoverThread {
   order   SalesOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
   orderId String     @unique @map("order_id") @db.Uuid
 
+  /// F5.11 (RF-1) — les deux comptes du fil, fixés à sa première écriture.
+  /// `CHECK` : un tableau de deux. Le donateur d'un cadeau n'y est jamais (RB8).
   participants   Json
+  /// La proposition en cours (D3) : lieu en texte libre (R-L2), moment.
+  /// `CHECK` : complète ou absente, avec `proposedBy` et `proposedAt`.
   agreedLocation String?   @map("agreed_location")
   agreedTime     DateTime? @map("agreed_time") @db.Timestamptz(6)
-  /// Débloque le paiement du cadeau (`DP-10`).
+  proposeur      User?     @relation(fields: [proposedBy], references: [id], onDelete: Restrict)
+  proposedBy     String?   @map("proposed_by") @db.Uuid
+  proposedAt     DateTime? @map("proposed_at") @db.Timestamptz(6)
+  /// Convenue : la proposition est figée. Débloque le paiement du cadeau (`DP-10`).
   agreedAt       DateTime? @map("agreed_at") @db.Timestamptz(6)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
+  messages HandoverMessage[]
+
   @@map("handover_thread")
+}
+
+/// F5.11 (RF-5) — un message du fil de remise. **Ajout seul** (`REVOKE UPDATE,
+/// DELETE`) : c'est la trace fournie quand le recours est externe (`DP-07`).
+model HandoverMessage {
+  id String @id @default(uuid(7)) @db.Uuid
+
+  thread   HandoverThread @relation(fields: [threadId], references: [id], onDelete: Restrict)
+  threadId String         @map("thread_id") @db.Uuid
+
+  author   User   @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  authorId String @map("author_id") @db.Uuid
+
+  /// `CHECK` : 1 à 500 caractères.
+  text String
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([threadId, createdAt])
+  @@map("handover_message")
 }
 
 // ─────────────────────────────────────────────────────────────────────────

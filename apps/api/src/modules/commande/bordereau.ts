@@ -2,7 +2,8 @@
  * Commande — le bordereau de préparation (F5.1)
  *
  * Spec : docs/specs/F5.1-bordereau.md. Une projection, aucune table : la
- * commande, ses lignes, l'adresse de livraison et le contact du destinataire.
+ * commande, ses lignes, l'adresse de livraison, le contact du destinataire et
+ * le point de remise convenu (F5.11).
  * **L'adresse complète n'apparaît qu'ici** (R-L8, RB8), pour la seule boutique
  * de la commande, et seulement tant qu'il y a quelque chose à livrer.
  */
@@ -44,6 +45,7 @@ export async function lireBordereau(
         select: { libelle: true, quartier: true, reperes: true, telephoneDestinataire: true },
       },
       expedition: { select: { declaredMethod: true } },
+      filRemise: { select: { agreedLocation: true, agreedTime: true, agreedAt: true } },
       lignes: {
         orderBy: { createdAt: 'asc' },
         select: {
@@ -61,6 +63,7 @@ export async function lireBordereau(
   const verifie =
     telephone !== null && telephone === o.buyer.phone && o.buyer.phoneVerifiedAt !== null;
   const moyen = o.expedition?.declaredMethod ?? null;
+  const remise = o.filRemise;
 
   return {
     orderId: o.id,
@@ -79,5 +82,10 @@ export async function lireBordereau(
     pieces: o.lignes.reduce((n, l) => n + l.quantity, 0),
     buyerNote: o.buyerNote,
     shippingMethod: moyen && MOYENS.includes(moyen) ? (moyen as contrat.ShippingMethod) : null,
+    // F5.11 (RF-7) — seulement convenu : une proposition n'est pas un rendez-vous.
+    handover:
+      remise?.agreedAt && remise.agreedLocation && remise.agreedTime
+        ? { location: remise.agreedLocation, time: remise.agreedTime.toISOString() }
+        : null,
   };
 }

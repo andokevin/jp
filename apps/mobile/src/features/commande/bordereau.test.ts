@@ -17,6 +17,7 @@ const B = (o: Partial<order.PackingSlip> = {}): order.PackingSlip => ({
   pieces: 2,
   buyerNote: null,
   shippingMethod: null,
+  handover: null,
   ...o,
 });
 
