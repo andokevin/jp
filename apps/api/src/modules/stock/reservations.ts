@@ -38,7 +38,8 @@ const OPTIONS_TX = { maxWait: 10_000, timeout: 15_000 } as const;
 const DEFAUTS_S = {
   duree_reservation_catalogue_s: 1800,
   duree_reservation_direct_s: 600,
-  duree_max_suspension_s: 900,
+  // F4.1 (D4) — un lien Papi vit une heure : le plafond le couvre, plus 5 min.
+  duree_max_suspension_s: 3900,
   duree_max_file_s: 7200,
 } as const;
 type Reglage = keyof typeof DEFAUTS_S;
@@ -642,4 +643,32 @@ export async function consommer(
   // Le stock a baissé : une tête de file plus grande que lui n'attendra plus.
   const w = await verrouiller(tx, v.id);
   if (w) await servirFile(tx, w, await reglages(tx), maintenant);
+}
+
+/**
+ * F4.1 (D5) — le filet : un paiement confirmé dont la réservation n'est plus
+ * consommable (expirée de justesse). Sous le verrou de la variante, la vente
+ * passe **si le disponible la couvre encore** — réservé intact, stock baissé,
+ * un mouvement `sale`. Sinon `false` : rien n'est écrit, l'appelant
+ * rembourse. Jamais de stock négatif (RB1).
+ */
+export async function vendreSansReservation(
+  tx: Prisma.TransactionClient,
+  variantId: string,
+  quantite: number,
+  reference: string,
+  maintenant: Date = new Date(),
+): Promise<boolean> {
+  const v = await verrouillerExistante(tx, variantId);
+  if (v.stock - v.reserve < quantite) return false;
+  await tx.variant.update({
+    where: { id: v.id },
+    data: { stockQuantity: { decrement: quantite } },
+  });
+  await tx.stockMovement.create({
+    data: { variantId: v.id, type: 'sale', quantityDelta: -quantite, authorId: null, reference },
+  });
+  const w = await verrouiller(tx, v.id);
+  if (w) await servirFile(tx, w, await reglages(tx), maintenant);
+  return true;
 }

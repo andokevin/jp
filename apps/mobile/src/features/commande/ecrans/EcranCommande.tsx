@@ -2,21 +2,34 @@
  * F3.7 — « Ma commande » (spec §6) : le numéro en très grand, à dire au
  * téléphone ou au relais ; le statut ; la phrase honnête sur la boutique
  * (R-E1, RB12) ; les lignes et les montants figés.
+ *
+ * F4.1 — le bloc « paiement » sous le total : le bouton (payer, reprendre,
+ * payer à nouveau), la phrase de l'étape, le refus du serveur.
  */
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { order } from '@jp/contracts';
 
-import { MessageErreur } from '../../../composants/champs.js';
+import { BoutonPrincipal, MessageErreur } from '../../../composants/champs.js';
 import { PALETTE, RAYONS } from '../../../composants/theme.js';
 import { PageVerification } from '../../verification/composants/cadre.js';
 import { montant, texteFrais, texteLigne } from '../commande-vue.js';
 import type { UseCommande } from '../hooks/useCommande.js';
 import type { LibellesCommande } from '../libelles.js';
 
+/** F4.1 — ce que la route a calculé pour le bloc de paiement. */
+export interface BlocPaiement {
+  readonly bouton: string | null;
+  readonly phrase: string;
+  readonly enCours: boolean;
+  readonly erreur: string | null;
+  readonly surPayer: () => void;
+}
+
 export function EcranCommande(props: {
   readonly l: LibellesCommande;
   readonly commande: UseCommande;
   readonly surRetour: () => void;
+  readonly paiement?: BlocPaiement | null;
 }) {
   const { l } = props;
   const e = props.commande.etat;
@@ -41,13 +54,21 @@ export function EcranCommande(props: {
           </Pressable>
         </View>
       ) : (
-        <Detail l={l} c={e.donnee} />
+        <Detail l={l} c={e.donnee} paiement={props.paiement ?? null} />
       )}
     </PageVerification>
   );
 }
 
-function Detail({ l, c }: { readonly l: LibellesCommande; readonly c: order.Order }) {
+function Detail({
+  l,
+  c,
+  paiement,
+}: {
+  readonly l: LibellesCommande;
+  readonly c: order.Order;
+  readonly paiement: BlocPaiement | null;
+}) {
   const numero = order.formatNumero(c.number);
   return (
     <View style={styles.colonne}>
@@ -86,7 +107,21 @@ function Detail({ l, c }: { readonly l: LibellesCommande; readonly c: order.Orde
           <Text style={styles.total}>{montant(c.totalAriary)}</Text>
         </View>
       </View>
-      {c.status === 'awaiting_payment' ? (
+      {paiement ? (
+        <View style={styles.colonne} accessibilityLiveRegion="polite">
+          {paiement.bouton ? (
+            <BoutonPrincipal
+              libelle={paiement.bouton}
+              libelleAttente={l.envoi}
+              enCours={paiement.enCours}
+              actif={!paiement.enCours}
+              surAppui={paiement.surPayer}
+            />
+          ) : null}
+          <Text style={styles.petit}>{paiement.phrase}</Text>
+          {paiement.erreur ? <MessageErreur texte={paiement.erreur} /> : null}
+        </View>
+      ) : c.status === 'awaiting_payment' ? (
         <Text style={styles.petit}>{l.paiementBientot}</Text>
       ) : null}
     </View>

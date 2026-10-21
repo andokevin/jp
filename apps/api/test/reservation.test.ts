@@ -422,7 +422,7 @@ describe('F1.10 — suspension et consommation (RR-8, RR-9)', () => {
     );
     const t1 = new Date(t0.getTime() + 100_000);
     await base.prisma.$transaction((tx) => reservations.suspendre(tx, r.reservation.id, t1));
-    const t2 = new Date(t0.getTime() + 900_000); // 800 s suspendue, sous le plafond de 900
+    const t2 = new Date(t0.getTime() + 900_000); // 800 s suspendue, sous le plafond (3900, F4.1)
     await reservations.expirerEchues(base.prisma, t2);
     const figee = await reservations.lire(base.prisma, a.porteur, r.reservation.id, t2);
     expect(figee).toMatchObject({ status: 'active', suspended: true, remainingS: 500 });
@@ -447,7 +447,7 @@ describe('F1.10 — suspension et consommation (RR-8, RR-9)', () => {
       base.prisma,
       a.porteur,
       r.id,
-      new Date(t1.getTime() + 901_000),
+      new Date(t1.getTime() + 3901_000),
     );
     expect(l.status).toBe('expired');
     expect((await variante(variant.id)).reservedQuantity).toBe(0);

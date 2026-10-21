@@ -25,6 +25,7 @@ import { ERREURS } from '../src/modules/identite/erreurs.js';
 import { ERREURS as CATALOGUE } from '../src/modules/catalogue/erreurs.js';
 import { ERREURS as STOCK } from '../src/modules/stock/erreurs.js';
 import { ERREURS as LIVRAISON } from '../src/modules/livraison/erreurs.js';
+import { ERREURS as PAIEMENT } from '../src/modules/paiement/erreurs.js';
 import { erreurs, ErreurMetier } from '../src/plateforme/erreurs.js';
 
 /** Toutes les erreurs du dépôt, construites avec des arguments plausibles. */
@@ -64,6 +65,11 @@ const TOUTES: readonly (readonly [string, ErreurMetier])[] = [
   ['ENCAISSEMENT_INDISPONIBLE', STOCK.ENCAISSEMENT_INDISPONIBLE()],
   // F3.3 — le carnet d'adresses.
   ['ADRESSES_TROP_NOMBREUSES', LIVRAISON.ADRESSES_TROP_NOMBREUSES(10)],
+  // F4.1 — le paiement.
+  ['PAIEMENT_INDISPONIBLE', PAIEMENT.PAIEMENT_INDISPONIBLE()],
+  ['COMMANDE_NON_PAYABLE', PAIEMENT.COMMANDE_NON_PAYABLE()],
+  ['RESERVATION_EXPIREE', PAIEMENT.RESERVATION_EXPIREE()],
+  ['NOTIFICATION_REFUSEE', PAIEMENT.NOTIFICATION_REFUSEE()],
   ['REQUETE_INVALIDE', erreurs.requeteInvalide()],
   ['NON_AUTHENTIFIE', erreurs.nonAuthentifie()],
   ['NON_AUTORISE', erreurs.nonAutorise()],

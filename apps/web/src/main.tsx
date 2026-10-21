@@ -25,6 +25,7 @@ import type { Language } from '@jp/i18n';
 import { ContestationScreen, LoginScreen } from './features/identite/index.js';
 import { AppareilsConnectes } from './features/reglages/index.js';
 import { RetourVerification } from './features/verification/index.js';
+import { RetourPaiement } from './features/paiement/index.js';
 import { styleRacine } from './composants/theme.js';
 import { creerSessionMemoire } from './noyau/session-memoire.js';
 import { langueAuDemarrage } from './langue.js';
@@ -153,6 +154,9 @@ if (!racine) throw new Error('élément #racine introuvable');
 const chemin = window.location.pathname;
 const page = chemin.startsWith('/verification/retour') ? (
   <RetourVerification search={window.location.search} />
+) : chemin.startsWith('/paiement/retour') ? (
+  // F4.1 — Papi renvoie le navigateur ici ; l'issue réelle est relue par l'application.
+  <RetourPaiement search={window.location.search} initialLanguage={LANGUE} />
 ) : chemin.startsWith('/email/contester') ? (
   // F0.15 — le lien envoyé à l'ancienne adresse.
   <ContestationScreen base={BASE_API} search={window.location.search} initialLanguage={LANGUE} />

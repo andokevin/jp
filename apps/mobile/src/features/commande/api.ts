@@ -3,7 +3,7 @@
  * appel. `creer` porte la clé d'idempotence que l'appelant fournit
  * (`useEnvoiUnique` : même boutique et même adresse, même clé).
  */
-import { HEADERS, order, type ApiError } from '@jp/contracts';
+import { HEADERS, order, payment, type ApiError } from '@jp/contracts';
 import { DEFAULT_LANGUAGE, type Language } from '@jp/i18n';
 import { ApiRequestFailed, Offline } from '@jp/identite';
 
@@ -65,5 +65,25 @@ export class ClientCommande {
 
   async lister(): Promise<order.OrderList> {
     return order.OrderListSchema.parse(await this.appeler('GET', order.PATHS.commandes));
+  }
+
+  /**
+   * F4.1 — `POST /commandes/:id/paiement` : le lien Papi à ouvrir. Une
+   * tentative vivante est rendue telle quelle (un seul lien).
+   */
+  async payer(id: string, cle: string): Promise<payment.PaymentView> {
+    return payment.PaymentViewSchema.parse(
+      await this.appeler('POST', payment.PATHS.paiement(id), { cle }),
+    );
+  }
+
+  /** F4.1 — où en est le paiement (relu chez Papi par le serveur) ; `null` : jamais tenté. */
+  async paiement(id: string): Promise<payment.PaymentView | null> {
+    try {
+      return payment.PaymentViewSchema.parse(await this.appeler('GET', payment.PATHS.paiement(id)));
+    } catch (e) {
+      if (e instanceof ApiRequestFailed && e.status === 404) return null;
+      throw e;
+    }
   }
 }

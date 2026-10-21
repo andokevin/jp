@@ -1,12 +1,22 @@
-/** La route « /commande/:id » — F3.7, une commande de l'acheteuse. Compte requis. */
+/**
+ * La route « /commande/:id » — F3.7, une commande de l'acheteuse. Compte requis.
+ * F4.1 — et son paiement : le bloc est calculé ici (`paiement-vue`), l'écran
+ * l'affiche.
+ */
 import { useRef } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { screenLanguage } from '@jp/identite';
 
 import {
+  boutonPaiement,
   EcranCommande,
+  erreurPaiement,
+  etapePaiement,
   LIBELLES_COMMANDE,
+  phrasePaiement,
+  useClientCommande,
   useCommande,
+  usePaiement,
 } from '../../src/features/commande/index.js';
 import { AvecSession } from '../../src/noyau/AvecSession.js';
 import { baseApi } from '../../src/noyau/config.js';
@@ -22,12 +32,29 @@ export default function Commande() {
 function Vue(props: { readonly id: string; readonly lireJeton: () => string | null }) {
   const { langue } = useLangue();
   const token = useRef(props.lireJeton).current;
-  const commande = useCommande({ base: BASE, language: langue, token }, props.id);
+  const acces = { base: BASE, language: langue, token };
+  const commande = useCommande(acces, props.id);
+  const client = useClientCommande(acces);
+  const l = LIBELLES_COMMANDE[screenLanguage(langue)];
+  const c = commande.etat.etat === 'pret' ? commande.etat.donnee : null;
+  const p = usePaiement(client, props.id, c?.status ?? null, commande.reessayer);
+  const etape = c ? etapePaiement(c, p.vue, p.revenu) : 'aucune';
   return (
     <EcranCommande
-      l={LIBELLES_COMMANDE[screenLanguage(langue)]}
+      l={l}
       commande={commande}
       surRetour={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+      paiement={
+        c && etape !== 'aucune'
+          ? {
+              bouton: boutonPaiement(etape, c.totalAriary, l),
+              phrase: phrasePaiement(etape, p.vue, l),
+              enCours: p.enCours,
+              erreur: p.erreur ? erreurPaiement(p.erreur, l) : null,
+              surPayer: () => void p.payer(),
+            }
+          : null
+      }
     />
   );
 }
