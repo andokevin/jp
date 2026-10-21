@@ -64,7 +64,7 @@ describe('F4.1 — client Papi', () => {
         paymentStatus: 'SUCCESS',
         paymentMethod: 'MVOLA',
         amount: 53000.0,
-        papiPaymentReference: 'c1f4a5b0-6f5e-4e1b-9f0e-2b7d8a9c3d21',
+        papiPaymentReference: '00000000-0000-4000-8000-000000000001',
         notificationToken: 'xyz789',
         message: null,
         payerPhone: '+261340000000',
