@@ -2,7 +2,8 @@
  * F1.11 — la vitrine vue de l'écran : ce qui se calcule sans React, éprouvé
  * à part (`vitrine.test.ts`).
  */
-import { share, storefront } from '@jp/contracts';
+import type { storefront } from '@jp/contracts';
+import { share } from '@jp/contracts';
 import { formatBare, ariary } from '@jp/money';
 
 import type { LibellesVitrine } from './libelles.js';
