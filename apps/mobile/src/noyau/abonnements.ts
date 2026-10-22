@@ -37,6 +37,13 @@ export const ecouterReseau: NetworkSubscription = ({ onOffline, onOnline }) => {
     const enLigne = estEnLigne(etat);
     if (enLigne === precedent) return;
     precedent = enLigne;
+    // En développement : d'où vient un « pas de connexion » qu'aucune requête n'explique.
+    if (__DEV__)
+      console.warn('[dev] réseau :', enLigne ? 'en ligne' : 'HORS LIGNE', {
+        type: etat.type,
+        isConnected: etat.isConnected,
+        isInternetReachable: etat.isInternetReachable,
+      });
     if (enLigne) onOnline();
     else onOffline();
   });

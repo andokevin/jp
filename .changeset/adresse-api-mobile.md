@@ -6,6 +6,6 @@
 
 `baseApi` lit `EXPO_PUBLIC_API_BASE` en toutes lettres quand la lecture par
 clé ne trouve rien : Expo ne remplace la variable que sous cette forme, et
-l'APK partait sans adresse. En développement, l'adresse utilisée s'affiche
-dans le terminal d'Expo, et chaque requête de l'application qui échoue
-(échec réseau ou réponse en erreur) y est écrite avec son adresse et sa raison.
+l'APK partait sans adresse. En développement, le terminal d'Expo écrit
+l'adresse utilisée, chaque requête de l'application (départ, statut ou raison
+de l'échec) et chaque passage en ligne / hors ligne vu par NetInfo.

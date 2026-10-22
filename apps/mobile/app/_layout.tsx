@@ -17,6 +17,7 @@
 import { useEffect } from 'react';
 import { router, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { LogBox } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { baseApi } from '../src/noyau/config.js';
@@ -25,9 +26,13 @@ import { FournisseurEconomie } from '../src/noyau/EconomieContexte.js';
 import { FournisseurLangue } from '../src/noyau/LangueContexte.js';
 import { afficherAuPremierPlan, ouvrirSurAppui } from '../src/features/notifications/index.js';
 
-// Avant tout client : en développement, une requête qui échoue s'écrit dans
-// le terminal d'Expo (noyau/diagnostic-reseau).
-if (__DEV__) brancherDiagnosticReseau();
+// Avant tout client : en développement, chaque requête s'écrit dans le
+// terminal d'Expo (noyau/diagnostic-reseau). Les lignes « [dev] » restent dans
+// le terminal : pas de bulle par requête par-dessus les boutons.
+if (__DEV__) {
+  LogBox.ignoreLogs(['[dev]']);
+  brancherDiagnosticReseau();
+}
 
 const BASE = baseApi(process.env);
 
