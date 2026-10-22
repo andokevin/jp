@@ -1,5 +1,5 @@
 /**
- * Le client du catalogue côté boutique — F1.1, F1.2, F1.6
+ * Le client du catalogue côté boutique — F1.1, F1.2, F1.6, F1.7
  *
  * Même forme que les clients de `@jp/identite` (langue, jeton lu à chaque
  * appel, `Offline` distingué d'un refus), avec deux différences :
@@ -8,7 +8,7 @@
  *   après une coupure garde la sienne (RB10, `useEnvoiUnique`) ;
  * - une photo part en **corps binaire**, pas en JSON.
  */
-import { article, HEADERS, stock, type ApiError, type Page } from '@jp/contracts';
+import { article, category, HEADERS, stock, type ApiError, type Page } from '@jp/contracts';
 import { DEFAULT_LANGUAGE, type Language } from '@jp/i18n';
 import { ApiRequestFailed, Offline } from '@jp/identite';
 
@@ -131,6 +131,23 @@ export class ClientCatalogue {
     return article.ArticleOwnSchema.parse(
       await this.appeler('PUT', article.grillePath(id), { json: grille }),
     );
+  }
+
+  // ── États et catégories (F1.7) ──────────────────────────────────────────
+
+  /** RE-2 — l'état CIBLE ; rend la fiche à jour (et sa `publishedAt`). */
+  async changerEtat(id: string, status: article.SettableStatus): Promise<article.ArticleOwn> {
+    return article.ArticleOwnSchema.parse(
+      await this.appeler('PATCH', article.PATHS.statut(id), { json: { status } }),
+    );
+  }
+
+  /** D4 — la liste de référence d'un univers (publique, un jour de cache). */
+  async categories(univers: string): Promise<readonly category.Category[]> {
+    const q = new URLSearchParams({ univers });
+    return category.CategoryListSchema.parse(
+      await this.appeler('GET', `${category.PATHS.categories}?${q}`),
+    ).categories;
   }
 
   // ── Le stock (F1.6) ─────────────────────────────────────────────────────

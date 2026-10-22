@@ -1,11 +1,12 @@
 /**
- * Les articles d'une boutique — F1.1 (RA-2 à RA-7, D2, D3, D5), F1.2 (RV-1 à RV-8)
+ * Les articles d'une boutique — F1.1 (RA-2 à RA-7, D2, D3, D5), F1.2 (RV-1 à RV-8),
+ * F1.7 (RE-1 à RE-7)
  *
  * Un article naît en BROUILLON, avec une variante `taille_unique` et le
  * mouvement d'entrée de sa quantité — ou avec sa grille de variantes (F1.2).
  * Ses photos, téléversées avant, lui sont rattachées dans l'ordre reçu.
  */
-import { article as contrat, decodeCursor, type Page } from '@jp/contracts';
+import { article as contrat, category, decodeCursor, type Page } from '@jp/contracts';
 import { translate, type Language } from '@jp/i18n';
 import type { Prisma, PrismaClient } from '../../genere/prisma/client.js';
 import { erreurs } from '../../plateforme/erreurs.js';
@@ -29,6 +30,7 @@ const SELECTION = {
   brand: true,
   material: true,
   createdAt: true,
+  publishedAt: true,
   photos: { select: { id: true, storageKey: true }, orderBy: { position: 'asc' } },
   // F1.2 — les actives seulement : une archivée n'est plus dans la grille (RV-6).
   variantes: {
@@ -89,6 +91,7 @@ function versFiche(stockage: Stockage, l: Ligne): contrat.ArticleOwn {
       soldOut: varianteEpuisee(v),
     })),
     soldOut: epuiseDe(l),
+    publishedAt: l.publishedAt?.toISOString() ?? null,
     missingToPublish: manqueDe(l),
     createdAt: l.createdAt.toISOString(),
   };
@@ -115,11 +118,17 @@ async function exigerUniversOuvert(db: Prisma.TransactionClient, cle: string) {
   if (!u?.isOpen) throw ERREURS.UNIVERS_FERME();
 }
 
-/** Une catégorie inconnue est une faute de la requête, pas une erreur de clé étrangère (500). */
-async function exigerCategorie(db: Prisma.TransactionClient, id: string | null | undefined) {
+/**
+ * F1.7 (RE-6) — une FEUILLE de la liste de référence, de l'univers de
+ * l'article. Lue dans le contrat (le seed l'a écrite en base) : une catégorie
+ * inconnue, un groupe ou un autre univers est une faute de la requête, pas
+ * une erreur de clé étrangère (500).
+ */
+function exigerCategorie(id: string | null | undefined, universeKey: string) {
   if (!id) return;
-  const c = await db.category.findUnique({ where: { id }, select: { id: true } });
-  if (!c) throw erreurs.requeteInvalide({ categoryId: 'inconnue' });
+  if (!category.estFeuille(id, universeKey)) {
+    throw erreurs.requeteInvalide({ categoryId: 'invalide' });
+  }
 }
 
 /**
@@ -226,7 +235,7 @@ export const articles = {
   ): Promise<contrat.ArticleOwn> {
     const ligne = await db.$transaction(async (tx) => {
       await exigerUniversOuvert(tx, saisie.universeKey);
-      await exigerCategorie(tx, saisie.categoryId);
+      exigerCategorie(saisie.categoryId, saisie.universeKey);
       await verrouillerPhotos(tx, shopId, saisie.photoIds, null);
       const a = await tx.article.create({
         data: {
@@ -337,6 +346,47 @@ export const articles = {
     return versFiche(stockage, ligne);
   },
 
+  /**
+   * F1.7 (RE-2, RE-3, RE-4, D3) — porte l'article à l'état `vers`, sous le
+   * verrou de sa ligne. Rester dans son état ne change rien. Mettre en ligne
+   * exige une fiche complète et un univers ouvert ; la PREMIÈRE mise en ligne
+   * date l'article (`premiere`), une suivante garde la date d'origine.
+   */
+  async changerEtat(
+    db: PrismaClient,
+    stockage: Stockage,
+    shopId: string,
+    articleId: string,
+    vers: contrat.ArticleStatusChange['status'],
+  ): Promise<{ readonly fiche: contrat.ArticleOwn; readonly premiere: boolean }> {
+    if (!estUuid(articleId)) throw erreurs.introuvable();
+    let premiere = false;
+    const ligne = await db.$transaction(async (tx) => {
+      const trouve = await tx.$queryRaw<
+        { status: contrat.ArticleStatus; universe_key: string; published_at: Date | null }[]
+      >`
+        SELECT status, universe_key, published_at FROM article
+         WHERE id = ${articleId}::uuid AND shop_id = ${shopId}::uuid AND deleted_at IS NULL
+         FOR UPDATE`;
+      const actuel = trouve[0];
+      if (!actuel) throw erreurs.introuvable();
+      if (actuel.status === vers) return lireLigne(tx, shopId, articleId);
+      if (!contrat.peutPasser(actuel.status, vers)) throw ERREURS.TRANSITION_INTERDITE();
+      if (vers === 'online') {
+        const manque = manqueDe(await lireLigne(tx, shopId, articleId));
+        if (manque.length > 0) throw ERREURS.ARTICLE_INCOMPLET(manque);
+        await exigerUniversOuvert(tx, actuel.universe_key);
+        premiere = actuel.published_at === null;
+      }
+      await tx.article.update({
+        where: { id: articleId },
+        data: { status: vers, ...(premiere ? { publishedAt: new Date() } : {}) },
+      });
+      return lireLigne(tx, shopId, articleId);
+    });
+    return { fiche: versFiche(stockage, ligne), premiere };
+  },
+
   /** Modifie un article de `shopId` ; `null` efface un facultatif. Les photos sont reposées dans l'ordre reçu. */
   async modifier(
     db: PrismaClient,
@@ -347,12 +397,17 @@ export const articles = {
   ): Promise<contrat.ArticleOwn> {
     if (!estUuid(articleId)) throw erreurs.introuvable();
     const ligne = await db.$transaction(async (tx) => {
-      const trouve = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM article
+      const trouve = await tx.$queryRaw<{ universe_key: string; status: contrat.ArticleStatus }[]>`
+        SELECT universe_key, status FROM article
          WHERE id = ${articleId}::uuid AND shop_id = ${shopId}::uuid AND deleted_at IS NULL
          FOR UPDATE`;
-      if (!trouve[0]) throw erreurs.introuvable();
-      if (patch.categoryId) await exigerCategorie(tx, patch.categoryId);
+      const actuel = trouve[0];
+      if (!actuel) throw erreurs.introuvable();
+      exigerCategorie(patch.categoryId, actuel.universe_key);
+      // RE-7 — un article en ligne reste complet : sa catégorie ne s'efface pas.
+      if (patch.categoryId === null && actuel.status === 'online') {
+        throw ERREURS.ARTICLE_INCOMPLET(['category']);
+      }
       if (patch.photoIds) {
         await verrouillerPhotos(tx, shopId, patch.photoIds, articleId);
         await poserPhotos(tx, articleId, patch.photoIds);

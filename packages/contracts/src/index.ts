@@ -46,3 +46,4 @@ export * as recovery from './recovery.js';
 export * as emailChange from './email-change.js';
 export * as phone from './phone.js';
 export * as article from './article.js';
+export * as category from './category.js';
