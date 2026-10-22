@@ -1,12 +1,13 @@
 /** F5.2 — statuts de livraison partagés. Spec : docs/specs/F5.2-statuts-livraison.md §6 */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { article, cart, order, payment, shipping, storefront } from '@jp/contracts';
+import { article, cart, notification, order, payment, shipping, storefront } from '@jp/contracts';
 import { creerServeur } from '../src/plateforme/serveur.js';
 import { Limiteur } from '../src/plateforme/debit.js';
 import { stockageMemoire } from '../src/plateforme/stockage.js';
 import { enregistrerRoutesCatalogue } from '../src/modules/catalogue/routes.js';
 import { enregistrerRoutesCommande } from '../src/modules/commande/routes.js';
+import { enregistrerRoutesNotification } from '../src/modules/notification/routes.js';
 import { service as commandeService } from '../src/modules/commande/index.js';
 import type { DependancesPaiement } from '../src/modules/paiement/paiements.js';
 import { enregistrerRoutesPaiement } from '../src/modules/paiement/routes.js';
@@ -75,6 +76,7 @@ beforeAll(async () => {
       enregistrerRoutesCommande(f, db, stockageMemoire('https://m.test'), new Limiteur());
       enregistrerRoutesPaiement(f, db, DEPS, new Limiteur());
       enregistrerRoutesCatalogue(f, db, new Limiteur(), stockageMemoire('https://m.test'));
+      enregistrerRoutesNotification(f, db, new Limiteur());
     },
   });
   await app.ready();
@@ -662,5 +664,61 @@ describe('F5.9 — le délai déclaré et la promesse (RD-2 à RD-4)', () => {
     expect((await put(x.boutique, 15)).statusCode).toBe(400);
     expect((await put(x.a.entetes, 2)).statusCode).toBe(403);
     expect((await put(x.boutique, null)).json().declaredShippingDays).toBeNull();
+  });
+});
+
+// ── Lot MVP 3 — la boîte de notifications (docs/specs/F13.3-notifications.md) ──
+
+const boite = async (entetes: Record<string, string>) =>
+  notification.NotificationListSchema.parse(
+    (await app.inject({ method: 'GET', url: notification.PATHS.liste, headers: entetes })).json(),
+  );
+const lire = (entetes: Record<string, string>, ids?: string[]) =>
+  app.inject({
+    method: 'POST',
+    url: notification.PATHS.lues,
+    headers: entetes,
+    payload: ids ? { ids } : {},
+  });
+
+describe('Lot MVP 3 — la boîte de notifications', () => {
+  it('chaque partie voit les siennes, et l’appui mène au bon écran', async () => {
+    const x = await payee();
+    await ecrireFil(x.a.entetes, x.commande.id, 'Bonjour');
+
+    const b = await boite(x.boutique);
+    const recue = b.items.find((n) => n.type === 'commande.recue');
+    expect(recue?.target).toEqual({ kind: 'commandeRecue', id: x.commande.id });
+    expect(b.items.find((n) => n.type === 'remise.message')?.target).toEqual({
+      kind: 'remiseBoutique',
+      id: x.commande.id,
+    });
+    expect(b.unread).toBe(b.items.filter((n) => !n.read).length);
+
+    const a = await boite(x.a.entetes);
+    expect(a.items.find((n) => n.type === 'commande.payee')?.target).toEqual({
+      kind: 'commande',
+      id: x.commande.id,
+    });
+    // Celles de l'autre partie n'y sont pas.
+    expect(a.items.some((n) => n.type === 'commande.recue')).toBe(false);
+  });
+
+  it('marquer lues : une, puis toutes ; jamais celles d’un autre', async () => {
+    const x = await payee();
+    await ecrireFil(x.a.entetes, x.commande.id, 'Un');
+    await ecrireFil(x.a.entetes, x.commande.id, 'Deux');
+    const avant = await boite(x.boutique);
+    const [premiere] = avant.items;
+
+    // L'acheteuse tente de marquer celle de la boutique : rien ne bouge.
+    await lire(x.a.entetes, [premiere!.id]);
+    expect((await boite(x.boutique)).unread).toBe(avant.unread);
+
+    const r = await lire(x.boutique, [premiere!.id]);
+    expect(r.json().unread).toBe(avant.unread - 1);
+    expect((await lire(x.boutique)).json().unread).toBe(0);
+    expect((await boite(x.boutique)).items.every((n) => n.read)).toBe(true);
+    expect((await lire(x.boutique, ['pas-un-uuid'])).statusCode).toBe(400);
   });
 });
