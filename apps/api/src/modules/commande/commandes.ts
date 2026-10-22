@@ -17,7 +17,7 @@
  *   5. numéro (séquence), commission (réglage), puis la commande et ses
  *      lignes, chacune liée à sa réservation.
  */
-import { exploitation, type order as contrat } from '@jp/contracts';
+import { exploitation, order as contrat } from '@jp/contracts';
 import type { Language } from '@jp/i18n';
 import type { Prisma, PrismaClient } from '../../genere/prisma/client.js';
 import { erreurs } from '../../plateforme/erreurs.js';
@@ -59,6 +59,23 @@ export const SELECT_COMMANDE = {
   cancelledAt: true,
   cancelledBy: true,
   cancelReason: true,
+  buyerId: true,
+  // F5.2 — la frise : « Payée » (le paiement confirmé), puis les étapes déclarées.
+  paiements: {
+    where: { status: 'confirmed' },
+    orderBy: { updatedAt: 'asc' },
+    take: 1,
+    select: { updatedAt: true },
+  },
+  expedition: {
+    select: {
+      declaredMethod: true,
+      events: {
+        orderBy: { occurredAt: 'asc' },
+        select: { status: true, authorId: true, occurredAt: true },
+      },
+    },
+  },
   lignes: {
     orderBy: { createdAt: 'asc' },
     select: {
@@ -85,6 +102,30 @@ export const SELECT_COMMANDE = {
 } as const satisfies Prisma.SalesOrderSelect;
 
 type LigneCommande = Prisma.SalesOrderGetPayload<{ select: typeof SELECT_COMMANDE }>;
+
+const moyenDeclare = (m: string | null): contrat.ShippingMethod | null =>
+  (contrat.SHIPPING_METHODS as readonly string[]).includes(m ?? '')
+    ? (m as contrat.ShippingMethod)
+    : null;
+
+/**
+ * F5.2 (R-L3) — la frise, la même pour les deux côtés : « Payée » à la
+ * confirmation du paiement, puis chaque étape déclarée, avec son auteur.
+ */
+function frise(o: LigneCommande): contrat.TimelineStep[] {
+  const paye = o.paiements[0];
+  const etapes: contrat.TimelineStep[] = paye
+    ? [{ status: 'paid', at: paye.updatedAt.toISOString(), by: null }]
+    : [];
+  for (const e of o.expedition?.events ?? []) {
+    etapes.push({
+      status: e.status,
+      at: e.occurredAt.toISOString(),
+      by: e.authorId === o.buyerId ? 'buyer' : 'shop',
+    });
+  }
+  return etapes;
+}
 
 export function vue(stockage: Stockage, o: LigneCommande): contrat.Order {
   const premiere = o.lignes[0];
@@ -117,6 +158,8 @@ export function vue(stockage: Stockage, o: LigneCommande): contrat.Order {
       o.cancelledAt && (o.cancelledBy === 'buyer' || o.cancelledBy === 'shop')
         ? { by: o.cancelledBy, reason: o.cancelReason, at: o.cancelledAt.toISOString() }
         : null,
+    timeline: frise(o),
+    shippingMethod: moyenDeclare(o.expedition?.declaredMethod ?? null),
   };
 }
 

@@ -9,6 +9,9 @@ import { order } from '@jp/contracts';
 import { screenLanguage } from '@jp/identite';
 
 import {
+  etapesFrise,
+  receptionProposee,
+  useLivraison,
   annulable,
   boutonPaiement,
   consequence,
@@ -46,11 +49,28 @@ function Vue(props: { readonly id: string; readonly lireJeton: () => string | nu
   const p = usePaiement(client, props.id, c?.status ?? null, commande.reessayer);
   const etape = c ? etapePaiement(c, p.vue, p.revenu) : 'aucune';
   const a = useAnnulation(client, props.id, commande.reessayer);
+  const liv = useLivraison(client, props.id, commande.reessayer);
   return (
     <EcranCommande
       l={l}
       commande={commande}
       surRetour={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+      frise={c ? etapesFrise(c, l, 'acheteuse') : []}
+      livraison={
+        c && receptionProposee(c)
+          ? {
+              bouton: l.jaiRecu,
+              avertissement: null,
+              moyenTitre: null,
+              moyens: [],
+              moyen: null,
+              choisirMoyen: () => undefined,
+              enCours: liv.enCours,
+              erreur: liv.erreur ? l.erreur : null,
+              surAppui: () => void liv.confirmer(),
+            }
+          : null
+      }
       paiement={
         c && etape !== 'aucune'
           ? {

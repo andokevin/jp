@@ -93,6 +93,50 @@ export const ShopOrderCancelSchema = z
   });
 export type ShopOrderCancel = z.infer<typeof ShopOrderCancelSchema>;
 
+// ── F5.2 — la frise de livraison, identique des deux côtés ───────────────────
+
+/** Comment la boutique a fait partir le colis — **déclaré, vérifié par personne** (R-L9). */
+export const SHIPPING_METHODS = ['coursier', 'transporteur', 'main_propre'] as const;
+export type ShippingMethod = (typeof SHIPPING_METHODS)[number];
+
+/** Les cinq étapes de la frise (R-L3) : la même pour l'acheteuse et pour la boutique. */
+export const TIMELINE_STEPS = ['paid', 'preparing', 'shipped', 'delivered', 'confirmed'] as const;
+export type TimelineStepStatus = (typeof TIMELINE_STEPS)[number];
+
+export const TimelineStepSchema = z.object({
+  status: z.enum(TIMELINE_STEPS),
+  at: z.iso.datetime({ offset: true }),
+  /** Qui l'a fait : `null` pour « Payée » (le prestataire de paiement). */
+  by: z.enum(['buyer', 'shop']).nullable(),
+});
+export type TimelineStep = z.infer<typeof TimelineStepSchema>;
+
+/**
+ * F5.2 — l'étape suivante que la BOUTIQUE peut déclarer depuis un statut
+ * (payée → en préparation → expédiée → livrée) ; `null` : rien à faire. La
+ * confirmation de réception est à l'acheteuse seule.
+ */
+export const SUIVANT_BOUTIQUE: Readonly<
+  Partial<Record<OrderStatus, 'preparing' | 'shipped' | 'delivered'>>
+> = { paid: 'preparing', preparing: 'shipped', shipped: 'delivered' };
+
+/** F5.2 — l'acheteuse confirme la réception d'un colis expédié ou livré. */
+export const peutConfirmerReception = (s: OrderStatus): boolean =>
+  s === 'shipped' || s === 'delivered';
+
+/** `POST /boutique/commandes/:id/statut` — l'étape suivante, et le moyen pour « Expédiée ». */
+export const ShopOrderAdvanceSchema = z
+  .object({
+    status: z.enum(['preparing', 'shipped', 'delivered']),
+    method: z.enum(SHIPPING_METHODS).optional(),
+  })
+  .strict()
+  .refine((x) => x.method === undefined || x.status === 'shipped', {
+    path: ['method'],
+    message: 'Le moyen ne se déclare qu’à l’expédition.',
+  });
+export type ShopOrderAdvance = z.infer<typeof ShopOrderAdvanceSchema>;
+
 export const OrderCancellationSchema = z.object({
   by: z.enum(['buyer', 'shop']),
   /** Le code du motif, ou `null` (l'acheteuse n'en a pas donné). */
@@ -133,6 +177,10 @@ export const OrderSchema = z.object({
   createdAt: z.iso.datetime({ offset: true }),
   /** F3.8 / F3.9 — `null` tant qu'elle n'est pas annulée. */
   cancellation: OrderCancellationSchema.nullable(),
+  /** F5.2 — les étapes franchies, dans l'ordre ; vide avant le paiement. */
+  timeline: z.array(TimelineStepSchema),
+  /** F5.2 — le moyen déclaré à l'expédition, ou `null`. */
+  shippingMethod: z.enum(SHIPPING_METHODS).nullable(),
 });
 export type Order = z.infer<typeof OrderSchema>;
 
@@ -162,4 +210,6 @@ export const PATHS = {
   boutique: '/boutique/commandes',
   boutiqueCommande: (id: string) => `/boutique/commandes/${encodeURIComponent(id)}`,
   boutiqueAnnuler: (id: string) => `/boutique/commandes/${encodeURIComponent(id)}/annuler`,
+  boutiqueStatut: (id: string) => `/boutique/commandes/${encodeURIComponent(id)}/statut`,
+  recue: (id: string) => `/commandes/${encodeURIComponent(id)}/recue`,
 } as const;

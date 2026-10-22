@@ -8,6 +8,9 @@ import { ariary, formatBare } from '@jp/money';
 
 import { useCatalogue } from '../../../src/features/catalogue/index.js';
 import {
+  actionBoutique,
+  etapesFrise,
+  useLivraison,
   annulableBoutique,
   consequenceBoutique,
   EcranCommande,
@@ -26,13 +29,31 @@ export default function CommandeRecue() {
   const commande = useCommandeBoutique(acces, String(id));
   const client = useClientCommande(acces);
   const a = useAnnulationBoutique(client, String(id), commande.reessayer);
+  const liv = useLivraison(client, String(id), commande.reessayer);
   const c = commande.etat.etat === 'pret' ? commande.etat.donnee : null;
+  const geste = c ? actionBoutique(c, l) : null;
   return (
     <EcranCommande
       l={l}
       commande={commande}
       pourBoutique
       surRetour={() => router.back()}
+      frise={c ? etapesFrise(c, l, 'boutique') : []}
+      livraison={
+        geste
+          ? {
+              bouton: geste.libelle,
+              avertissement: geste.statut === 'shipped' ? l.avertissementExpedition : null,
+              moyenTitre: geste.statut === 'shipped' ? l.moyenTitre : null,
+              moyens: order.SHIPPING_METHODS.map((m) => ({ code: m, libelle: l.moyens[m] })),
+              moyen: liv.moyen,
+              choisirMoyen: (m) => liv.choisirMoyen(m as order.ShippingMethod),
+              enCours: liv.enCours,
+              erreur: liv.erreur ? erreurAnnulation(liv.erreur, l) : null,
+              surAppui: () => void liv.avancer(geste.statut),
+            }
+          : null
+      }
       annulation={
         c
           ? {
