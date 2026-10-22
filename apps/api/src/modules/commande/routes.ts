@@ -18,6 +18,7 @@ import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
 import type { Stockage } from '../../plateforme/stockage.js';
 import * as annulations from './annulations.js';
 import * as commandes from './commandes.js';
+import * as expeditions from './expeditions.js';
 import * as panier from './panier.js';
 
 /** Les routes du domaine. Remplies au fil des fonctionnalités. */
@@ -27,6 +28,19 @@ export const routes = [
   { methode: 'GET', chemin: '/commandes', quoi: 'Mes commandes (F3.7)' },
   { methode: 'GET', chemin: '/commandes/:id', quoi: 'Ma commande (F3.7)' },
   { methode: 'POST', chemin: '/commandes/:id/annuler', quoi: 'Annuler ma commande (F3.8)' },
+  { methode: 'GET', chemin: '/boutique/commandes', quoi: 'Commandes reçues (F3.9)' },
+  { methode: 'GET', chemin: '/boutique/commandes/:id', quoi: 'Une commande reçue (F3.9)' },
+  {
+    methode: 'POST',
+    chemin: '/boutique/commandes/:id/annuler',
+    quoi: 'Annuler une commande reçue (F3.9)',
+  },
+  {
+    methode: 'POST',
+    chemin: '/boutique/commandes/:id/statut',
+    quoi: 'Déclarer l’étape suivante de la livraison (F5.2)',
+  },
+  { methode: 'POST', chemin: '/commandes/:id/recue', quoi: 'J’ai reçu mon colis (F5.2)' },
 ] as const;
 
 function lireCle(req: FastifyRequest): string {
@@ -125,6 +139,107 @@ export function enregistrerRoutesCommande(
           ),
         };
       },
+    );
+    return reply.code(r.status).send(r.corps);
+  });
+
+  // ── F3.9 — la boutique ─────────────────────────────────────────────────
+
+  app.get(order.PATHS.boutique, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    return reply.code(200).send(await annulations.listerBoutique(db, stockage, identite.userId));
+  });
+
+  app.get('/boutique/commandes/:id', async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id } = req.params as { id: string };
+    return reply.code(200).send(await annulations.lireBoutique(db, stockage, identite.userId, id));
+  });
+
+  app.post('/boutique/commandes/:id/annuler', async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id } = req.params as { id: string };
+    const verdict = await limiteur.verifier(`commande:${identite.userId}`, REGLES.ecriture);
+    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+    const r = await executerUneSeuleFois(
+      db,
+      {
+        cle: lireCle(req),
+        methode: 'POST',
+        chemin: order.PATHS.boutiqueAnnuler(id),
+        corps: req.body ?? null,
+        utilisateurId: identite.userId,
+      },
+      async () => {
+        const saisie = order.ShopOrderCancelSchema.safeParse(req.body ?? {});
+        if (!saisie.success) throw erreurs.requeteInvalide(champsFautifs(saisie.error.issues));
+        return {
+          status: 200,
+          corps: await annulations.annulerParBoutique(
+            db,
+            stockage,
+            identite.userId,
+            id,
+            saisie.data,
+          ),
+        };
+      },
+    );
+    return reply.code(r.status).send(r.corps);
+  });
+
+  // ── F5.2 — la livraison ────────────────────────────────────────────────
+
+  app.post('/boutique/commandes/:id/statut', async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id } = req.params as { id: string };
+    const verdict = await limiteur.verifier(`commande:${identite.userId}`, REGLES.ecriture);
+    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+    const r = await executerUneSeuleFois(
+      db,
+      {
+        cle: lireCle(req),
+        methode: 'POST',
+        chemin: order.PATHS.boutiqueStatut(id),
+        corps: req.body ?? null,
+        utilisateurId: identite.userId,
+      },
+      async () => {
+        const saisie = order.ShopOrderAdvanceSchema.safeParse(req.body ?? {});
+        if (!saisie.success) throw erreurs.requeteInvalide(champsFautifs(saisie.error.issues));
+        return {
+          status: 200,
+          corps: await expeditions.avancerParBoutique(
+            db,
+            stockage,
+            identite.userId,
+            id,
+            saisie.data,
+          ),
+        };
+      },
+    );
+    return reply.code(r.status).send(r.corps);
+  });
+
+  app.post('/commandes/:id/recue', async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id } = req.params as { id: string };
+    const verdict = await limiteur.verifier(`commande:${identite.userId}`, REGLES.ecriture);
+    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+    const r = await executerUneSeuleFois(
+      db,
+      {
+        cle: lireCle(req),
+        methode: 'POST',
+        chemin: order.PATHS.recue(id),
+        corps: req.body ?? null,
+        utilisateurId: identite.userId,
+      },
+      async () => ({
+        status: 200,
+        corps: await expeditions.confirmerReception(db, stockage, identite.userId, id),
+      }),
     );
     return reply.code(r.status).send(r.corps);
   });

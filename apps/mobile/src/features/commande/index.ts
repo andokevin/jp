@@ -11,7 +11,13 @@ export const DOMAINE = 'commande' as const;
 export { ClientCommande } from './api.js';
 export { EcranCommande } from './ecrans/EcranCommande.js';
 export { EcranCommandes } from './ecrans/EcranCommandes.js';
-export { useClientCommande, useCommande, useCommandes } from './hooks/useCommande.js';
+export {
+  useClientCommande,
+  useCommande,
+  useCommandeBoutique,
+  useCommandes,
+  useCommandesBoutique,
+} from './hooks/useCommande.js';
 export { LIBELLES_COMMANDE, type LibellesCommande } from './libelles.js';
 
 // F4.1 — le paiement par Papi.
@@ -23,3 +29,18 @@ export type { BlocPaiement } from './ecrans/EcranCommande.js';
 export { useAnnulation, type UseAnnulation } from './hooks/useAnnulation.js';
 export { annulable, consequence, erreurAnnulation, phraseAnnulee } from './annulation-vue.js';
 export type { BlocAnnulation } from './ecrans/EcranCommande.js';
+
+// F3.9 — la boutique annule.
+export { useAnnulationBoutique } from './hooks/useAnnulationBoutique.js';
+export {
+  annulableBoutique,
+  compteAnnulations,
+  consequenceBoutique,
+  saisieBoutique,
+} from './annulation-vue.js';
+
+// F5.2 — la frise de livraison.
+export { useLivraison } from './hooks/useLivraison.js';
+export { actionBoutique, etapesFrise, receptionProposee, dateHeure } from './frise-vue.js';
+export type { EtapeFrise } from './frise-vue.js';
+export type { BlocLivraison } from './ecrans/EcranCommande.js';

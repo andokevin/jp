@@ -36,6 +36,8 @@ function commande(lines: order.OrderLine[]): order.Order {
     addressId: id(),
     createdAt: new Date().toISOString(),
     cancellation: null,
+    timeline: [],
+    shippingMethod: null,
   };
 }
 
