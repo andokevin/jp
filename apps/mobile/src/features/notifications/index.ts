@@ -12,3 +12,5 @@ export { EcranNotifications } from './ecrans/EcranNotifications.js';
 export { useNotifications, type UseNotifications } from './hooks/useNotifications.js';
 export { LIBELLES_NOTIFICATIONS, type LibellesNotifications } from './libelles.js';
 export { ecranDe, libelleEntree, quand } from './vue.js';
+export { activerPush, afficherAuPremierPlan, ouvrirSurAppui } from './push.js';
+export { estJetonExpo, plateformePush, projetExpo } from './push-vue.js';

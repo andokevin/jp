@@ -20,6 +20,8 @@ import { PERIODE_RECONCILIATION_MS, TACHES, traiterVerification } from './jobs/v
 import { MOTIF_ALERTES, TACHE_ALERTES, traiterAlertesStock } from './jobs/alertes-stock.js';
 import { MOTIF_DELAIS, TACHE_DELAIS, traiterDelaisExpedition } from './jobs/delais-expedition.js';
 import { MOTIF_PURGE, TACHE_PURGE, traiterPurgeRetention } from './jobs/purge-retention.js';
+import { PERIODE_PUSH_MS, TACHE_PUSH, traiterEnvoiPush } from './jobs/envoi-push.js';
+import { expoPush } from './modules/notification/index.js';
 import {
   PERIODE_RATTRAPAGE_MS,
   TACHE_RATTRAPAGE,
@@ -78,6 +80,22 @@ await file('delais-expedition').upsertJobScheduler(
   TACHE_DELAIS,
   { pattern: MOTIF_DELAIS },
   { name: TACHE_DELAIS, data: {} },
+);
+
+// F13.3 (lot MVP 3) — toujours actif : sans appareil enregistré, rien ne part.
+// EXPO_ACCESS_TOKEN est facultatif (la « sécurité renforcée » d'Expo).
+const jetonExpo = process.env['EXPO_ACCESS_TOKEN']?.trim();
+travailleurs.push(
+  travailleur(
+    'notification',
+    traiterEnvoiPush(base, expoPush(jetonExpo ? { jetonAcces: jetonExpo } : {})),
+    { concurrence: 1 },
+  ),
+);
+await file('notification').upsertJobScheduler(
+  TACHE_PUSH,
+  { every: PERIODE_PUSH_MS },
+  { name: TACHE_PUSH, data: {} },
 );
 
 // F13.7 (RC-4) — toujours actif : les durées annoncées s'appliquent sans condition.

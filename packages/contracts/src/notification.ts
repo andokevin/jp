@@ -43,7 +43,28 @@ export type NotificationsRead = z.infer<typeof NotificationsReadSchema>;
 /** Au plus tant de notifications rendues. */
 export const NOTIFICATIONS_MAX = 50;
 
+/** F13.3 (lot MVP 3) — les plateformes qui reçoivent un jeton Expo. */
+export const PUSH_PLATFORMS = ['android', 'ios'] as const;
+
+/**
+ * `PUT /moi/notifications/appareil` — le jeton Expo de l'appareil, enregistré
+ * après la connexion et à chaque ouverture (il peut changer).
+ */
+export const PushTokenSchema = z
+  .object({
+    token: z
+      .string()
+      .max(200)
+      .regex(/^Expo(nent)?PushToken\[[^\]]+\]$/),
+    platform: z.enum(PUSH_PLATFORMS),
+  })
+  .strict();
+export type PushToken = z.infer<typeof PushTokenSchema>;
+
 export const PATHS = {
   liste: '/notifications',
   lues: '/notifications/lues',
+  appareil: '/moi/notifications/appareil',
+  /** À la déconnexion : l'appareil ne reçoit plus rien de ce compte. */
+  appareilRetrait: '/moi/notifications/appareil/retrait',
 } as const;

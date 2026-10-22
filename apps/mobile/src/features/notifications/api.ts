@@ -47,6 +47,11 @@ export class ClientNotifications {
     );
   }
 
+  /** F13.3 — le jeton push de cet appareil, pour cette session. */
+  async enregistrerAppareil(saisie: notification.PushToken): Promise<void> {
+    await this.appeler('PUT', notification.PATHS.appareil, saisie);
+  }
+
   /** Sans identifiants : toutes. Rend le nouveau compte des non lues. */
   async lire(ids?: readonly string[]): Promise<number> {
     const r = (await this.appeler('POST', notification.PATHS.lues, ids ? { ids } : {})) as {

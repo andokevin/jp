@@ -665,21 +665,29 @@ describe('appliquerDecision', () => {
       verification.appliquerDecision(base.prisma, deps, a.sessionId),
       verification.appliquerDecision(base.prisma, deps, b.sessionId),
     ]);
-    const gagnees = issues.filter((i) => i.status === 'fulfilled' && i.value === 'approuvee');
-    const echecs = issues.filter((i) => i.status === 'rejected');
-    expect(gagnees).toHaveLength(1);
-    expect(echecs).toHaveLength(1);
-
-    // Le perdant a tout annulé (même transaction) : sa tentative n'est pas décidée…
-    const perdant = issues[0]!.status === 'rejected' ? a : b;
+    const gagne = (i: PromiseSettledResult<string>) =>
+      i.status === 'fulfilled' && i.value === 'approuvee';
+    expect(issues.filter(gagne)).toHaveLength(1);
+    const perdant = gagne(issues[0]!) ? b : a;
     const gagnant = perdant === a ? b : a;
-    expect((await tentative(perdant.sessionId)).decided_at).toBeNull();
-    expect((await boutiqueDe(perdant.userId)).verification_status).toBe('pending');
+    const issuePerdant = issues[perdant === a ? 0 : 1]!;
 
-    // … et le rejeu de la file le refuse : une seule boutique vérifiée pour une pièce.
-    expect(await verification.appliquerDecision(base.prisma, deps, perdant.sessionId)).toBe(
-      'refusee',
-    );
+    // Le perdant a l'une des deux issues correctes, selon que PostgreSQL a
+    // chevauché les deux transactions ou les a passées l'une après l'autre :
+    if (issuePerdant.status === 'rejected') {
+      // chevauchées — l'unicité de l'empreinte l'a fait échouer, il a tout
+      // annulé (même transaction) : sa tentative n'est pas décidée…
+      expect((await tentative(perdant.sessionId)).decided_at).toBeNull();
+      expect((await boutiqueDe(perdant.userId)).verification_status).toBe('pending');
+      // … et le rejeu de la file le refuse.
+      expect(await verification.appliquerDecision(base.prisma, deps, perdant.sessionId)).toBe(
+        'refusee',
+      );
+    } else {
+      // l'une après l'autre — la seconde a vu l'empreinte et refusé d'emblée.
+      expect(issuePerdant.value).toBe('refusee');
+    }
+    // Dans les deux cas : une seule boutique vérifiée pour une pièce.
     expect((await dossiersDe(perdant.userId))[0]!.decision_reason).toBe('PIECE_DEJA_UTILISEE');
     expect((await boutiqueDe(gagnant.userId)).verification_status).toBe('verified');
     expect((await boutiqueDe(perdant.userId)).verification_status).toBe('rejected');

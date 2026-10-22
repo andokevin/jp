@@ -12,7 +12,8 @@
     "start": "expo start",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src app",
-    "test": "vitest run"
+    "test": "vitest run",
+    "apk": "npx eas-cli@latest build --profile preview --platform android"
   },
   "dependencies": {
     "@jp/contracts": "workspace:*",
@@ -24,10 +25,12 @@
     "@react-native-community/netinfo": "12.0.1",
     "expo": "^57.0.15",
     "expo-constants": "~57.0.13",
+    "expo-device": "~57.0.2",
     "expo-image-manipulator": "~57.0.20",
     "expo-image-picker": "~57.0.20",
     "expo-linking": "~57.0.7",
     "expo-localization": "~57.0.1",
+    "expo-notifications": "~57.0.23",
     "expo-router": "~57.0.15",
     "expo-secure-store": "~57.0.1",
     "expo-status-bar": "~57.0.1",

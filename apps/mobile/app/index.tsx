@@ -45,7 +45,11 @@ import type { Language } from '@jp/i18n';
 import { LIBELLES_ADRESSES } from '../src/features/livraison/index.js';
 import { LIBELLES_PANIER } from '../src/features/panier/index.js';
 import { LIBELLES_COMMANDE } from '../src/features/commande/index.js';
-import { LIBELLES_NOTIFICATIONS } from '../src/features/notifications/index.js';
+import {
+  activerPush,
+  ClientNotifications,
+  LIBELLES_NOTIFICATIONS,
+} from '../src/features/notifications/index.js';
 import { EcranConnexion } from '../src/features/identite/index.js';
 import { AccueilInvite } from '../src/features/invite/index.js';
 import {
@@ -179,6 +183,20 @@ export default function Accueil() {
       vivant = false;
     };
   }, []);
+
+  // ── F13.3 — la poussée, dès qu'une session est ouverte ────────────────────
+  // Le jeton Expo peut changer : renvoyé à chaque arrivée sur l'accueil
+  // (l'API le range une fois, sous cette session).
+  useEffect(() => {
+    if (vue.quoi !== 'accueil') return;
+    void activerPush(
+      new ClientNotifications({
+        base: BASE,
+        language: langue,
+        token: () => jeton.current?.token ?? null,
+      }),
+    );
+  }, [vue.quoi, langue]);
 
   // ── La file hors ligne, rejouée au retour du réseau ───────────────────────
   useEffect(() => {

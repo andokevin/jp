@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { ClientNotifications } from './api.js';
 import { LIBELLES_NOTIFICATIONS } from './libelles.js';
 import { ecranDe, libelleEntree, quand } from './vue.js';
+import { estJetonExpo, plateformePush, projetExpo } from './push-vue.js';
 
 const fr = LIBELLES_NOTIFICATIONS.fr;
 const ID = '01920000-0000-7000-8000-000000000042';
@@ -60,5 +61,28 @@ describe('Lot MVP 3 — la boîte (écran)', () => {
       ['POST', 'https://api.test/notifications/lues', JSON.stringify({ ids: [ID] })],
       ['POST', 'https://api.test/notifications/lues', '{}'],
     ]);
+  });
+});
+
+// ── F13.3 — la poussée (logique pure) ────────────────────────────────────────
+
+describe('F13.3 — push-vue', () => {
+  it('projetExpo : l’identifiant d’extra.eas, ou null sans lui', () => {
+    expect(projetExpo({ extra: { eas: { projectId: 'abc-123' } } })).toBe('abc-123');
+    expect(projetExpo({ extra: {} })).toBeNull();
+    expect(projetExpo(null)).toBeNull();
+    expect(projetExpo({ extra: { eas: { projectId: '' } } })).toBeNull();
+  });
+
+  it('plateformePush : android et ios seulement', () => {
+    expect(plateformePush('android')).toBe('android');
+    expect(plateformePush('ios')).toBe('ios');
+    expect(plateformePush('web')).toBeNull();
+  });
+
+  it('estJetonExpo : le même motif que l’API', () => {
+    expect(estJetonExpo('ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]')).toBe(true);
+    expect(estJetonExpo('ExpoPushToken[abc]')).toBe(true);
+    expect(estJetonExpo('fcm:abc')).toBe(false);
   });
 });
