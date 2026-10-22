@@ -69,6 +69,12 @@ export function useTableauDeBord(client: ClientCatalogue) {
   return useCharge(lire);
 }
 
+/** Lot MVP 6 — « Mon argent » : relu à chaque ouverture de l'écran. */
+export function useArgent(client: ClientCatalogue) {
+  const lire = useCallback(() => client.argent(), [client]);
+  return useCharge(lire);
+}
+
 /** F1.7 (D4) — les catégories d'un univers : une lecture par pile, gardée ici. */
 const CATEGORIES = new Map<string, Promise<readonly category.Category[]>>();
 

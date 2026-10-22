@@ -64,6 +64,17 @@ export interface LibellesArticle {
   readonly delaiAvertissement: string;
   readonly delaiMesure: string;
   readonly delaiEnregistre: string;
+  /** Lot MVP 6 — « Mon argent ». */
+  readonly argent: string;
+  readonly argentDisponible: string;
+  readonly argentDisponibleAide: string;
+  readonly argentAttente: string;
+  readonly argentAttenteAide: string;
+  readonly argentVerse: string;
+  readonly argentMouvements: string;
+  readonly argentAucun: string;
+  readonly mouvementsArgent: Readonly<Record<'sale' | 'cancellation' | 'payout' | 'other', string>>;
+  readonly argentInfo: string;
   readonly nouvel: string;
   readonly express: string;
   readonly aucunArticle: string;
@@ -204,6 +215,22 @@ const FR: LibellesArticle = {
   delaiAvertissement: 'Annoncez un délai que vous tenez : un retard compte dans votre score.',
   delaiMesure: 'Votre délai mesuré : {n} j. C’est lui que voient les acheteuses.',
   delaiEnregistre: 'Délai enregistré.',
+  argent: 'Mon argent',
+  argentDisponible: 'À vous verser',
+  argentDisponibleAide: 'Commandes reçues par l’acheteuse, sans signalement ouvert.',
+  argentAttente: 'En attente',
+  argentAttenteAide: 'Payées, pas encore reçues — ou avec un signalement ouvert.',
+  argentVerse: 'Déjà versé',
+  argentMouvements: 'Mouvements',
+  argentAucun: 'Aucun mouvement pour l’instant.',
+  mouvementsArgent: {
+    sale: 'Vente',
+    cancellation: 'Annulation',
+    payout: 'Versement reçu',
+    other: 'Autre',
+  },
+  argentInfo:
+    'Les paiements arrivent chez JP, qui vous verse ce qui vous revient, commission déduite, sur votre mobile money.',
   nouvel: 'Nouvel article',
   express: 'Création express',
   aucunArticle: 'Vous n’avez encore aucun article.',
@@ -360,6 +387,22 @@ const MG: LibellesArticle = {
   delaiAvertissement: 'Ambarao izay tazominao : manisa amin’ny naotinao ny fahatarana.',
   delaiMesure: 'Ny faharetana voarefy : {n} andro. Izy no hitan’ny mpividy.',
   delaiEnregistre: 'Voatahiry.',
+  argent: 'Ny volako',
+  argentDisponible: 'Halefa aminao',
+  argentDisponibleAide: 'Kaomandy voaray, tsy misy fitarainana misokatra.',
+  argentAttente: 'Miandry',
+  argentAttenteAide: 'Voaloa fa mbola tsy voaray — na misy fitarainana.',
+  argentVerse: 'Efa nalefa',
+  argentMouvements: 'Fivezivezena',
+  argentAucun: 'Mbola tsy misy.',
+  mouvementsArgent: {
+    sale: 'Varotra',
+    cancellation: 'Fanafoanana',
+    payout: 'Vola voaray',
+    other: 'Hafa',
+  },
+  argentInfo:
+    'Any amin’i JP no tonga ny vola, ary alefany aminao amin’ny mobile money izay anao, afaka ny komisiona.',
   nouvel: 'Entana vaovao',
   express: 'Famoronana haingana',
   aucunArticle: 'Mbola tsy manana entana ianao.',

@@ -19,6 +19,7 @@ import { enregistrerRoutesCommande } from '../src/modules/commande/routes.js';
 import { enregistrerRoutesNotification } from '../src/modules/notification/routes.js';
 import { enregistrerRoutesLitige } from '../src/modules/litige/routes.js';
 import { service as commandeService } from '../src/modules/commande/index.js';
+import { service as paiementService } from '../src/modules/paiement/index.js';
 import type { DependancesPaiement } from '../src/modules/paiement/paiements.js';
 import { enregistrerRoutesPaiement } from '../src/modules/paiement/routes.js';
 import type {
@@ -975,5 +976,101 @@ describe('Lot MVP 5 — les avis vérifiés (F6.1)', () => {
       headers: x.a.entetes,
     });
     expect(mien.json().note).toBe(4);
+  });
+});
+
+// ── Lot MVP 6 — ce que JP doit, et ce qu'il verse (docs/specs/F4.13-reversements.md) ──
+
+const argent = async (entetes: Record<string, string>) =>
+  payment.ShopMoneySchema.parse(
+    (await app.inject({ method: 'GET', url: payment.PATHS.argent, headers: entetes })).json(),
+  );
+
+/** Le net crédité à la boutique pour cette commande (vente moins commission). */
+async function netBoutique(orderId: string) {
+  const e = await base.prisma.ledgerEntry.findFirstOrThrow({
+    where: { account: 'shop', type: 'encaissement', payment: { orderId } },
+    select: { amount: true, holderId: true },
+  });
+  return e;
+}
+
+describe('Lot MVP 6 — l’argent de la boutique (compte unique)', () => {
+  it('payée : en attente ; reçue : disponible ; un signalement ouvert la remet en attente', async () => {
+    const x = await payee();
+    const { amount: net } = await netBoutique(x.commande.id);
+    expect(await argent(x.boutique)).toMatchObject({
+      availableAriary: 0,
+      pendingAriary: net,
+      paidOutAriary: 0,
+    });
+    await avancer(x.boutique, x.commande.id, { status: 'preparing' });
+    await avancer(x.boutique, x.commande.id, { status: 'shipped' });
+    await recue(x.a.entetes, x.commande.id);
+    const recueA = await argent(x.boutique);
+    expect([recueA.availableAriary, recueA.pendingAriary]).toEqual([net, 0]);
+    expect(recueA.movements[0]).toMatchObject({
+      kind: 'sale',
+      amountAriary: net,
+      orderNumber: x.commande.number,
+    });
+    const d = dispute.DisputeSchema.parse(
+      (await signaler(x.a.entetes, x.commande.id, PROBLEME)).json(),
+    );
+    expect((await argent(x.boutique)).availableAriary).toBe(0);
+    await regler(x.a.entetes, d.id);
+    expect((await argent(x.boutique)).availableAriary).toBe(net);
+    // Une acheteuse sans boutique : 403.
+    expect(
+      (await app.inject({ method: 'GET', url: payment.PATHS.argent, headers: x.a.entetes }))
+        .statusCode,
+    ).toBe(403);
+  });
+
+  it('verser : jamais au-delà du disponible ; inscrit, prévenu, rejouable par sa référence', async () => {
+    const x = await recueParAcheteuse();
+    const { amount: net, holderId } = await netBoutique(x.commande.id);
+    const shopId = holderId!;
+    await expect(
+      paiementService.argent.reverser(base.prisma, shopId, net + 1, 'MV-trop'),
+    ).rejects.toBeInstanceOf(paiementService.argent.RefusArgent);
+    const ref = `MV-${crypto.randomUUID()}`;
+    const r = await paiementService.argent.reverser(base.prisma, shopId, net - 1000, ref);
+    expect(r).toEqual({ deja: false, disponibleApres: 1000 });
+    expect(await paiementService.argent.reverser(base.prisma, shopId, net - 1000, ref)).toEqual({
+      deja: true,
+      disponibleApres: 1000,
+    });
+    const a = await argent(x.boutique);
+    expect([a.availableAriary, a.paidOutAriary]).toEqual([1000, net - 1000]);
+    expect(a.movements[0]).toMatchObject({
+      kind: 'payout',
+      amountAriary: -(net - 1000),
+      reference: ref,
+    });
+    expect(
+      await base.prisma.notification.count({
+        where: { recipientId: x.vendeuse, type: 'argent.verse' },
+      }),
+    ).toBe(1);
+    const [s] = await paiementService.argent.soldes(base.prisma, shopId);
+    expect(s).toMatchObject({ disponible: 1000, verse: net - 1000 });
+  });
+
+  it('annulée après paiement : rien de dû à la boutique ; l’acheteuse à rembourser, une fois', async () => {
+    const x = await payee();
+    await annuler(x.a.entetes, x.commande.id);
+    expect(await argent(x.boutique)).toMatchObject({ availableAriary: 0, pendingAriary: 0 });
+    const [du] = await paiementService.argent.remboursementsDus(base.prisma, x.a.id);
+    expect(du?.montant).toBeGreaterThan(0);
+    const ref = `MV-${crypto.randomUUID()}`;
+    await expect(
+      paiementService.argent.rembourser(base.prisma, x.a.id, du!.montant + 1, ref),
+    ).rejects.toBeInstanceOf(paiementService.argent.RefusArgent);
+    expect(await paiementService.argent.rembourser(base.prisma, x.a.id, du!.montant, ref)).toEqual({
+      deja: false,
+      resteDu: 0,
+    });
+    expect(await paiementService.argent.remboursementsDus(base.prisma, x.a.id)).toEqual([]);
   });
 });

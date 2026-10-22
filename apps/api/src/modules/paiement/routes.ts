@@ -18,7 +18,9 @@ import { exigerIdentite } from '../../plateforme/auth.js';
 import { Limiteur, REGLES, reseauIp } from '../../plateforme/debit.js';
 import { erreurs } from '../../plateforme/erreurs.js';
 import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
+import { service as catalogue } from '../catalogue/index.js';
 import * as paiements from './paiements.js';
+import * as reversements from './reversements.js';
 
 /** Les routes du domaine. Remplies au fil des fonctionnalités. */
 export const routes = [
@@ -29,6 +31,7 @@ export const routes = [
     chemin: '/paiements/papi/notification',
     quoi: 'Notification de Papi (F4.1, publique)',
   },
+  { methode: 'GET', chemin: contrat.PATHS.argent, quoi: 'Ce que JP doit à ma boutique (lot 6)' },
 ] as const;
 
 /** Le seul contenu lu de la notification : la référence et le jeton (D3). */
@@ -79,6 +82,17 @@ export function enregistrerRoutesPaiement(
     const verdict = await limiteur.verifier(`paiement-lu:${identite.userId}`, REGLES.lecture);
     if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
     return reply.code(200).send(await paiements.lire(db, deps, identite.userId, id));
+  });
+
+  // Lot MVP 6 — ce que JP doit à la boutique, et ses mouvements. Lecture seule :
+  // un versement ne s'inscrit que par la commande d'exploitation (`scripts/argent.ts`).
+  app.get(contrat.PATHS.argent, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await catalogue.boutique.exiger(db, identite.userId);
+    return reply
+      .code(200)
+      .header('Cache-Control', 'no-store')
+      .send(await reversements.situation(db, shopId));
   });
 
   app.post(contrat.PATHS.notificationPapi, PUBLIQUE, async (req, reply) => {

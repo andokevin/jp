@@ -44,6 +44,8 @@ export function EcranMesArticles(props: {
     readonly surPresentation: () => void;
     /** F5.9 — le délai d'expédition annoncé. */
     readonly surDelai: () => void;
+    /** Lot MVP 6 — ce que JP doit à la boutique. */
+    readonly surArgent: () => void;
   };
 }) {
   const { l, liste } = props;
@@ -65,6 +67,7 @@ export function EcranMesArticles(props: {
             { libelle: l.partagerLien, surAppui: props.vitrine.surPartager },
             { libelle: l.presentation, surAppui: props.vitrine.surPresentation },
             { libelle: l.delai, surAppui: props.vitrine.surDelai },
+            { libelle: l.argent, surAppui: props.vitrine.surArgent },
           ].map((b) => (
             <Pressable
               key={b.libelle}

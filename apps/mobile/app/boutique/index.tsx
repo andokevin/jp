@@ -102,6 +102,7 @@ function Liste({
                 void Share.share({ message: `${boutique.name} — ${lienVitrine(boutique.slug)}` }),
               surPresentation: () => router.push('/boutique/presentation'),
               surDelai: () => router.push('/boutique/delai'),
+              surArgent: () => router.push('/boutique/argent'),
             },
           }
         : {})}
