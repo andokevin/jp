@@ -5,4 +5,9 @@
  * module pour les autres modules.
  */
 
-export const service = {} as const;
+import { boutique } from './boutique.js';
+
+export const service = {
+  /** F3.5 — la boutique de la session, ou 403 `BOUTIQUE_ABSENTE` (tarifs de livraison). */
+  boutique: { exiger: boutique.exiger },
+} as const;

@@ -29,6 +29,8 @@ export function EcranMesArticles(props: {
   readonly surExpress: () => void;
   /** F1.6 — l'écran « Stock ». */
   readonly surStock: () => void;
+  /** F3.5 — l'entrée « Frais de livraison » (libellé du domaine livraison). */
+  readonly frais?: { readonly libelle: string; readonly surAppui: () => void };
   readonly surOuvrir: (id: string) => void;
   readonly surRetour: () => void;
   /** F1.19 (RC-4) — « Mes ventes ». */
@@ -85,6 +87,15 @@ export function EcranMesArticles(props: {
       <Pressable onPress={props.surStock} accessibilityRole="link" style={styles.secondaire}>
         <Text style={styles.secondaireTexte}>{l.stock} ›</Text>
       </Pressable>
+      {props.frais ? (
+        <Pressable
+          onPress={props.frais.surAppui}
+          accessibilityRole="link"
+          style={styles.secondaire}
+        >
+          <Text style={styles.secondaireTexte}>{props.frais.libelle} ›</Text>
+        </Pressable>
+      ) : null}
       {liste.etat === 'chargement' ? <Text style={styles.gris}>{l.chargement}</Text> : null}
       {liste.etat === 'erreur' ? (
         <View>

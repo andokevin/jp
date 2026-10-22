@@ -13,7 +13,12 @@ export { EcranTelephone } from './ecrans/EcranTelephone.js';
 export { useVerificationTelephone } from './hooks/useVerificationTelephone.js';
 
 // F3.3 — le carnet d'adresses.
-export { ClientAdresses } from './api.js';
+export { ClientLivraison } from './api.js';
 export { EcranCarnet } from './ecrans/EcranCarnet.js';
 export { useCarnet } from './hooks/useCarnet.js';
 export { LIBELLES_ADRESSES } from './libelles.js';
+
+// F3.5 — les frais de livraison par zone.
+export { EcranTarifs } from './ecrans/EcranTarifs.js';
+export { useTarifs } from './hooks/useTarifs.js';
+export { LIBELLES_FRAIS } from './libelles-frais.js';

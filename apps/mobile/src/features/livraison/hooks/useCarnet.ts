@@ -10,7 +10,7 @@ import { Offline } from '@jp/identite';
 
 import { useEconomie } from '../../../noyau/EconomieContexte.js';
 import { useEnvoiUnique } from '../../../noyau/useEnvoiUnique.js';
-import { ClientAdresses } from '../api.js';
+import { ClientLivraison } from '../api.js';
 
 export type EtatCarnet =
   | { readonly etat: 'chargement' }
@@ -27,7 +27,7 @@ export interface OptionsCarnet {
 export function useCarnet(o: OptionsCarnet) {
   const dataSaver = useEconomie().actif;
   const client = useMemo(
-    () => new ClientAdresses({ base: o.base, language: o.language, token: o.token, dataSaver }),
+    () => new ClientLivraison({ base: o.base, language: o.language, token: o.token, dataSaver }),
     [o.base, o.language, o.token, dataSaver],
   );
   const [etat, setEtat] = useState<EtatCarnet>({ etat: 'chargement' });

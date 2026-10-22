@@ -24,6 +24,7 @@ import pg from 'pg';
 import { PARAMETERS, validate } from '../packages/contracts/src/exploitation.js';
 import { UNIVERSES } from '../packages/contracts/src/universes.js';
 import { CATEGORIES } from '../packages/contracts/src/category.js';
+import { normaliserQuartier, ZONES_LIVRAISON } from '../packages/contracts/src/shipping.js';
 
 try {
   process.loadEnvFile();
@@ -109,6 +110,36 @@ try {
     );
   }
   console.log(`✓ catégories : ${CATEGORIES.length} à jour`);
+
+  // ── F3.5 (D1) — les zones de livraison de référence ─────────────────────
+  // Comme les catégories : une correction du contrat DOIT arriver en base.
+  // Les quartiers sont écrits normalisés — c'est la forme que la recherche
+  // compare (D2).
+  // Revue — le repli peut changer de zone : l'ancien est d'abord levé, sinon
+  // l'index unique partiel refuserait le nouveau.
+  const repli = ZONES_LIVRAISON.find((z) => z.fallback)!.id;
+  await client.query(
+    `UPDATE delivery_zone SET is_fallback = false WHERE is_fallback AND id <> $1`,
+    [repli],
+  );
+  for (const z of ZONES_LIVRAISON) {
+    await client.query(
+      `INSERT INTO delivery_zone (id, name, neighborhoods, transit_days, position, is_fallback)
+       VALUES ($1, $2, $3::jsonb, $4, $5, $6)
+       ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name,
+         neighborhoods = EXCLUDED.neighborhoods, transit_days = EXCLUDED.transit_days,
+         position = EXCLUDED.position, is_fallback = EXCLUDED.is_fallback`,
+      [
+        z.id,
+        z.fr,
+        JSON.stringify(z.quartiers.map(normaliserQuartier)),
+        z.transitDays,
+        z.position,
+        z.fallback,
+      ],
+    );
+  }
+  console.log(`✓ zones de livraison : ${ZONES_LIVRAISON.length} à jour`);
 } finally {
   await client.end();
 }

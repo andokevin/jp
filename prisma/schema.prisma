@@ -2257,8 +2257,15 @@ model DeliveryZone {
   id String @id @default(uuid(7)) @db.Uuid
 
   name          String
+  /// F3.5 (D2) — tableau des quartiers normalisés (`normaliserQuartier`),
+  /// `CHECK` de forme. Semé depuis `@jp/contracts/shipping` ; `jp_app` lit
+  /// seulement.
   neighborhoods Json
-  transitDays   Int    @default(1) @map("transit_days")
+  transitDays   Int     @default(1) @map("transit_days")
+  /// F3.5 — l'ordre d'affichage.
+  position      Int     @default(0)
+  /// F3.5 (RZ-1) — la zone de repli, unique (index partiel).
+  estRepli      Boolean @default(false) @map("is_fallback")
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
@@ -2276,6 +2283,7 @@ model DeliveryRate {
   zone   DeliveryZone @relation(fields: [zoneId], references: [id], onDelete: Restrict)
   zoneId String       @map("zone_id") @db.Uuid
 
+  /// F3.5 (RZ-3) — ariary entiers, 0 à 500 000 (`CHECK`) ; 0 = offerte.
   amount Int
 
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
