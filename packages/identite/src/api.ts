@@ -20,7 +20,7 @@
  * `fetch` et le générateur de clés sont injectables — c'est ce qui rend les
  * tests déterministes sans simulacre de module.
  */
-import { auth, HEADERS, type ApiError } from '@jp/contracts';
+import { auth, HEADERS, legal, type ApiError } from '@jp/contracts';
 import { DEFAULT_LANGUAGE, type Language } from '@jp/i18n';
 
 /** Levée quand la requête n'est jamais partie. À ne pas confondre avec une erreur du serveur. */
@@ -124,6 +124,8 @@ export class IdentityClient {
       email: params.email,
       code: params.code,
       language: this.language,
+      // F13.7 (RC-1) — les conditions présentées sous « Recevoir le code ».
+      termsVersion: legal.LEGAL_VERSION,
     };
     if (params.firstName !== undefined) body['firstName'] = params.firstName;
     if (params.guestToken !== undefined) body['guestToken'] = params.guestToken;

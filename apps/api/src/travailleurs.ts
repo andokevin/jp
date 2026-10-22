@@ -19,6 +19,7 @@ import { fermerFiles, file, travailleur } from './jobs/index.js';
 import { PERIODE_RECONCILIATION_MS, TACHES, traiterVerification } from './jobs/verification.js';
 import { MOTIF_ALERTES, TACHE_ALERTES, traiterAlertesStock } from './jobs/alertes-stock.js';
 import { MOTIF_DELAIS, TACHE_DELAIS, traiterDelaisExpedition } from './jobs/delais-expedition.js';
+import { MOTIF_PURGE, TACHE_PURGE, traiterPurgeRetention } from './jobs/purge-retention.js';
 import {
   PERIODE_RATTRAPAGE_MS,
   TACHE_RATTRAPAGE,
@@ -77,6 +78,14 @@ await file('delais-expedition').upsertJobScheduler(
   TACHE_DELAIS,
   { pattern: MOTIF_DELAIS },
   { name: TACHE_DELAIS, data: {} },
+);
+
+// F13.7 (RC-4) — toujours actif : les durées annoncées s'appliquent sans condition.
+travailleurs.push(travailleur('purge-retention', traiterPurgeRetention(base), { concurrence: 1 }));
+await file('purge-retention').upsertJobScheduler(
+  TACHE_PURGE,
+  { pattern: MOTIF_PURGE },
+  { name: TACHE_PURGE, data: {} },
 );
 
 // F4.10 (RB10) — le filet des paiements : seulement si Papi est configuré.
