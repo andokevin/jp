@@ -57,6 +57,7 @@ export const SELECT_COMMANDE = {
   addressId: true,
   createdAt: true,
   cancelledAt: true,
+  origin: true,
   cancelledBy: true,
   cancelReason: true,
   announcedDeliveryBy: true,
@@ -143,6 +144,7 @@ export function vue(stockage: Stockage, o: LigneCommande): contrat.Order {
     id: o.id,
     number: o.numero,
     status: o.status,
+    origin: o.origin,
     shop: resumeBoutique(premiere.shop),
     lines: o.lignes.map((l) => {
       const photo = l.variant.article.photos[0];
@@ -253,6 +255,11 @@ export async function creer(
     });
     const univers = new Map(articles.map((a) => [a.id, a.universeKey]));
     const premiere = groupe.lines[0]!;
+    // F3.14 — le direct de la réservation suit la commande (F11.7 en mesure le temps).
+    const reservee = await tx.reservation.findUnique({
+      where: { id: premiere.reservation.id },
+      select: { directId: true },
+    });
 
     const cree = await tx.salesOrder.create({
       data: {
@@ -261,6 +268,7 @@ export async function creer(
         status: 'awaiting_payment',
         // D5 — l'origine et l'univers de la plus ancienne ligne.
         origin: premiere.reservation.origin,
+        directId: reservee?.directId ?? null,
         universeKey: univers.get(premiere.articleId) ?? 'mode',
         deliveryMode: 'home',
         addressId: saisie.addressId,

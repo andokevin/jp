@@ -28,6 +28,7 @@ function commande(lines: order.OrderLine[]): order.Order {
     id: id(),
     number: '1042',
     status: 'awaiting_payment',
+    origin: 'catalogue',
     shop: { id: id(), nom: 'Miora', slug: 'miora', logoUrl: null, verifiee: true },
     lines,
     subtotalAriary: 50_000,
