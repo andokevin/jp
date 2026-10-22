@@ -21,7 +21,7 @@ import {
   dureeJetonAcces,
   configPaiement,
   configVerification,
-  configMedias,
+  configStockage,
   urlWeb,
 } from './plateforme/config.js';
 import { enregistrerRoutes } from './modules/identite/routes.js';
@@ -33,7 +33,7 @@ import { clientPapi } from './modules/paiement/papi.js';
 import { enregistrerRoutesPaiement } from './modules/paiement/routes.js';
 import { enregistrerRoutesNotification } from './modules/notification/routes.js';
 import { enregistrerRoutesLitige } from './modules/litige/routes.js';
-import { enregistrerMedias, stockageDisque } from './plateforme/stockage.js';
+import { enregistrerMedias, stockageDisque, stockageObjet } from './plateforme/stockage.js';
 import { dependancesVerification, type OptionsVerification } from './modules/identite/index.js';
 import { empilerDecision } from './jobs/verification.js';
 import { Redis } from 'ioredis';
@@ -146,9 +146,10 @@ const CONFIANCE_PROXY =
       ? Number(confiance)
       : confiance === 'true';
 
-// F1.1 (D4) — les photos d'article, sur le disque en développement.
-const MEDIAS = configMedias(process.env);
-const STOCKAGE = stockageDisque(MEDIAS);
+// F1.1 (D4), lot MVP 7 — les photos : le disque en développement, un stockage
+// objet compatible S3 (Cloudflare R2) en production.
+const MEDIAS = configStockage(process.env);
+const STOCKAGE = MEDIAS.mode === 'objet' ? stockageObjet(MEDIAS) : stockageDisque(MEDIAS);
 
 // F4.1 — le paiement par Papi. Sans PAPI_CLE, l'API démarre et les routes de
 // paiement répondent 503 ; posée sans adresse de notification publique, elle
@@ -181,7 +182,8 @@ const app = await creerServeur({
     enregistrerRoutesNotification(fastify, prisma, limiteur);
     enregistrerRoutesLitige(fastify, prisma, STOCKAGE, limiteur);
     // D4 — le dossier des photos, servi tant qu'aucun stockage objet n'existe.
-    enregistrerMedias(fastify, MEDIAS.dossier);
+    // Le stockage objet sert ses fichiers lui-même : `/medias/*` n'existe qu'en disque.
+    if (MEDIAS.mode === 'disque') enregistrerMedias(fastify, MEDIAS.dossier);
   },
 });
 
