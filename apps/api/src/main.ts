@@ -22,6 +22,7 @@ import {
   configPaiement,
   configVerification,
   configStockage,
+  configCourriel,
   urlWeb,
 } from './plateforme/config.js';
 import { enregistrerRoutes } from './modules/identite/routes.js';
@@ -32,6 +33,7 @@ import { enregistrerRoutesCommande } from './modules/commande/routes.js';
 import { clientPapi } from './modules/paiement/papi.js';
 import { enregistrerRoutesPaiement } from './modules/paiement/routes.js';
 import { enregistrerRoutesNotification } from './modules/notification/routes.js';
+import { brancherCourriel, brevo } from './modules/notification/index.js';
 import { enregistrerRoutesLitige } from './modules/litige/routes.js';
 import { enregistrerMedias, stockageDisque, stockageObjet } from './plateforme/stockage.js';
 import { dependancesVerification, type OptionsVerification } from './modules/identite/index.js';
@@ -112,6 +114,15 @@ const verification: OptionsVerification | undefined = cfgVerification
 // F0.15 — lue ici pour son effet : sans JP_URL_WEB en production, le service
 // refuse de démarrer plutôt que d'envoyer des liens de contestation morts.
 urlWeb(process.env);
+
+// Lot MVP 1 — les courriels par Brevo. Sans clé : rien ne part (développement
+// seulement — en production, `configCourriel` refuse de démarrer).
+const cfgCourriel = configCourriel(process.env);
+if (cfgCourriel) brancherCourriel(brevo(cfgCourriel));
+else
+  console.warn(
+    'BREVO_CLE absent : les codes ne partent pas par courriel (OTP_EN_CLAIR pour les lire).',
+  );
 
 // F0.16 — aucun fournisseur SMS n'est encore branché : en production, le dire
 // fort. L'écran annoncerait « code envoyé » et rien ne partirait.

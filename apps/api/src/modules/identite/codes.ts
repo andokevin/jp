@@ -13,6 +13,8 @@
 import { createHash, randomInt } from 'node:crypto';
 
 import type { PrismaClient } from '../../genere/prisma/client.js';
+import { contexte } from '../../plateforme/contexte.js';
+import { courrielCode, envoyerSansAttendre } from '../notification/index.js';
 import { ERREURS } from './erreurs.js';
 import { parametresOtp } from './parametres-otp.js';
 
@@ -51,8 +53,12 @@ export async function emettreCode(
     },
   });
   if (livrer) await livrer(code, ttlS);
-  // ⚠️ DÉVELOPPEMENT UNIQUEMENT — même garde que `demanderCode` (F0.1) :
-  // aucun courriel ne part encore.
+  // Lot MVP 1 — un destinataire qui est une adresse reçoit le code par
+  // courriel (récupération F0.3, changement d'adresse F0.15), sans attendre.
+  else if (destinataire.includes('@')) {
+    void envoyerSansAttendre(courrielCode(destinataire, code, ttlS, contexte()?.language ?? 'mg'));
+  }
+  // ⚠️ DÉVELOPPEMENT UNIQUEMENT — même garde que `demanderCode` (F0.1).
   if (process.env['OTP_EN_CLAIR'] === '1') {
     console.warn(`⚠️  [DEV] code pour ${destinataire} (${cle}) : ${code}`);
   }

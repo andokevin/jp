@@ -23,6 +23,7 @@ import { recuperation } from './recuperation.js';
 import { adresseReservee } from './changementEmail.js';
 import { journaliser, ACTIONS } from '../../plateforme/audit.js';
 import { contexte } from '../../plateforme/contexte.js';
+import { courrielCode, envoyerSansAttendre } from '../notification/index.js';
 import { EVENEMENTS, mesurer } from '../../observabilite/index.js';
 import { EMIS } from './events.js';
 import { auth, legal } from '@jp/contracts';
@@ -109,7 +110,10 @@ export const service = {
 
     if (!sansObjet) {
       mesurer(EVENEMENTS.codeOtpEnvoye, { purpose });
-      // ⚠️ DÉVELOPPEMENT UNIQUEMENT — rien n'envoie encore le code (F0.1).
+      // Lot MVP 1 — le code part par courriel, SANS ATTENDRE : la réponse
+      // doit durer autant que pour une adresse sans compte (F0.14 RD-4).
+      void envoyerSansAttendre(courrielCode(email, code, reglages.ttlS, ctx?.language ?? 'mg'));
+      // ⚠️ DÉVELOPPEMENT UNIQUEMENT — le code en clair dans le journal.
       //
       // Opt-in EXPLICITE : sans OTP_EN_CLAIR=1, rien ne s'affiche. Une garde
       // `NODE_ENV !== 'production'` s'ouvrirait toute seule le jour où la

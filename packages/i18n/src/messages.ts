@@ -156,6 +156,9 @@ const EN = {
   'notification.order_confirmed.body': 'The buyer received order #{number}.',
   'notification.handover_message.title': 'New message',
   'notification.handover_message.body': 'About the handover of order #{number}.',
+  'email.code.subject': '{code} is your JP code',
+  'email.code.body':
+    'Your code: {code}\nIt is valid for {minutes} minutes. If you did not ask for it, ignore this message.',
   'notification.handover_proposed.title': 'Handover proposed',
   'notification.handover_proposed.body': 'A place and time for #{number}: reply.',
   'notification.handover_agreed.title': 'Handover agreed',
@@ -315,6 +318,9 @@ const FR: Messages = {
   'notification.order_confirmed.body': 'L’acheteuse a reçu la commande #{number}.',
   'notification.handover_message.title': 'Nouveau message',
   'notification.handover_message.body': 'Sur la remise de la #{number}.',
+  'email.code.subject': '{code} est votre code JP',
+  'email.code.body':
+    'Votre code : {code}\nIl est valable {minutes} minutes. Si vous ne l’avez pas demandé, ignorez ce message.',
   'notification.handover_proposed.title': 'Remise proposée',
   'notification.handover_proposed.body': 'Un lieu et un moment pour la #{number}.',
   'notification.handover_agreed.title': 'Remise convenue',
@@ -478,6 +484,9 @@ const MG: Messages = {
   'notification.order_confirmed.body': 'Voarain’ny mpividy ny #{number}.',
   'notification.handover_message.title': 'Hafatra vaovao',
   'notification.handover_message.body': 'Momba ny fanaterana ny #{number}.',
+  'email.code.subject': '{code} no kaody JP anao',
+  'email.code.body':
+    'Ny kaodinao : {code}\nManan-kery mandritra ny {minutes} minitra izy. Raha tsy nangataka ianao dia aza raharahiana ity hafatra ity.',
   'notification.handover_proposed.title': 'Toerana natolotra',
   'notification.handover_proposed.body': 'Toerana sy fotoana ho an’ny #{number}.',
   'notification.handover_agreed.title': 'Nifanarahana',

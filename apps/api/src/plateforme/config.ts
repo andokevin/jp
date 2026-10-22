@@ -401,3 +401,49 @@ export function configStockage(env: Record<string, string | undefined>): ConfigS
     urlPublique: lire(CLES_STOCKAGE.urlPublique),
   };
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Lot MVP 1 — les courriels (Brevo)
+// ═══════════════════════════════════════════════════════════════════════════
+
+export const CLES_COURRIEL = {
+  cle: 'BREVO_CLE',
+  expediteur: 'BREVO_EXPEDITEUR',
+  nomExpediteur: 'BREVO_NOM_EXPEDITEUR',
+} as const;
+
+export interface ConfigCourriel {
+  readonly cle: string;
+  readonly expediteur: string;
+  readonly nomExpediteur: string;
+}
+
+/**
+ * La clé d'API Brevo et l'adresse d'envoi (vérifiée chez Brevo). Absentes :
+ * `null`, et les codes ne partent pas — seulement en développement. **En
+ * production, l'API refuse de démarrer** : sans courriel, personne ne peut
+ * se connecter, et l'écran annoncerait « code envoyé » pour rien.
+ */
+export function configCourriel(env: Record<string, string | undefined>): ConfigCourriel | null {
+  const cle = env[CLES_COURRIEL.cle]?.trim() ?? '';
+  const expediteur = env[CLES_COURRIEL.expediteur]?.trim() ?? '';
+  if (!cle && !expediteur) {
+    if (env['NODE_ENV'] === 'production') {
+      throw new Error(`${CLES_COURRIEL.cle} est obligatoire en production (codes de connexion).`);
+    }
+    return null;
+  }
+  if (!cle || !expediteur) {
+    throw new Error(
+      `${CLES_COURRIEL.cle} et ${CLES_COURRIEL.expediteur} vont ensemble : l'un sans l'autre n'envoie rien.`,
+    );
+  }
+  if (!expediteur.includes('@')) {
+    throw new Error(`${CLES_COURRIEL.expediteur} doit être une adresse électronique.`);
+  }
+  return {
+    cle,
+    expediteur,
+    nomExpediteur: env[CLES_COURRIEL.nomExpediteur]?.trim() || 'JP',
+  };
+}
