@@ -10,6 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { article as contrat } from '@jp/contracts';
 import type { PrismaClient } from '../../genere/prisma/client.js';
 import { ERREURS } from './erreurs.js';
+import { estUuid } from './uuid.js';
 
 /** D1 — écrite dans le contrat : l'écran d'ouverture montre le même lien. */
 export const slugDe = contrat.slugDe;
@@ -44,7 +45,8 @@ async function champEnConflit(
   return deja ? 'user' : 'slug';
 }
 
-const VUE = { id: true, name: true, slug: true } as const;
+/** F1.11 (D3) — la description rejoint la vue de la propriétaire. */
+const VUE = { id: true, name: true, slug: true, description: true } as const;
 
 export const boutique = {
   /**
@@ -66,7 +68,10 @@ export const boutique = {
     if (achat) {
       throw ERREURS.COMPTE_ACHETEUR();
     }
-    const racine = slugDe(nom) || 'boutique';
+    // F1.11 (RV-3) — un slug en forme d'uuid serait lu comme un identifiant
+    // (la base le refuse, `shop_slug_pas_uuid`) : préfixé.
+    const brut = slugDe(nom) || 'boutique';
+    const racine = estUuid(brut) ? `b-${brut}` : brut;
     for (let essai = 0; essai < 4; essai += 1) {
       const slug = essai === 0 ? racine : `${racine}-${suffixe()}`;
       try {

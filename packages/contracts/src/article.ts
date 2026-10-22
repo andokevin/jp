@@ -37,6 +37,9 @@ const UNIVERSE_KEYS = UNIVERSES.map((u) => u.key) as unknown as readonly [
   ...UniverseKey[],
 ];
 
+/** La clé d'un univers, pour les schémas qui la portent (F1.11 : la fiche publique). */
+export const universeKey = z.enum(UNIVERSE_KEYS);
+
 const texte = (max: number) => z.string().trim().min(1).max(max);
 /** Marque, matière : facultatifs, courts. */
 export const texteCourt = texte(SHORT_TEXT_MAX);
@@ -70,6 +73,8 @@ export const ShopOwnSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   slug: z.string().min(1),
+  /** F1.11 (D3) — « À propos ». Défaut `null` : un serveur plus ancien ne l'envoie pas. */
+  description: z.string().nullable().default(null),
 });
 export type ShopOwn = z.infer<typeof ShopOwnSchema>;
 

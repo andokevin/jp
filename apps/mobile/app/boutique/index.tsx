@@ -3,7 +3,8 @@
  * La liste est relue à chaque retour sur l'écran.
  */
 import { useCallback, useRef } from 'react';
-import { View } from 'react-native';
+import { Share, View } from 'react-native';
+import type { article } from '@jp/contracts';
 import { router, useFocusEffect } from 'expo-router';
 
 import {
@@ -14,6 +15,7 @@ import {
   useMesArticles,
 } from '../../src/features/catalogue/index.js';
 import { PALETTE } from '../../src/composants/theme.js';
+import { lienVitrine } from '../../src/features/vitrine/index.js';
 
 export default function Boutique() {
   const { client, l } = useCatalogue();
@@ -32,11 +34,20 @@ export default function Boutique() {
     );
   }
   return (
-    <Liste titre={boutique.etat.etat === 'pret' ? boutique.etat.donnee!.name : l.mesArticles} />
+    <Liste
+      titre={boutique.etat.etat === 'pret' ? boutique.etat.donnee!.name : l.mesArticles}
+      boutique={boutique.etat.etat === 'pret' ? boutique.etat.donnee : null}
+    />
   );
 }
 
-function Liste({ titre }: { readonly titre: string }) {
+function Liste({
+  titre,
+  boutique,
+}: {
+  readonly titre: string;
+  readonly boutique: article.ShopOwn | null;
+}) {
   const { client, l } = useCatalogue();
   const liste = useMesArticles(client);
   const premier = useRef(true);
@@ -61,6 +72,17 @@ function Liste({ titre }: { readonly titre: string }) {
       surStock={() => router.push('/boutique/stock')}
       surOuvrir={(id) => router.push({ pathname: '/boutique/[id]', params: { id } })}
       surRetour={() => router.back()}
+      // F1.11 (RV-9) — la vitrine à un appui ; le lien lisible (slug).
+      {...(boutique
+        ? {
+            vitrine: {
+              surVoir: () => router.push({ pathname: '/b/[ref]', params: { ref: boutique.slug } }),
+              surPartager: () =>
+                void Share.share({ message: `${boutique.name} — ${lienVitrine(boutique.slug)}` }),
+              surPresentation: () => router.push('/boutique/presentation'),
+            },
+          }
+        : {})}
     />
   );
 }

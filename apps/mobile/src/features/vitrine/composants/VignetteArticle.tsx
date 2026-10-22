@@ -1,0 +1,69 @@
+/**
+ * F1.11 — une vignette de la grille (design §1) : image carrée `list`
+ * (`thumb` en économie de données), nom sur deux lignes, prix. Épuisé :
+ * atténuée, pastille « Épuisé » — elle reste dans la grille (R-A3).
+ */
+import { memo } from 'react';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import type { storefront } from '@jp/contracts';
+
+import { PALETTE, RAYONS } from '../../../composants/theme.js';
+import type { LibellesVitrine } from '../libelles.js';
+import { nombre } from '../vue.js';
+
+export const VignetteArticle = memo(function VignetteArticle(props: {
+  readonly l: LibellesVitrine;
+  readonly t: storefront.StorefrontTile;
+  readonly economie: boolean;
+  readonly surOuvrir: (id: string) => void;
+}) {
+  const { l, t } = props;
+  const prix = `${nombre(t.priceAriary)} Ar`;
+  return (
+    <Pressable
+      onPress={() => props.surOuvrir(t.id)}
+      accessibilityRole="button"
+      accessibilityLabel={[t.name, prix, t.soldOut ? l.epuise : null].filter(Boolean).join(', ')}
+      style={styles.vignette}
+    >
+      <View>
+        {t.cover ? (
+          <Image
+            source={{ uri: props.economie ? t.cover.thumb : t.cover.list }}
+            style={[styles.image, t.soldOut && styles.attenuee]}
+          />
+        ) : (
+          <View style={[styles.image, styles.sansImage]} />
+        )}
+        {t.soldOut ? (
+          <View style={styles.pastille}>
+            <Text style={styles.pastilleTexte}>{l.epuise}</Text>
+          </View>
+        ) : null}
+      </View>
+      <Text style={styles.nom} numberOfLines={2}>
+        {t.name}
+      </Text>
+      <Text style={styles.prix}>{prix}</Text>
+    </Pressable>
+  );
+});
+
+const styles = StyleSheet.create({
+  vignette: { flex: 1, gap: 4, padding: 6, minHeight: 48 },
+  image: { width: '100%', aspectRatio: 1, borderRadius: RAYONS.carte },
+  attenuee: { opacity: 0.6 },
+  sansImage: { backgroundColor: PALETTE.fondBandeau },
+  pastille: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: RAYONS.pilule,
+    backgroundColor: PALETTE.danger,
+  },
+  pastilleTexte: { fontSize: 12, fontWeight: '700', color: PALETTE.texteInverse },
+  nom: { fontSize: 15, color: PALETTE.texte },
+  prix: { fontSize: 15, fontWeight: '700', color: PALETTE.texte },
+});
