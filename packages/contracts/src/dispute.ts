@@ -82,7 +82,35 @@ export const DisputeSchema = z.object({
 });
 export type Dispute = z.infer<typeof DisputeSchema>;
 
+// ── F6.1 — les avis vérifiés ─────────────────────────────────────────────────
+
+/** RV-2 — comment taille l'article, du point de vue de qui l'a porté. */
+export const SIZE_FITS = ['runs_small', 'true_to_size', 'runs_large'] as const;
+export type SizeFit = (typeof SIZE_FITS)[number];
+
+export const REVIEW_TEXT_MAX = 1000;
+
+/** `POST /commandes/:id/avis` — la note seule suffit. */
+export const ReviewCreateSchema = z.object({
+  note: z.number().int().min(1).max(5),
+  sizeFit: z.enum(SIZE_FITS).nullable().default(null),
+  text: z.string().trim().max(REVIEW_TEXT_MAX).nullable().default(null),
+});
+export type ReviewCreate = z.infer<typeof ReviewCreateSchema>;
+
+/** L'avis laissé sur une commande, vu par son autrice. */
+export const MyReviewSchema = z.object({
+  id: z.uuid(),
+  orderId: z.uuid(),
+  note: z.number().int().min(1).max(5),
+  sizeFit: z.enum(SIZE_FITS).nullable(),
+  text: z.string().nullable(),
+  createdAt: z.iso.datetime({ offset: true }),
+});
+export type MyReview = z.infer<typeof MyReviewSchema>;
+
 export const PATHS = {
+  avis: (orderId: string) => `/commandes/${encodeURIComponent(orderId)}/avis`,
   photos: '/signalements/photos',
   ouvrir: (orderId: string) => `/commandes/${encodeURIComponent(orderId)}/signalement`,
   messages: (id: string) => `/signalements/${encodeURIComponent(id)}/messages`,

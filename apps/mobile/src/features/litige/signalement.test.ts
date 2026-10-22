@@ -112,3 +112,51 @@ describe('F6.3 — le signalement (écran)', () => {
     ]);
   });
 });
+
+describe('F6.1 — l’avis (écran)', () => {
+  it('les étoiles, le lien : « Donner mon avis » une fois reçue, l’avis donné ensuite', async () => {
+    const { etoiles, lienAvis, saisieAvis } = await import('./vue.js');
+    expect(etoiles(4)).toBe('★★★★☆');
+    expect(lienAvis({ status: 'delivered', review: null }, fr)).toBeNull();
+    expect(lienAvis({ status: 'confirmed', review: null }, fr)).toEqual({
+      libelle: 'Donner mon avis',
+      actif: true,
+    });
+    expect(lienAvis({ status: 'confirmed', review: { note: 3 } }, fr)).toEqual({
+      libelle: 'Votre avis : ★★★☆☆',
+      actif: false,
+    });
+    expect(saisieAvis(null, null, '')).toBeNull();
+    expect(saisieAvis(5, 'true_to_size', '  Parfait  ')).toEqual({
+      note: 5,
+      sizeFit: 'true_to_size',
+      text: 'Parfait',
+    });
+    expect(saisieAvis(4, null, '   ')).toEqual({ note: 4, sizeFit: null, text: null });
+  });
+
+  it('le client : POST /commandes/:id/avis avec la clé', async () => {
+    const appels: [string, string, string | null][] = [];
+    const c = new ClientLitige({
+      base: 'https://api.test',
+      token: () => 'jeton',
+      fetch: (async (url: string, init: RequestInit) => {
+        const h = init.headers as Record<string, string>;
+        appels.push([init.method ?? 'GET', url, h['Idempotency-Key'] ?? null]);
+        return new Response(
+          JSON.stringify({
+            id: ID,
+            orderId: ID,
+            note: 5,
+            sizeFit: null,
+            text: null,
+            createdAt: '2026-10-21T10:00:00.000Z',
+          }),
+          { status: 201 },
+        );
+      }) as unknown as typeof fetch,
+    });
+    expect((await c.noter(ID, { note: 5, sizeFit: null, text: null }, 'k')).note).toBe(5);
+    expect(appels).toEqual([['POST', `https://api.test/commandes/${ID}/avis`, 'k']]);
+  });
+});

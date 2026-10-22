@@ -51,3 +51,38 @@ export function erreurLitige(e: unknown, l: LibellesLitige): string {
   const code = e instanceof ApiRequestFailed ? e.body?.code : undefined;
   return code && code in l.erreurs ? l.erreurs[code as keyof LibellesLitige['erreurs']] : l.erreur;
 }
+
+// ── F6.1 — les avis ──────────────────────────────────────────────────────────
+
+/** « ★★★★☆ » */
+export const etoiles = (note: number): string =>
+  '★'.repeat(Math.max(0, Math.min(5, note))) + '☆'.repeat(5 - Math.max(0, Math.min(5, note)));
+
+/** Le lien de la commande (acheteuse) : « Donner mon avis », l'avis donné, ou rien. */
+export function lienAvis(
+  c: Pick<order.Order, 'status' | 'review'>,
+  l: LibellesLitige,
+): { readonly libelle: string; readonly actif: boolean } | null {
+  if (c.review)
+    return { libelle: l.avisDonne.replace('{etoiles}', etoiles(c.review.note)), actif: false };
+  return c.status === 'confirmed' ? { libelle: l.avisEntree, actif: true } : null;
+}
+
+/** La saisie de l'avis, ou `null` sans note. */
+export function saisieAvis(
+  note: number | null,
+  taille: dispute.SizeFit | null,
+  texte: string,
+): dispute.ReviewCreate | null {
+  if (note === null || note < 1 || note > 5) return null;
+  const t = texte.trim();
+  return { note, sizeFit: taille, text: t ? t.slice(0, dispute.REVIEW_TEXT_MAX) : null };
+}
+
+export function erreurAvis(e: unknown, l: LibellesLitige): string {
+  if (e instanceof Offline) return l.horsLigne;
+  const code = e instanceof ApiRequestFailed ? e.body?.code : undefined;
+  return code && code in l.erreursAvis
+    ? l.erreursAvis[code as keyof LibellesLitige['erreursAvis']]
+    : l.erreur;
+}

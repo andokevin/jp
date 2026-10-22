@@ -14,6 +14,7 @@ import { Limiteur, REGLES } from '../../plateforme/debit.js';
 import { champsFautifs, erreurs, ErreurMetier } from '../../plateforme/erreurs.js';
 import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
 import type { Stockage } from '../../plateforme/stockage.js';
+import * as avis from './avis.js';
 import * as signalements from './signalements.js';
 
 /** Les routes du domaine. Remplies au fil des fonctionnalités. */
@@ -39,6 +40,8 @@ export const routes = [
     chemin: '/signalements/:id/resoudre',
     quoi: 'C’est réglé (F6.3)',
   },
+  { methode: 'POST', chemin: '/commandes/:id/avis', quoi: 'Laisser un avis (F6.1)' },
+  { methode: 'GET', chemin: '/commandes/:id/avis', quoi: 'Mon avis sur une commande (F6.1)' },
 ] as const;
 
 function lireCle(req: FastifyRequest): string {
@@ -158,6 +161,23 @@ export function enregistrerRoutesLitige(
       signalements.ecrire(db, stockage, u, id, s),
     ),
   );
+
+  // ── F6.1 — les avis vérifiés ────────────────────────────────────────────
+  app.post(
+    '/commandes/:id/avis',
+    ecriture(
+      contrat.PATHS.avis,
+      contrat.ReviewCreateSchema,
+      (u, id, s) => avis.creer(db, u, id, s),
+      201,
+    ),
+  );
+
+  app.get('/commandes/:id/avis', async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id } = req.params as { id: string };
+    return reply.code(200).send(await avis.lireMien(db, identite.userId, id));
+  });
 
   app.post(
     '/signalements/:id/resoudre',

@@ -60,6 +60,8 @@ export const SELECT_COMMANDE = {
   cancelledBy: true,
   cancelReason: true,
   announcedDeliveryBy: true,
+  // F6.1 — l'avis laissé sur la commande.
+  avis: { select: { note: true } },
   // F6.3 — le dernier signalement, pour les deux écrans de commande.
   signalements: {
     orderBy: { createdAt: 'desc' },
@@ -168,6 +170,7 @@ export function vue(stockage: Stockage, o: LigneCommande): contrat.Order {
     timeline: frise(o),
     shippingMethod: moyenDeclare(o.expedition?.declaredMethod ?? null),
     announcedDeliveryBy: o.announcedDeliveryBy?.toISOString().slice(0, 10) ?? null,
+    review: o.avis ? { note: o.avis.note } : null,
     dispute: o.signalements[0] ?? null,
   };
 }

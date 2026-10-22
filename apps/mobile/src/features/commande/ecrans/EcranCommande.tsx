@@ -95,6 +95,8 @@ export function EcranCommande(props: {
   readonly remise?: { readonly libelle: string; readonly surAppui: () => void } | null;
   /** F6.3 — « Il y a un problème », ou le suivi du signalement. */
   readonly signalement?: { readonly libelle: string; readonly surAppui: () => void } | null;
+  /** F6.1 — « Donner mon avis » (`surAppui`), ou l'avis donné (`null` : texte seul). */
+  readonly avis?: { readonly libelle: string; readonly surAppui: (() => void) | null } | null;
 }) {
   const { l } = props;
   const e = props.commande.etat;
@@ -125,6 +127,7 @@ export function EcranCommande(props: {
           bordereau={props.bordereau ?? null}
           remise={props.remise ?? null}
           signalement={props.signalement ?? null}
+          avis={props.avis ?? null}
           pourBoutique={props.pourBoutique ?? false}
           l={l}
           c={e.donnee}
@@ -147,10 +150,12 @@ function Detail({
   bordereau,
   remise,
   signalement,
+  avis,
 }: {
   readonly bordereau: { readonly libelle: string; readonly surAppui: () => void } | null;
   readonly remise: { readonly libelle: string; readonly surAppui: () => void } | null;
   readonly signalement: { readonly libelle: string; readonly surAppui: () => void } | null;
+  readonly avis: { readonly libelle: string; readonly surAppui: (() => void) | null } | null;
   readonly frise: readonly EtapeFrise[];
   readonly livraison: BlocLivraison | null;
   readonly pourBoutique: boolean;
@@ -199,6 +204,15 @@ function Detail({
         {texteAnnonce(c, l) ? <Text style={styles.petitGauche}>{texteAnnonce(c, l)}</Text> : null}
       </View>
       {frise.length > 0 ? <Frise l={l} etapes={frise} /> : null}
+      {avis ? (
+        avis.surAppui ? (
+          <Pressable onPress={avis.surAppui} accessibilityRole="link" style={styles.cible}>
+            <Text style={styles.lien}>{avis.libelle} ›</Text>
+          </Pressable>
+        ) : (
+          <Text style={styles.petitGauche}>{avis.libelle}</Text>
+        )
+      ) : null}
       {[remise, bordereau, signalement].map((lien) =>
         lien ? (
           <Pressable

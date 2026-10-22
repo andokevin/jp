@@ -901,3 +901,79 @@ describe('Lot MVP 4 — le signalement (F6.3, F6.4)', () => {
     expect(photo.urls.thumb).toContain(`litiges/${x.a.id}/${photo.id}`);
   });
 });
+
+// ── Lot MVP 5 — les avis vérifiés (docs/specs/F6.1-avis.md §6) ───────────────
+
+const noter = (entetes: Record<string, string>, id: string, corps: object) =>
+  app.inject({
+    method: 'POST',
+    url: dispute.PATHS.avis(id),
+    headers: { ...entetes, 'idempotency-key': crypto.randomUUID() },
+    payload: corps,
+  });
+
+/** Une commande reçue par l'acheteuse : elle peut noter. */
+async function recueParAcheteuse() {
+  const x = await payee();
+  await avancer(x.boutique, x.commande.id, { status: 'preparing' });
+  await avancer(x.boutique, x.commande.id, { status: 'shipped' });
+  await recue(x.a.entetes, x.commande.id);
+  return x;
+}
+
+describe('Lot MVP 5 — les avis vérifiés (F6.1)', () => {
+  it('RV-1 — pas reçue : impossible ; la boutique ou un tiers : 404', async () => {
+    const x = await payee();
+    const tot = await noter(x.a.entetes, x.commande.id, { note: 5 });
+    expect([tot.statusCode, tot.json().code]).toEqual([409, 'AVIS_IMPOSSIBLE']);
+    expect((await noter(x.boutique, x.commande.id, { note: 5 })).statusCode).toBe(404);
+    expect((await noter(x.a.entetes, x.commande.id, { note: 6 })).statusCode).toBe(400);
+  });
+
+  it('reçue : l’avis, la boutique prévenue, la vitrine et la commande le montrent ; une fois', async () => {
+    const x = await recueParAcheteuse();
+    const r = await noter(x.a.entetes, x.commande.id, {
+      note: 4,
+      sizeFit: 'runs_small',
+      text: '  Belle robe, taille petit.  ',
+    });
+    expect(r.statusCode).toBe(201);
+    expect(dispute.MyReviewSchema.parse(r.json())).toMatchObject({
+      note: 4,
+      sizeFit: 'runs_small',
+      text: 'Belle robe, taille petit.',
+    });
+    expect(
+      await base.prisma.notification.count({
+        where: { recipientId: x.vendeuse, type: 'avis.recu' },
+      }),
+    ).toBe(1);
+    const vitrine = storefront.StorefrontReviewPageSchema.parse(
+      (
+        await app.inject({
+          method: 'GET',
+          url: storefront.PATHS.reviews(x.commande.shop.id),
+        })
+      ).json(),
+    );
+    expect(vitrine.elements[0]).toMatchObject({ note: 4, sizeFit: 'runs_small' });
+    const c = order.OrderSchema.parse(
+      (
+        await app.inject({
+          method: 'GET',
+          url: order.PATHS.commande(x.commande.id),
+          headers: x.a.entetes,
+        })
+      ).json(),
+    );
+    expect(c.review).toEqual({ note: 4 });
+    const encore = await noter(x.a.entetes, x.commande.id, { note: 1 });
+    expect([encore.statusCode, encore.json().code]).toEqual([409, 'AVIS_DEJA_LAISSE']);
+    const mien = await app.inject({
+      method: 'GET',
+      url: dispute.PATHS.avis(x.commande.id),
+      headers: x.a.entetes,
+    });
+    expect(mien.json().note).toBe(4);
+  });
+});
