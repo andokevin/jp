@@ -3,10 +3,12 @@
  * frais et son total (F3.2). Les frais sont PAR boutique : l'acheteuse voit
  * ce que chaque livraison coûte avant d'arriver au total.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { article, type cart } from '@jp/contracts';
+import { ApiRequestFailed, Offline } from '@jp/identite';
 
+import { BoutonPrincipal, MessageErreur } from '../../../composants/champs.js';
 import { PALETTE, RAYONS } from '../../../composants/theme.js';
 import { MinuteurReservation, type LibellesAchat } from '../../achat/index.js';
 import type { LibellesPanier } from '../libelles.js';
@@ -19,9 +21,36 @@ export function GroupeVendeur(props: {
   readonly recuMs: number;
   readonly surRetirer: (reservationId: string) => Promise<void>;
   readonly surArticle: (articleId: string) => void;
+  /** F3.7 — commander cette boutique ; absent : pas de bouton. */
+  readonly surCommander?: () => Promise<void>;
 }) {
   const { l, groupe: g } = props;
   const livraison = texteLivraison(g.delivery, l);
+  const [enCours, setEnCours] = useState(false);
+  const [erreur, setErreur] = useState<string | null>(null);
+  // La garde du double appui est une ref, lue à l'instant de l'appui.
+  const occupe = useRef(false);
+  const commandable = g.totalAriary !== null && !g.lines.some((x) => x.reservation.suspended);
+  const commander = async () => {
+    if (!props.surCommander || occupe.current) return;
+    occupe.current = true;
+    setEnCours(true);
+    setErreur(null);
+    try {
+      await props.surCommander();
+    } catch (e) {
+      setErreur(
+        e instanceof Offline
+          ? l.horsLigne
+          : e instanceof ApiRequestFailed && e.body?.message
+            ? e.body.message
+            : l.erreur,
+      );
+    } finally {
+      occupe.current = false;
+      setEnCours(false);
+    }
+  };
   return (
     <View style={styles.carte}>
       <View style={styles.entete}>
@@ -61,6 +90,16 @@ export function GroupeVendeur(props: {
               : `${montant(g.totalAriary)} Ar`}
           </Text>
         </View>
+        {props.surCommander && commandable && g.totalAriary !== null ? (
+          <BoutonPrincipal
+            libelle={l.commander.replace('{montant}', montant(g.totalAriary))}
+            libelleAttente={l.commander.replace('{montant}', montant(g.totalAriary))}
+            enCours={enCours}
+            actif={!enCours}
+            surAppui={() => void commander()}
+          />
+        ) : null}
+        {erreur ? <MessageErreur texte={erreur} /> : null}
       </View>
     </View>
   );

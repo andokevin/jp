@@ -103,6 +103,8 @@ export async function lire(
   q: contrat.CartQuery,
   langue: Language,
   maintenant: Date = new Date(),
+  /** F3.7 — une seule boutique : la commande reprend exactement son groupe. */
+  seulement?: string,
 ): Promise<contrat.Cart> {
   const addressId = q.adresse ?? null;
   const actives = await reservations.activesDuCompte(db, userId, maintenant);
@@ -135,7 +137,7 @@ export async function lire(
   const parBoutique = new Map<string, { shop: contrat.CartGroup['shop']; lines: LigneBrute[] }>();
   for (const r of actives) {
     const v = parId.get(r.variantId);
-    if (!v) continue;
+    if (!v || (seulement && v.article.shop.id !== seulement)) continue;
     const a = v.article;
     const photo = a.photos[0];
     const groupe = parBoutique.get(a.shop.id) ?? { shop: resumeBoutique(a.shop), lines: [] };

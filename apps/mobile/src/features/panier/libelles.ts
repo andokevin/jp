@@ -43,6 +43,8 @@ export interface LibellesPanier {
   readonly motifNonLivrable: string;
   /** « Payer {montant} Ar » */
   readonly payer: string;
+  /** F3.7 — « Commander · {montant} Ar », une commande par boutique. */
+  readonly commander: string;
   readonly erreur: string;
   readonly horsLigne: string;
   readonly reessayer: string;
@@ -81,6 +83,7 @@ export const LIBELLES_PANIER: Readonly<Record<ScreenLanguage, LibellesPanier>> =
     motifNonLivrable:
       'Une boutique ne livre pas à cette adresse : retirez ses articles ou changez d’adresse.',
     payer: 'Payer {montant} Ar',
+    commander: 'Commander · {montant} Ar',
     erreur: 'Une erreur est survenue.',
     horsLigne: 'Pas de connexion.',
     reessayer: 'Réessayer',
@@ -117,6 +120,7 @@ export const LIBELLES_PANIER: Readonly<Record<ScreenLanguage, LibellesPanier>> =
     motifNonLivrable:
       'Misy fivarotana tsy mandefa amin’ity adiresy ity : esory ny entany na ovay ny adiresy.',
     payer: 'Handoa {montant} Ar',
+    commander: 'Hanao kaomandy · {montant} Ar',
     erreur: 'Nisy olana.',
     horsLigne: 'Tsy misy fifandraisana.',
     reessayer: 'Andramo indray',

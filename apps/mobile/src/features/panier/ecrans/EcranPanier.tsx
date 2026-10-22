@@ -42,6 +42,8 @@ export function EcranPanier(props: {
   readonly surArticle: (articleId: string) => void;
   readonly surReprendre: (e: LigneExpiree) => void;
   readonly surPayer?: () => void;
+  /** F3.7 — commander une boutique (une commande par boutique, DP-11). */
+  readonly surCommander?: (shopId: string) => Promise<void>;
 }) {
   const { l, panier } = props;
   const e = panier.etat;
@@ -121,6 +123,9 @@ export function EcranPanier(props: {
               recuMs={e.recuMs}
               surRetirer={panier.retirer}
               surArticle={props.surArticle}
+              {...(props.surCommander
+                ? { surCommander: () => props.surCommander!(g.shop.id) }
+                : {})}
             />
           ))}
           <View style={styles.recap}>

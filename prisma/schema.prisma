@@ -2221,6 +2221,9 @@ model Reservation {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  /// F3.7 — les lignes de commande qui la paient (une vivante au plus, D3).
+  lignesCommande OrderLine[]
+
   @@index([variantId, status])
   @@index([userId, status])
   @@map("reservation")
@@ -2383,6 +2386,10 @@ model OrderLine {
   shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
   shopId String @map("shop_id") @db.Uuid
 
+  /// F3.7 (D3) — la réservation que cette ligne paiera ; F4.1 la consomme.
+  reservation   Reservation? @relation(fields: [reservationId], references: [id], onDelete: Restrict)
+  reservationId String?      @map("reservation_id") @db.Uuid
+
   quantity     Int
   /// **FIGÉ à la commande.**
   unitPrice    Int @map("unit_price")
@@ -2405,6 +2412,7 @@ model OrderLine {
 
   @@index([orderId])
   @@index([shopId, createdAt])
+  @@index([reservationId])
   @@map("order_line")
 }
 
@@ -2450,10 +2458,22 @@ model Payment {
   /// exploiter de tout le produit.
   destinationMsisdn String @map("destination_msisdn")
 
-  method PaymentMethod
+  /// F4.1 (D2) — connu une fois le payeur passé chez le prestataire ; `NULL` avant.
+  method PaymentMethod?
   /// `CHECK > 0`.
   amount Int
   status PaymentStatus @default(initiated)
+
+  /// F4.1 — le prestataire (`papi`) et la référence qu'on lui envoie
+  /// (« JP-1042-1 », une par tentative, unique) : la notification et la
+  /// relecture retrouvent la ligne par elle.
+  provider          String?   @map("provider")
+  merchantReference String?   @unique @map("merchant_reference")
+  /// F4.1 (D3) — SHA-256 du jeton de notification remis par le prestataire ;
+  /// jamais le jeton lui-même. `CHECK` : lien, échéance et jeton ensemble.
+  notificationTokenHash String?   @map("notification_token_hash")
+  linkUrl               String?   @map("link_url")
+  linkExpiresAt         DateTime? @map("link_expires_at") @db.Timestamptz(6)
 
   externalReference String? @map("external_reference")
   /// Porte RB10 : un rejeu renvoie le résultat initial sans nouveau

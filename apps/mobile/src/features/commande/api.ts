@@ -1,0 +1,89 @@
+/**
+ * F3.7 — le client de la commande. Compte requis : le jeton part à chaque
+ * appel. `creer` porte la clé d'idempotence que l'appelant fournit
+ * (`useEnvoiUnique` : même boutique et même adresse, même clé).
+ */
+import { HEADERS, order, payment, type ApiError } from '@jp/contracts';
+import { DEFAULT_LANGUAGE, type Language } from '@jp/i18n';
+import { ApiRequestFailed, Offline } from '@jp/identite';
+
+export interface OptionsCommande {
+  readonly base: string;
+  readonly language?: Language;
+  readonly token: () => string | null;
+  readonly dataSaver?: boolean;
+  readonly fetch?: typeof fetch;
+}
+
+export class ClientCommande {
+  constructor(private readonly o: OptionsCommande) {}
+
+  private async appeler(
+    methode: string,
+    chemin: string,
+    options: { readonly corps?: unknown; readonly cle?: string } = {},
+  ): Promise<unknown> {
+    const f = this.o.fetch ?? globalThis.fetch.bind(globalThis);
+    const headers: Record<string, string> = {
+      [HEADERS.language]: this.o.language ?? DEFAULT_LANGUAGE,
+    };
+    const jeton = this.o.token();
+    if (jeton) headers['Authorization'] = `Bearer ${jeton}`;
+    if (this.o.dataSaver) headers[HEADERS.dataSaver] = '1';
+    if (options.cle) headers[HEADERS.idempotency] = options.cle;
+    if (options.corps !== undefined) headers['Content-Type'] = 'application/json';
+    let r: Response;
+    try {
+      r = await f(`${this.o.base}${chemin}`, {
+        method: methode,
+        headers,
+        ...(options.corps !== undefined ? { body: JSON.stringify(options.corps) } : {}),
+      });
+    } catch {
+      throw new Offline('pas de connexion');
+    }
+    const lu: unknown = await r.json().catch(() => null);
+    if (!r.ok) {
+      throw new ApiRequestFailed(
+        r.status,
+        lu !== null && typeof lu === 'object' ? (lu as Partial<ApiError>) : null,
+      );
+    }
+    return lu;
+  }
+
+  /** `POST /commandes` — 201 créée, 200 la même commande en attente. */
+  async creer(saisie: order.OrderCreate, cle: string): Promise<order.Order> {
+    return order.OrderSchema.parse(
+      await this.appeler('POST', order.PATHS.commandes, { corps: saisie, cle }),
+    );
+  }
+
+  async lire(id: string): Promise<order.Order> {
+    return order.OrderSchema.parse(await this.appeler('GET', order.PATHS.commande(id)));
+  }
+
+  async lister(): Promise<order.OrderList> {
+    return order.OrderListSchema.parse(await this.appeler('GET', order.PATHS.commandes));
+  }
+
+  /**
+   * F4.1 — `POST /commandes/:id/paiement` : le lien Papi à ouvrir. Une
+   * tentative vivante est rendue telle quelle (un seul lien).
+   */
+  async payer(id: string, cle: string): Promise<payment.PaymentView> {
+    return payment.PaymentViewSchema.parse(
+      await this.appeler('POST', payment.PATHS.paiement(id), { cle }),
+    );
+  }
+
+  /** F4.1 — où en est le paiement (relu chez Papi par le serveur) ; `null` : jamais tenté. */
+  async paiement(id: string): Promise<payment.PaymentView | null> {
+    try {
+      return payment.PaymentViewSchema.parse(await this.appeler('GET', payment.PATHS.paiement(id)));
+    } catch (e) {
+      if (e instanceof ApiRequestFailed && e.status === 404) return null;
+      throw e;
+    }
+  }
+}
