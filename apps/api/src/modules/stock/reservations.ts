@@ -455,6 +455,33 @@ export async function lire(
 }
 
 /**
+ * F3.1 — le panier : les réservations actives d'un compte, **non échues**,
+ * les plus anciennes d'abord. Lecture seule, sans verrou : une échue que le
+ * travail (5 s) n'a pas encore passée est simplement tue — la condition est
+ * l'exacte négation de celle d'`assainir`. La file (`queued`) n'y est pas :
+ * rien n'est encore à payer.
+ */
+export async function activesDuCompte(
+  db: PrismaClient,
+  userId: string,
+  maintenant: Date = new Date(),
+): Promise<contrat.Reservation[]> {
+  const r = await reglages(db);
+  const limiteSuspension = new Date(maintenant.getTime() - r.suspensionMaxS * 1000);
+  const lignes = await db.$queryRawUnsafe<Ligne[]>(
+    `SELECT ${COLONNES} FROM reservation
+      WHERE user_id = $1::uuid AND status = 'active'
+        AND ((suspended_since IS NULL AND expires_at > $2::timestamptz)
+             OR suspended_since > $3::timestamptz)
+      ORDER BY created_at, id`,
+    userId,
+    maintenant,
+    limiteSuspension,
+  );
+  return Promise.all(lignes.map((l) => vue(db, l, maintenant)));
+}
+
+/**
  * Annuler sa réservation, active ou en file ; la file est servie dans les
  * deux cas (revue : une tête qui part libère la suite). Une réservation
  * **en paiement** (suspendue) ne s'annule pas : l'argent est peut-être déjà

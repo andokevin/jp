@@ -104,9 +104,18 @@ export default function FichePublique() {
             achat.fermer();
             router.push({ pathname: '/b/[ref]', params: { ref: f.boutique.slug } });
           }}
-          {...(achat.session === 'invitee'
-            ? { suite: { libelle: la.creerComptePayer, surAppui: () => void achat.creerCompte() } }
-            : {})}
+          // Invitée : le compte d'abord ; compte : le panier, ses frais et son total (F3.1).
+          suite={
+            achat.session === 'invitee'
+              ? { libelle: la.creerComptePayer, surAppui: () => void achat.creerCompte() }
+              : {
+                  libelle: la.payer,
+                  surAppui: () => {
+                    achat.fermer();
+                    router.push('/panier');
+                  },
+                }
+          }
           dureeMinutes={DUREE_CATALOGUE_MIN}
         />
       ) : null}

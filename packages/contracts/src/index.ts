@@ -53,3 +53,4 @@ export * as measure from './measure.js';
 export * as dashboard from './dashboard.js';
 export * as share from './share.js';
 export * as address from './address.js';
+export * as cart from './cart.js';

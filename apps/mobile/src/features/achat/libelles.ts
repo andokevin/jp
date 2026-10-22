@@ -29,6 +29,8 @@ export interface LibellesAchat {
   /** « Il est à vous pendant {minutes} minutes. » */
   readonly aVous: string;
   readonly creerComptePayer: string;
+  /** F3.1 — compte : la suite d'une réservation, le panier et ses frais. */
+  readonly payer: string;
   readonly annulerReservation: string;
   readonly ruptureTitre: string;
   readonly ruptureCorps: string;
@@ -74,6 +76,7 @@ export const LIBELLES_ACHAT: Readonly<Record<ScreenLanguage, LibellesAchat>> = {
     fraisPlusTard: 'Les frais de livraison s’affichent à l’étape suivante, avant tout paiement.',
     aVous: 'Il est à vous pendant {minutes} minutes.',
     creerComptePayer: 'Créer mon compte pour payer',
+    payer: 'Payer',
     annulerReservation: 'Annuler ma réservation',
     ruptureTitre: 'Désolé, le dernier vient de partir',
     ruptureCorps: 'Quelqu’un l’a réservé pendant que vous choisissiez.',
@@ -115,6 +118,7 @@ export const LIBELLES_ACHAT: Readonly<Record<ScreenLanguage, LibellesAchat>> = {
     fraisPlusTard: 'Aseho amin’ny dingana manaraka ny saran’ny fandefasana, alohan’ny fandoavana.',
     aVous: 'Anao mandritra ny {minutes} minitra.',
     creerComptePayer: 'Hanokatra kaonty handoavana',
+    payer: 'Handoa',
     annulerReservation: 'Foano ny fitahirizana',
     ruptureTitre: 'Miala tsiny, lany ny farany',
     ruptureCorps: 'Nisy naka azy teo am-pisafidiananao.',
