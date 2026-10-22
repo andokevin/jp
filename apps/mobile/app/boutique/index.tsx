@@ -58,6 +58,7 @@ function Liste({ titre }: { readonly titre: string }) {
       surRecharger={recharger}
       surNouvel={() => router.push('/boutique/nouveau')}
       surExpress={() => router.push('/boutique/express')}
+      surStock={() => router.push('/boutique/stock')}
       surOuvrir={(id) => router.push({ pathname: '/boutique/[id]', params: { id } })}
       surRetour={() => router.back()}
     />

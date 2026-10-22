@@ -16,6 +16,7 @@ import { dependancesVerification } from './modules/identite/index.js';
 import type { Worker } from 'bullmq';
 import { fermerFiles, file, travailleur } from './jobs/index.js';
 import { PERIODE_RECONCILIATION_MS, TACHES, traiterVerification } from './jobs/verification.js';
+import { MOTIF_ALERTES, TACHE_ALERTES, traiterAlertesStock } from './jobs/alertes-stock.js';
 import {
   MOTIF_BALAYAGE,
   TACHE_BALAYAGE,
@@ -35,6 +36,14 @@ await file('suppression-compte').upsertJobScheduler(
   TACHE_BALAYAGE,
   { pattern: MOTIF_BALAYAGE },
   { name: TACHE_BALAYAGE, data: {} },
+);
+
+// F1.6 (D3) — toujours actif : les alertes de rupture ne dépendent de rien.
+travailleurs.push(travailleur('alertes-stock', traiterAlertesStock(base), { concurrence: 1 }));
+await file('alertes-stock').upsertJobScheduler(
+  TACHE_ALERTES,
+  { pattern: MOTIF_ALERTES },
+  { name: TACHE_ALERTES, data: {} },
 );
 
 if (cfg) {

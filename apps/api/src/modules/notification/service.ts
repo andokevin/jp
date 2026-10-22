@@ -21,7 +21,34 @@ export interface CourrielSecurite {
   readonly donnees?: Readonly<Record<string, unknown>>;
 }
 
+/** Une notification d'usage dans l'application — F1.6 (l'alerte de seuil). */
+export interface NotificationApplication {
+  readonly destinataireId: string;
+  readonly type: string;
+  readonly titre: string;
+  readonly corps: string;
+  readonly donnees?: Readonly<Record<string, unknown>>;
+}
+
 export const service = {
+  /**
+   * Écrit une notification in-app EN ATTENTE, dans la transaction de
+   * l'appelant. Les plafonds et préférences (R-U4) s'appliqueront à l'envoi
+   * push, quand il existera : la ligne in-app, elle, se lit dans l'application.
+   */
+  async notifier(tx: Prisma.TransactionClient, n: NotificationApplication): Promise<void> {
+    await tx.notification.create({
+      data: {
+        recipientId: n.destinataireId,
+        type: n.type,
+        channel: 'in_app',
+        title: n.titre,
+        body: n.corps,
+        ...(n.donnees ? { data: n.donnees as Prisma.InputJsonValue } : {}),
+      },
+    });
+  },
+
   /**
    * Écrit un courriel de sécurité EN ATTENTE, dans la transaction de
    * l'appelant : l'avertissement et l'opération qu'il annonce sont validés

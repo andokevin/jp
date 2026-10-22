@@ -3,7 +3,7 @@
  *
  * Une ligne par article : la vignette « liste » (jamais le détail, C1), le
  * nom, le prix, la quantité et la pastille d'état. Deux actions en tête :
- * « Nouvel article » et « Création express ».
+ * « Nouvel article » et « Création express » ; puis le lien « Stock » (F1.6).
  */
 import { FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { article, Page } from '@jp/contracts';
@@ -15,7 +15,9 @@ import { messageErreur } from '../erreur.js';
 import { formaterPrix } from '../formulaire.js';
 import type { Charge } from '../hooks/useCatalogue.js';
 import { useHorsLigne } from '../hooks/useHorsLigne.js';
-import { libelleEtat, type LibellesArticle } from '../libelles.js';
+import { PastilleEtat } from '../composants/PastilleEtat.js';
+import { etatAffiche } from '../etat-vue.js';
+import type { LibellesArticle } from '../libelles.js';
 
 export function EcranMesArticles(props: {
   readonly l: LibellesArticle;
@@ -24,6 +26,8 @@ export function EcranMesArticles(props: {
   readonly surRecharger: () => void;
   readonly surNouvel: () => void;
   readonly surExpress: () => void;
+  /** F1.6 — l'écran « Stock ». */
+  readonly surStock: () => void;
   readonly surOuvrir: (id: string) => void;
   readonly surRetour: () => void;
 }) {
@@ -45,6 +49,9 @@ export function EcranMesArticles(props: {
       />
       <Pressable onPress={props.surExpress} accessibilityRole="button" style={styles.secondaire}>
         <Text style={styles.secondaireTexte}>⚡ {l.express}</Text>
+      </Pressable>
+      <Pressable onPress={props.surStock} accessibilityRole="link" style={styles.secondaire}>
+        <Text style={styles.secondaireTexte}>{l.stock} ›</Text>
       </Pressable>
       {liste.etat === 'chargement' ? <Text style={styles.gris}>{l.chargement}</Text> : null}
       {liste.etat === 'erreur' ? (
@@ -100,7 +107,7 @@ function Ligne({
           {formaterPrix(a.priceAriary)} · {l.enStock(a.stock)}
         </Text>
       </View>
-      <Text style={styles.pastille}>{libelleEtat(l, a.status)}</Text>
+      <PastilleEtat l={l} etat={etatAffiche(a)} />
     </Pressable>
   );
 }
@@ -122,14 +129,4 @@ const styles = StyleSheet.create({
   vignetteVide: { backgroundColor: PALETTE.fondBandeau },
   textes: { flex: 1, gap: 2 },
   nom: { fontSize: 16, fontWeight: '600', color: PALETTE.texte },
-  pastille: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: PALETTE.texteSecondaire,
-    paddingHorizontal: ESPACE.s,
-    paddingVertical: 2,
-    borderRadius: RAYONS.pilule,
-    backgroundColor: PALETTE.fondBandeau,
-    overflow: 'hidden',
-  },
 });

@@ -94,6 +94,12 @@ const EN = {
   'error.photo_unavailable': 'A photo is missing. Send it again.',
   'error.variant_reserved':
     '{variant}: {reserved} reserved by buyers, the quantity cannot go lower.',
+  'error.stock_changed': 'The stock changed meanwhile: {current} now. Check it, then save again.',
+  'stock.alert_low': '{article}: only {available} left',
+  'stock.alert_out': '{article}: sold out',
+  'stock.alert_body': 'Restock it or update the quantity in Stock.',
+  'error.article_incomplete': 'Complete the item before publishing it.',
+  'error.transition_forbidden': 'This item cannot take this state.',
   'catalogue.provisional_name': 'Item of {date}',
 } as const;
 
@@ -173,6 +179,13 @@ const FR: Messages = {
   'error.photo_invalid': 'Photo illisible. Choisissez-en une autre.',
   'error.photo_unavailable': 'Une photo manque. Renvoyez-la.',
   'error.variant_reserved': '{variant} : {reserved} réservée(s) par des clientes, pas moins.',
+  'error.stock_changed':
+    'Le stock a changé entre-temps : {current} maintenant. Vérifiez, puis enregistrez.',
+  'stock.alert_low': '{article} : plus que {available}',
+  'stock.alert_out': '{article} : en rupture',
+  'stock.alert_body': 'Réassortez ou corrigez la quantité dans Stock.',
+  'error.article_incomplete': 'Complétez la fiche avant de la mettre en ligne.',
+  'error.transition_forbidden': 'Cet état n’est pas possible ici.',
   'catalogue.provisional_name': 'Article du {date}',
 };
 
@@ -255,6 +268,13 @@ const MG: Messages = {
   'error.photo_unavailable': 'Misy sary tsy tonga. Alefaso indray.',
   'error.variant_reserved':
     '{variant} : {reserved} voatokan’ny mpividy, tsy azo ahena intsony ny isa.',
+  'error.stock_changed':
+    'Niova ny tahiry teo anelanelany : {current} izao. Hamarino, dia tehirizo.',
+  'stock.alert_low': '{article} : {available} sisa',
+  'stock.alert_out': '{article} : lany',
+  'stock.alert_body': 'Ampio na ahitsio ny isa ao amin’ny Tahiry.',
+  'error.article_incomplete': 'Fenoy aloha ny antsipiriany vao asehoy.',
+  'error.transition_forbidden': 'Tsy azo atao eto io toe-javatra io.',
   'catalogue.provisional_name': 'Entana tamin’ny {date}',
 };
 
