@@ -20,6 +20,7 @@ import { useEconomie } from '../../../noyau/EconomieContexte.js';
 import { ecouterReseau } from '../../../noyau/abonnements.js';
 import { libelleAppareil } from '../../../noyau/libelle-appareil.js';
 import { echeanceRenvoi } from '../../../noyau/renvoi.js';
+import { fetchDev } from '../../../noyau/fetch-dev.js';
 import { ordinaire } from '../../../noyau/stockage.js';
 
 /** F0.14 (RD-6) — un seul magasin pour tout l'appareil : créé une fois. */
@@ -55,7 +56,8 @@ export function useAuthOtp(options: NativeFlowOptions) {
         // devait nommer.
         deviceLabel: libelleAppareil(),
         dataSaver,
-        ...(options.fetch ? { fetch: options.fetch } : {}),
+        // En développement, un échec réseau dit son adresse et sa raison (noyau/fetch-dev).
+        ...(options.fetch ? { fetch: options.fetch } : __DEV__ ? { fetch: fetchDev } : {}),
       }),
     [options.base, options.language, options.fetch, dataSaver],
   );

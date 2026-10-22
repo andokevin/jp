@@ -22,7 +22,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams, type Href } from 'expo-router';
 import {
   ACCOUNT_LABELS,
   BLOCK_LABELS,
@@ -83,6 +83,9 @@ import { jetonInviteRange, oublierJetonInvite, reprendreIntention } from '../src
 import { lireDossier } from '../src/noyau/dossier.js';
 
 const BASE = baseApi(process.env);
+// En développement seulement : l'adresse réellement gravée, lisible dans le
+// terminal d'Expo — la première chose à vérifier quand « pas de connexion ».
+if (__DEV__) console.warn('[dev] API :', BASE);
 
 /**
  * Les destinations de la route « / ».
@@ -226,7 +229,9 @@ export default function Accueil() {
     // retour arrière y mène.
     void reprendreIntention(ordinaire, Date.now(), session.guestReservationsAttached).then(
       (cible) => {
-        if (cible) router.push(cible);
+        // Les routes typées (générées par `expo start`) n'acceptent qu'un chemin
+        // connu ; `reprendreIntention` ne rend que des routes de l'appli.
+        if (cible) router.push(cible as Href);
       },
     );
   }, []);
