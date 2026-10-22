@@ -20,9 +20,14 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { baseApi } from '../src/noyau/config.js';
+import { brancherDiagnosticReseau } from '../src/noyau/diagnostic-reseau.js';
 import { FournisseurEconomie } from '../src/noyau/EconomieContexte.js';
 import { FournisseurLangue } from '../src/noyau/LangueContexte.js';
 import { afficherAuPremierPlan, ouvrirSurAppui } from '../src/features/notifications/index.js';
+
+// Avant tout client : en développement, une requête qui échoue s'écrit dans
+// le terminal d'Expo (noyau/diagnostic-reseau).
+if (__DEV__) brancherDiagnosticReseau();
 
 const BASE = baseApi(process.env);
 
