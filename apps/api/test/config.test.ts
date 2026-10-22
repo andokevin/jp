@@ -9,6 +9,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  configPaiement,
   originesAutorisees,
   dureeJetonAccesMs,
   CLE_ORIGINES,
@@ -150,6 +151,37 @@ describe('configVerification — F0.6', () => {
  * compare à l'INVENTAIRE que le module déclare. Une route ajoutée avec une
  * méthode nouvelle casse ici, et non dans un navigateur six semaines plus tard.
  */
+describe('configPaiement — F4.1', () => {
+  const NOTIF = 'https://abcd-1234.ngrok-free.app/';
+
+  it('sans PAPI_CLE : null (le paiement répond 503, l’API démarre)', () => {
+    expect(configPaiement({})).toBeNull();
+    expect(configPaiement({ PAPI_CLE: '  ' })).toBeNull();
+  });
+
+  it('clé et adresse publique : lue, sans barre finale, retour vers le web', () => {
+    expect(
+      configPaiement({ PAPI_CLE: 'k', PAPI_URL_NOTIFICATION: NOTIF, JP_URL_WEB: 'https://jp.mg' }),
+    ).toEqual({
+      cle: 'k',
+      urlBase: 'https://app.papi.mg',
+      urlNotification: 'https://abcd-1234.ngrok-free.app',
+      urlRetour: 'https://jp.mg/paiement/retour',
+      modeTest: false,
+    });
+  });
+
+  it('clé sans adresse de notification publique HTTPS : refus de démarrer', () => {
+    expect(() => configPaiement({ PAPI_CLE: 'k' })).toThrow('PAPI_URL_NOTIFICATION');
+    expect(() =>
+      configPaiement({ PAPI_CLE: 'k', PAPI_URL_NOTIFICATION: 'http://abcd.ngrok-free.app' }),
+    ).toThrow('HTTPS');
+    expect(() =>
+      configPaiement({ PAPI_CLE: 'k', PAPI_URL_NOTIFICATION: 'https://localhost:3000' }),
+    ).toThrow('joindre');
+  });
+});
+
 describe('CORS — les méthodes servies sont toutes autorisées', () => {
   it('couvre chaque méthode déclarée par le module identite', () => {
     const declarees = [...new Set(routesIdentite.map((r) => r.methode))];

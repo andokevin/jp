@@ -23,6 +23,18 @@ export interface LibellesCommande {
   readonly offerte: string;
   readonly total: string;
   readonly paiementBientot: string;
+  /** F4.1 — le paiement par Papi. */
+  readonly payer: string;
+  readonly reprendrePaiement: string;
+  readonly payerANouveau: string;
+  readonly paiementPapi: string;
+  readonly enConfirmation: string;
+  readonly refuse: string;
+  readonly lienExpire: string;
+  readonly paiementRecu: string;
+  readonly rembourse: string;
+  readonly paiementIndisponible: string;
+  readonly reservationExpiree: string;
   readonly vide: string;
   readonly commander: string;
   readonly envoi: string;
@@ -58,6 +70,18 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
     offerte: 'Offerte',
     total: 'Total',
     paiementBientot: 'Le paiement Mobile Money s’ouvre à l’étape suivante.',
+    payer: 'Payer · {montant} Ar',
+    reprendrePaiement: 'Reprendre le paiement',
+    payerANouveau: 'Payer à nouveau',
+    paiementPapi:
+      'Vous payez sur la page sécurisée de Papi : MVola, Orange Money, Airtel Money ou carte.',
+    enConfirmation: 'Paiement en cours de confirmation…',
+    refuse: 'Paiement refusé : {motif}. Vous pouvez réessayer.',
+    lienExpire: 'Le lien de paiement a expiré.',
+    paiementRecu: 'Paiement reçu. La boutique prépare votre commande.',
+    rembourse: 'Article épuisé avant la confirmation : JP vous rembourse.',
+    paiementIndisponible: 'Le paiement est indisponible pour l’instant. Réessayez bientôt.',
+    reservationExpiree: 'Votre réservation a expiré. Recommandez depuis le panier.',
     vide: 'Aucune commande pour l’instant.',
     commander: 'Commander · {montant} Ar',
     envoi: 'Un instant…',
@@ -90,6 +114,18 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
     offerte: 'Maimaim-poana',
     total: 'Totaliny',
     paiementBientot: 'Amin’ny dingana manaraka no misokatra ny fandoavana Mobile Money.',
+    payer: 'Handoa · {montant} Ar',
+    reprendrePaiement: 'Hanohy ny fandoavana',
+    payerANouveau: 'Handoa indray',
+    paiementPapi:
+      'Amin’ny pejy azo antoka an’i Papi no andoavanao : MVola, Orange Money, Airtel Money na karatra.',
+    enConfirmation: 'Hamafisina ny fandoavana…',
+    refuse: 'Nolavina ny fandoavana : {motif}. Afaka manandrana indray ianao.',
+    lienExpire: 'Tapitra ny rohy fandoavana.',
+    paiementRecu: 'Voaray ny vola. Manomana ny kaomandinao ny fivarotana.',
+    rembourse: 'Lany ny entana talohan’ny fanamafisana : averin’i JP ny volanao.',
+    paiementIndisponible: 'Tsy azo andoavana aloha. Andramo indray afaka kelikely.',
+    reservationExpiree: 'Lany ny fitahirizana. Avereno kaomandy avy ao amin’ny harona.',
     vide: 'Mbola tsy misy kaomandy.',
     commander: 'Hanao kaomandy · {montant} Ar',
     envoi: 'Kely monja…',

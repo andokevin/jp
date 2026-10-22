@@ -13,3 +13,8 @@ export { EcranCommande } from './ecrans/EcranCommande.js';
 export { EcranCommandes } from './ecrans/EcranCommandes.js';
 export { useClientCommande, useCommande, useCommandes } from './hooks/useCommande.js';
 export { LIBELLES_COMMANDE, type LibellesCommande } from './libelles.js';
+
+// F4.1 — le paiement par Papi.
+export { usePaiement, type UsePaiement } from './hooks/usePaiement.js';
+export { boutonPaiement, erreurPaiement, etapePaiement, phrasePaiement } from './paiement-vue.js';
+export type { BlocPaiement } from './ecrans/EcranCommande.js';

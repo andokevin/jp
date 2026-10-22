@@ -19,6 +19,7 @@ import { db, fermerDb } from './plateforme/db.js';
 import {
   originesAutorisees,
   dureeJetonAcces,
+  configPaiement,
   configVerification,
   configMedias,
   urlWeb,
@@ -28,6 +29,8 @@ import { enregistrerRoutesCatalogue } from './modules/catalogue/routes.js';
 import { enregistrerRoutesReservation } from './modules/stock/routes.js';
 import { enregistrerRoutesLivraison } from './modules/livraison/routes.js';
 import { enregistrerRoutesCommande } from './modules/commande/routes.js';
+import { clientPapi } from './modules/paiement/papi.js';
+import { enregistrerRoutesPaiement } from './modules/paiement/routes.js';
 import { enregistrerMedias, stockageDisque } from './plateforme/stockage.js';
 import { dependancesVerification, type OptionsVerification } from './modules/identite/index.js';
 import { empilerDecision } from './jobs/verification.js';
@@ -145,6 +148,20 @@ const CONFIANCE_PROXY =
 const MEDIAS = configMedias(process.env);
 const STOCKAGE = stockageDisque(MEDIAS);
 
+// F4.1 — le paiement par Papi. Sans PAPI_CLE, l'API démarre et les routes de
+// paiement répondent 503 ; posée sans adresse de notification publique, elle
+// refuse de démarrer (des paiements dont l'issue ne reviendrait jamais seule).
+const cfgPaiement = configPaiement(process.env);
+const PAIEMENT = cfgPaiement
+  ? {
+      prestataire: clientPapi({ cle: cfgPaiement.cle, urlBase: cfgPaiement.urlBase }),
+      urlNotification: cfgPaiement.urlNotification,
+      urlRetour: cfgPaiement.urlRetour,
+      modeTest: cfgPaiement.modeTest,
+    }
+  : null;
+if (!PAIEMENT) console.warn('PAPI_CLE absent : le paiement est désactivé (503).');
+
 const app = await creerServeur({
   db: base,
   origines: ORIGINES,
@@ -158,6 +175,7 @@ const app = await creerServeur({
     enregistrerRoutesReservation(fastify, prisma, limiteur);
     enregistrerRoutesLivraison(fastify, prisma, limiteur);
     enregistrerRoutesCommande(fastify, prisma, STOCKAGE, limiteur);
+    enregistrerRoutesPaiement(fastify, prisma, PAIEMENT, limiteur);
     // D4 — le dossier des photos, servi tant qu'aucun stockage objet n'existe.
     enregistrerMedias(fastify, MEDIAS.dossier);
   },

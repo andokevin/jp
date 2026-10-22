@@ -253,6 +253,69 @@ export function urlWeb(env: Record<string, string | undefined>): string {
   return (brut || 'http://localhost:5173').replace(/\/+$/, '');
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// F4.1 — le prestataire de paiement (Papi)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Les variables du paiement *(spec F4.1, D1)*. `PAPI_CLE` est le jeton de la
+ * boutique Papi de JP (en-tête `Token`) : **tous les paiements arrivent sur ce
+ * compte** en v1 (DP-07 amendé).
+ *
+ * `PAPI_URL_NOTIFICATION` est l'adresse PUBLIQUE de l'API, vue depuis
+ * Internet : Papi y appelle `/paiements/papi/notification`. En local, celle
+ * d'un tunnel (`ngrok http 3000`) — jamais `localhost`, que Papi ne peut pas
+ * joindre.
+ */
+export interface ConfigPaiement {
+  readonly cle: string;
+  readonly urlBase: string;
+  readonly urlNotification: string;
+  /** Où Papi renvoie le payeur (page web `/paiement/retour`). */
+  readonly urlRetour: string;
+  /** `isTestMode` chez Papi : marqué « test », **mais l'argent bouge quand même**. */
+  readonly modeTest: boolean;
+}
+
+export const CLES_PAIEMENT = {
+  cle: 'PAPI_CLE',
+  urlNotification: 'PAPI_URL_NOTIFICATION',
+  urlBase: 'PAPI_URL_BASE',
+  modeTest: 'PAPI_MODE_TEST',
+} as const;
+
+/**
+ * Lit la configuration du paiement. **`null` sans `PAPI_CLE`** : l'API
+ * démarre, les routes de paiement répondent 503 « indisponible » (comme la
+ * vérification sans Didit). **Lève** si la clé est posée sans adresse de
+ * notification publique valide : des paiements dont aucune issue ne
+ * reviendrait seule.
+ */
+export function configPaiement(env: Record<string, string | undefined>): ConfigPaiement | null {
+  const lire = (cle: string) => env[cle]?.trim() ?? '';
+  const cle = lire(CLES_PAIEMENT.cle);
+  if (!cle) return null;
+  const notification = lire(CLES_PAIEMENT.urlNotification).replace(/\/+$/, '');
+  if (!/^https:\/\//.test(notification)) {
+    throw new Error(
+      `${CLES_PAIEMENT.urlNotification} doit être l'adresse HTTPS publique de l'API ` +
+        `(en local : celle du tunnel, ex. https://abcd.ngrok-free.app) ; reçu « ${notification} ».`,
+    );
+  }
+  if (/localhost|127\.0\.0\.1/.test(notification)) {
+    throw new Error(
+      `${CLES_PAIEMENT.urlNotification} : Papi ne peut pas joindre « ${notification} ».`,
+    );
+  }
+  return {
+    cle,
+    urlBase: (lire(CLES_PAIEMENT.urlBase) || 'https://app.papi.mg').replace(/\/+$/, ''),
+    urlNotification: notification,
+    urlRetour: `${urlWeb(env)}/paiement/retour`,
+    modeTest: lire(CLES_PAIEMENT.modeTest) === '1',
+  };
+}
+
 // ── Les fichiers (F1.1, D4) ──────────────────────────────────────────────────
 
 export const CLES_MEDIAS = { dossier: 'MEDIAS_DOSSIER', url: 'MEDIAS_URL' } as const;

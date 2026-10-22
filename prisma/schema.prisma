@@ -2458,10 +2458,22 @@ model Payment {
   /// exploiter de tout le produit.
   destinationMsisdn String @map("destination_msisdn")
 
-  method PaymentMethod
+  /// F4.1 (D2) — connu une fois le payeur passé chez le prestataire ; `NULL` avant.
+  method PaymentMethod?
   /// `CHECK > 0`.
   amount Int
   status PaymentStatus @default(initiated)
+
+  /// F4.1 — le prestataire (`papi`) et la référence qu'on lui envoie
+  /// (« JP-1042-1 », une par tentative, unique) : la notification et la
+  /// relecture retrouvent la ligne par elle.
+  provider          String?   @map("provider")
+  merchantReference String?   @unique @map("merchant_reference")
+  /// F4.1 (D3) — SHA-256 du jeton de notification remis par le prestataire ;
+  /// jamais le jeton lui-même. `CHECK` : lien, échéance et jeton ensemble.
+  notificationTokenHash String?   @map("notification_token_hash")
+  linkUrl               String?   @map("link_url")
+  linkExpiresAt         DateTime? @map("link_expires_at") @db.Timestamptz(6)
 
   externalReference String? @map("external_reference")
   /// Porte RB10 : un rejeu renvoie le résultat initial sans nouveau
