@@ -12,7 +12,26 @@
  */
 import { z } from 'zod';
 import { pageSchema } from './common.js';
+import { MeasurementsSchema } from './measure.js';
 import { UNIVERSES, type UniverseKey } from './universes.js';
+
+// ── F1.18 — état et avertissements (RF-1, RF-4) ────────────────────────────
+
+/** RF-1 — quatre valeurs, pas douze (`clothing_condition` en base). */
+export const CLOTHING_CONDITIONS = ['new_with_tags', 'excellent', 'good', 'fair'] as const;
+export type ClothingCondition = (typeof CLOTHING_CONDITIONS)[number];
+
+/** RF-4 — sous ce nombre de photos, un avertissement (jamais un refus). */
+export const PHOTOS_RECOMMANDEES = 3;
+export const PUBLISH_WARNINGS = ['few_photos'] as const;
+export type PublishWarning = (typeof PUBLISH_WARNINGS)[number];
+
+/** RF-4 — ce que la publication signale sans l'empêcher. */
+export function avertissementsPublication(fiche: {
+  readonly photoCount: number;
+}): readonly PublishWarning[] {
+  return fiche.photoCount < PHOTOS_RECOMMANDEES ? ['few_photos'] : [];
+}
 
 // ── Bornes (RA-3, RA-6) ─────────────────────────────────────────────────────
 
@@ -291,6 +310,10 @@ export const ArticleCreateSchema = z
     categoryId: z.uuid().optional(),
     brand: texteCourt.optional(),
     material: texteCourt.optional(),
+    /** F1.18 (RF-1) — facultatif. */
+    condition: z.enum(CLOTHING_CONDITIONS).optional(),
+    /** F1.18 (RF-2) — la forme ici ; les bornes du gabarit : `measure.validerMesures`. */
+    measurements: MeasurementsSchema.optional(),
   })
   .strict()
   .refine((a) => (a.quantity === undefined) !== (a.variants === undefined), {
@@ -322,6 +345,9 @@ export const ArticlePatchSchema = z
     material: texteCourt.nullable(),
     /** F1.15 (RA-2, D6) — l'achat depuis la fiche, hors direct. */
     directPurchase: z.boolean(),
+    /** F1.18 — `null` efface. */
+    condition: z.enum(CLOTHING_CONDITIONS).nullable(),
+    measurements: MeasurementsSchema.nullable(),
   })
   .partial()
   .strict()
@@ -385,6 +411,12 @@ export const ArticleOwnSchema = z.object({
   publishedAt: z.iso.datetime({ offset: true }).nullable(),
   /** F1.15 (RA-2) — l'achat depuis la fiche. Défaut `true` : un serveur plus ancien ne l'envoie pas. */
   directPurchase: z.boolean().default(true),
+  /** F1.18 — défauts : un serveur plus ancien ne les envoie pas. */
+  condition: z.enum(CLOTHING_CONDITIONS).nullable().default(null),
+  measurements: MeasurementsSchema.nullable().default(null),
+  measured: z.boolean().default(false),
+  /** RF-4 — ce que la publication signale sans l'empêcher (moins de 3 photos). */
+  publishWarnings: z.array(z.enum(PUBLISH_WARNINGS)).default([]),
   missingToPublish: z.array(z.enum(MISSING_FIELDS)),
   createdAt: z.iso.datetime({ offset: true }),
 });

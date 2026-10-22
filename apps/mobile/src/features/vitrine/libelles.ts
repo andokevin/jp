@@ -57,6 +57,16 @@ export interface LibellesVitrine {
   /** « Voir la boutique {boutique} » */
   readonly voirBoutique: string;
   readonly suiteEchouee: string;
+  // ── F1.18 — état et mesures (design §5) ────────────────────────────────
+  /** « État : {etat} » */
+  readonly etat: string;
+  readonly conditions: Readonly<Record<'new_with_tags' | 'excellent' | 'good' | 'fair', string>>;
+  readonly mesures: string;
+  readonly mesure: string;
+  readonly points: Readonly<Record<'shoulders' | 'chest' | 'waist' | 'hips' | 'length', string>>;
+  readonly verdicts: Readonly<Record<'proche' | 'plus_petit' | 'plus_grand', string>>;
+  /** « votre tour de poitrine : {n} cm » */
+  readonly votre: Readonly<Record<'chest' | 'waist' | 'hips', string>>;
   readonly mois: readonly string[];
 }
 
@@ -103,6 +113,32 @@ export const LIBELLES_VITRINE: Readonly<Record<ScreenLanguage, LibellesVitrine>>
     photo: 'Photo {i} sur {n}',
     voirBoutique: 'Voir la boutique {boutique}',
     suiteEchouee: 'La suite n’a pas pu être chargée.',
+    etat: 'État : {etat}',
+    conditions: {
+      new_with_tags: 'Neuf avec étiquette',
+      excellent: 'Très bon état',
+      good: 'Bon état',
+      fair: 'État correct',
+    },
+    mesures: 'MESURES',
+    mesure: 'Mesuré',
+    points: {
+      shoulders: 'Épaules',
+      chest: 'Tour de poitrine',
+      waist: 'Tour de taille',
+      hips: 'Tour de hanches',
+      length: 'Longueur',
+    },
+    verdicts: {
+      proche: 'Proche de vos mesures',
+      plus_petit: 'Plus petit que vos mesures',
+      plus_grand: 'Plus grand que vos mesures',
+    },
+    votre: {
+      chest: 'votre tour de poitrine : {n} cm',
+      waist: 'votre tour de taille : {n} cm',
+      hips: 'votre tour de hanches : {n} cm',
+    },
     mois: [
       'janvier',
       'février',
@@ -160,6 +196,32 @@ export const LIBELLES_VITRINE: Readonly<Record<ScreenLanguage, LibellesVitrine>>
     photo: 'Sary {i} amin’ny {n}',
     voirBoutique: 'Jereo ny fivarotana {boutique}',
     suiteEchouee: 'Tsy tonga ny tohiny.',
+    etat: 'Toetra : {etat}',
+    conditions: {
+      new_with_tags: 'Vaovao misy marika',
+      excellent: 'Tsara dia tsara',
+      good: 'Tsara',
+      fair: 'Antonony',
+    },
+    mesures: 'REFY',
+    mesure: 'Voarefy',
+    points: {
+      shoulders: 'Soroka',
+      chest: 'Refin’ny tratra',
+      waist: 'Refin’ny andilana',
+      hips: 'Refin’ny valahana',
+      length: 'Halavany',
+    },
+    verdicts: {
+      proche: 'Mifanaraka amin’ny refinao',
+      plus_petit: 'Kely noho ny refinao',
+      plus_grand: 'Lehibe noho ny refinao',
+    },
+    votre: {
+      chest: 'ny refin’ny tratrao : {n} cm',
+      waist: 'ny refin’ny andilanao : {n} cm',
+      hips: 'ny refin’ny valahanao : {n} cm',
+    },
     mois: [
       'janoary',
       'febroary',

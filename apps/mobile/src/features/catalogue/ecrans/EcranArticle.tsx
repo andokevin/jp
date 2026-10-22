@@ -14,8 +14,8 @@
  * permises (« Mettre en ligne », « Masquer », « Repasser en brouillon »).
  */
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { article as contrat } from '@jp/contracts';
+import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { article as contrat, measure } from '@jp/contracts';
 import type { ScreenLanguage } from '@jp/identite';
 
 import { PageVerification } from '../../verification/composants/cadre.js';
@@ -29,6 +29,8 @@ import {
   type UniversOuvert,
 } from '../composants/controles.js';
 import { PastilleEtat } from '../composants/PastilleEtat.js';
+import { SaisieMesures } from '../composants/SaisieMesures.js';
+import { SelecteurEtatVetement } from '../composants/SelecteurEtatVetement.js';
 import { SelecteurPhotos } from '../composants/SelecteurPhotos.js';
 import { messageErreur } from '../erreur.js';
 import { actionsEtat, cheminCategorie, etatAffiche, explicationEtat } from '../etat-vue.js';
@@ -48,6 +50,12 @@ import { useEnvoiUnique } from '../hooks/useEnvoiUnique.js';
 import { useFilePhotos } from '../hooks/useFilePhotos.js';
 import { useHorsLigne } from '../hooks/useHorsLigne.js';
 import { phrasePourPublier, type LibellesArticle } from '../libelles.js';
+import {
+  depuisMesures,
+  lireMesures,
+  mesuresValides,
+  type SaisieMesures as Saisie,
+} from '../mesures-vue.js';
 import { EcranCategorie } from './EcranCategorie.js';
 import { EcranGrille } from './EcranGrille.js';
 
@@ -86,6 +94,15 @@ export function EcranArticle(props: {
   const [envoiEtat, setEnvoiEtat] = useState(false);
   const [erreurEtat, setErreurEtat] = useState<string | null>(null);
   const categories = useCategories(props.client, univers);
+  // F1.18 — l'état (facultatif) et les mesures du gabarit de la catégorie.
+  const [condition, setCondition] = useState<contrat.ClothingCondition | null>(
+    existant?.condition ?? null,
+  );
+  const [saisieMesures, setSaisieMesures] = useState<Saisie>(() =>
+    depuisMesures(existant?.measurements),
+  );
+  // F1.15 (D6) — l'achat depuis la fiche, coupable par la propriétaire.
+  const [achatFiche, setAchatFiche] = useState(existant?.directPurchase ?? true);
   const horsLigne = useHorsLigne();
   const unique = useEnvoiUnique();
   const photos = useFilePhotos(props.client);
@@ -96,6 +113,9 @@ export function EcranArticle(props: {
     if (existant) charger(existant.photos.map((p) => ({ id: p.id, apercu: p.urls.list })));
   }, [existant, charger]);
 
+  // F1.18 — lues pour la catégorie choisie, avec la règle du serveur : une
+  // valeur hors bornes éteint « Enregistrer » dès la frappe (design §2).
+  const mesures = lireMesures(saisieMesures, categorie);
   const pret =
     peutEnregistrer({
       nom,
@@ -103,6 +123,7 @@ export function EcranArticle(props: {
       photosPretes: photos.ids.length,
       photosEnCours: photos.enCours,
     }) &&
+    mesuresValides(mesures) &&
     (existant !== undefined || grille !== null || lireQuantite(quantite) !== null);
   // RA-2 — recalculé à la frappe, avec la même fonction que le serveur.
   const manque = contrat.missingToPublish({
@@ -149,6 +170,16 @@ export function EcranArticle(props: {
               brand: facultatif(marque) ?? null,
               material: facultatif(matiere) ?? null,
               ...(categorie !== (courant?.categoryId ?? null) ? { categoryId: categorie } : {}),
+              condition,
+              // Revue — seulement si elles ont changé : un changement de catégorie
+              // seul ne les efface pas en silence ; le serveur revalide la paire
+              // et refuse si elles ne conviennent plus (RF-2).
+              ...(measure.memesMesures(mesures.mesures, courant?.measurements)
+                ? {}
+                : { measurements: mesures.mesures }),
+              ...(achatFiche !== (courant?.directPurchase ?? true)
+                ? { directPurchase: achatFiche }
+                : {}),
             };
             return unique(patch, (cle) => props.client.modifier(existant.id, patch, cle));
           })()
@@ -162,6 +193,8 @@ export function EcranArticle(props: {
                 ? { variants: casesDe(grille) ?? [] }
                 : { quantity: lireQuantite(quantite) ?? 0 }),
               ...(categorie ? { categoryId: categorie } : {}),
+              ...(condition ? { condition } : {}),
+              ...(mesures.mesures ? { measurements: mesures.mesures } : {}),
               ...(facultatif(description) ? { description: facultatif(description)! } : {}),
               ...(facultatif(marque) ? { brand: facultatif(marque)! } : {}),
               ...(facultatif(matiere) ? { material: facultatif(matiere)! } : {}),
@@ -288,6 +321,21 @@ export function EcranArticle(props: {
             ),
           )}
           {erreurEtat ? <MessageErreur texte={erreurEtat} /> : null}
+          {courant.publishWarnings.includes('few_photos') ? (
+            <Text style={styles.gris}>{l.peuDePhotos}</Text>
+          ) : null}
+          <View style={styles.ligne}>
+            <Text style={styles.ligneTexte} importantForAccessibility="no">
+              {l.achatFiche}
+            </Text>
+            <Switch
+              value={achatFiche}
+              onValueChange={setAchatFiche}
+              accessibilityLabel={l.achatFiche}
+              disabled={envoi}
+            />
+          </View>
+          {achatFiche ? null : <Text style={styles.gris}>{l.achatFicheNon}</Text>}
         </View>
       ) : null}
       <Libelle texte={l.photos} />
@@ -349,6 +397,16 @@ export function EcranArticle(props: {
         <Text style={styles.lienGrilleTexte}>{l.categorie} ›</Text>
         <Text style={styles.gris}>{chemin ?? l.aChoisir}</Text>
       </Pressable>
+      <Libelle texte={l.etatArticle} />
+      <SelecteurEtatVetement l={l} valeur={condition} surChoix={setCondition} />
+      <SaisieMesures
+        l={l}
+        categoryId={categorie}
+        saisie={saisieMesures}
+        lecture={mesures}
+        actif={!envoi}
+        surSaisie={setSaisieMesures}
+      />
       {existant ? null : (
         <ChoixUnivers
           titre={l.univers}
@@ -387,4 +445,12 @@ const styles = StyleSheet.create({
   lienGrilleTexte: { fontSize: 16, color: PALETTE.texte, fontWeight: '600' },
   etat: { gap: ESPACE.s, marginBottom: ESPACE.s },
   action: { minHeight: 48, justifyContent: 'center', alignItems: 'center' },
+  ligne: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    minHeight: 48,
+  },
+  ligneTexte: { flex: 1, fontSize: 15, color: PALETTE.texte },
 });

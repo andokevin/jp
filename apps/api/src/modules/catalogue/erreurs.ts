@@ -43,6 +43,14 @@ export const ERREURS = {
       champs: Object.fromEntries(manque.map((m) => [m, 'manquant'])),
     }),
 
+  /**
+   * F1.18 (RF-2) — des mesures hors bornes, d'un point que le gabarit n'a
+   * pas, ou sans catégorie qui se mesure. `champs` : `measurements.<point>`
+   * → `hors_bornes` | `non_applicable`, ou `measurements` → `sans_categorie`.
+   */
+  MESURES_INVALIDES: (champs: Readonly<Record<string, string>>) =>
+    new ErreurMetier('MESURES_INVALIDES', 400, 'error.measurements_invalid', { champs }),
+
   /** RE-2 — une transition qui n'existe pas (brouillon → masqué). */
   TRANSITION_INTERDITE: () =>
     new ErreurMetier('TRANSITION_INTERDITE', 409, 'error.transition_forbidden'),
