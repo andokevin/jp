@@ -3,30 +3,52 @@
  *
  * Ordre d'exécution de `activerPush`, appelée dès qu'une session est ouverte :
  *   1. un vrai téléphone (pas un simulateur), une plateforme Android ou iOS,
- *      un projet Expo configuré — sinon rien, sans erreur ;
+ *      un projet Expo configuré, et pas dans Expo Go — sinon rien, sans erreur ;
  *   2. le canal Android « default » (sans lui, Android 8+ n'affiche rien) ;
  *   3. la permission, demandée une fois ; refusée : rien ;
  *   4. le jeton Expo, envoyé à l'API pour cette session.
  * Chaque échec est avalé : la poussée est un plus, la boîte reste la source.
+ *
+ * **`expo-notifications` est chargé à la demande, jamais au démarrage.**
+ * Depuis le SDK 53, Expo Go sur Android n'embarque plus son module natif
+ * des notifications distantes : un `import` en tête de fichier y lève
+ * « Cannot find native module 'ExpoTopicSubscriptionModule' » au chargement
+ * de `app/_layout.tsx`, et toute l'application tombe avec lui. Chargé par
+ * `charger()`, il n'est évalué que dans un vrai APK.
  */
 import { Platform } from 'react-native';
-import Constants from 'expo-constants';
+import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as Device from 'expo-device';
-import * as Notifications from 'expo-notifications';
+import type * as ModuleNotifications from 'expo-notifications';
 
 import type { ClientNotifications } from './api.js';
 import { estJetonExpo, plateformePush, projetExpo } from './push-vue.js';
 
+/** Expo Go (« store client ») : pas de notifications distantes, on n'y touche pas. */
+export const DANS_EXPO_GO = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
+
+/** Le module des notifications, ou `null` là où il n'existe pas (Expo Go, échec de chargement). */
+async function charger(): Promise<typeof ModuleNotifications | null> {
+  if (DANS_EXPO_GO) return null;
+  try {
+    return await import('expo-notifications');
+  } catch {
+    return null;
+  }
+}
+
 /** Au premier plan aussi, la notification s'affiche (en bannière et dans la liste). */
 export function afficherAuPremierPlan(): void {
-  Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowBanner: true,
-      shouldShowList: true,
-      shouldPlaySound: true,
-      shouldSetBadge: false,
+  void charger().then((N) =>
+    N?.setNotificationHandler({
+      handleNotification: async () => ({
+        shouldShowBanner: true,
+        shouldShowList: true,
+        shouldPlaySound: true,
+        shouldSetBadge: false,
+      }),
     }),
-  });
+  );
 }
 
 export async function activerPush(client: ClientNotifications): Promise<void> {
@@ -34,16 +56,18 @@ export async function activerPush(client: ClientNotifications): Promise<void> {
     const plateforme = plateformePush(Platform.OS);
     const projectId = projetExpo(Constants.expoConfig);
     if (!Device.isDevice || !plateforme || !projectId) return;
+    const N = await charger();
+    if (!N) return;
     if (plateforme === 'android') {
-      await Notifications.setNotificationChannelAsync('default', {
+      await N.setNotificationChannelAsync('default', {
         name: 'JP',
-        importance: Notifications.AndroidImportance.DEFAULT,
+        importance: N.AndroidImportance.DEFAULT,
       });
     }
-    let { status } = await Notifications.getPermissionsAsync();
-    if (status !== 'granted') ({ status } = await Notifications.requestPermissionsAsync());
+    let { status } = await N.getPermissionsAsync();
+    if (status !== 'granted') ({ status } = await N.requestPermissionsAsync());
     if (status !== 'granted') return;
-    const { data: token } = await Notifications.getExpoPushTokenAsync({ projectId });
+    const { data: token } = await N.getExpoPushTokenAsync({ projectId });
     if (!estJetonExpo(token)) return;
     await client.enregistrerAppareil({ token, platform: plateforme });
   } catch {
@@ -51,8 +75,19 @@ export async function activerPush(client: ClientNotifications): Promise<void> {
   }
 }
 
-/** Un appui sur une notification ouvre la boîte. Rend de quoi se désabonner. */
+/**
+ * Un appui sur une notification ouvre la boîte. Rend de quoi se désabonner,
+ * tout de suite — l'abonnement, lui, arrive quand le module est chargé.
+ */
 export function ouvrirSurAppui(ouvrir: () => void): () => void {
-  const abonnement = Notifications.addNotificationResponseReceivedListener(() => ouvrir());
-  return () => abonnement.remove();
+  let abonnement: { remove(): void } | null = null;
+  let fini = false;
+  void charger().then((N) => {
+    if (!N || fini) return;
+    abonnement = N.addNotificationResponseReceivedListener(() => ouvrir());
+  });
+  return () => {
+    fini = true;
+    abonnement?.remove();
+  };
 }
