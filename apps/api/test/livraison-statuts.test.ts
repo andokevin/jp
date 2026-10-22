@@ -364,3 +364,156 @@ describe('F5.1 — le bordereau', () => {
     expect((await bordereau(y.boutique, y.commande.id)).statusCode).toBe(404);
   });
 });
+
+// ── F5.11 — le fil de remise (docs/specs/F5.11-fil-remise.md §6) ─────────────
+
+const JOUR = 86_400_000;
+const fil = (entetes: Record<string, string>, id: string) =>
+  app.inject({ method: 'GET', url: order.PATHS.remise(id), headers: entetes });
+const ecrireFil = (entetes: Record<string, string>, id: string, text: string) =>
+  app.inject({
+    method: 'POST',
+    url: order.PATHS.remiseMessages(id),
+    headers: { ...entetes, 'idempotency-key': crypto.randomUUID() },
+    payload: { text },
+  });
+const proposer = (entetes: Record<string, string>, id: string, location: string, dansJours = 2) =>
+  app.inject({
+    method: 'PUT',
+    url: order.PATHS.remisePoint(id),
+    headers: { ...entetes, 'idempotency-key': crypto.randomUUID() },
+    payload: { location, time: new Date(Date.now() + dansJours * JOUR).toISOString() },
+  });
+const accepter = (entetes: Record<string, string>, id: string, proposedAt: string) =>
+  app.inject({
+    method: 'POST',
+    url: order.PATHS.remiseAccord(id),
+    headers: { ...entetes, 'idempotency-key': crypto.randomUUID() },
+    payload: { proposedAt },
+  });
+
+describe('F5.11 — le fil de remise', () => {
+  it('D2 — jamais écrit : un fil vide, rien en base ; l’autre partie nommée', async () => {
+    const x = await payee();
+    const r = await fil(x.a.entetes, x.commande.id);
+    expect(r.statusCode).toBe(200);
+    expect(r.headers['cache-control']).toBe('no-store');
+    expect(order.HandoverThreadSchema.parse(r.json())).toEqual({
+      orderId: x.commande.id,
+      number: x.commande.number,
+      open: true,
+      counterpart: { name: 'Miora' },
+      point: null,
+      messages: [],
+    });
+    expect(await base.prisma.handoverThread.count({ where: { orderId: x.commande.id } })).toBe(0);
+  });
+
+  it('RF-5, RF-6 — les messages des deux côtés, « mine » relatif, l’autre prévenu', async () => {
+    const x = await payee();
+    expect((await ecrireFil(x.a.entetes, x.commande.id, '  Après 16 h ?  ')).statusCode).toBe(200);
+    const t = order.HandoverThreadSchema.parse(
+      (await ecrireFil(x.boutique, x.commande.id, 'D’accord')).json(),
+    );
+    expect(t.messages.map((m) => [m.text, m.mine])).toEqual([
+      ['Après 16 h ?', false],
+      ['D’accord', true],
+    ]);
+    const lu = order.HandoverThreadSchema.parse((await fil(x.a.entetes, x.commande.id)).json());
+    expect(lu.messages.map((m) => m.mine)).toEqual([true, false]);
+    const f = await base.prisma.handoverThread.findUniqueOrThrow({
+      where: { orderId: x.commande.id },
+    });
+    expect(f.participants).toEqual([x.a.id, x.vendeuse]);
+    expect(
+      await base.prisma.notification.count({
+        where: { recipientId: x.vendeuse, type: 'remise.message' },
+      }),
+    ).toBe(1);
+    expect((await ecrireFil(x.a.entetes, x.commande.id, '   ')).statusCode).toBe(400);
+  });
+
+  it('RF-1, RB8 — hors des participants : 404, même pour l’acheteuse retirée de la liste', async () => {
+    const x = await payee();
+    const y = await payee();
+    expect((await fil(y.a.entetes, x.commande.id)).statusCode).toBe(404);
+    expect((await ecrireFil(y.boutique, x.commande.id, 'Bonjour')).statusCode).toBe(404);
+    await ecrireFil(x.boutique, x.commande.id, 'Bonjour');
+    // Le cadeau (épique 16) : la liste est la bénéficiaire et la boutique.
+    await base.prisma.handoverThread.update({
+      where: { orderId: x.commande.id },
+      data: { participants: [y.a.id, x.vendeuse] },
+    });
+    expect((await fil(x.a.entetes, x.commande.id)).statusCode).toBe(404);
+    expect((await ecrireFil(x.a.entetes, x.commande.id, 'Moi ?')).statusCode).toBe(404);
+  });
+
+  it('RF-2 — jamais payée : 404 ; reçue : lecture seule (FIL_FERME)', async () => {
+    const z = await uneCommande();
+    expect((await fil(z.a.entetes, z.commande.id)).statusCode).toBe(404);
+    const x = await payee();
+    await ecrireFil(x.a.entetes, x.commande.id, 'Bonjour');
+    await avancer(x.boutique, x.commande.id, { status: 'preparing' });
+    await avancer(x.boutique, x.commande.id, { status: 'shipped' });
+    await recue(x.a.entetes, x.commande.id);
+    const r = await ecrireFil(x.boutique, x.commande.id, 'Merci');
+    expect([r.statusCode, r.json().code]).toEqual([409, 'FIL_FERME']);
+    const t = order.HandoverThreadSchema.parse((await fil(x.boutique, x.commande.id)).json());
+    expect([t.open, t.messages.length]).toEqual([false, 1]);
+  });
+
+  it('RF-3, RF-4, RF-8 — proposer, remplacer, accepter ce qu’on a lu, une fois ; le bordereau', async () => {
+    const x = await payee();
+    const p1 = order.HandoverThreadSchema.parse(
+      (await proposer(x.a.entetes, x.commande.id, 'Isoraka, pharmacie')).json(),
+    ).point!;
+    expect(p1.proposedByMe).toBe(true);
+    const soi = await accepter(x.a.entetes, x.commande.id, p1.proposedAt);
+    expect([soi.statusCode, soi.json().code]).toEqual([409, 'ACCORD_PAR_L_AUTRE']);
+
+    const p2 = order.HandoverThreadSchema.parse(
+      (await proposer(x.boutique, x.commande.id, 'Analakely, devant la poste', 3)).json(),
+    ).point!;
+    const perime = await accepter(x.a.entetes, x.commande.id, p1.proposedAt);
+    expect([perime.statusCode, perime.json().code]).toEqual([409, 'PROPOSITION_CHANGEE']);
+
+    const ok = order.HandoverThreadSchema.parse(
+      (await accepter(x.a.entetes, x.commande.id, p2.proposedAt)).json(),
+    );
+    expect(ok.point).toMatchObject({ location: 'Analakely, devant la poste', proposedByMe: false });
+    expect(ok.point!.agreedAt).not.toBeNull();
+    const encore = await accepter(x.a.entetes, x.commande.id, p2.proposedAt);
+    expect(encore.json().point.agreedAt).toBe(ok.point!.agreedAt);
+
+    const fige = await proposer(x.boutique, x.commande.id, 'Ailleurs');
+    expect([fige.statusCode, fige.json().code]).toEqual([409, 'POINT_CONVENU']);
+    expect(
+      await base.prisma.notification.count({
+        where: { recipientId: x.vendeuse, type: 'remise.agreed' },
+      }),
+    ).toBe(1);
+    const b = order.PackingSlipSchema.parse((await bordereau(x.boutique, x.commande.id)).json());
+    expect(b.handover).toEqual({ location: 'Analakely, devant la poste', time: p2.time });
+  });
+
+  it('RF-3 — un moment passé ou à plus de 60 jours : MOMENT_HORS_DELAI ; rien sur le bordereau sans accord', async () => {
+    const x = await payee();
+    for (const jours of [-1, 61]) {
+      const r = await proposer(x.a.entetes, x.commande.id, 'Isoraka', jours);
+      expect([r.statusCode, r.json().code]).toEqual([400, 'MOMENT_HORS_DELAI']);
+    }
+    await proposer(x.a.entetes, x.commande.id, 'Isoraka');
+    expect((await bordereau(x.boutique, x.commande.id)).json().handover).toBeNull();
+  });
+
+  it('RF-5 — les messages en ajout seul : ni UPDATE ni DELETE pour jp_app', async () => {
+    const x = await payee();
+    await ecrireFil(x.a.entetes, x.commande.id, 'Bonjour');
+    await expect(
+      base.appli.query(`UPDATE handover_message SET text = 'autre'`),
+    ).rejects.toMatchObject({ code: '42501' });
+    await expect(base.appli.query(`DELETE FROM handover_message`)).rejects.toMatchObject({
+      code: '42501',
+    });
+  });
+});

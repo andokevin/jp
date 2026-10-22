@@ -49,3 +49,18 @@ export type { BlocLivraison } from './ecrans/EcranCommande.js';
 // F5.1 — le bordereau.
 export { EcranBordereau } from './ecrans/EcranBordereau.js';
 export { adresseBordereau, ligneBordereau, telephoneBordereau } from './bordereau-vue.js';
+
+// F5.11 — le fil de remise.
+export { EcranRemise } from './ecrans/EcranRemise.js';
+export { useRemise, type UseRemise } from './hooks/useRemise.js';
+export {
+  erreurRemise,
+  etatPoint,
+  heuresDisponibles,
+  joursProposes,
+  moment,
+  nomAutre,
+  phrasePoint,
+  remiseOuverte,
+  saisiePoint,
+} from './remise-vue.js';

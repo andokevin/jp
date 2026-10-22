@@ -10,6 +10,7 @@ import { useCatalogue } from '../../../src/features/catalogue/index.js';
 import {
   actionBoutique,
   etapesFrise,
+  remiseOuverte,
   useLivraison,
   annulableBoutique,
   consequenceBoutique,
@@ -39,6 +40,15 @@ export default function CommandeRecue() {
       pourBoutique
       surRetour={() => router.back()}
       frise={c ? etapesFrise(c, l, 'boutique') : []}
+      remise={
+        c && remiseOuverte(c)
+          ? {
+              libelle: l.remiseEntree,
+              surAppui: () =>
+                router.push({ pathname: '/boutique/commandes/remise/[id]', params: { id: c.id } }),
+            }
+          : null
+      }
       bordereau={
         c && c.timeline.length > 0 && c.status !== 'cancelled' && c.status !== 'refunded'
           ? {

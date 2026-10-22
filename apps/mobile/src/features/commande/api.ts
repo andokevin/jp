@@ -79,6 +79,43 @@ export class ClientCommande {
     return order.PackingSlipSchema.parse(await this.appeler('GET', order.PATHS.bordereau(id)));
   }
 
+  /** F5.11 — le fil de remise, vu par qui le lit (acheteuse ou boutique). */
+  async remise(id: string): Promise<order.HandoverThread> {
+    return order.HandoverThreadSchema.parse(await this.appeler('GET', order.PATHS.remise(id)));
+  }
+
+  async ecrireRemise(
+    id: string,
+    saisie: order.HandoverMessageCreate,
+    cle: string,
+  ): Promise<order.HandoverThread> {
+    return order.HandoverThreadSchema.parse(
+      await this.appeler('POST', order.PATHS.remiseMessages(id), { corps: saisie, cle }),
+    );
+  }
+
+  /** F5.11 — une proposition remplace la précédente, tant que rien n'est convenu. */
+  async proposerRemise(
+    id: string,
+    saisie: order.HandoverPointPropose,
+    cle: string,
+  ): Promise<order.HandoverThread> {
+    return order.HandoverThreadSchema.parse(
+      await this.appeler('PUT', order.PATHS.remisePoint(id), { corps: saisie, cle }),
+    );
+  }
+
+  /** F5.11 — accepter la proposition lue (`proposedAt`), pas une plus récente. */
+  async accepterRemise(
+    id: string,
+    saisie: order.HandoverAgree,
+    cle: string,
+  ): Promise<order.HandoverThread> {
+    return order.HandoverThreadSchema.parse(
+      await this.appeler('POST', order.PATHS.remiseAccord(id), { corps: saisie, cle }),
+    );
+  }
+
   /** F5.2 — la boutique déclare l'étape suivante (et le moyen à l'expédition). */
   async avancer(id: string, saisie: order.ShopOrderAdvance, cle: string): Promise<order.Order> {
     return order.OrderSchema.parse(

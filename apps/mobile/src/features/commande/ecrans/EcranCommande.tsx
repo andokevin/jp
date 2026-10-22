@@ -91,6 +91,8 @@ export function EcranCommande(props: {
   readonly livraison?: BlocLivraison | null;
   /** F5.1 — le lien vers le bordereau (boutique). */
   readonly bordereau?: { readonly libelle: string; readonly surAppui: () => void } | null;
+  /** F5.11 — le lien vers le fil de remise (les deux côtés, dès le paiement). */
+  readonly remise?: { readonly libelle: string; readonly surAppui: () => void } | null;
 }) {
   const { l } = props;
   const e = props.commande.etat;
@@ -119,6 +121,7 @@ export function EcranCommande(props: {
           frise={props.frise ?? []}
           livraison={props.livraison ?? null}
           bordereau={props.bordereau ?? null}
+          remise={props.remise ?? null}
           pourBoutique={props.pourBoutique ?? false}
           l={l}
           c={e.donnee}
@@ -139,8 +142,10 @@ function Detail({
   frise,
   livraison,
   bordereau,
+  remise,
 }: {
   readonly bordereau: { readonly libelle: string; readonly surAppui: () => void } | null;
+  readonly remise: { readonly libelle: string; readonly surAppui: () => void } | null;
   readonly frise: readonly EtapeFrise[];
   readonly livraison: BlocLivraison | null;
   readonly pourBoutique: boolean;
@@ -188,11 +193,18 @@ function Detail({
         </View>
       </View>
       {frise.length > 0 ? <Frise l={l} etapes={frise} /> : null}
-      {bordereau ? (
-        <Pressable onPress={bordereau.surAppui} accessibilityRole="link" style={styles.cible}>
-          <Text style={styles.lien}>{bordereau.libelle} ›</Text>
-        </Pressable>
-      ) : null}
+      {[remise, bordereau].map((lien) =>
+        lien ? (
+          <Pressable
+            key={lien.libelle}
+            onPress={lien.surAppui}
+            accessibilityRole="link"
+            style={styles.cible}
+          >
+            <Text style={styles.lien}>{lien.libelle} ›</Text>
+          </Pressable>
+        ) : null,
+      )}
       {livraison ? (
         <View style={styles.colonne} accessibilityLiveRegion="polite">
           {livraison.avertissement ? (

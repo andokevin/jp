@@ -34,6 +34,25 @@ export const ERREURS = {
   /** F3.8 (RA-3) — déjà expédiée : c'est un retour (F5.8), plus une annulation. */
   COMMANDE_EXPEDIEE: () =>
     new ErreurMetier('COMMANDE_EXPEDIEE', 409, 'error.order_already_shipped'),
+
+  /** F5.11 (RF-2) — reçue, annulée ou remboursée : le fil se lit seulement. */
+  FIL_FERME: () => new ErreurMetier('FIL_FERME', 409, 'error.handover_closed'),
+
+  /** F5.11 (RF-4) — le point est convenu : il ne bouge plus. */
+  POINT_CONVENU: () => new ErreurMetier('POINT_CONVENU', 409, 'error.handover_agreed'),
+
+  /** F5.11 (RF-3) — on n'accepte pas sa propre proposition. */
+  ACCORD_PAR_L_AUTRE: () =>
+    new ErreurMetier('ACCORD_PAR_L_AUTRE', 409, 'error.handover_own_proposal'),
+
+  /** F5.11 (RF-4) — la proposition a changé depuis qu'on l'a lue (ou il n'y en a plus). */
+  PROPOSITION_CHANGEE: () => new ErreurMetier('PROPOSITION_CHANGEE', 409, 'error.handover_changed'),
+
+  /** F5.11 (RF-3) — le moment est passé, ou à plus de 60 jours. */
+  MOMENT_HORS_DELAI: () =>
+    new ErreurMetier('MOMENT_HORS_DELAI', 400, 'error.handover_time', {
+      champs: { time: 'error.handover_time' },
+    }),
 } as const;
 
 export type CodeErreur = keyof typeof ERREURS;
