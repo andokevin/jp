@@ -208,7 +208,9 @@ describe('F1.7 — D4, GET /categories', () => {
   it('les routes ouvertes du catalogue sont exactement celles-ci', () => {
     // Même garde que F0.10 : une ouverture est une décision relue.
     expect(app.routesOuvertes()).toEqual([
+      'GET /a/:id (public)',
       'GET /articles/:id (public)',
+      'GET /b/:ref (public)',
       'GET /boutiques/:ref/articles (public)',
       'GET /boutiques/:ref/avis (public)',
       'GET /boutiques/:ref/directs (public)',

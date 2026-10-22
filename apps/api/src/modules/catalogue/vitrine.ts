@@ -58,12 +58,46 @@ export async function resoudre(db: PrismaClient, ref: string): Promise<{ readonl
   return trouver(db, ref, { id: true });
 }
 
-async function entete(db: PrismaClient, s: LigneEntete): Promise<contrat.StorefrontHeader> {
-  const notes = await db.review.aggregate({
-    where: { shopId: s.id },
-    _avg: { note: true },
-    _count: { _all: true },
-  });
+async function entete(
+  db: PrismaClient,
+  s: LigneEntete,
+  maintenant: Date = new Date(),
+): Promise<contrat.StorefrontHeader> {
+  const [notes, enCours, prochain] = await Promise.all([
+    db.review.aggregate({
+      where: { shopId: s.id },
+      _avg: { note: true },
+      _count: { _all: true },
+    }),
+    // F1.19 (RC-1) — un direct en cours (ou en pause : il reprend). Revue :
+    // commencé depuis moins de 12 h — un direct jamais clôturé (application
+    // de la vendeuse tombée) ne reste pas « en direct » pour toujours.
+    db.liveStream.findFirst({
+      where: {
+        shopId: s.id,
+        status: { in: ['ongoing', 'paused'] },
+        OR: [
+          { startedAt: { gte: new Date(maintenant.getTime() - DIRECT_MAX_MS) } },
+          {
+            startedAt: null,
+            scheduledStartAt: { gte: new Date(maintenant.getTime() - DIRECT_MAX_MS) },
+          },
+        ],
+      },
+      orderBy: { scheduledStartAt: 'desc' },
+      select: { id: true, title: true },
+    }),
+    // RC-2 — le prochain prévu, retard toléré comme l'onglet Directs.
+    db.liveStream.findFirst({
+      where: {
+        shopId: s.id,
+        status: 'scheduled',
+        scheduledStartAt: { gte: new Date(maintenant.getTime() - RETARD_TOLERE_MS) },
+      },
+      orderBy: { scheduledStartAt: 'asc' },
+      select: { id: true, title: true, scheduledStartAt: true },
+    }),
+  ]);
   const ventes = s.score?.honoredSalesCount ?? 0;
   const moyenne = notes._avg.note;
   return {
@@ -80,6 +114,16 @@ async function entete(db: PrismaClient, s: LigneEntete): Promise<contrat.Storefr
     },
     followersCount: s.followersCount,
     averageShippingDelayH: s.averageShippingDelay,
+    live: {
+      now: enCours,
+      next: prochain
+        ? {
+            id: prochain.id,
+            title: prochain.title,
+            scheduledStartAt: prochain.scheduledStartAt.toISOString(),
+          }
+        : null,
+    },
   };
 }
 
@@ -184,10 +228,11 @@ export async function lire(
   stockage: Stockage,
   ref: string,
   taille: number,
+  maintenant: Date = new Date(),
 ): Promise<contrat.Storefront> {
   const s = await trouver(db, ref, SELECT_ENTETE);
   const [header, premiere] = await Promise.all([
-    entete(db, s),
+    entete(db, s, maintenant),
     grille(db, stockage, s.id, undefined, taille),
   ]);
   return { header, articles: premiere };
@@ -283,6 +328,9 @@ const versDirect = (l: LigneDirect): contrat.StorefrontLive => ({
  * commencé n'est plus « à venir » : la vendeuse l'a oublié, on ne l'annonce pas.
  */
 export const RETARD_TOLERE_MS = 60 * 60 * 1000;
+
+/** Revue F1.19 — au-delà, un direct « en cours » est tenu pour oublié. */
+export const DIRECT_MAX_MS = 12 * 60 * 60 * 1000;
 
 /** En cours d'abord, puis les prévus dans l'ordre ; les passés avec replay, paginés. */
 export async function directs(

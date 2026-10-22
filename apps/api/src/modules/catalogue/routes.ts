@@ -18,7 +18,11 @@ import {
   paginationSchema,
   storefront as contratVitrine,
   stock as contratStock,
+  dashboard as contratTableau,
+  share,
 } from '@jp/contracts';
+import { translate } from '@jp/i18n';
+import { ariary, formatBare } from '@jp/money';
 import type { PrismaClient } from '../../genere/prisma/client.js';
 import { PUBLIQUE } from '../../plateforme/acces.js';
 import { exigerIdentite } from '../../plateforme/auth.js';
@@ -32,6 +36,7 @@ import { articles } from './articles.js';
 import { boutique } from './boutique.js';
 import { televerser } from './photos.js';
 import { stockBoutique } from './stock.js';
+import * as tableauDeBord from './tableau-de-bord.js';
 import * as vitrine from './vitrine.js';
 
 /** Les routes du domaine. Remplies au fil des fonctionnalités. */
@@ -70,6 +75,13 @@ export const routes = [
   { methode: 'GET', chemin: '/articles/:id', quoi: 'Fiche publique (F1.11)' },
   {
     methode: 'GET',
+    chemin: '/boutique/tableau-de-bord',
+    quoi: 'Chiffre par origine, 30 jours (F1.19)',
+  },
+  { methode: 'GET', chemin: '/b/:ref', quoi: 'Aperçu de lien d’une vitrine, HTML (F1.19)' },
+  { methode: 'GET', chemin: '/a/:id', quoi: 'Aperçu de lien d’une fiche, HTML (F1.19)' },
+  {
+    methode: 'GET',
     chemin: contratCategorie.PATHS.categories,
     quoi: 'Les catégories de référence d’un univers, public (F1.7)',
   },
@@ -101,6 +113,14 @@ export const routes = [
  * comme le prix suivent vite.
  */
 export const CACHE_VITRINE = 'public, max-age=30';
+
+/** F1.19 (D4) — un aperçu de lien change peu ; les robots le relisent souvent. */
+export const CACHE_APERCU = 'public, max-age=300';
+
+const formaterAriary = (n: number) => formatBare(ariary(n));
+
+/** Revue F1.19 — les robots d'aperçu : 600 par minute et par réseau. */
+export const PLAFOND_APERCU = { max: 600, fenetreMs: 60_000 } as const;
 
 /** RB10 — la clé d'idempotence, lue avant le corps : son absence est un défaut du client. */
 function lireCle(req: FastifyRequest): string {
@@ -464,6 +484,83 @@ export function enregistrerRoutesCatalogue(
       },
     );
     return reply.code(r.status).send(r.corps);
+  });
+
+  // ── Tableau de bord et aperçu de lien (F1.19) ─────────────────────────
+
+  /**
+   * Revue F1.19 — les robots d'aperçu (WhatsApp, Meta) sortent de peu
+   * d'adresses : un lien très partagé ne doit pas perdre sa carte sur un 429.
+   * Plafond propre, plus large que la lecture publique.
+   */
+  const lireApercu = async (req: FastifyRequest) => {
+    const verdict = await limiteur.verifier(
+      `apercu:${reseauIp(req.ip || 'inconnue')}`,
+      PLAFOND_APERCU,
+    );
+    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+  };
+  /**
+   * Le cache après la lecture réussie (F1.11) ; une politique de contenu
+   * stricte en défense de plus — aucun script ne doit s'y exécuter.
+   */
+  const envoyerApercu = (reply: FastifyReply, html: string) =>
+    reply
+      .code(200)
+      .header('cache-control', CACHE_APERCU)
+      .header(
+        'content-security-policy',
+        "default-src 'none'; img-src https:; style-src 'unsafe-inline'",
+      )
+      .type('text/html; charset=utf-8')
+      .send(html);
+
+  /** RC-4, D3 — le chiffre des 30 derniers jours par origine. */
+  app.get(contratTableau.PATHS.tableauDeBord, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const b = await boutique.exiger(db, identite.userId);
+    return reply.code(200).send(await tableauDeBord.lire(db, b.id));
+  });
+
+  /**
+   * RC-5, D4 — l'aperçu d'une vitrine : les mêmes règles de visibilité que
+   * `GET /boutiques/:ref/vitrine` (même lecture), rendu en HTML échappé.
+   */
+  app.get('/b/:ref', PUBLIQUE, async (req, reply) => {
+    await lireApercu(req);
+    const langue = req.contexte?.language ?? 'fr';
+    const v = await vitrine.lire(db, stockage, ref(req), 1);
+    const b = v.header.boutique;
+    const html = share.pageApercu({
+      titre: b.nom,
+      description: share.resume(v.header.description, translate('preview.shop_fallback', langue)),
+      url: share.lienVitrine(b.slug),
+      image: b.logoUrl ?? v.articles.elements[0]?.cover?.list ?? null,
+      type: 'website',
+      langue,
+      lienApplication: `jp://b/${encodeURIComponent(b.slug)}`,
+      libelleOuvrir: translate('preview.open', langue),
+    });
+    return envoyerApercu(reply, html);
+  });
+
+  /** RC-5 — l'aperçu d'une fiche : en ligne ou masquée (RE-5), comme la fiche publique. */
+  app.get('/a/:id', PUBLIQUE, async (req, reply) => {
+    await lireApercu(req);
+    const langue = req.contexte?.language ?? 'fr';
+    const { id } = req.params as { id: string };
+    const f = await vitrine.fiche(db, stockage, id);
+    const html = share.pageApercu({
+      titre: `${f.name} — ${formaterAriary(f.priceAriary)} Ar`,
+      description: share.resume(f.description, f.boutique.nom),
+      url: share.lienArticle(f.id),
+      image: f.photos[0]?.urls.list ?? null,
+      type: 'product',
+      langue,
+      lienApplication: `jp://article/${encodeURIComponent(f.id)}`,
+      libelleOuvrir: translate('preview.open', langue),
+    });
+    return envoyerApercu(reply, html);
   });
 }
 

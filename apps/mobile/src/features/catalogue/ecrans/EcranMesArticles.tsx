@@ -6,7 +6,7 @@
  * « Nouvel article » et « Création express » ; puis le lien « Stock » (F1.6).
  */
 import { FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import type { article, Page } from '@jp/contracts';
+import type { article, dashboard, Page } from '@jp/contracts';
 
 import { PageVerification } from '../../verification/composants/cadre.js';
 import { BoutonPrincipal, MessageErreur } from '../../../composants/champs.js';
@@ -15,6 +15,7 @@ import { messageErreur } from '../erreur.js';
 import { formaterPrix } from '../formulaire.js';
 import type { Charge } from '../hooks/useCatalogue.js';
 import { useHorsLigne } from '../hooks/useHorsLigne.js';
+import { CarteVentes } from '../composants/CarteVentes.js';
 import { PastilleEtat } from '../composants/PastilleEtat.js';
 import { etatAffiche } from '../etat-vue.js';
 import type { LibellesArticle } from '../libelles.js';
@@ -30,6 +31,8 @@ export function EcranMesArticles(props: {
   readonly surStock: () => void;
   readonly surOuvrir: (id: string) => void;
   readonly surRetour: () => void;
+  /** F1.19 (RC-4) — « Mes ventes ». */
+  readonly ventes?: Charge<dashboard.TableauDeBord>;
   /** F1.11 (RV-9) — « Voir ma vitrine », « Partager le lien », « Présentation ». */
   readonly vitrine?: {
     readonly surVoir: () => void;
@@ -46,6 +49,9 @@ export function EcranMesArticles(props: {
       texteHorsLigne={l.horsLigne}
       surRetour={props.surRetour}
     >
+      {props.ventes ? (
+        <CarteVentes l={l} ventes={props.ventes} surReessayer={props.surRecharger} />
+      ) : null}
       {props.vitrine ? (
         <View style={styles.vitrine}>
           {[

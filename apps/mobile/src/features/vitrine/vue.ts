@@ -2,14 +2,13 @@
  * F1.11 — la vitrine vue de l'écran : ce qui se calcule sans React, éprouvé
  * à part (`vitrine.test.ts`).
  */
-import { storefront } from '@jp/contracts';
+import { share, storefront } from '@jp/contracts';
 import { formatBare, ariary } from '@jp/money';
 
 import type { LibellesVitrine } from './libelles.js';
 
-/** Le lien public d'une vitrine, celui qu'on partage (design §5). */
-export const BASE_PUBLIQUE = 'https://jp.mg';
-export const lienVitrine = (slug: string) => `${BASE_PUBLIQUE}/b/${encodeURIComponent(slug)}`;
+/** Le lien public d'une vitrine, celui qu'on partage (design §5) — le contrat en décide. */
+export const lienVitrine = share.lienVitrine;
 
 /** « 1 240 » : le groupement des milliers, comme les prix. */
 export const nombre = (n: number) => formatBare(ariary(n));
@@ -142,4 +141,26 @@ export function ajouterPage<T extends { readonly id: string }>(
 ): readonly T[] {
   const vus = new Set(deja.map((x) => x.id));
   return [...deja, ...page.filter((x) => !vus.has(x.id))];
+}
+
+/**
+ * F1.19 (design §2) — « vendredi 18:00 » dans les 7 jours, sinon
+ * « 12/10 · 18:00 ». Heure locale de l'appareil.
+ */
+export function quandDirect(
+  l: LibellesVitrine,
+  iso: string,
+  maintenant: Date = new Date(),
+): string {
+  const d = new Date(iso);
+  const deux = (n: number) => String(n).padStart(2, '0');
+  const heure = `${deux(d.getHours())}:${deux(d.getMinutes())}`;
+  // Revue — l'écart en jours de CALENDRIER (minuit à minuit), pas en
+  // millisecondes : jeudi prochain 9 h n'est pas « jeudi 09:00 » un jeudi.
+  const minuit = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const jours = Math.round((minuit(d) - minuit(maintenant)) / 86_400_000);
+  if (jours === 0) return `${l.aujourdhui} ${heure}`;
+  if (jours === 1) return `${l.demain} ${heure}`;
+  if (jours > 1 && jours < 7) return `${l.joursSemaine[d.getDay()] ?? ''} ${heure}`;
+  return `${deux(d.getDate())}/${deux(d.getMonth() + 1)} · ${heure}`;
 }

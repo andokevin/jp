@@ -11,7 +11,7 @@ const base = {
   titre: 'Boutique Miora',
   description: 'Robes et accessoires à Antananarivo',
   image: 'https://jp.mg/i/miora.jpg',
-  url: 'https://jp.mg/v/miora',
+  url: 'https://jp.mg/b/miora',
   type: 'website',
   langue: 'fr',
 } as const;
@@ -46,7 +46,7 @@ describe('métadonnées d’aperçu', () => {
   it('couvre les cinq pages partageables', () => {
     expect(PAGES_PARTAGEABLES).toHaveLength(5);
     const chemins = PAGES_PARTAGEABLES.map((p) => p.chemin);
-    expect(chemins).toContain('/v/:slug');
+    expect(chemins).toContain('/b/:slug');
     expect(chemins).toContain('/cadeau/:jeton');
   });
 });

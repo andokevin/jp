@@ -31,71 +31,17 @@
  * partageables restent cinq — l'authentification n'en est pas une, elle ne
  * s'envoie pas dans une conversation.
  */
+import { share } from '@jp/contracts';
 import { DEFAULT_LANGUAGE, type Language } from '@jp/i18n';
 
 /**
- * La locale Open Graph de chaque langue.
- *
- * **Une table, pas un ternaire.** Un `langue === 'fr' ? 'fr_MG' : 'en_US'`
- * envoie silencieusement toute langue ajoutée plus tard vers l'anglais — et
- * comme il compile, personne ne le voit. Ici, une langue de plus dans
- * `@jp/i18n` casse le typage jusqu'à ce qu'on ait décidé de sa locale.
+ * Revue F1.19 — les pages partageables, la locale et le rendu des balises
+ * vivent dans `@jp/contracts/share.ts` : l'API rend l'aperçu aujourd'hui,
+ * ce paquet le rendra quand il aura son serveur — une seule vérité. La
+ * vitrine est `/b/:slug` (celle que le mobile partage), plus `/v/`.
  */
-const LOCALES: Record<Language, string> = {
-  en: 'en_US',
-  fr: 'fr_MG',
-  mg: 'mg_MG',
-};
-
-export const PAGES_PARTAGEABLES = [
-  { chemin: '/v/:slug', quoi: 'vitrine vendeur', issue: 'F1.11' },
-  { chemin: '/a/:id', quoi: 'fiche article', issue: 'F1.1' },
-  { chemin: '/cadeau/:jeton', quoi: 'page cadeau', issue: 'F16.1' },
-  { chemin: '/e/:slug', quoi: 'page événement', issue: 'F20.4' },
-  { chemin: '/replay/:id', quoi: 'replay de direct', issue: 'F2.12' },
-] as const;
-
-/**
- * Les métadonnées d'aperçu de lien — S9.2.
- *
- * Facebook, WhatsApp et Messenger lisent `og:*`. Sans elles, un lien partagé
- * n'affiche qu'une URL nue, et personne ne clique.
- */
-export interface Apercu {
-  readonly titre: string;
-  readonly description: string;
-  readonly image: string;
-  readonly url: string;
-  readonly type: 'website' | 'product' | 'video.other';
-  readonly langue: Language;
-}
-
-/**
- * Rend les balises. **Échappe systématiquement** : un nom de boutique
- * contenant un guillemet casserait la page, et pourrait y injecter du
- * balisage.
- */
-export function balisesApercu(a: Apercu): string {
-  const e = (s: string) =>
-    s
-      .replaceAll('&', '&amp;')
-      .replaceAll('<', '&lt;')
-      .replaceAll('>', '&gt;')
-      .replaceAll('"', '&quot;');
-
-  return [
-    `<title>${e(a.titre)}</title>`,
-    `<meta name="description" content="${e(a.description)}">`,
-    `<meta property="og:title" content="${e(a.titre)}">`,
-    `<meta property="og:description" content="${e(a.description)}">`,
-    `<meta property="og:image" content="${e(a.image)}">`,
-    `<meta property="og:url" content="${e(a.url)}">`,
-    `<meta property="og:type" content="${a.type}">`,
-    `<meta property="og:locale" content="${LOCALES[a.langue]}">`,
-    // Twitter/X lit ses propres balises, mais retombe sur og:* si `card` est
-    // présent. Une ligne pour couvrir un réseau de plus.
-    `<meta name="twitter:card" content="summary_large_image">`,
-  ].join('\n');
-}
+export const PAGES_PARTAGEABLES = share.PAGES_PARTAGEABLES;
+export type Apercu = share.Apercu;
+export const balisesApercu = share.balisesApercu;
 
 export const LANGUE_DEFAUT: Language = DEFAULT_LANGUAGE;

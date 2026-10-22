@@ -27,6 +27,7 @@ import {
   PiedSuite,
 } from '../composants/ContenusOnglets.js';
 import { EnteteBoutique } from '../composants/EnteteBoutique.js';
+import { Rendezvous } from '../composants/Rendezvous.js';
 import { OngletsVitrine } from '../composants/OngletsVitrine.js';
 import { VignetteArticle } from '../composants/VignetteArticle.js';
 import { useOnglet, useVitrine } from '../hooks/useVitrine.js';
@@ -115,6 +116,8 @@ export function EcranVitrine(props: {
         </View>
       ) : null}
       <EnteteBoutique l={l} langue={props.langue} h={h} surPartager={partager} />
+      {/* F1.19 (RC-1, RC-2) — entre l'en-tête et les onglets : la grille reste entière. */}
+      <Rendezvous l={l} live={h.live} />
       <OngletsVitrine l={l} actif={onglet} surChoisir={choisir} />
     </View>
   );
@@ -122,13 +125,27 @@ export function EcranVitrine(props: {
   const pied =
     onglet === 'articles' ? (
       v.tuiles.length === 0 && !v.aUneSuite ? (
+        // F1.19 (RC-3) — jamais une page blanche : le prochain direct est déjà
+        // en carte au-dessus ; sans lui, le partage de la boutique.
         <View style={styles.centre}>
           <Text style={styles.titre}>{l.videArticles}</Text>
           <Text style={styles.gris}>
             {l.videArticlesCorps.replace('{boutique}', h.boutique.nom)}
           </Text>
+          {h.live.next || h.live.now ? null : (
+            <>
+              <Text style={styles.gris}>{l.revenezBientot}</Text>
+              <Pressable onPress={partager} accessibilityRole="button" style={styles.bouton}>
+                <Text style={styles.boutonTexte}>{l.partagerBoutique}</Text>
+              </Pressable>
+            </>
+          )}
         </View>
-      ) : null
+      ) : (
+        // F1.11 (revue, oublié à l'intégration) — la page suivante en cours,
+        // ou son échec et « Réessayer ».
+        <PiedSuite l={l} enCours={v.enSuite} echec={v.erreurSuite} surReessayer={v.suite} />
+      )
     ) : onglet === 'avis' ? (
       <EtatLecture
         l={l}

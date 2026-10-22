@@ -40,6 +40,17 @@ export const StorefrontHeaderSchema = z.object({
   followersCount: z.number().int().min(0),
   /** D6 — en heures ; l'écran l'arrondit en jours (`delaiEnJours`). */
   averageShippingDelayH: z.number().int().min(0).nullable(),
+  /**
+   * F1.19 (RC-1, RC-2) — le direct en cours (bandeau, la grille jamais
+   * masquée) et le prochain prévu. Défaut : un serveur plus ancien ne
+   * l'envoie pas.
+   */
+  live: z
+    .object({
+      now: z.object({ id: z.uuid(), title: z.string() }).nullable(),
+      next: z.object({ id: z.uuid(), title: z.string(), scheduledStartAt: instant }).nullable(),
+    })
+    .default({ now: null, next: null }),
 });
 export type StorefrontHeader = z.infer<typeof StorefrontHeaderSchema>;
 
