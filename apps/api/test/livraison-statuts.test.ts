@@ -110,8 +110,11 @@ async function acheteuse() {
   return { id: u.id, entetes: enTeteBearer(s.jetonAcces), adresse: adresse.id };
 }
 
-/** Une commande de 2 robes (25 000 Ar) + 3 000 de livraison, sur un stock de `stock`. */
-async function uneCommande(stock = 5) {
+/**
+ * Une commande de 2 robes (25 000 Ar) + 3 000 de livraison, sur un stock de
+ * `stock`. F3.14 — `origine` : prise depuis la fiche, ou pendant un direct.
+ */
+async function uneCommande(stock = 5, origine: 'catalogue' | 'direct' = 'catalogue') {
   const a = await acheteuse();
   const v = await base.prisma.user.create({ data: { email: unEmailNeuf('livv') } });
   const shop = await base.prisma.shop.create({
@@ -139,10 +142,27 @@ async function uneCommande(stock = 5) {
   const variant = await base.prisma.variant.create({
     data: { articleId: art.id, stockQuantity: stock },
   });
+  const direct =
+    origine === 'direct'
+      ? await base.prisma.liveStream.create({
+          data: {
+            shopId: shop.id,
+            title: 'Direct du soir',
+            status: 'ongoing',
+            scheduledStartAt: new Date(),
+            startedAt: new Date(),
+          },
+        })
+      : null;
   const r = await reservations.reserver(
     base.prisma,
     { userId: a.id },
-    { variantId: variant.id, quantity: 2, origin: 'catalogue' },
+    {
+      variantId: variant.id,
+      quantity: 2,
+      origin: origine,
+      ...(direct ? { liveStreamId: direct.id } : {}),
+    },
   );
   const rep = await app.inject({
     method: 'POST',
@@ -1073,4 +1093,67 @@ describe('Lot MVP 6 — l’argent de la boutique (compte unique)', () => {
     });
     expect(await paiementService.argent.remboursementsDus(base.prisma, x.a.id)).toEqual([]);
   });
+});
+
+// ── F3.14 — hors direct, le même parcours (docs/specs/F3.14-hors-direct.md) ──
+
+describe('F3.14 — une commande, quelle que soit son origine, suit le même parcours (R-H1)', () => {
+  it.each(['catalogue', 'direct'] as const)(
+    '%s : payée → préparée → expédiée → livrée → reçue, sans mouvement d’argent à la réception, signalable',
+    async (origine) => {
+      const x = await uneCommande(5, origine);
+      expect(x.commande.origin).toBe(origine);
+      const ligne = await base.prisma.salesOrder.findUniqueOrThrow({
+        where: { id: x.commande.id },
+        select: { directId: true },
+      });
+      // Le direct de la réservation suit la commande (F11.7, mesure 2).
+      expect(ligne.directId !== null).toBe(origine === 'direct');
+
+      await payer(x.a.entetes, x.commande.id, x.commande.number);
+      for (const etape of [
+        { status: 'preparing' },
+        { status: 'shipped', method: 'coursier' },
+        { status: 'delivered' },
+      ]) {
+        expect((await avancer(x.boutique, x.commande.id, etape)).statusCode).toBe(200);
+      }
+      const ecritures = () =>
+        base.prisma.ledgerEntry.count({ where: { payment: { orderId: x.commande.id } } });
+      const avant = await ecritures();
+      const r = await recue(x.a.entetes, x.commande.id);
+      const c = order.OrderSchema.parse(r.json());
+      expect([r.statusCode, c.status, c.origin]).toEqual([200, 'confirmed', origine]);
+      // DP-07 — la réception ne déplace pas d'argent : le grand livre est inchangé.
+      expect(await ecritures()).toBe(avant);
+      expect(c.timeline.map((e) => e.status)).toEqual([
+        'paid',
+        'preparing',
+        'shipped',
+        'delivered',
+        'confirmed',
+      ]);
+
+      // F6.3 — le même signalement, quelle que soit l'origine.
+      const s = await app.inject({
+        method: 'POST',
+        url: dispute.PATHS.ouvrir(x.commande.id),
+        headers: { ...x.a.entetes, 'idempotency-key': crypto.randomUUID() },
+        payload: { reason: 'damaged', description: 'La robe est arrivée déchirée au col.' },
+      });
+      expect(s.statusCode).toBe(201);
+
+      // Une seule file côté boutique, l'origine en donnée.
+      const file = order.ShopOrderListSchema.parse(
+        (
+          await app.inject({
+            method: 'GET',
+            url: order.PATHS.boutique,
+            headers: x.boutique,
+          })
+        ).json(),
+      );
+      expect(file.items.find((o) => o.id === x.commande.id)?.origin).toBe(origine);
+    },
+  );
 });

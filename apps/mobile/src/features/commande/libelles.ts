@@ -50,6 +50,8 @@ export interface LibellesCommande {
   readonly rembourseeBoutique: string;
   readonly rembourseeTexte: string;
   readonly dejaExpediee: string;
+  /** F3.14 — la pastille d'origine dans la file de la boutique. */
+  readonly origines: Readonly<Record<order.Order['origin'], string>>;
   /** F3.9 — la boutique annule. */
   readonly recues: string;
   readonly recuesVide: string;
@@ -182,6 +184,13 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
     rembourseeBoutique: 'JP rembourse {montant} Ar à l’acheteuse.',
     rembourseeTexte: 'JP vous rembourse {montant} Ar.',
     dejaExpediee: 'Déjà expédiée : l’annulation n’est plus possible.',
+    origines: {
+      direct: 'Direct',
+      catalogue: 'Catalogue',
+      clip: 'Clip',
+      story: 'Story',
+      event: 'Événement',
+    },
     recues: 'Commandes reçues',
     recuesVide: 'Aucune commande payée pour l’instant.',
     compteAnnulations: 'Vous avez annulé {n} commande(s) sur {m} ces 30 derniers jours.',
@@ -339,6 +348,13 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
     rembourseeBoutique: 'Averin’i JP amin’ny mpividy ny {montant} Ar.',
     rembourseeTexte: 'Averin’i JP aminao ny {montant} Ar.',
     dejaExpediee: 'Efa nalefa : tsy azo foanana intsony.',
+    origines: {
+      direct: 'Mivantana',
+      catalogue: 'Katalaogy',
+      clip: 'Clip',
+      story: 'Story',
+      event: 'Hetsika',
+    },
     recues: 'Kaomandy voaray',
     recuesVide: 'Mbola tsy misy kaomandy voaloa.',
     compteAnnulations: 'Kaomandy {n} tamin’ny {m} no nofoananao tao anatin’ny 30 andro.',

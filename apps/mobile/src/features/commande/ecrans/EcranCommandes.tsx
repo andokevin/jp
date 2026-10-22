@@ -71,7 +71,15 @@ export function EcranCommandes(props: {
             <Text style={styles.texte} numberOfLines={1}>
               {props.pourBoutique ? resume(c) : `${c.shop.nom} · ${resume(c)}`}
             </Text>
-            <Text style={styles.fort}>{montant(c.totalAriary)}</Text>
+            <View style={styles.rangee}>
+              <Text style={styles.fort}>{montant(c.totalAriary)}</Text>
+              {props.pourBoutique ? (
+                // F3.14 — le marqueur informe, il ne segmente pas : une seule file.
+                <Text style={[styles.pastille, c.origin === 'direct' && styles.pastilleDirect]}>
+                  {l.origines[c.origin]}
+                </Text>
+              ) : null}
+            </View>
           </Pressable>
         ))
       )}
@@ -105,6 +113,17 @@ const styles = StyleSheet.create({
   texte: { fontSize: 15, color: PALETTE.texte },
   fort: { fontSize: 15, fontWeight: '700', color: PALETTE.texte },
   gris: { fontSize: 15, color: PALETTE.texteSecondaire },
+  pastille: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: PALETTE.texteSecondaire,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: RAYONS.carte,
+    backgroundColor: PALETTE.fondBandeau,
+    overflow: 'hidden',
+  },
+  pastilleDirect: { color: PALETTE.identite },
   fantome: { height: 120, borderRadius: RAYONS.carte, backgroundColor: PALETTE.fondBandeau },
   cible: { minHeight: 48, justifyContent: 'center' },
   lien: { fontSize: 15, fontWeight: '600', color: PALETTE.action },

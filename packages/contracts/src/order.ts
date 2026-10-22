@@ -10,6 +10,7 @@
  * (« #1042 ») sert à l'oral.
  */
 import { z } from 'zod';
+import { SALE_ORIGINS } from './dashboard.js';
 import { dateCalendaire } from './shipping.js';
 import { ShopSummarySchema } from './shop.js';
 
@@ -169,6 +170,8 @@ export const OrderSchema = z.object({
   /** Les chiffres seuls (« 1042 ») ; `formatNumero` les affiche. */
   number: z.string().min(1),
   status: z.enum(ORDER_STATUSES),
+  /** F3.14 (R-H2) — d'où vient la vente : une donnée, jamais une règle. */
+  origin: z.enum(SALE_ORIGINS),
   shop: ShopSummarySchema,
   lines: z.array(OrderLineSchema),
   subtotalAriary: montant,
