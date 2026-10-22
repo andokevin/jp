@@ -440,11 +440,13 @@ describe('compte.demanderSuppression — blocages', () => {
 
   it('un signalement ouvert sur une commande confirmée n’est PAS un blocage (spec §3)', async () => {
     const u = await utilisateur();
-    const c = await commande(u.id, 'confirmed');
+    // F6.3 (D1) — un dossier vise une boutique.
+    const s = await boutique((await utilisateur()).id);
+    const c = await commande(u.id, 'confirmed', { shopId: s });
     await sql(
-      `INSERT INTO order_dispute (id, order_id, opened_by_id, reason, status, universe_key, updated_at)
-       VALUES (gen_random_uuid(), $1, $2, 'damaged', 'open', $3, now())`,
-      [c, u.id, univers],
+      `INSERT INTO order_dispute (id, order_id, opened_by_id, shop_id, reason, status, universe_key, updated_at)
+       VALUES (gen_random_uuid(), $1, $2, $3, 'damaged', 'open', $4, now())`,
+      [c, u.id, s, univers],
     );
     expect(await blocagesDe(u.id)).toEqual([]);
   });

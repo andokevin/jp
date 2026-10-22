@@ -93,6 +93,8 @@ export function EcranCommande(props: {
   readonly bordereau?: { readonly libelle: string; readonly surAppui: () => void } | null;
   /** F5.11 — le lien vers le fil de remise (les deux côtés, dès le paiement). */
   readonly remise?: { readonly libelle: string; readonly surAppui: () => void } | null;
+  /** F6.3 — « Il y a un problème », ou le suivi du signalement. */
+  readonly signalement?: { readonly libelle: string; readonly surAppui: () => void } | null;
 }) {
   const { l } = props;
   const e = props.commande.etat;
@@ -122,6 +124,7 @@ export function EcranCommande(props: {
           livraison={props.livraison ?? null}
           bordereau={props.bordereau ?? null}
           remise={props.remise ?? null}
+          signalement={props.signalement ?? null}
           pourBoutique={props.pourBoutique ?? false}
           l={l}
           c={e.donnee}
@@ -143,9 +146,11 @@ function Detail({
   livraison,
   bordereau,
   remise,
+  signalement,
 }: {
   readonly bordereau: { readonly libelle: string; readonly surAppui: () => void } | null;
   readonly remise: { readonly libelle: string; readonly surAppui: () => void } | null;
+  readonly signalement: { readonly libelle: string; readonly surAppui: () => void } | null;
   readonly frise: readonly EtapeFrise[];
   readonly livraison: BlocLivraison | null;
   readonly pourBoutique: boolean;
@@ -194,7 +199,7 @@ function Detail({
         {texteAnnonce(c, l) ? <Text style={styles.petitGauche}>{texteAnnonce(c, l)}</Text> : null}
       </View>
       {frise.length > 0 ? <Frise l={l} etapes={frise} /> : null}
-      {[remise, bordereau].map((lien) =>
+      {[remise, bordereau, signalement].map((lien) =>
         lien ? (
           <Pressable
             key={lien.libelle}

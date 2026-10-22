@@ -124,9 +124,9 @@ describe('order_dispute — le compteur EST la sanction (R-T8, DP-05)', () => {
     await expect(
       base.appli.query(
         `INSERT INTO order_dispute
-           (id, order_id, opened_by_id, universe_key, reason, status, counts_in_score)
-         VALUES (gen_random_uuid(), $1, $2, 'mode', 'not_received', 'open', false)`,
-        [await commande(), await utilisateur()],
+           (id, order_id, opened_by_id, shop_id, universe_key, reason, status, counts_in_score)
+         VALUES (gen_random_uuid(), $1, $2, $3, 'mode', 'not_received', 'open', false)`,
+        [await commande(), await utilisateur(), await boutique()],
       ),
     ).rejects.toMatchObject({ constraint: 'compteur_coherent' });
   });

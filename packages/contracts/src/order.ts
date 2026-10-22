@@ -184,6 +184,10 @@ export const OrderSchema = z.object({
   shippingMethod: z.enum(SHIPPING_METHODS).nullable(),
   /** F5.9 (RD-4) — la livraison annoncée à l'achat (`AAAA-MM-JJ`), figée ; `null` sans annonce. */
   announcedDeliveryBy: dateCalendaire.nullable(),
+  /** F6.3 — le dernier signalement de la commande, ou `null`. */
+  dispute: z
+    .object({ id: z.uuid(), status: z.enum(['open', 'discussing', 'resolved']) })
+    .nullable(),
 });
 export type Order = z.infer<typeof OrderSchema>;
 
