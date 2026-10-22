@@ -81,6 +81,12 @@ export async function executerUneSeuleFois(
     const existante = await db.idempotencyKey.findUnique({ where: { key: params.cle } });
     if (!existante) throw erreurs.conflit();
 
+    // Revue F3.3 — la clé appartient à son compte : rejouée par un autre
+    // avec le même corps (même chemin `/moi/adresses` pour tous), elle ne
+    // doit pas rendre la réponse du premier — son adresse, son numéro.
+    if ((existante.userId ?? null) !== (params.utilisateurId ?? null)) {
+      throw erreurs.cleIdempotenceReutilisee();
+    }
     if (existante.requestFingerprint !== trace) {
       // Le pire cas : même clé, requête différente. On refuse plutôt que de
       // rendre la réponse d'une autre opération.

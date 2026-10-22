@@ -8,7 +8,7 @@ import { PALETTE } from '../../src/composants/theme.js';
 
 export default function ModifierArticle() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { client, l } = useCatalogue();
+  const { client, l, langue } = useCatalogue();
   const lire = useCallback(() => client.lire(String(id)), [client, id]);
   const fiche = useCharge(lire);
   if (fiche.etat.etat !== 'pret') {
@@ -25,6 +25,7 @@ export default function ModifierArticle() {
   return (
     <EcranArticle
       l={l}
+      langue={langue}
       client={client}
       existant={fiche.etat.donnee}
       surEnregistre={() => router.back()}

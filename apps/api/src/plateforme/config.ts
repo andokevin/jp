@@ -253,6 +253,69 @@ export function urlWeb(env: Record<string, string | undefined>): string {
   return (brut || 'http://localhost:5173').replace(/\/+$/, '');
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// F4.1 — le prestataire de paiement (Papi)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Les variables du paiement *(spec F4.1, D1)*. `PAPI_CLE` est le jeton de la
+ * boutique Papi de JP (en-tête `Token`) : **tous les paiements arrivent sur ce
+ * compte** en v1 (DP-07 amendé).
+ *
+ * `PAPI_URL_NOTIFICATION` est l'adresse PUBLIQUE de l'API, vue depuis
+ * Internet : Papi y appelle `/paiements/papi/notification`. En local, celle
+ * d'un tunnel (`ngrok http 3000`) — jamais `localhost`, que Papi ne peut pas
+ * joindre.
+ */
+export interface ConfigPaiement {
+  readonly cle: string;
+  readonly urlBase: string;
+  readonly urlNotification: string;
+  /** Où Papi renvoie le payeur (page web `/paiement/retour`). */
+  readonly urlRetour: string;
+  /** `isTestMode` chez Papi : marqué « test », **mais l'argent bouge quand même**. */
+  readonly modeTest: boolean;
+}
+
+export const CLES_PAIEMENT = {
+  cle: 'PAPI_CLE',
+  urlNotification: 'PAPI_URL_NOTIFICATION',
+  urlBase: 'PAPI_URL_BASE',
+  modeTest: 'PAPI_MODE_TEST',
+} as const;
+
+/**
+ * Lit la configuration du paiement. **`null` sans `PAPI_CLE`** : l'API
+ * démarre, les routes de paiement répondent 503 « indisponible » (comme la
+ * vérification sans Didit). **Lève** si la clé est posée sans adresse de
+ * notification publique valide : des paiements dont aucune issue ne
+ * reviendrait seule.
+ */
+export function configPaiement(env: Record<string, string | undefined>): ConfigPaiement | null {
+  const lire = (cle: string) => env[cle]?.trim() ?? '';
+  const cle = lire(CLES_PAIEMENT.cle);
+  if (!cle) return null;
+  const notification = lire(CLES_PAIEMENT.urlNotification).replace(/\/+$/, '');
+  if (!/^https:\/\//.test(notification)) {
+    throw new Error(
+      `${CLES_PAIEMENT.urlNotification} doit être l'adresse HTTPS publique de l'API ` +
+        `(en local : celle du tunnel, ex. https://abcd.ngrok-free.app) ; reçu « ${notification} ».`,
+    );
+  }
+  if (/localhost|127\.0\.0\.1/.test(notification)) {
+    throw new Error(
+      `${CLES_PAIEMENT.urlNotification} : Papi ne peut pas joindre « ${notification} ».`,
+    );
+  }
+  return {
+    cle,
+    urlBase: (lire(CLES_PAIEMENT.urlBase) || 'https://app.papi.mg').replace(/\/+$/, ''),
+    urlNotification: notification,
+    urlRetour: `${urlWeb(env)}/paiement/retour`,
+    modeTest: lire(CLES_PAIEMENT.modeTest) === '1',
+  };
+}
+
 // ── Les fichiers (F1.1, D4) ──────────────────────────────────────────────────
 
 export const CLES_MEDIAS = { dossier: 'MEDIAS_DOSSIER', url: 'MEDIAS_URL' } as const;
@@ -274,4 +337,113 @@ export function configMedias(env: Record<string, string | undefined>): {
     throw new Error(`${CLES_MEDIAS.url} est obligatoire en production (photos d'article, F1.1).`);
   }
   return { dossier, urlBase: (url || 'http://127.0.0.1:3000/medias').replace(/\/+$/, '') };
+}
+
+// ── Le stockage objet (lot MVP 7) ────────────────────────────────────────────
+
+export const CLES_STOCKAGE = {
+  point: 'S3_POINT',
+  seau: 'S3_SEAU',
+  region: 'S3_REGION',
+  cleId: 'S3_CLE_ID',
+  cleSecrete: 'S3_CLE_SECRETE',
+  urlPublique: 'S3_URL_PUBLIQUE',
+} as const;
+
+export type ConfigStockage =
+  | ({ readonly mode: 'disque' } & ReturnType<typeof configMedias>)
+  | {
+      readonly mode: 'objet';
+      readonly point: string;
+      readonly seau: string;
+      readonly region: string;
+      readonly cleId: string;
+      readonly cleSecrete: string;
+      readonly urlPublique: string;
+    };
+
+/**
+ * Où vont les photos. **`S3_SEAU` posé : un stockage objet compatible S3**
+ * (Cloudflare R2 en v1), dont les six réglages sont alors tous exigés. Sinon le
+ * disque — **refusé en production** : des photos sur le disque d'une instance
+ * seraient perdues au prochain déploiement, et invisibles des autres.
+ */
+export function configStockage(env: Record<string, string | undefined>): ConfigStockage {
+  const lire = (cle: string) => env[cle]?.trim() ?? '';
+  const seau = lire(CLES_STOCKAGE.seau);
+  if (!seau) {
+    if (env['NODE_ENV'] === 'production') {
+      throw new Error(
+        `${CLES_STOCKAGE.seau} est obligatoire en production : les photos ne vont pas sur le disque.`,
+      );
+    }
+    return { mode: 'disque', ...configMedias(env) };
+  }
+  const manquants = [
+    CLES_STOCKAGE.point,
+    CLES_STOCKAGE.cleId,
+    CLES_STOCKAGE.cleSecrete,
+    CLES_STOCKAGE.urlPublique,
+  ].filter((c) => !lire(c));
+  if (manquants.length > 0) {
+    throw new Error(`Stockage objet : ${manquants.join(', ')} manquant(s).`);
+  }
+  for (const c of [CLES_STOCKAGE.point, CLES_STOCKAGE.urlPublique]) {
+    if (!/^https:\/\//.test(lire(c))) throw new Error(`${c} doit être une adresse https://.`);
+  }
+  return {
+    mode: 'objet',
+    point: lire(CLES_STOCKAGE.point),
+    seau,
+    region: lire(CLES_STOCKAGE.region) || 'auto',
+    cleId: lire(CLES_STOCKAGE.cleId),
+    cleSecrete: lire(CLES_STOCKAGE.cleSecrete),
+    urlPublique: lire(CLES_STOCKAGE.urlPublique),
+  };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Lot MVP 1 — les courriels (Brevo)
+// ═══════════════════════════════════════════════════════════════════════════
+
+export const CLES_COURRIEL = {
+  cle: 'BREVO_CLE',
+  expediteur: 'BREVO_EXPEDITEUR',
+  nomExpediteur: 'BREVO_NOM_EXPEDITEUR',
+} as const;
+
+export interface ConfigCourriel {
+  readonly cle: string;
+  readonly expediteur: string;
+  readonly nomExpediteur: string;
+}
+
+/**
+ * La clé d'API Brevo et l'adresse d'envoi (vérifiée chez Brevo). Absentes :
+ * `null`, et les codes ne partent pas — seulement en développement. **En
+ * production, l'API refuse de démarrer** : sans courriel, personne ne peut
+ * se connecter, et l'écran annoncerait « code envoyé » pour rien.
+ */
+export function configCourriel(env: Record<string, string | undefined>): ConfigCourriel | null {
+  const cle = env[CLES_COURRIEL.cle]?.trim() ?? '';
+  const expediteur = env[CLES_COURRIEL.expediteur]?.trim() ?? '';
+  if (!cle && !expediteur) {
+    if (env['NODE_ENV'] === 'production') {
+      throw new Error(`${CLES_COURRIEL.cle} est obligatoire en production (codes de connexion).`);
+    }
+    return null;
+  }
+  if (!cle || !expediteur) {
+    throw new Error(
+      `${CLES_COURRIEL.cle} et ${CLES_COURRIEL.expediteur} vont ensemble : l'un sans l'autre n'envoie rien.`,
+    );
+  }
+  if (!expediteur.includes('@')) {
+    throw new Error(`${CLES_COURRIEL.expediteur} doit être une adresse électronique.`);
+  }
+  return {
+    cle,
+    expediteur,
+    nomExpediteur: env[CLES_COURRIEL.nomExpediteur]?.trim() || 'JP',
+  };
 }

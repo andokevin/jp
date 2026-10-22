@@ -9,9 +9,10 @@
  * fonction reçoit la transaction de l'appelant — la quantité et son mouvement
  * réussissent ou échouent ensemble.
  */
-import { article } from '@jp/contracts';
+import { article, type stock as contrat } from '@jp/contracts';
 import type { Prisma } from '../../genere/prisma/client.js';
 import { ERREURS } from './erreurs.js';
+import { apresChangementStock } from './reservations.js';
 
 export const service = {
   /**
@@ -24,7 +25,7 @@ export const service = {
     variantId: string,
     quantite: number,
     auteurId: string | null,
-    reference?: string,
+    motif?: contrat.StockReason,
   ): Promise<void> {
     if (quantite === 0) return;
     if (!Number.isInteger(quantite) || quantite < 0) {
@@ -40,16 +41,20 @@ export const service = {
         type: 'intake',
         quantityDelta: quantite,
         authorId: auteurId,
-        ...(reference ? { reference } : {}),
+        ...(motif ? { reference: motif } : {}),
       },
     });
+    // Revue F1.10 (RR-6) — des pièces arrivent : la file de la variante est
+    // servie dans la même transaction, sinon elle attendrait une expiration.
+    await apresChangementStock(tx, variantId);
   },
 
   /**
    * F1.2 (RV-3, RV-4, D6) — porte le stock de la variante à `cible` et écrit
-   * l'écart comme un mouvement d'ajustement. Rend l'écart (0 : rien n'est
-   * écrit). La ligne est verrouillée (`FOR UPDATE`) : le réservé ne bouge pas
-   * entre la lecture et l'écriture. Une cible sous le réservé est refusée
+   * l'écart comme un mouvement d'ajustement — une ENTRÉE pour un réassort
+   * (F1.6, RS-3). Rend l'écart (0 : rien n'est écrit). La ligne est
+   * verrouillée (`FOR UPDATE`) : le réservé ne bouge pas entre la lecture et
+   * l'écriture. Une cible sous le réservé est refusée
    * (`VARIANTE_RESERVEE`) — les `CHECK` le refuseraient aussi, sans dire
    * quelle variante.
    */
@@ -58,7 +63,7 @@ export const service = {
     variantId: string,
     cible: number,
     auteurId: string | null,
-    reference?: string,
+    motif: contrat.StockReason = 'correction',
   ): Promise<number> {
     if (!Number.isInteger(cible) || cible < 0) {
       throw new RangeError(`quantité cible invalide : ${cible}`);
@@ -88,12 +93,15 @@ export const service = {
     await tx.stockMovement.create({
       data: {
         variantId,
-        type: 'adjustment',
+        type: motif === 'reassort' && ecart > 0 ? 'intake' : 'adjustment',
         quantityDelta: ecart,
         authorId: auteurId,
-        ...(reference ? { reference } : {}),
+        reference: motif,
       },
     });
+    // Revue F1.10 — plus de pièces : la file est servie ; moins de pièces :
+    // la tête qui ne tiendra jamais est annulée (jamais sous le réservé).
+    await apresChangementStock(tx, variantId);
     return ecart;
   },
 };

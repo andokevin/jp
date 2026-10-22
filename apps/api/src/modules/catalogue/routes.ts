@@ -9,19 +9,36 @@
  * le `shop_id` ne vient jamais de l'adresse ni du corps.
  */
 import { createHash } from 'node:crypto';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { article as contrat, HEADERS, idempotencyKeySchema } from '@jp/contracts';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import {
+  article as contrat,
+  category as contratCategorie,
+  HEADERS,
+  idempotencyKeySchema,
+  paginationSchema,
+  storefront as contratVitrine,
+  stock as contratStock,
+  dashboard as contratTableau,
+  shipping as contratLivraison,
+  share,
+} from '@jp/contracts';
+import { translate } from '@jp/i18n';
+import { ariary, formatBare } from '@jp/money';
 import type { PrismaClient } from '../../genere/prisma/client.js';
+import { PUBLIQUE } from '../../plateforme/acces.js';
 import { exigerIdentite } from '../../plateforme/auth.js';
 import { contexte } from '../../plateforme/contexte.js';
 import type { Limiteur } from '../../plateforme/debit.js';
-import { REGLES } from '../../plateforme/debit.js';
+import { REGLES, reseauIp } from '../../plateforme/debit.js';
 import { champsFautifs, erreurs } from '../../plateforme/erreurs.js';
 import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
 import type { Stockage } from '../../plateforme/stockage.js';
 import { articles } from './articles.js';
 import { boutique } from './boutique.js';
 import { televerser } from './photos.js';
+import { stockBoutique } from './stock.js';
+import * as tableauDeBord from './tableau-de-bord.js';
+import * as vitrine from './vitrine.js';
 
 /** Les routes du domaine. Remplies au fil des fonctionnalités. */
 export const routes = [
@@ -42,7 +59,74 @@ export const routes = [
     chemin: contrat.PATHS.grille,
     quoi: 'Remplacer la grille de variantes d’un article (F1.2)',
   },
+  {
+    methode: 'PATCH',
+    chemin: contrat.PATHS.statut(),
+    quoi: 'Mettre en ligne, masquer, repasser en brouillon (F1.7)',
+  },
+  {
+    methode: 'PATCH',
+    chemin: contratVitrine.PATHS.description,
+    quoi: 'Présentation « À propos » (F1.11)',
+  },
+  {
+    methode: 'PUT',
+    chemin: contratLivraison.PATHS.delaiDeclare,
+    quoi: 'Délai d’expédition annoncé par la boutique (F5.9)',
+  },
+  { methode: 'GET', chemin: '/boutiques/:ref/vitrine', quoi: 'Vitrine publique (F1.11)' },
+  { methode: 'GET', chemin: '/boutiques/:ref/articles', quoi: 'Grille publique (F1.11)' },
+  { methode: 'GET', chemin: '/boutiques/:ref/avis', quoi: 'Avis publics (F1.11)' },
+  { methode: 'GET', chemin: '/boutiques/:ref/directs', quoi: 'Directs publics (F1.11)' },
+  { methode: 'GET', chemin: '/articles/:id', quoi: 'Fiche publique (F1.11)' },
+  {
+    methode: 'GET',
+    chemin: '/boutique/tableau-de-bord',
+    quoi: 'Chiffre par origine, 30 jours (F1.19)',
+  },
+  { methode: 'GET', chemin: '/b/:ref', quoi: 'Aperçu de lien d’une vitrine, HTML (F1.19)' },
+  { methode: 'GET', chemin: '/a/:id', quoi: 'Aperçu de lien d’une fiche, HTML (F1.19)' },
+  {
+    methode: 'GET',
+    chemin: contratCategorie.PATHS.categories,
+    quoi: 'Les catégories de référence d’un univers, public (F1.7)',
+  },
+  {
+    methode: 'GET',
+    chemin: contratStock.PATHS.stock,
+    quoi: 'Mon stock, le plus bas d’abord (F1.6)',
+  },
+  {
+    methode: 'PUT',
+    chemin: contratStock.PATHS.variante,
+    quoi: 'Corriger la quantité d’une variante, avec un motif (F1.6)',
+  },
+  {
+    methode: 'PUT',
+    chemin: contratStock.PATHS.seuil,
+    quoi: 'Le seuil d’alerte d’une variante (F1.6)',
+  },
+  {
+    methode: 'GET',
+    chemin: contratStock.PATHS.mouvements,
+    quoi: 'L’historique d’une variante (F1.6)',
+  },
 ] as const;
+
+/**
+ * F1.11 (D7) — une vitrine partagée est ouverte par cent personnes à la
+ * fois : trente secondes de cache suffisent à absorber la vague, et l'épuisé
+ * comme le prix suivent vite.
+ */
+export const CACHE_VITRINE = 'public, max-age=30';
+
+/** F1.19 (D4) — un aperçu de lien change peu ; les robots le relisent souvent. */
+export const CACHE_APERCU = 'public, max-age=300';
+
+const formaterAriary = (n: number) => formatBare(ariary(n));
+
+/** Revue F1.19 — les robots d'aperçu : 600 par minute et par réseau. */
+export const PLAFOND_APERCU = { max: 600, fenetreMs: 60_000 } as const;
 
 /** RB10 — la clé d'idempotence, lue avant le corps : son absence est un défaut du client. */
 function lireCle(req: FastifyRequest): string {
@@ -238,6 +322,278 @@ export function enregistrerRoutesCatalogue(
       .send(
         await articles.fixerGrille(db, stockage, shopId, identite.userId, idDe(req), parse.data),
       );
+  });
+
+  // ── Les états (F1.7) ────────────────────────────────────────────────────
+  // D5 — sans clé d'idempotence : l'état CIBLE, rejouer ne change rien.
+
+  app.patch(contrat.PATHS.statut(), async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    await exigerDebit(limiteur, `articles:${identite.userId}`);
+    const parse = contrat.ArticleStatusChangeSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    const r = await articles.changerEtat(db, stockage, shopId, idDe(req), parse.data.status);
+    return reply.code(200).send(r.fiche);
+  });
+
+  /**
+   * D4 — public : la liste ne dit rien de personne et ne change qu'avec un
+   * déploiement, d'où un jour de cache. Un univers inconnu rend une liste vide.
+   */
+  app.get(contratCategorie.PATHS.categories, PUBLIQUE, async (req, reply) => {
+    const univers = (req.query as { univers?: unknown }).univers;
+    return reply
+      .code(200)
+      .header('cache-control', 'public, max-age=86400')
+      .send({
+        categories: contratCategorie.categoriesDe(typeof univers === 'string' ? univers : ''),
+      });
+  });
+
+  // ── Le stock (F1.6) ─────────────────────────────────────────────────────
+  // Sans clé d'idempotence : une quantité CIBLE et le stock attendu (RS-4) —
+  // un envoi rejoué trouve sa cible atteinte et n'écrit rien.
+
+  app.get(contratStock.PATHS.stock, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    const q = req.query as { filtre?: unknown; curseur?: unknown };
+    const filtre = contratStock.STOCK_FILTERS.find((f) => f === q.filtre) ?? 'all';
+    return reply
+      .code(200)
+      .send(
+        await stockBoutique.lister(
+          db,
+          stockage,
+          shopId,
+          filtre,
+          typeof q.curseur === 'string' ? q.curseur : undefined,
+        ),
+      );
+  });
+
+  app.put(contratStock.PATHS.variante, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    await exigerDebit(limiteur, `stock:${identite.userId}`);
+    const parse = contratStock.StockSetSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return reply
+      .code(200)
+      .send(
+        await stockBoutique.corriger(db, stockage, shopId, identite.userId, idDe(req), parse.data),
+      );
+  });
+
+  app.put(contratStock.PATHS.seuil, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    await exigerDebit(limiteur, `stock:${identite.userId}`);
+    const parse = contratStock.StockThresholdSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return reply
+      .code(200)
+      .send(await stockBoutique.fixerSeuil(db, stockage, shopId, idDe(req), parse.data.threshold));
+  });
+
+  app.get(contratStock.PATHS.mouvements, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    const curseur = (req.query as { curseur?: unknown }).curseur;
+    return reply
+      .code(200)
+      .send(
+        await stockBoutique.mouvements(
+          db,
+          shopId,
+          idDe(req),
+          typeof curseur === 'string' ? curseur : undefined,
+        ),
+      );
+  });
+
+  // ── Vitrine publique (F1.11) ───────────────────────────────────────────
+
+  /**
+   * RV-1 — sans compte. Débit par adresse IP : une lecture publique n'a
+   * pas d'autre porteur. La réponse ne dépend ni du jeton ni de la session
+   * (rien de personnel) : elle peut aller dans un cache partagé.
+   */
+  const lirePublic = async (req: FastifyRequest) => {
+    // Revue — le réseau (/64 en IPv6), pas l'adresse : un abonné en tire
+    // des milliards. Même règle que l'identité.
+    const verdict = await limiteur.verifier(
+      `vitrine:${reseauIp(req.ip || 'inconnue')}`,
+      REGLES.lecture,
+    );
+    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+    const parse = paginationSchema.safeParse(req.query);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return parse.data;
+  };
+  const ref = (req: FastifyRequest) => (req.params as { ref: string }).ref;
+  /**
+   * Revue — l'en-tête de cache posé APRÈS la lecture : écrit avant (dans la
+   * chaîne `reply.header(...).send(await …)`, évaluée avant l'argument), il
+   * restait sur une 404 ou une 500, et un cache partagé resservait la panne.
+   */
+  const publique = (reply: FastifyReply, corps: unknown) =>
+    reply.code(200).header('cache-control', CACHE_VITRINE).send(corps);
+
+  app.get('/boutiques/:ref/vitrine', PUBLIQUE, async (req, reply) => {
+    const { taille } = await lirePublic(req);
+    return publique(reply, await vitrine.lire(db, stockage, ref(req), taille));
+  });
+
+  app.get('/boutiques/:ref/articles', PUBLIQUE, async (req, reply) => {
+    const { curseur, taille } = await lirePublic(req);
+    return publique(reply, await vitrine.articles(db, stockage, ref(req), curseur, taille));
+  });
+
+  app.get('/boutiques/:ref/avis', PUBLIQUE, async (req, reply) => {
+    const { curseur, taille } = await lirePublic(req);
+    return publique(reply, await vitrine.avis(db, ref(req), curseur, taille));
+  });
+
+  app.get('/boutiques/:ref/directs', PUBLIQUE, async (req, reply) => {
+    const { curseur, taille } = await lirePublic(req);
+    return publique(reply, await vitrine.directs(db, ref(req), curseur, taille));
+  });
+
+  app.get('/articles/:id', PUBLIQUE, async (req, reply) => {
+    await lirePublic(req);
+    const { id } = req.params as { id: string };
+    return publique(reply, await vitrine.fiche(db, stockage, id));
+  });
+
+  /** D3 — « À propos », par la propriétaire ; rend sa boutique. */
+  app.patch(contratVitrine.PATHS.description, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const cle = lireCle(req);
+    await boutique.exiger(db, identite.userId);
+    const r = await executerUneSeuleFois(
+      db,
+      {
+        cle,
+        methode: 'PATCH',
+        chemin: contratVitrine.PATHS.description,
+        corps: req.body,
+        utilisateurId: identite.userId,
+      },
+      async () => {
+        await exigerDebit(limiteur, `boutique:${identite.userId}`);
+        const parse = contratVitrine.ShopDescriptionSchema.safeParse(req.body);
+        if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+        await vitrine.fixerDescription(db, identite.userId, parse.data);
+        return { status: 200, corps: await boutique.lire(db, identite.userId) };
+      },
+    );
+    return reply.code(r.status).send(r.corps);
+  });
+
+  /** F5.9 (RD-2) — le délai d'expédition annoncé par la boutique ; rend sa boutique. */
+  app.put(contratLivraison.PATHS.delaiDeclare, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const cle = lireCle(req);
+    await boutique.exiger(db, identite.userId);
+    const r = await executerUneSeuleFois(
+      db,
+      {
+        cle,
+        methode: 'PUT',
+        chemin: contratLivraison.PATHS.delaiDeclare,
+        corps: req.body,
+        utilisateurId: identite.userId,
+      },
+      async () => {
+        await exigerDebit(limiteur, `boutique:${identite.userId}`);
+        const parse = contratLivraison.DeclaredShippingDelaySchema.safeParse(req.body);
+        if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+        return {
+          status: 200,
+          corps: await boutique.fixerDelaiDeclare(db, identite.userId, parse.data),
+        };
+      },
+    );
+    return reply.code(r.status).send(r.corps);
+  });
+
+  // ── Tableau de bord et aperçu de lien (F1.19) ─────────────────────────
+
+  /**
+   * Revue F1.19 — les robots d'aperçu (WhatsApp, Meta) sortent de peu
+   * d'adresses : un lien très partagé ne doit pas perdre sa carte sur un 429.
+   * Plafond propre, plus large que la lecture publique.
+   */
+  const lireApercu = async (req: FastifyRequest) => {
+    const verdict = await limiteur.verifier(
+      `apercu:${reseauIp(req.ip || 'inconnue')}`,
+      PLAFOND_APERCU,
+    );
+    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+  };
+  /**
+   * Le cache après la lecture réussie (F1.11) ; une politique de contenu
+   * stricte en défense de plus — aucun script ne doit s'y exécuter.
+   */
+  const envoyerApercu = (reply: FastifyReply, html: string) =>
+    reply
+      .code(200)
+      .header('cache-control', CACHE_APERCU)
+      .header(
+        'content-security-policy',
+        "default-src 'none'; img-src https:; style-src 'unsafe-inline'",
+      )
+      .type('text/html; charset=utf-8')
+      .send(html);
+
+  /** RC-4, D3 — le chiffre des 30 derniers jours par origine. */
+  app.get(contratTableau.PATHS.tableauDeBord, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const b = await boutique.exiger(db, identite.userId);
+    return reply.code(200).send(await tableauDeBord.lire(db, b.id));
+  });
+
+  /**
+   * RC-5, D4 — l'aperçu d'une vitrine : les mêmes règles de visibilité que
+   * `GET /boutiques/:ref/vitrine` (même lecture), rendu en HTML échappé.
+   */
+  app.get('/b/:ref', PUBLIQUE, async (req, reply) => {
+    await lireApercu(req);
+    const langue = req.contexte?.language ?? 'fr';
+    const v = await vitrine.lire(db, stockage, ref(req), 1);
+    const b = v.header.boutique;
+    const html = share.pageApercu({
+      titre: b.nom,
+      description: share.resume(v.header.description, translate('preview.shop_fallback', langue)),
+      url: share.lienVitrine(b.slug),
+      image: b.logoUrl ?? v.articles.elements[0]?.cover?.list ?? null,
+      type: 'website',
+      langue,
+      lienApplication: `jp://b/${encodeURIComponent(b.slug)}`,
+      libelleOuvrir: translate('preview.open', langue),
+    });
+    return envoyerApercu(reply, html);
+  });
+
+  /** RC-5 — l'aperçu d'une fiche : en ligne ou masquée (RE-5), comme la fiche publique. */
+  app.get('/a/:id', PUBLIQUE, async (req, reply) => {
+    await lireApercu(req);
+    const langue = req.contexte?.language ?? 'fr';
+    const { id } = req.params as { id: string };
+    const f = await vitrine.fiche(db, stockage, id);
+    const html = share.pageApercu({
+      titre: `${f.name} — ${formaterAriary(f.priceAriary)} Ar`,
+      description: share.resume(f.description, f.boutique.nom),
+      url: share.lienArticle(f.id),
+      image: f.photos[0]?.urls.list ?? null,
+      type: 'product',
+      langue,
+      lienApplication: `jp://article/${encodeURIComponent(f.id)}`,
+      libelleOuvrir: translate('preview.open', langue),
+    });
+    return envoyerApercu(reply, html);
   });
 }
 

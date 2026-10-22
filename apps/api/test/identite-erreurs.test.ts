@@ -24,6 +24,9 @@ import { LANGUAGES, variablesOf, type MessageKey } from '@jp/i18n';
 import { ERREURS } from '../src/modules/identite/erreurs.js';
 import { ERREURS as CATALOGUE } from '../src/modules/catalogue/erreurs.js';
 import { ERREURS as STOCK } from '../src/modules/stock/erreurs.js';
+import { ERREURS as LIVRAISON } from '../src/modules/livraison/erreurs.js';
+import { ERREURS as PAIEMENT } from '../src/modules/paiement/erreurs.js';
+import { ERREURS as COMMANDE } from '../src/modules/commande/erreurs.js';
 import { erreurs, ErreurMetier } from '../src/plateforme/erreurs.js';
 
 /** Toutes les erreurs du dépôt, construites avec des arguments plausibles. */
@@ -49,8 +52,27 @@ const TOUTES: readonly (readonly [string, ErreurMetier])[] = [
   ['UNIVERS_FERME', CATALOGUE.UNIVERS_FERME()],
   ['PHOTO_INVALIDE', CATALOGUE.PHOTO_INVALIDE()],
   ['PHOTO_INDISPONIBLE', CATALOGUE.PHOTO_INDISPONIBLE()],
+  ['ARTICLE_INCOMPLET', CATALOGUE.ARTICLE_INCOMPLET(['category'])],
+  ['TRANSITION_INTERDITE', CATALOGUE.TRANSITION_INTERDITE()],
+  ['MESURES_INVALIDES', CATALOGUE.MESURES_INVALIDES({ 'measurements.chest': 'hors_bornes' })],
   // F1.2 — le stock.
   ['VARIANTE_RESERVEE', STOCK.VARIANTE_RESERVEE('M Bleu', 2)],
+  ['STOCK_MODIFIE', STOCK.STOCK_MODIFIE(3)],
+  ['STOCK_INSUFFISANT', STOCK.STOCK_INSUFFISANT(1)],
+  ['RESERVATION_IMPOSSIBLE', STOCK.RESERVATION_IMPOSSIBLE()],
+  ['RESERVATION_TERMINEE', STOCK.RESERVATION_TERMINEE()],
+  ['RESERVATION_EN_PAIEMENT', STOCK.RESERVATION_EN_PAIEMENT()],
+  ['SERVICE_OCCUPE', STOCK.SERVICE_OCCUPE()],
+  ['ENCAISSEMENT_INDISPONIBLE', STOCK.ENCAISSEMENT_INDISPONIBLE()],
+  // F3.3 — le carnet d'adresses.
+  ['ADRESSES_TROP_NOMBREUSES', LIVRAISON.ADRESSES_TROP_NOMBREUSES(10)],
+  // F3.8 — l'annulation.
+  ['COMMANDE_EXPEDIEE', COMMANDE.COMMANDE_EXPEDIEE()],
+  // F4.1 — le paiement.
+  ['PAIEMENT_INDISPONIBLE', PAIEMENT.PAIEMENT_INDISPONIBLE()],
+  ['COMMANDE_NON_PAYABLE', PAIEMENT.COMMANDE_NON_PAYABLE()],
+  ['RESERVATION_EXPIREE', PAIEMENT.RESERVATION_EXPIREE()],
+  ['NOTIFICATION_REFUSEE', PAIEMENT.NOTIFICATION_REFUSEE()],
   ['REQUETE_INVALIDE', erreurs.requeteInvalide()],
   ['NON_AUTHENTIFIE', erreurs.nonAuthentifie()],
   ['NON_AUTORISE', erreurs.nonAutorise()],

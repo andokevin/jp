@@ -12,7 +12,26 @@
  */
 import { z } from 'zod';
 import { pageSchema } from './common.js';
+import { MeasurementsSchema } from './measure.js';
 import { UNIVERSES, type UniverseKey } from './universes.js';
+
+// ── F1.18 — état et avertissements (RF-1, RF-4) ────────────────────────────
+
+/** RF-1 — quatre valeurs, pas douze (`clothing_condition` en base). */
+export const CLOTHING_CONDITIONS = ['new_with_tags', 'excellent', 'good', 'fair'] as const;
+export type ClothingCondition = (typeof CLOTHING_CONDITIONS)[number];
+
+/** RF-4 — sous ce nombre de photos, un avertissement (jamais un refus). */
+export const PHOTOS_RECOMMANDEES = 3;
+export const PUBLISH_WARNINGS = ['few_photos'] as const;
+export type PublishWarning = (typeof PUBLISH_WARNINGS)[number];
+
+/** RF-4 — ce que la publication signale sans l'empêcher. */
+export function avertissementsPublication(fiche: {
+  readonly photoCount: number;
+}): readonly PublishWarning[] {
+  return fiche.photoCount < PHOTOS_RECOMMANDEES ? ['few_photos'] : [];
+}
 
 // ── Bornes (RA-3, RA-6) ─────────────────────────────────────────────────────
 
@@ -36,6 +55,9 @@ const UNIVERSE_KEYS = UNIVERSES.map((u) => u.key) as unknown as readonly [
   UniverseKey,
   ...UniverseKey[],
 ];
+
+/** La clé d'un univers, pour les schémas qui la portent (F1.11 : la fiche publique). */
+export const universeKey = z.enum(UNIVERSE_KEYS);
 
 const texte = (max: number) => z.string().trim().min(1).max(max);
 /** Marque, matière : facultatifs, courts. */
@@ -70,6 +92,12 @@ export const ShopOwnSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   slug: z.string().min(1),
+  /** F1.11 (D3) — « À propos ». Défaut `null` : un serveur plus ancien ne l'envoie pas. */
+  description: z.string().nullable().default(null),
+  /** F5.9 (RD-2) — le délai que la boutique annonce elle-même (jours). */
+  declaredShippingDays: z.number().int().min(1).nullable().default(null),
+  /** F5.9 (RD-1) — son délai mesuré, s'il l'est (3 expéditions au moins). */
+  measuredShippingDays: z.number().int().min(1).nullable().default(null),
 });
 export type ShopOwn = z.infer<typeof ShopOwnSchema>;
 
@@ -241,8 +269,35 @@ export type VariantGrid = z.infer<typeof VariantGridSchema>;
 
 // ── L'article ───────────────────────────────────────────────────────────────
 
+/** Les valeurs de la base. `sold_out` n'y est plus jamais écrit (F1.7, D2). */
 export const ARTICLE_STATUSES = ['draft', 'online', 'hidden', 'sold_out'] as const;
 export type ArticleStatus = (typeof ARTICLE_STATUSES)[number];
+
+// ── Les états (F1.7, RE-1, RE-2, D1) ────────────────────────────────────────
+
+/** RE-1 — les trois états qui s'écrivent ; « épuisé » est calculé (`soldOut`). */
+export const SETTABLE_STATUSES = ['draft', 'online', 'hidden'] as const;
+export type SettableStatus = (typeof SETTABLE_STATUSES)[number];
+
+/**
+ * RE-2 — d'où vers où. On ne masque pas ce qui n'a jamais été montré :
+ * brouillon → masqué n'existe pas.
+ */
+export const TRANSITIONS: Readonly<Record<SettableStatus, readonly SettableStatus[]>> = {
+  draft: ['online'],
+  online: ['hidden', 'draft'],
+  hidden: ['online', 'draft'],
+};
+
+/** D1 — la transition est-elle permise ? Rester dans son état l'est toujours. */
+export function peutPasser(de: ArticleStatus, vers: SettableStatus): boolean {
+  if (de === vers) return true;
+  return de !== 'sold_out' && TRANSITIONS[de].includes(vers);
+}
+
+/** `PATCH /boutique/articles/:id/statut` — l'état CIBLE (D5). */
+export const ArticleStatusChangeSchema = z.object({ status: z.enum(SETTABLE_STATUSES) }).strict();
+export type ArticleStatusChange = z.infer<typeof ArticleStatusChangeSchema>;
 
 /** `POST /boutique/articles` — RA-2 : un brouillon, complet ou non. */
 export const ArticleCreateSchema = z
@@ -259,6 +314,10 @@ export const ArticleCreateSchema = z
     categoryId: z.uuid().optional(),
     brand: texteCourt.optional(),
     material: texteCourt.optional(),
+    /** F1.18 (RF-1) — facultatif. */
+    condition: z.enum(CLOTHING_CONDITIONS).optional(),
+    /** F1.18 (RF-2) — la forme ici ; les bornes du gabarit : `measure.validerMesures`. */
+    measurements: MeasurementsSchema.optional(),
   })
   .strict()
   .refine((a) => (a.quantity === undefined) !== (a.variants === undefined), {
@@ -288,6 +347,11 @@ export const ArticlePatchSchema = z
     categoryId: z.uuid().nullable(),
     brand: texteCourt.nullable(),
     material: texteCourt.nullable(),
+    /** F1.15 (RA-2, D6) — l'achat depuis la fiche, hors direct. */
+    directPurchase: z.boolean(),
+    /** F1.18 — `null` efface. */
+    condition: z.enum(CLOTHING_CONDITIONS).nullable(),
+    measurements: MeasurementsSchema.nullable(),
   })
   .partial()
   .strict()
@@ -347,6 +411,16 @@ export const ArticleOwnSchema = z.object({
   variants: z.array(VariantOwnSchema),
   /** R-A3 — toutes les variantes à zéro disponible. */
   soldOut: z.boolean(),
+  /** F1.7 (D3) — la première mise en ligne ; `null` tant que brouillon. */
+  publishedAt: z.iso.datetime({ offset: true }).nullable(),
+  /** F1.15 (RA-2) — l'achat depuis la fiche. Défaut `true` : un serveur plus ancien ne l'envoie pas. */
+  directPurchase: z.boolean().default(true),
+  /** F1.18 — défauts : un serveur plus ancien ne les envoie pas. */
+  condition: z.enum(CLOTHING_CONDITIONS).nullable().default(null),
+  measurements: MeasurementsSchema.nullable().default(null),
+  measured: z.boolean().default(false),
+  /** RF-4 — ce que la publication signale sans l'empêcher (moins de 3 photos). */
+  publishWarnings: z.array(z.enum(PUBLISH_WARNINGS)).default([]),
   missingToPublish: z.array(z.enum(MISSING_FIELDS)),
   createdAt: z.iso.datetime({ offset: true }),
 });
@@ -376,6 +450,12 @@ export const PATHS = {
   article: '/boutique/articles/:id',
   /** F1.2 (D1) — la grille entière. */
   grille: '/boutique/articles/:id/variantes',
+  /**
+   * F1.7 (D5) — l'état d'UN article. Sans argument : le motif de la route
+   * (`:id`), pour l'enregistrer côté serveur.
+   */
+  statut: (id: string = ':id') =>
+    `/boutique/articles/${id === ':id' ? id : encodeURIComponent(id)}/statut`,
 } as const;
 
 /** L'adresse d'UN article de sa boutique. */

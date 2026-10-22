@@ -19,13 +19,23 @@ import { db, fermerDb } from './plateforme/db.js';
 import {
   originesAutorisees,
   dureeJetonAcces,
+  configPaiement,
   configVerification,
-  configMedias,
+  configStockage,
+  configCourriel,
   urlWeb,
 } from './plateforme/config.js';
 import { enregistrerRoutes } from './modules/identite/routes.js';
 import { enregistrerRoutesCatalogue } from './modules/catalogue/routes.js';
-import { enregistrerMedias, stockageDisque } from './plateforme/stockage.js';
+import { enregistrerRoutesReservation } from './modules/stock/routes.js';
+import { enregistrerRoutesLivraison } from './modules/livraison/routes.js';
+import { enregistrerRoutesCommande } from './modules/commande/routes.js';
+import { clientPapi } from './modules/paiement/papi.js';
+import { enregistrerRoutesPaiement } from './modules/paiement/routes.js';
+import { enregistrerRoutesNotification } from './modules/notification/routes.js';
+import { brancherCourriel, brevo } from './modules/notification/index.js';
+import { enregistrerRoutesLitige } from './modules/litige/routes.js';
+import { enregistrerMedias, stockageDisque, stockageObjet } from './plateforme/stockage.js';
 import { dependancesVerification, type OptionsVerification } from './modules/identite/index.js';
 import { empilerDecision } from './jobs/verification.js';
 import { Redis } from 'ioredis';
@@ -105,6 +115,15 @@ const verification: OptionsVerification | undefined = cfgVerification
 // refuse de démarrer plutôt que d'envoyer des liens de contestation morts.
 urlWeb(process.env);
 
+// Lot MVP 1 — les courriels par Brevo. Sans clé : rien ne part (développement
+// seulement — en production, `configCourriel` refuse de démarrer).
+const cfgCourriel = configCourriel(process.env);
+if (cfgCourriel) brancherCourriel(brevo(cfgCourriel));
+else
+  console.warn(
+    'BREVO_CLE absent : les codes ne partent pas par courriel (OTP_EN_CLAIR pour les lire).',
+  );
+
 // F0.16 — aucun fournisseur SMS n'est encore branché : en production, le dire
 // fort. L'écran annoncerait « code envoyé » et rien ne partirait.
 if (process.env['NODE_ENV'] === 'production') {
@@ -138,9 +157,24 @@ const CONFIANCE_PROXY =
       ? Number(confiance)
       : confiance === 'true';
 
-// F1.1 (D4) — les photos d'article, sur le disque en développement.
-const MEDIAS = configMedias(process.env);
-const STOCKAGE = stockageDisque(MEDIAS);
+// F1.1 (D4), lot MVP 7 — les photos : le disque en développement, un stockage
+// objet compatible S3 (Cloudflare R2) en production.
+const MEDIAS = configStockage(process.env);
+const STOCKAGE = MEDIAS.mode === 'objet' ? stockageObjet(MEDIAS) : stockageDisque(MEDIAS);
+
+// F4.1 — le paiement par Papi. Sans PAPI_CLE, l'API démarre et les routes de
+// paiement répondent 503 ; posée sans adresse de notification publique, elle
+// refuse de démarrer (des paiements dont l'issue ne reviendrait jamais seule).
+const cfgPaiement = configPaiement(process.env);
+const PAIEMENT = cfgPaiement
+  ? {
+      prestataire: clientPapi({ cle: cfgPaiement.cle, urlBase: cfgPaiement.urlBase }),
+      urlNotification: cfgPaiement.urlNotification,
+      urlRetour: cfgPaiement.urlRetour,
+      modeTest: cfgPaiement.modeTest,
+    }
+  : null;
+if (!PAIEMENT) console.warn('PAPI_CLE absent : le paiement est désactivé (503).');
 
 const app = await creerServeur({
   db: base,
@@ -152,8 +186,15 @@ const app = await creerServeur({
   modules: (fastify, prisma) => {
     enregistrerRoutes(fastify, prisma, verification, limiteur);
     enregistrerRoutesCatalogue(fastify, prisma, limiteur, STOCKAGE);
+    enregistrerRoutesReservation(fastify, prisma, limiteur);
+    enregistrerRoutesLivraison(fastify, prisma, limiteur);
+    enregistrerRoutesCommande(fastify, prisma, STOCKAGE, limiteur);
+    enregistrerRoutesPaiement(fastify, prisma, PAIEMENT, limiteur);
+    enregistrerRoutesNotification(fastify, prisma, limiteur);
+    enregistrerRoutesLitige(fastify, prisma, STOCKAGE, limiteur);
     // D4 — le dossier des photos, servi tant qu'aucun stockage objet n'existe.
-    enregistrerMedias(fastify, MEDIAS.dossier);
+    // Le stockage objet sert ses fichiers lui-même : `/medias/*` n'existe qu'en disque.
+    if (MEDIAS.mode === 'disque') enregistrerMedias(fastify, MEDIAS.dossier);
   },
 });
 

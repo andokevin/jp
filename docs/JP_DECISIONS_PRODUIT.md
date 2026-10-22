@@ -310,6 +310,22 @@ sans séquestre reste massivement plus sûre :
 > perte de la promesse, et elle mérite d'être écrite : le produit devient
 > juridiquement beaucoup plus simple à exploiter.
 
+
+> ### Amendement v1 — 2026-10-15 : un compte d'encaissement unique
+>
+> **Décision du propriétaire, pour la première version.** Les paiements passent
+> par l'agrégateur **Papi** et arrivent **tous sur le compte marchand de JP**,
+> qui reverse ensuite à chaque boutique ce qui lui est dû (chemin F4.16). Le
+> grand livre trace ce dû, boutique par boutique *(spec F4.1, §0 et D6)*.
+>
+> **Ce que l'amendement rouvre** : le risque juridique que cette décision
+> fermait — un tiers non agréé conservant des fonds d'acheteurs *(loi
+> 2016-056, art. 79-80)*. **La consultation `A-03` redevient nécessaire avant
+> l'ouverture au public**, et la durée de détention doit rester courte.
+>
+> **Ce qui ne change pas** : JP ne promet rien sur la garde de l'argent. À
+> l'écran, ni « vous payez directement la boutique » (faux en v1), ni « votre
+> argent est gardé par JP » *(R-E1, `D-02`)*.
 ---
 
 # DP-08 — Abonnement mensuel, pas de commission par vente

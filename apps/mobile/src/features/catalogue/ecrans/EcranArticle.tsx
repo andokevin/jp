@@ -8,10 +8,15 @@
  * F1.2 — « Tailles et quantités » ouvre la grille à la place de la fiche.
  * Nouvel article : la grille revient à la fiche et part avec elle (`variants`
  * au lieu de `quantity`). Article existant : elle part seule (`PUT`).
+ *
+ * F1.7 — « Catégorie » ouvre le choix à la place de la fiche ; pour un
+ * article existant, la pastille d'état et les boutons des transitions
+ * permises (« Mettre en ligne », « Masquer », « Repasser en brouillon »).
  */
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { article as contrat } from '@jp/contracts';
+import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { article as contrat, measure } from '@jp/contracts';
+import type { ScreenLanguage } from '@jp/identite';
 
 import { PageVerification } from '../../verification/composants/cadre.js';
 import { BoutonPrincipal, ChampTexte, MessageErreur } from '../../../composants/champs.js';
@@ -23,8 +28,12 @@ import {
   UNIVERS_OUVERTS,
   type UniversOuvert,
 } from '../composants/controles.js';
+import { PastilleEtat } from '../composants/PastilleEtat.js';
+import { SaisieMesures } from '../composants/SaisieMesures.js';
+import { SelecteurEtatVetement } from '../composants/SelecteurEtatVetement.js';
 import { SelecteurPhotos } from '../composants/SelecteurPhotos.js';
 import { messageErreur } from '../erreur.js';
+import { actionsEtat, cheminCategorie, etatAffiche, explicationEtat } from '../etat-vue.js';
 import { facultatif, lirePrix, lireQuantite, peutEnregistrer, saisiePrix } from '../formulaire.js';
 import {
   casesDe,
@@ -36,14 +45,24 @@ import {
   type EtatGrille,
 } from '../grille.js';
 import { useAjoutPhotos } from '../hooks/useAjoutPhotos.js';
-import { useEnvoiUnique } from '../hooks/useEnvoiUnique.js';
+import { useCategories } from '../hooks/useCatalogue.js';
+import { useEnvoiUnique } from '../../../noyau/useEnvoiUnique.js';
 import { useFilePhotos } from '../hooks/useFilePhotos.js';
 import { useHorsLigne } from '../hooks/useHorsLigne.js';
 import { phrasePourPublier, type LibellesArticle } from '../libelles.js';
+import {
+  depuisMesures,
+  lireMesures,
+  mesuresValides,
+  type SaisieMesures as Saisie,
+} from '../mesures-vue.js';
+import { EcranCategorie } from './EcranCategorie.js';
 import { EcranGrille } from './EcranGrille.js';
 
 export function EcranArticle(props: {
   readonly l: LibellesArticle;
+  /** F1.7 — la langue de l'écran (libellés de catégorie). */
+  readonly langue: ScreenLanguage;
   readonly client: ClientCatalogue;
   /** La fiche à modifier ; absente : un nouvel article. */
   readonly existant?: contrat.ArticleOwn;
@@ -68,6 +87,22 @@ export function EcranArticle(props: {
   const [courant, setCourant] = useState(existant);
   const [grille, setGrille] = useState<EtatGrille | null>(null);
   const [grilleOuverte, setGrilleOuverte] = useState(false);
+  // F1.7 — la catégorie choisie (envoyée avec la fiche), son écran de choix,
+  // et le changement d'état en cours.
+  const [categorie, setCategorie] = useState<string | null>(existant?.categoryId ?? null);
+  const [categorieOuverte, setCategorieOuverte] = useState(false);
+  const [envoiEtat, setEnvoiEtat] = useState(false);
+  const [erreurEtat, setErreurEtat] = useState<string | null>(null);
+  const categories = useCategories(props.client, univers);
+  // F1.18 — l'état (facultatif) et les mesures du gabarit de la catégorie.
+  const [condition, setCondition] = useState<contrat.ClothingCondition | null>(
+    existant?.condition ?? null,
+  );
+  const [saisieMesures, setSaisieMesures] = useState<Saisie>(() =>
+    depuisMesures(existant?.measurements),
+  );
+  // F1.15 (D6) — l'achat depuis la fiche, coupable par la propriétaire.
+  const [achatFiche, setAchatFiche] = useState(existant?.directPurchase ?? true);
   const horsLigne = useHorsLigne();
   const unique = useEnvoiUnique();
   const photos = useFilePhotos(props.client);
@@ -78,6 +113,9 @@ export function EcranArticle(props: {
     if (existant) charger(existant.photos.map((p) => ({ id: p.id, apercu: p.urls.list })));
   }, [existant, charger]);
 
+  // F1.18 — lues pour la catégorie choisie, avec la règle du serveur : une
+  // valeur hors bornes éteint « Enregistrer » dès la frappe (design §2).
+  const mesures = lireMesures(saisieMesures, categorie);
   const pret =
     peutEnregistrer({
       nom,
@@ -85,14 +123,33 @@ export function EcranArticle(props: {
       photosPretes: photos.ids.length,
       photosEnCours: photos.enCours,
     }) &&
+    mesuresValides(mesures) &&
     (existant !== undefined || grille !== null || lireQuantite(quantite) !== null);
   // RA-2 — recalculé à la frappe, avec la même fonction que le serveur.
   const manque = contrat.missingToPublish({
     photoCount: photos.ids.length,
     name: nom,
     priceAriary: lirePrix(prix),
-    categoryId: courant?.categoryId ?? null,
+    categoryId: categorie,
   });
+  const chemin =
+    categories.etat.etat === 'pret'
+      ? cheminCategorie(categories.etat.donnee, categorie, props.langue)
+      : null;
+
+  const changerEtat = async (vers: contrat.SettableStatus) => {
+    if (!courant) return;
+    setEnvoiEtat(true);
+    setErreurEtat(null);
+    try {
+      // D5 — sans clé : l'état cible, rejouer ne change rien.
+      setCourant(await props.client.changerEtat(courant.id, vers));
+    } catch (e) {
+      setErreurEtat(messageErreur(l, e));
+    } finally {
+      setEnvoiEtat(false);
+    }
+  };
   const etatGrille: EtatGrille = courant
     ? depuisVariantes(courant.variants)
     : (grille ?? grilleSimple(lireQuantite(quantite) ?? 0));
@@ -112,6 +169,17 @@ export function EcranArticle(props: {
               description: facultatif(description) ?? null,
               brand: facultatif(marque) ?? null,
               material: facultatif(matiere) ?? null,
+              ...(categorie !== (courant?.categoryId ?? null) ? { categoryId: categorie } : {}),
+              condition,
+              // Revue — seulement si elles ont changé : un changement de catégorie
+              // seul ne les efface pas en silence ; le serveur revalide la paire
+              // et refuse si elles ne conviennent plus (RF-2).
+              ...(measure.memesMesures(mesures.mesures, courant?.measurements)
+                ? {}
+                : { measurements: mesures.mesures }),
+              ...(achatFiche !== (courant?.directPurchase ?? true)
+                ? { directPurchase: achatFiche }
+                : {}),
             };
             return unique(patch, (cle) => props.client.modifier(existant.id, patch, cle));
           })()
@@ -124,6 +192,9 @@ export function EcranArticle(props: {
               ...(grille
                 ? { variants: casesDe(grille) ?? [] }
                 : { quantity: lireQuantite(quantite) ?? 0 }),
+              ...(categorie ? { categoryId: categorie } : {}),
+              ...(condition ? { condition } : {}),
+              ...(mesures.mesures ? { measurements: mesures.mesures } : {}),
               ...(facultatif(description) ? { description: facultatif(description)! } : {}),
               ...(facultatif(marque) ? { brand: facultatif(marque)! } : {}),
               ...(facultatif(matiere) ? { material: facultatif(matiere)! } : {}),
@@ -158,6 +229,23 @@ export function EcranArticle(props: {
       />
     </View>
   );
+
+  if (categorieOuverte) {
+    return (
+      <EcranCategorie
+        l={l}
+        langue={props.langue}
+        client={props.client}
+        univers={univers}
+        valeur={categorie}
+        surChoix={(id) => {
+          setCategorie(id);
+          setCategorieOuverte(false);
+        }}
+        surRetour={() => setCategorieOuverte(false)}
+      />
+    );
+  }
 
   if (grilleOuverte) {
     return (
@@ -206,6 +294,50 @@ export function EcranArticle(props: {
         </View>
       }
     >
+      {courant ? (
+        <View style={styles.etat}>
+          <PastilleEtat l={l} etat={etatAffiche(courant)} />
+          <Text style={styles.gris}>{explicationEtat(l, courant)}</Text>
+          {actionsEtat(l, courant).map((a) =>
+            a.principal ? (
+              <BoutonPrincipal
+                key={a.vers}
+                libelle={a.libelle}
+                libelleAttente={l.enregistrement}
+                enCours={envoiEtat}
+                actif={a.actif && !envoiEtat}
+                surAppui={() => void changerEtat(a.vers)}
+              />
+            ) : (
+              <Pressable
+                key={a.vers}
+                onPress={() => void changerEtat(a.vers)}
+                disabled={envoiEtat}
+                accessibilityRole="button"
+                style={styles.action}
+              >
+                <Text style={styles.lienGrilleTexte}>{a.libelle}</Text>
+              </Pressable>
+            ),
+          )}
+          {erreurEtat ? <MessageErreur texte={erreurEtat} /> : null}
+          {courant.publishWarnings.includes('few_photos') ? (
+            <Text style={styles.gris}>{l.peuDePhotos}</Text>
+          ) : null}
+          <View style={styles.ligne}>
+            <Text style={styles.ligneTexte} importantForAccessibility="no">
+              {l.achatFiche}
+            </Text>
+            <Switch
+              value={achatFiche}
+              onValueChange={setAchatFiche}
+              accessibilityLabel={l.achatFiche}
+              disabled={envoi}
+            />
+          </View>
+          {achatFiche ? null : <Text style={styles.gris}>{l.achatFicheNon}</Text>}
+        </View>
+      ) : null}
       <Libelle texte={l.photos} />
       <SelecteurPhotos
         l={l}
@@ -255,11 +387,35 @@ export function EcranArticle(props: {
         <Text style={styles.lienGrilleTexte}>{l.definirGrille} ›</Text>
         <Text style={styles.gris}>{phraseGrille(l, etatGrille)}</Text>
       </Pressable>
+      <Pressable
+        onPress={() => setCategorieOuverte(true)}
+        disabled={envoi}
+        accessibilityRole="button"
+        accessibilityHint={chemin ?? l.aChoisir}
+        style={styles.lienGrille}
+      >
+        <Text style={styles.lienGrilleTexte}>{l.categorie} ›</Text>
+        <Text style={styles.gris}>{chemin ?? l.aChoisir}</Text>
+      </Pressable>
+      <Libelle texte={l.etatArticle} />
+      <SelecteurEtatVetement l={l} valeur={condition} surChoix={setCondition} />
+      <SaisieMesures
+        l={l}
+        categoryId={categorie}
+        saisie={saisieMesures}
+        lecture={mesures}
+        actif={!envoi}
+        surSaisie={setSaisieMesures}
+      />
       {existant ? null : (
         <ChoixUnivers
           titre={l.univers}
           valeur={univers}
-          surChoix={(u: UniversOuvert) => setUnivers(u)}
+          surChoix={(u: UniversOuvert) => {
+            // RE-6 — une catégorie appartient à un univers : changer l'un oublie l'autre.
+            if (u !== univers) setCategorie(null);
+            setUnivers(u);
+          }}
         />
       )}
       {texteLibre(l.description, description, setDescription, contrat.DESCRIPTION_MAX)}
@@ -287,4 +443,14 @@ const styles = StyleSheet.create({
   saisieLongue: { minHeight: 112, paddingTop: ESPACE.s, textAlignVertical: 'top' },
   lienGrille: { marginTop: ESPACE.m, minHeight: 56, justifyContent: 'center', gap: 2 },
   lienGrilleTexte: { fontSize: 16, color: PALETTE.texte, fontWeight: '600' },
+  etat: { gap: ESPACE.s, marginBottom: ESPACE.s },
+  action: { minHeight: 48, justifyContent: 'center', alignItems: 'center' },
+  ligne: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    minHeight: 48,
+  },
+  ligneTexte: { flex: 1, fontSize: 15, color: PALETTE.texte },
 });

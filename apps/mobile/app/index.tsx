@@ -22,7 +22,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
   ACCOUNT_LABELS,
   BLOCK_LABELS,
@@ -42,6 +42,10 @@ import {
 import type { auth } from '@jp/contracts';
 import type { Language } from '@jp/i18n';
 
+import { LIBELLES_ADRESSES } from '../src/features/livraison/index.js';
+import { LIBELLES_PANIER } from '../src/features/panier/index.js';
+import { LIBELLES_COMMANDE } from '../src/features/commande/index.js';
+import { LIBELLES_NOTIFICATIONS } from '../src/features/notifications/index.js';
 import { EcranConnexion } from '../src/features/identite/index.js';
 import { AccueilInvite } from '../src/features/invite/index.js';
 import {
@@ -239,6 +243,22 @@ export default function Accueil() {
     setVue({ quoi: 'connexion-invite' });
   }, []);
 
+  /*
+   * F1.15 (D5) — `/?connexion=1` : une invitée qui vient de réserver depuis
+   * une fiche (« Créer mon compte pour payer ») arrive directement sur
+   * l'écran de connexion, pas sur l'accueil invité. Lu aussi quand l'écran
+   * était déjà monté sous la fiche : la navigation ne le remonte pas, elle
+   * change ses paramètres.
+   */
+  const { connexion } = useLocalSearchParams<{ connexion?: string }>();
+  useEffect(() => {
+    if (connexion !== '1' || vue.quoi !== 'invite') return;
+    // Revue — consommé une fois : « Retour » depuis la connexion revient à
+    // l'accueil invité ; sans ceci, le paramètre resté la rouvrirait aussitôt.
+    router.setParams({ connexion: undefined });
+    ouvrirConnexionDepuisInvite();
+  }, [connexion, vue.quoi, ouvrirConnexionDepuisInvite]);
+
   /**
    * La session est morte pendant l'usage — rotation refusée.
    *
@@ -306,6 +326,10 @@ export default function Accueil() {
       recuperation={{
         surEntree: () => router.push('/recuperation'),
         surSuivi: dossier ? () => router.push(`/recuperation/${dossier}`) : null,
+      }}
+      conditions={{
+        surCgu: () => router.push('/juridique/cgu'),
+        surConfidentialite: () => router.push('/juridique/confidentialite'),
       }}
       lienInvite={
         vue.quoi === 'connexion-invite'
@@ -394,10 +418,14 @@ function AccueilProvisoire({
             L’accueil arrive avec la tranche 1. Les deux secrets sont rangés dans le trousseau de
             l’appareil, et le jeton d’accès se renouvelle tout seul.
           </Text>
+          <LienPanier langue={langue} />
+          <LienCommandes langue={langue} />
+          <LienNotifications langue={langue} />
           <LienProfil langue={langue} />
           <LienCompte langue={langue} />
           <LienLangue langue={langue} />
           <LienEconomie langue={langue} />
+          <LienAdresses langue={langue} />
           <LienBoutique langue={langue} />
           <LienBlocages langue={langue} />
           <LienChangementEmail langue={langue} />
@@ -513,7 +541,7 @@ function LienChangementEmail({ langue }: { readonly langue: Language }) {
   );
 }
 
-/** L'entrée vers « Mon téléphone » (F0.16), en attendant la commande (F3.3). */
+/** L'entrée vers « Mon téléphone » (F0.16), en attendant la commande (F3.7). */
 function LienTelephone({ langue }: { readonly langue: Language }) {
   return (
     <Pressable
@@ -522,6 +550,60 @@ function LienTelephone({ langue }: { readonly langue: Language }) {
       style={styles.lienCompte}
     >
       <Text style={styles.lienCompteTexte}>{PHONE_LABELS[screenLanguage(langue)].entry}</Text>
+    </Pressable>
+  );
+}
+
+/** L'entrée vers « Mon panier » (F3.1), en attendant les onglets de la tranche 1. */
+function LienPanier({ langue }: { readonly langue: Language }) {
+  return (
+    <Pressable
+      onPress={() => router.push('/panier')}
+      accessibilityRole="link"
+      style={styles.lienCompte}
+    >
+      <Text style={styles.lienCompteTexte}>{LIBELLES_PANIER[screenLanguage(langue)].entree}</Text>
+    </Pressable>
+  );
+}
+
+/** L'entrée vers la boîte de notifications (lot MVP 3). */
+function LienNotifications({ langue }: { readonly langue: Language }) {
+  return (
+    <Pressable
+      onPress={() => router.push('/notifications')}
+      accessibilityRole="link"
+      style={styles.lienCompte}
+    >
+      <Text style={styles.lienCompteTexte}>
+        {LIBELLES_NOTIFICATIONS[screenLanguage(langue)].entree}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** L'entrée vers « Mes commandes » (F3.7), en attendant les onglets de la tranche 1. */
+function LienCommandes({ langue }: { readonly langue: Language }) {
+  return (
+    <Pressable
+      onPress={() => router.push('/commandes')}
+      accessibilityRole="link"
+      style={styles.lienCompte}
+    >
+      <Text style={styles.lienCompteTexte}>{LIBELLES_COMMANDE[screenLanguage(langue)].entree}</Text>
+    </Pressable>
+  );
+}
+
+/** L'entrée vers « Mes adresses » (F3.3), en attendant l'écran Réglages. */
+function LienAdresses({ langue }: { readonly langue: Language }) {
+  return (
+    <Pressable
+      onPress={() => router.push('/adresses')}
+      accessibilityRole="link"
+      style={styles.lienCompte}
+    >
+      <Text style={styles.lienCompteTexte}>{LIBELLES_ADRESSES[screenLanguage(langue)].entree}</Text>
     </Pressable>
   );
 }

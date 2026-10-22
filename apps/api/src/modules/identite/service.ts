@@ -23,9 +23,10 @@ import { recuperation } from './recuperation.js';
 import { adresseReservee } from './changementEmail.js';
 import { journaliser, ACTIONS } from '../../plateforme/audit.js';
 import { contexte } from '../../plateforme/contexte.js';
+import { courrielCode, envoyerSansAttendre } from '../notification/index.js';
 import { EVENEMENTS, mesurer } from '../../observabilite/index.js';
 import { EMIS } from './events.js';
-import { auth } from '@jp/contracts';
+import { auth, legal } from '@jp/contracts';
 
 // Hash du mot de passe (SHA-256 pour la structure actuelle, Argon2id plus tard)
 function hashMotDePasse(password: string): string {
@@ -109,7 +110,10 @@ export const service = {
 
     if (!sansObjet) {
       mesurer(EVENEMENTS.codeOtpEnvoye, { purpose });
-      // ⚠️ DÉVELOPPEMENT UNIQUEMENT — rien n'envoie encore le code (F0.1).
+      // Lot MVP 1 — le code part par courriel, SANS ATTENDRE : la réponse
+      // doit durer autant que pour une adresse sans compte (F0.14 RD-4).
+      void envoyerSansAttendre(courrielCode(email, code, reglages.ttlS, ctx?.language ?? 'mg'));
+      // ⚠️ DÉVELOPPEMENT UNIQUEMENT — le code en clair dans le journal.
       //
       // Opt-in EXPLICITE : sans OTP_EN_CLAIR=1, rien ne s'affiche. Une garde
       // `NODE_ENV !== 'production'` s'ouvrirait toute seule le jour où la
@@ -168,6 +172,21 @@ export const service = {
       if (params.clothingPreferences && params.clothingPreferences.length > 0) {
         await depot.mettreAJourProfilAcheteur(db, utilisateur.id, params.clothingPreferences);
       }
+    }
+
+    // F13.7 — les conditions affichées à l'écran de connexion, si ce sont
+    // celles en vigueur ; une version périmée (ancienne application) n'est
+    // pas enregistrée : elle sera acceptée à la connexion suivante.
+    if (
+      params.termsVersion === legal.LEGAL_VERSION &&
+      (await depot.accepterConditions(db, utilisateur.id, legal.LEGAL_VERSION, new Date()))
+    ) {
+      await journaliser(db, {
+        action: ACTIONS.conditionsAcceptees,
+        cibleType: 'utilisateur',
+        targetId: utilisateur.id,
+        apres: { version: legal.LEGAL_VERSION },
+      });
     }
 
     const ctx = contexte();

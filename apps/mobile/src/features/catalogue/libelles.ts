@@ -1,5 +1,6 @@
 /**
- * Les libellés du catalogue côté boutique — F1.1, design §6 ; F1.2, design §5
+ * Les libellés du catalogue côté boutique — F1.1, design §6 ; F1.2, design §5 ;
+ * F1.6, design §5 ; F1.7, design §4
  *
  * MG et FR seulement : ce sont les mots d'un écran, pas des messages du
  * serveur. ⚠ **Le malgache est proposé, non certifié** : il attend une
@@ -17,6 +18,63 @@ export interface LibellesArticle {
   readonly nomBoutique: string;
   readonly lienBoutique: string;
   readonly mesArticles: string;
+  // ── F1.18 — état, mesures, photos (design §5) ──────────────────────────
+  readonly etatArticle: string;
+  readonly conditions: Readonly<Record<'new_with_tags' | 'excellent' | 'good' | 'fair', string>>;
+  readonly etatAide: string;
+  readonly mesures: string;
+  readonly recommande: string;
+  readonly points: Readonly<Record<'shoulders' | 'chest' | 'waist' | 'hips' | 'length', string>>;
+  /** « Entre {min} et {max} cm » */
+  readonly entre: string;
+  readonly mesuresAide: string;
+  readonly mesuresSansCategorie: string;
+  readonly mesuresRetirees: string;
+  readonly etatRetirer: string;
+  readonly peuDePhotos: string;
+  readonly achatFiche: string;
+  readonly achatFicheNon: string;
+  // ── F1.19 — « Mes ventes » ──────────────────────────────────────────────
+  readonly mesVentes: string;
+  /** « Hors direct : {p} % » */
+  readonly horsDirect: string;
+  readonly aucuneVente: string;
+  readonly origines: Readonly<Record<'direct' | 'catalogue' | 'clip' | 'story' | 'event', string>>;
+  /** « {n} commandes » */
+  readonly commandes: string;
+  /** « 1 commande » */
+  readonly commandeUne: string;
+  /** « {origine} : aucune commande » (lecteur d'écran). */
+  readonly aucuneCommande: string;
+  readonly ventesErreur: string;
+  readonly total: string;
+  /** F1.11 (RV-9) — un appui depuis l'écran boutique. */
+  readonly voirVitrine: string;
+  readonly partagerLien: string;
+  readonly presentation: string;
+  readonly presentationExemple: string;
+  /** « {n}/500 » */
+  readonly presentationCompteur: string;
+  readonly presentationEnregistree: string;
+  /** F5.9 (RD-2, RD-5) — le délai d'expédition annoncé. */
+  readonly delai: string;
+  readonly delaiAide: string;
+  readonly delaiAucun: string;
+  readonly delaiJours: string;
+  readonly delaiAvertissement: string;
+  readonly delaiMesure: string;
+  readonly delaiEnregistre: string;
+  /** Lot MVP 6 — « Mon argent ». */
+  readonly argent: string;
+  readonly argentDisponible: string;
+  readonly argentDisponibleAide: string;
+  readonly argentAttente: string;
+  readonly argentAttenteAide: string;
+  readonly argentVerse: string;
+  readonly argentMouvements: string;
+  readonly argentAucun: string;
+  readonly mouvementsArgent: Readonly<Record<'sale' | 'cancellation' | 'payout' | 'other', string>>;
+  readonly argentInfo: string;
   readonly nouvel: string;
   readonly express: string;
   readonly aucunArticle: string;
@@ -66,6 +124,33 @@ export interface LibellesArticle {
   readonly reserveesMin: (variante: string, n: number) => string;
   readonly tropDeVariantes: string;
   readonly valider: string;
+  // ── F1.6 — l'écran « Stock » (design §5) ─────────────────────────────────
+  readonly stock: string;
+  readonly filtres: Readonly<Record<'all' | 'out' | 'low', string>>;
+  readonly rupture: string;
+  readonly bas: (n: number) => string;
+  readonly enStockReserve: (stock: number, reserve: number) => string;
+  readonly motifs: Readonly<Record<'reassort' | 'correction' | 'perte', string>>;
+  readonly mouvements: Readonly<
+    Record<'creation' | 'grille' | 'vente' | 'retour' | 'expiration', string>
+  >;
+  readonly seuil: string;
+  readonly enregistrerSeuil: string;
+  readonly historique: string;
+  readonly plusAncien: string;
+  readonly voirPlus: string;
+  readonly aucuneVariante: string;
+  readonly mois: readonly string[];
+  // ── F1.7 — états et catégorie (design §4) ───────────────────────────────
+  readonly categorie: string;
+  readonly aChoisir: string;
+  readonly mettreEnLigne: string;
+  readonly masquer: string;
+  readonly brouillonRetour: string;
+  readonly pretPublier: string;
+  readonly expEnLigne: string;
+  readonly expEpuise: string;
+  readonly expMasque: string;
 }
 
 const FR: LibellesArticle = {
@@ -75,6 +160,77 @@ const FR: LibellesArticle = {
   nomBoutique: 'Nom de la boutique',
   lienBoutique: 'Votre lien',
   mesArticles: 'Mes articles',
+  mesVentes: 'MES VENTES — 30 DERNIERS JOURS',
+  horsDirect: 'Hors direct : {p} %',
+  aucuneVente: 'Aucune vente sur les 30 derniers jours.',
+  origines: {
+    direct: 'Direct',
+    catalogue: 'Catalogue',
+    clip: 'Clip',
+    story: 'Story',
+    event: 'Événement',
+  },
+  commandes: '{n} commandes',
+  commandeUne: '1 commande',
+  aucuneCommande: '{origine} : aucune commande',
+  ventesErreur: 'Ventes indisponibles pour l’instant.',
+  total: 'Total',
+  etatArticle: 'ÉTAT DE L’ARTICLE',
+  conditions: {
+    new_with_tags: 'Neuf avec étiquette',
+    excellent: 'Très bon état',
+    good: 'Bon état',
+    fair: 'État correct',
+  },
+  etatAide: 'Soyez honnête : un défaut annoncé évite un litige.',
+  mesures: 'MESURES RÉELLES',
+  recommande: 'Recommandé',
+  points: {
+    shoulders: 'Épaules',
+    chest: 'Tour de poitrine',
+    waist: 'Tour de taille',
+    hips: 'Tour de hanches',
+    length: 'Longueur',
+  },
+  entre: 'Entre {min} et {max} cm',
+  mesuresAide:
+    'Mesurez les tours en entier (à plat, multipliez par 2). Des mesures justes évitent les retours.',
+  mesuresSansCategorie: 'Choisissez d’abord une catégorie pour mesurer.',
+  mesuresRetirees:
+    'Certaines mesures ne s’appliquent pas à cette catégorie : elles seront retirées.',
+  etatRetirer: 'Touchez à nouveau pour retirer',
+  peuDePhotos: 'Les articles avec 3 photos ou plus se vendent mieux.',
+  achatFiche: 'Achetable depuis la fiche, hors direct',
+  achatFicheNon: 'Cet article ne s’achètera que pendant vos directs.',
+  voirVitrine: 'Voir ma vitrine',
+  partagerLien: 'Partager le lien',
+  presentation: 'Présentation',
+  presentationExemple: 'Robes wax cousues à Tana, livrées en 48 h.',
+  presentationCompteur: '{n}/500',
+  presentationEnregistree: 'Présentation enregistrée.',
+  delai: 'Délai d’expédition',
+  delaiAide: 'Combien de jours vous faut-il, après le paiement, pour expédier ?',
+  delaiAucun: 'Aucun',
+  delaiJours: '{n} j',
+  delaiAvertissement: 'Annoncez un délai que vous tenez : un retard compte dans votre score.',
+  delaiMesure: 'Votre délai mesuré : {n} j. C’est lui que voient les acheteuses.',
+  delaiEnregistre: 'Délai enregistré.',
+  argent: 'Mon argent',
+  argentDisponible: 'À vous verser',
+  argentDisponibleAide: 'Commandes reçues par l’acheteuse, sans signalement ouvert.',
+  argentAttente: 'En attente',
+  argentAttenteAide: 'Payées, pas encore reçues — ou avec un signalement ouvert.',
+  argentVerse: 'Déjà versé',
+  argentMouvements: 'Mouvements',
+  argentAucun: 'Aucun mouvement pour l’instant.',
+  mouvementsArgent: {
+    sale: 'Vente',
+    cancellation: 'Annulation',
+    payout: 'Versement reçu',
+    other: 'Autre',
+  },
+  argentInfo:
+    'Les paiements arrivent chez JP, qui vous verse ce qui vous revient, commission déduite, sur votre mobile money.',
   nouvel: 'Nouvel article',
   express: 'Création express',
   aucunArticle: 'Vous n’avez encore aucun article.',
@@ -125,6 +281,49 @@ const FR: LibellesArticle = {
     `${variante} : ${n} ${n > 1 ? 'pièces réservées' : 'pièce réservée'}, pas moins.`,
   tropDeVariantes: `${GRILLE_MAX} variantes au plus.`,
   valider: 'Valider',
+  stock: 'Stock',
+  filtres: { all: 'Tout', out: 'En rupture', low: 'Sous le seuil' },
+  rupture: 'Rupture',
+  bas: (n) => `Bas (${n})`,
+  enStockReserve: (s, r) =>
+    r > 0 ? `${s} en stock · ${r} ${r > 1 ? 'réservées' : 'réservée'}` : `${s} en stock`,
+  motifs: { reassort: 'Réassort', correction: 'Correction', perte: 'Perte' },
+  mouvements: {
+    creation: 'Création',
+    grille: 'Grille',
+    vente: 'Vente',
+    retour: 'Retour',
+    expiration: 'Réservation expirée',
+  },
+  seuil: 'M’alerter à',
+  enregistrerSeuil: 'Enregistrer le seuil',
+  historique: 'Historique',
+  plusAncien: 'Plus ancien',
+  voirPlus: 'Voir plus',
+  aucuneVariante: 'Aucune variante ici.',
+  categorie: 'Catégorie',
+  aChoisir: 'À choisir',
+  mettreEnLigne: 'Mettre en ligne',
+  masquer: 'Masquer',
+  brouillonRetour: 'Repasser en brouillon',
+  pretPublier: 'Prêt à être mis en ligne.',
+  expEnLigne: 'Visible dans votre vitrine.',
+  expEpuise: 'En ligne, mais plus rien n’est disponible : réassortez dans Stock.',
+  expMasque: 'Caché de votre vitrine ; les commandes en cours le voient encore.',
+  mois: [
+    'janv.',
+    'févr.',
+    'mars',
+    'avr.',
+    'mai',
+    'juin',
+    'juil.',
+    'août',
+    'sept.',
+    'oct.',
+    'nov.',
+    'déc.',
+  ],
 };
 
 const MG: LibellesArticle = {
@@ -134,6 +333,76 @@ const MG: LibellesArticle = {
   nomBoutique: 'Anaran’ny fivarotana',
   lienBoutique: 'Ny rohinao',
   mesArticles: 'Ny entako',
+  mesVentes: 'NY VAROTRAKO — 30 ANDRO FARANY',
+  horsDirect: 'Ivelan’ny mivantana : {p} %',
+  aucuneVente: 'Tsy nisy varotra tao anatin’ny 30 andro.',
+  origines: {
+    direct: 'Mivantana',
+    catalogue: 'Katalaogy',
+    clip: 'Clip',
+    story: 'Story',
+    event: 'Hetsika',
+  },
+  commandes: 'Kaomandy {n}',
+  commandeUne: 'Kaomandy 1',
+  aucuneCommande: '{origine} : tsy misy kaomandy',
+  ventesErreur: 'Tsy azo jerena aloha ny varotra.',
+  total: 'Totaliny',
+  etatArticle: 'TOETRAN’NY ENTANA',
+  conditions: {
+    new_with_tags: 'Vaovao misy marika',
+    excellent: 'Tsara dia tsara',
+    good: 'Tsara',
+    fair: 'Antonony',
+  },
+  etatAide: 'Milaza marina : ny kilema voalaza dia misoroka fifanolanana.',
+  mesures: 'REFY MARINA',
+  recommande: 'Soso-kevitra',
+  points: {
+    shoulders: 'Soroka',
+    chest: 'Refin’ny tratra',
+    waist: 'Refin’ny andilana',
+    hips: 'Refin’ny valahana',
+    length: 'Halavany',
+  },
+  entre: 'Eo anelanelan’ny {min} sy {max} cm',
+  mesuresAide:
+    'Refeso manontolo ny manodidina (raha mivelatra, ampitomboy 2). Ny refy marina dia misoroka ny famerenana.',
+  mesuresSansCategorie: 'Misafidiana karazana aloha vao mandrefy.',
+  mesuresRetirees: 'Tsy mifanaraka amin’ity karazana ity ny refy sasany : hesorina izy ireo.',
+  etatRetirer: 'Tsindrio indray raha hanala',
+  peuDePhotos: 'Mora lafo kokoa ny entana misy sary 3 na mihoatra.',
+  achatFiche: 'Azo vidina amin’ny pejiny, ivelan’ny mivantana',
+  achatFicheNon: 'Mandritra ny mivantanao ihany no hivarotra ity.',
+  voirVitrine: 'Jereo ny fivarotako',
+  partagerLien: 'Zarao ny rohy',
+  presentation: 'Fampahafantarana',
+  presentationExemple: 'Akanjo wax zaitra eto Tana, tonga ao anatin’ny 48 ora.',
+  presentationCompteur: '{n}/500',
+  presentationEnregistree: 'Voatahiry ny fampahafantarana.',
+  delai: 'Faharetan’ny fandefasana',
+  delaiAide: 'Andro firy aorian’ny fandoavana vao alefanao ?',
+  delaiAucun: 'Tsy misy',
+  delaiJours: '{n} andro',
+  delaiAvertissement: 'Ambarao izay tazominao : manisa amin’ny naotinao ny fahatarana.',
+  delaiMesure: 'Ny faharetana voarefy : {n} andro. Izy no hitan’ny mpividy.',
+  delaiEnregistre: 'Voatahiry.',
+  argent: 'Ny volako',
+  argentDisponible: 'Halefa aminao',
+  argentDisponibleAide: 'Kaomandy voaray, tsy misy fitarainana misokatra.',
+  argentAttente: 'Miandry',
+  argentAttenteAide: 'Voaloa fa mbola tsy voaray — na misy fitarainana.',
+  argentVerse: 'Efa nalefa',
+  argentMouvements: 'Fivezivezena',
+  argentAucun: 'Mbola tsy misy.',
+  mouvementsArgent: {
+    sale: 'Varotra',
+    cancellation: 'Fanafoanana',
+    payout: 'Vola voaray',
+    other: 'Hafa',
+  },
+  argentInfo:
+    'Any amin’i JP no tonga ny vola, ary alefany aminao amin’ny mobile money izay anao, afaka ny komisiona.',
   nouvel: 'Entana vaovao',
   express: 'Famoronana haingana',
   aucunArticle: 'Mbola tsy manana entana ianao.',
@@ -182,6 +451,35 @@ const MG: LibellesArticle = {
   reserveesMin: (variante, n) => `${variante} : ${n} voatokana, tsy latsaka.`,
   tropDeVariantes: `${GRILLE_MAX} karazany farafahabetsany.`,
   valider: 'Ekena',
+  stock: 'Tahiry',
+  filtres: { all: 'Rehetra', out: 'Lany', low: 'Ambany' },
+  rupture: 'Lany',
+  bas: (n) => `Ambany (${n})`,
+  enStockReserve: (s, r) => (r > 0 ? `${s} misy · ${r} voatokana` : `${s} misy`),
+  motifs: { reassort: 'Fampidirana', correction: 'Fanitsiana', perte: 'Very' },
+  mouvements: {
+    creation: 'Famoronana',
+    grille: 'Habe sy isa',
+    vente: 'Varotra',
+    retour: 'Naverina',
+    expiration: 'Tapitra ny fitanana',
+  },
+  seuil: 'Ampahafantaro ahy rehefa',
+  enregistrerSeuil: 'Tehirizo ny fetra',
+  historique: 'Tantara',
+  plusAncien: 'Taloha kokoa',
+  voirPlus: 'Hijery bebe kokoa',
+  aucuneVariante: 'Tsy misy karazany eto.',
+  categorie: 'Sokajy',
+  aChoisir: 'Mbola hofidiana',
+  mettreEnLigne: 'Asehoy',
+  masquer: 'Afeno',
+  brouillonRetour: 'Avereno ho drafitra',
+  pretPublier: 'Vonona haseho.',
+  expEnLigne: 'Hita ao amin’ny fivarotanao.',
+  expEpuise: 'Aseho, fa tsy misy intsony : ampio ao amin’ny Tahiry.',
+  expMasque: 'Miafina ; mbola hitan’ny baiko efa natao.',
+  mois: ['Jan', 'Feb', 'Mar', 'Apr', 'Mey', 'Jon', 'Jol', 'Aog', 'Sep', 'Okt', 'Nov', 'Des'],
 };
 
 export const LIBELLES_ARTICLE: Readonly<Record<ScreenLanguage, LibellesArticle>> = {
@@ -196,9 +494,4 @@ export function phrasePourPublier(
 ): string | null {
   if (manque.length === 0) return null;
   return `${l.ilManque} ${manque.map((m) => l.manque[m]).join(', ')}.`;
-}
-
-/** Le libellé d'un état d'article, pour la pastille de la liste. */
-export function libelleEtat(l: LibellesArticle, etat: article.ArticleStatus): string {
-  return { draft: l.brouillon, online: l.enLigne, hidden: l.masque, sold_out: l.epuise }[etat];
 }

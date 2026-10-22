@@ -29,7 +29,12 @@ const ESPACE_INSECABLE = String.fromCharCode(0x00a0);
 
 /** 45000 → « 45 000 Ar ». Espaces insécables : le montant ne se coupe pas. */
 export function formaterPrix(n: number): string {
-  return `${String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ESPACE_FINE)}${ESPACE_INSECABLE}Ar`;
+  return `${formaterMontant(n)}${ESPACE_INSECABLE}Ar`;
+}
+
+/** F1.19 — les chiffres seuls, groupés par trois : `90 000`. */
+export function formaterMontant(n: number): string {
+  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ESPACE_FINE);
 }
 
 /** RA-6 — une quantité de 0 à 9 999, ou `null`. */

@@ -108,6 +108,23 @@ describe('idempotence — RB10', () => {
     ).rejects.toMatchObject({ code: 'CLE_IDEMPOTENCE_REUTILISEE' });
   });
 
+  it('revue F3.3 — la clé d’un compte, rejouée par un autre, ne rend rien', async () => {
+    const [a, b] = await Promise.all(
+      ['ia', 'ib'].map((p) =>
+        base.prisma.user.create({ data: { email: `${p}-${crypto.randomUUID()}@jp.mg` } }),
+      ),
+    );
+    const cle = crypto.randomUUID();
+    const pour = (utilisateurId: string) => ({ ...requete(cle, { x: 1 }), utilisateurId });
+    await executerUneSeuleFois(base.prisma, pour(a!.id), async () => ({
+      status: 201,
+      corps: { secret: 'de A' },
+    }));
+    await expect(
+      executerUneSeuleFois(base.prisma, pour(b!.id), async () => ({ status: 201, corps: {} })),
+    ).rejects.toMatchObject({ code: 'CLE_IDEMPOTENCE_REUTILISEE' });
+  });
+
   it('refuse une seconde requête pendant que la première tourne', async () => {
     const cle = crypto.randomUUID();
     let libere: () => void = () => {};

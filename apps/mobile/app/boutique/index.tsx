@@ -3,7 +3,8 @@
  * La liste est relue à chaque retour sur l'écran.
  */
 import { useCallback, useRef } from 'react';
-import { View } from 'react-native';
+import { Share, View } from 'react-native';
+import type { article } from '@jp/contracts';
 import { router, useFocusEffect } from 'expo-router';
 
 import {
@@ -12,8 +13,12 @@ import {
   useBoutique,
   useCatalogue,
   useMesArticles,
+  useTableauDeBord,
 } from '../../src/features/catalogue/index.js';
 import { PALETTE } from '../../src/composants/theme.js';
+import { LIBELLES_COMMANDE } from '../../src/features/commande/index.js';
+import { LIBELLES_FRAIS } from '../../src/features/livraison/index.js';
+import { lienVitrine } from '../../src/features/vitrine/index.js';
 
 export default function Boutique() {
   const { client, l } = useCatalogue();
@@ -32,34 +37,75 @@ export default function Boutique() {
     );
   }
   return (
-    <Liste titre={boutique.etat.etat === 'pret' ? boutique.etat.donnee!.name : l.mesArticles} />
+    <Liste
+      titre={boutique.etat.etat === 'pret' ? boutique.etat.donnee!.name : l.mesArticles}
+      boutique={boutique.etat.etat === 'pret' ? boutique.etat.donnee : null}
+    />
   );
 }
 
-function Liste({ titre }: { readonly titre: string }) {
-  const { client, l } = useCatalogue();
+function Liste({
+  titre,
+  boutique,
+}: {
+  readonly titre: string;
+  readonly boutique: article.ShopOwn | null;
+}) {
+  const { client, l, langue } = useCatalogue();
   const liste = useMesArticles(client);
+  // F1.19 (RC-4) — « Mes ventes », relu avec la liste.
+  const ventes = useTableauDeBord(client);
   const premier = useRef(true);
   const { recharger } = liste;
+  const rechargerVentes = ventes.recharger;
+  // Revue — un seul « tout relire » : au retour sur l'écran ET au tirage,
+  // la liste et le chiffre ne se contredisent jamais.
+  const toutRecharger = useCallback(() => {
+    recharger();
+    rechargerVentes();
+  }, [recharger, rechargerVentes]);
   useFocusEffect(
     useCallback(() => {
       if (premier.current) {
         premier.current = false;
         return;
       }
-      recharger();
-    }, [recharger]),
+      toutRecharger();
+    }, [toutRecharger]),
   );
   return (
     <EcranMesArticles
       l={l}
       titre={titre}
       liste={liste.etat}
-      surRecharger={recharger}
+      ventes={ventes.etat}
+      surRecharger={toutRecharger}
       surNouvel={() => router.push('/boutique/nouveau')}
       surExpress={() => router.push('/boutique/express')}
+      surStock={() => router.push('/boutique/stock')}
+      commandes={{
+        libelle: LIBELLES_COMMANDE[langue].recues,
+        surAppui: () => router.push('/boutique/commandes'),
+      }}
+      frais={{
+        libelle: LIBELLES_FRAIS[langue].entree,
+        surAppui: () => router.push('/boutique/frais'),
+      }}
       surOuvrir={(id) => router.push({ pathname: '/boutique/[id]', params: { id } })}
       surRetour={() => router.back()}
+      // F1.11 (RV-9) — la vitrine à un appui ; le lien lisible (slug).
+      {...(boutique
+        ? {
+            vitrine: {
+              surVoir: () => router.push({ pathname: '/b/[ref]', params: { ref: boutique.slug } }),
+              surPartager: () =>
+                void Share.share({ message: `${boutique.name} — ${lienVitrine(boutique.slug)}` }),
+              surPresentation: () => router.push('/boutique/presentation'),
+              surDelai: () => router.push('/boutique/delai'),
+              surArgent: () => router.push('/boutique/argent'),
+            },
+          }
+        : {})}
     />
   );
 }

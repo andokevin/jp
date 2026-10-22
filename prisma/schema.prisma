@@ -673,6 +673,11 @@ model User {
   /// (contrainte et déclencheur).
   deletedAt           DateTime? @map("deleted_at") @db.Timestamptz(6)
 
+  /// F13.7 — la version des conditions (`legal.LEGAL_VERSION`) acceptée, et
+  /// quand. Posées ensemble (CHECK `app_user_conditions_completes`).
+  termsVersion    String?   @map("terms_version")
+  termsAcceptedAt DateTime? @map("terms_accepted_at") @db.Timestamptz(6)
+
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   /// `@default(now())` s'ajoute à `@updatedAt` : le second est tenu par le
   /// client Prisma, le premier par la base. Sans lui, un INSERT écrit à la main
@@ -701,6 +706,8 @@ model User {
   interactions            Interaction[]
   signalementsCommande    OrderDispute[]            @relation("ouvreur_signalement")
   messagesLitige          DisputeMessage[]
+  messagesRemise          HandoverMessage[]
+  propositionsRemise      HandoverThread[]
   avisEcrits              Review[]
   signalementsEmis        Report[]                  @relation("signaleur")
   signalementsAffectes    Report[]                  @relation("affecte_signalement")
@@ -811,8 +818,13 @@ model Shop {
   userId String @unique @map("user_id") @db.Uuid
 
   name String
-  /// Dans les URL publiques. Ne change pas sans redirection.
+  /// Dans les URL publiques. Ne change pas sans redirection. Jamais la forme
+  /// d'un uuid (`CHECK shop_slug_pas_uuid`, F1.11 RV-3) : `/boutiques/:ref`
+  /// prend l'un ou l'autre.
   slug String @unique
+
+  /// F1.11 (D3) — « À propos », 500 caractères au plus (`CHECK`).
+  description String?
 
   /// **Le logo.** Facultatif : une boutique ouvre avant d'avoir une image, et
   /// bloquer l'ouverture sur un fichier manquant coûterait des vendeuses.
@@ -842,8 +854,14 @@ model Shop {
   /// l'acheteuse** (`DP-07`) — il n'y a plus ni séquestre ni arbitre.
   trustScore           Decimal @default(0) @map("trust_score") @db.Decimal(4, 2)
   reportRate           Decimal @default(0) @map("report_rate") @db.Decimal(5, 4)
-  /// **Dénormalisé**, tâche quotidienne — affiché AVANT achat (F5.9).
+  /// **Dénormalisé**, tâche quotidienne — affiché AVANT achat (F5.9). En
+  /// **heures** (F1.11 D6) ; l'écran l'arrondit en jours. F5.9 (RD-1) :
+  /// moyenne payée → expédiée des 30 dernières expéditions ; `NULL` sous 3.
   averageShippingDelay Int?    @map("average_shipping_delay")
+  /// F5.9 (D3) — le nombre d'expéditions derrière la moyenne. `CHECK` : ≥ 3 si mesurée.
+  shippingDelaySample  Int     @default(0) @map("shipping_delay_sample")
+  /// F5.9 (RD-2) — le délai que la boutique annonce, faute d'historique (1 à 14 jours).
+  declaredShippingDays Int?    @map("declared_shipping_days")
   /// **Dénormalisé** — abonnés au sens social, pas l'abonnement payant.
   followersCount       Int     @default(0) @map("followers_count")
   loyaltyEnabled       Boolean @default(false) @map("loyalty_enabled")
@@ -855,25 +873,26 @@ model Shop {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  articles         Article[]
+  articles             Article[]
   /// F1.1 — les photos envoyées, rattachées ou pas encore.
-  photos           ArticlePhoto[]
-  extraits         ShopSnippet[]
-  membres          TeamMember[]
-  directs          LiveStream[]
-  paliers          LoyaltyTier[]
-  promotions       Promotion[]
-  lignesVendues    OrderLine[]
-  tarifs           DeliveryRate[]
-  expeditions      Shipment[]
-  avis             Review[]
-  score            TrustScore?
-  rangsClient      CustomerRank[]
-  notesClient      CustomerNote[]
-  ventesConfirmees ConfirmedSaleLog[]
-  abonnements      ShopSubscription[]
-  misesEnAvant     Featured[]
-  agregats         ShopAggregate[]
+  photos               ArticlePhoto[]
+  extraits             ShopSnippet[]
+  membres              TeamMember[]
+  directs              LiveStream[]
+  paliers              LoyaltyTier[]
+  promotions           Promotion[]
+  lignesVendues        OrderLine[]
+  tarifs               DeliveryRate[]
+  expeditions          Shipment[]
+  avis                 Review[]
+  score                TrustScore?
+  rangsClient          CustomerRank[]
+  notesClient          CustomerNote[]
+  ventesConfirmees     ConfirmedSaleLog[]
+  abonnements          ShopSubscription[]
+  misesEnAvant         Featured[]
+  agregats             ShopAggregate[]
+  signalementsCommande OrderDispute[]
 
   @@index([verificationStatus])
   @@map("shop")
@@ -1159,7 +1178,9 @@ model Universe {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  articles Article[]
+  articles   Article[]
+  /// F1.7 (D4) — les catégories de référence de l'univers.
+  categories Category[]
 
   @@index([isOpen, rank])
   @@map("universe")
@@ -1195,8 +1216,17 @@ model Article {
   priceAriary         Int  @map("price_ariary")
   originalPriceAriary Int? @map("original_price_ariary")
 
-  status   ArticleStatus @default(draft)
-  saleType SaleType      @default(stock) @map("sale_type")
+  /// F1.7 (RE-1, D2) — `draft`, `online`, `hidden` seulement : `CHECK` refuse
+  /// `sold_out`, calculé sur le disponible.
+  status                ArticleStatus @default(draft)
+  /// F1.7 (D3) — la première mise en ligne ; la vitrine trie par elle.
+  /// `CHECK` : publié ⇒ daté. Un déclencheur refuse de la réécrire.
+  publishedAt           DateTime?     @map("published_at") @db.Timestamptz(6)
+  /// F1.15 (RA-2) — l'achat depuis la fiche, hors direct. Coupé, l'article
+  /// reste visible et ne s'achète qu'en direct. (L'`achat_direct_actif` du
+  /// mini-plan, un temps nommé à tort `live_purchase_enabled`.)
+  directPurchaseEnabled Boolean       @default(true) @map("direct_purchase_enabled")
+  saleType              SaleType      @default(stock) @map("sale_type")
 
   /// Un seul exemplaire (F1.14) : pas de sélecteur de quantité, une seule
   /// réservation possible. **Le moteur d'urgence naturel du direct** — et la
@@ -1208,7 +1238,9 @@ model Article {
   /// Épaules, poitrine, taille, longueur (R-H4). **Sans essayage, les mesures
   /// remplacent le fait de toucher le vêtement.**
   measurements      Json?              @map("measurements")
-  /// Dénormalisé : sert le tri par pertinence, sans lire le JSON.
+  /// Dénormalisé : sert le tri par pertinence, sans lire le JSON. **Tenu par
+  /// le déclencheur `article_a_mesures`** (F1.18 RF-3) : jamais écrit à la main.
+  /// Forme des mesures garantie par `CHECK article_mesures_forme`.
   hasMeasurements   Boolean            @default(false) @map("has_measurements")
 
   category   Category? @relation(fields: [categoryId], references: [id], onDelete: Restrict)
@@ -1231,8 +1263,6 @@ model Article {
 
   pinned           Boolean @default(false)
   showcasePosition Int     @default(0) @map("showcase_position")
-
-  livePurchaseEnabled Boolean @default(true) @map("live_purchase_enabled")
 
   /// Suppression douce. Un article retiré reste lisible depuis les commandes
   /// passées : sans lui, une facture perdrait son libellé.
@@ -1289,6 +1319,12 @@ model Variant {
   /// commande, un panier, un mouvement la citent). `CHECK` : une archivée n'a
   /// ni stock ni réservation. Remise dans une grille, elle est réactivée.
   archivedAt DateTime? @map("archived_at") @db.Timestamptz(6)
+
+  /// F1.6 (RS-7, D3) — l'alerte de seuil a été envoyée pour ce franchissement.
+  /// Levée par le balayage quand le disponible repasse au-dessus du seuil.
+  /// Index partiels `variant_a_alerter_idx` et `variant_alerte_posee_idx`
+  /// (migration, hors Prisma : un index d'expression ne se déclare pas ici).
+  lowStockAlertedAt DateTime? @map("low_stock_alerted_at") @db.Timestamptz(6)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -1711,9 +1747,11 @@ model Address {
   user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
   userId String @map("user_id") @db.Uuid
 
-  libelle               String
-  quartier              String
-  reperes               String?
+  /// F3.3 (RD-1) — longueurs et forme du numéro garanties par `CHECK` ;
+  /// index partiel `address_carnet_idx` sur les vivantes.
+  libelle               String  @map("label")
+  quartier              String  @map("neighborhood")
+  reperes               String? @map("landmarks")
   /// Le téléphone du destinataire, qui n'est pas forcément le titulaire du
   /// compte (R-C15) — un foyer partage un numéro.
   telephoneDestinataire String? @map("recipient_phone")
@@ -1741,13 +1779,21 @@ model Category {
   parentId String?    @map("parent_id") @db.Uuid
   enfants  Category[] @relation("arborescence")
 
+  /// F1.7 (D4) — une catégorie appartient à un univers ; un article ne se
+  /// range que dans une feuille de SON univers (RE-6).
+  universe    Universe @relation(fields: [universeKey], references: [key], onDelete: Restrict)
+  universeKey String   @map("universe_key")
+
   nameFr   String @map("name_fr")
+  /// F1.7 — le malgache, langue par défaut des comptes (F0.8).
+  nameMg   String @map("name_mg")
   nameEn   String @map("name_en")
   position Int    @default(0)
 
   articles Article[]
 
   @@index([parentId, position])
+  @@index([universeKey, parentId, position])
   @@map("category")
 }
 
@@ -2179,12 +2225,17 @@ model Reservation {
   /// le suivant qui est prévenu — pas tout le monde en même temps.
   rank Int @default(0)
 
-  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(6)
+  /// F1.10 (RR-5) — `NULL` en file : le temps ne court qu'une fois servie.
+  /// `CHECK` : active ⇒ datée.
+  expiresAt      DateTime? @map("expires_at") @db.Timestamptz(6)
   /// Suspension pendant un incident réseau (R-S5) : le temps ne court plus.
   suspendedSince DateTime? @map("suspended_since") @db.Timestamptz(6)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  /// F3.7 — les lignes de commande qui la paient (une vivante au plus, D3).
+  lignesCommande OrderLine[]
 
   @@index([variantId, status])
   @@index([userId, status])
@@ -2222,8 +2273,15 @@ model DeliveryZone {
   id String @id @default(uuid(7)) @db.Uuid
 
   name          String
+  /// F3.5 (D2) — tableau des quartiers normalisés (`normaliserQuartier`),
+  /// `CHECK` de forme. Semé depuis `@jp/contracts/shipping` ; `jp_app` lit
+  /// seulement.
   neighborhoods Json
-  transitDays   Int    @default(1) @map("transit_days")
+  transitDays   Int     @default(1) @map("transit_days")
+  /// F3.5 — l'ordre d'affichage.
+  position      Int     @default(0)
+  /// F3.5 (RZ-1) — la zone de repli, unique (index partiel).
+  estRepli      Boolean @default(false) @map("is_fallback")
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
@@ -2241,6 +2299,7 @@ model DeliveryRate {
   zone   DeliveryZone @relation(fields: [zoneId], references: [id], onDelete: Restrict)
   zoneId String       @map("zone_id") @db.Uuid
 
+  /// F3.5 (RZ-3) — ariary entiers, 0 à 500 000 (`CHECK`) ; 0 = offerte.
   amount Int
 
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -2305,6 +2364,18 @@ model SalesOrder {
 
   buyerNote String? @map("buyer_note")
 
+  /// F5.9 (RD-4) — la promesse faite à l'achat, figée : jours de préparation
+  /// annoncés et date de livraison estimée. Le score (F6.2) la confronte au réel.
+  announcedShippingDays Int?      @map("announced_shipping_days")
+  announcedDeliveryBy   DateTime? @map("announced_delivery_by") @db.Date
+
+  /// F3.8 / F3.9 — qui a annulé (`buyer` | `shop`, `CHECK`), quand, pourquoi.
+  /// Le motif est un code ; la note, un texte libre (« Autre », 200 au plus).
+  cancelledAt  DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  cancelledBy  String?   @map("cancelled_by")
+  cancelReason String?   @map("cancel_reason")
+  cancelNote   String?   @map("cancel_note")
+
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -2340,6 +2411,10 @@ model OrderLine {
   shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
   shopId String @map("shop_id") @db.Uuid
 
+  /// F3.7 (D3) — la réservation que cette ligne paiera ; F4.1 la consomme.
+  reservation   Reservation? @relation(fields: [reservationId], references: [id], onDelete: Restrict)
+  reservationId String?      @map("reservation_id") @db.Uuid
+
   quantity     Int
   /// **FIGÉ à la commande.**
   unitPrice    Int @map("unit_price")
@@ -2362,6 +2437,7 @@ model OrderLine {
 
   @@index([orderId])
   @@index([shopId, createdAt])
+  @@index([reservationId])
   @@map("order_line")
 }
 
@@ -2407,10 +2483,22 @@ model Payment {
   /// exploiter de tout le produit.
   destinationMsisdn String @map("destination_msisdn")
 
-  method PaymentMethod
+  /// F4.1 (D2) — connu une fois le payeur passé chez le prestataire ; `NULL` avant.
+  method PaymentMethod?
   /// `CHECK > 0`.
   amount Int
-  status PaymentStatus @default(initiated)
+  status PaymentStatus  @default(initiated)
+
+  /// F4.1 — le prestataire (`papi`) et la référence qu'on lui envoie
+  /// (« JP-1042-1 », une par tentative, unique) : la notification et la
+  /// relecture retrouvent la ligne par elle.
+  provider              String?   @map("provider")
+  merchantReference     String?   @unique @map("merchant_reference")
+  /// F4.1 (D3) — SHA-256 du jeton de notification remis par le prestataire ;
+  /// jamais le jeton lui-même. `CHECK` : lien, échéance et jeton ensemble.
+  notificationTokenHash String?   @map("notification_token_hash")
+  linkUrl               String?   @map("link_url")
+  linkExpiresAt         DateTime? @map("link_expires_at") @db.Timestamptz(6)
 
   externalReference String? @map("external_reference")
   /// Porte RB10 : un rejeu renvoie le résultat initial sans nouveau
@@ -2545,15 +2633,44 @@ model HandoverThread {
   order   SalesOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
   orderId String     @unique @map("order_id") @db.Uuid
 
+  /// F5.11 (RF-1) — les deux comptes du fil, fixés à sa première écriture.
+  /// `CHECK` : un tableau de deux. Le donateur d'un cadeau n'y est jamais (RB8).
   participants   Json
+  /// La proposition en cours (D3) : lieu en texte libre (R-L2), moment.
+  /// `CHECK` : complète ou absente, avec `proposedBy` et `proposedAt`.
   agreedLocation String?   @map("agreed_location")
   agreedTime     DateTime? @map("agreed_time") @db.Timestamptz(6)
-  /// Débloque le paiement du cadeau (`DP-10`).
+  proposeur      User?     @relation(fields: [proposedBy], references: [id], onDelete: Restrict)
+  proposedBy     String?   @map("proposed_by") @db.Uuid
+  proposedAt     DateTime? @map("proposed_at") @db.Timestamptz(6)
+  /// Convenue : la proposition est figée. Débloque le paiement du cadeau (`DP-10`).
   agreedAt       DateTime? @map("agreed_at") @db.Timestamptz(6)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
+  messages HandoverMessage[]
+
   @@map("handover_thread")
+}
+
+/// F5.11 (RF-5) — un message du fil de remise. **Ajout seul** (`REVOKE UPDATE,
+/// DELETE`) : c'est la trace fournie quand le recours est externe (`DP-07`).
+model HandoverMessage {
+  id String @id @default(uuid(7)) @db.Uuid
+
+  thread   HandoverThread @relation(fields: [threadId], references: [id], onDelete: Restrict)
+  threadId String         @map("thread_id") @db.Uuid
+
+  author   User   @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  authorId String @map("author_id") @db.Uuid
+
+  /// `CHECK` : 1 à 500 caractères.
+  text String
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([threadId, createdAt])
+  @@map("handover_message")
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -2722,6 +2839,10 @@ model OrderDispute {
   openedBy   User   @relation("ouvreur_signalement", fields: [openedById], references: [id], onDelete: Restrict)
   openedById String @map("opened_by_id") @db.Uuid
 
+  /// F6.3 (D1) — la boutique visée, figée à l'ouverture : le compteur se lit par boutique.
+  shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  shopId String @map("shop_id") @db.Uuid
+
   /// **Filtré par univers** : « pas ma taille » n'a aucun sens pour un
   /// téléphone, « batterie morte » aucun pour une robe. D'où l'univers figé ici
   /// plutôt qu'un motif universel qui ne parlerait à personne.
@@ -2754,8 +2875,12 @@ model DisputeMessage {
   author   User   @relation(fields: [authorId], references: [id], onDelete: Restrict)
   authorId String @map("author_id") @db.Uuid
 
+  /// `CHECK` : 1 à 1000 caractères. **Ajout seul** (`REVOKE UPDATE, DELETE`).
   text        String
+  /// F6.4 — les clés de stockage des photos jointes (4 au plus).
   attachments Json?  @map("attachments")
+  /// F6.3 (D2) — `message`, ou `proposition` de la boutique (mise en avant).
+  kind        String @default("message")
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
@@ -3475,12 +3600,12 @@ model Discrepancy {
 model UsageEvent {
   id String @id @default(uuid(7)) @db.Uuid
 
-  nom        String
+  nom        String  @map("name")
   userId     String? @map("user_id") @db.Uuid
   sessionId  String? @map("session_id") @db.Uuid
-  proprietes Json?
+  proprietes Json?   @map("properties")
 
-  horodatage DateTime @default(now()) @db.Timestamptz(6)
+  horodatage DateTime @default(now()) @map("occurred_at") @db.Timestamptz(6)
 
   @@index([nom, horodatage])
   @@index([horodatage])

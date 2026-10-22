@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import { auth } from '@jp/contracts';
 import type { PrismaClient } from '../../genere/prisma/client.js';
-import type { RegleNommee } from '../../plateforme/debit.js';
+import { reseauIp, type RegleNommee } from '../../plateforme/debit.js';
 
 export interface ParametresOtp {
   readonly ttlS: number;
@@ -97,25 +97,11 @@ export function reglesOtp(p: ParametresOtp, email: string, ip: string): readonly
 }
 
 /**
- * La portée d'une adresse IP pour le plafond : l'adresse IPv4 entière, le
- * préfixe /64 en IPv6 — un opérateur attribue un /64 à UN abonné, qui peut en
- * tirer des milliards d'adresses ; compter par adresse ne bornerait rien.
+ * La portée d'une adresse IP pour le plafond — déplacée dans la plateforme
+ * (revue F1.11 : la vitrine publique en a besoin aussi), réexportée ici pour
+ * les appelants existants.
  */
-export function reseauIp(ip: string): string {
-  const v4 = /^(?:::ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(ip);
-  if (v4) return v4[1]!;
-  if (!ip.includes(':')) return ip;
-  const [tete = '', queue = ''] = ip.toLowerCase().split('::');
-  const debut = tete ? tete.split(':') : [];
-  const fin = queue ? queue.split(':') : [];
-  const groupes = ip.includes('::')
-    ? [...debut, ...Array<string>(Math.max(0, 8 - debut.length - fin.length)).fill('0'), ...fin]
-    : debut;
-  return `${groupes
-    .slice(0, 4)
-    .map((g) => g.replace(/^0+(?=.)/, ''))
-    .join(':')}::/64`;
-}
+export { reseauIp };
 
 /** RD-5 — SHA-256 de l'adresse normalisée : la même personne, sans son adresse. */
 export function empreinteAdresse(email: string): string {

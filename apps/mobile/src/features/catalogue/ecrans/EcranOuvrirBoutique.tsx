@@ -14,7 +14,7 @@ import { BoutonPrincipal, ChampTexte, MessageErreur, Soutien } from '../../../co
 import { PALETTE } from '../../../composants/theme.js';
 import type { ClientCatalogue } from '../api.js';
 import { messageErreur } from '../erreur.js';
-import { useEnvoiUnique } from '../hooks/useEnvoiUnique.js';
+import { useEnvoiUnique } from '../../../noyau/useEnvoiUnique.js';
 import { useHorsLigne } from '../hooks/useHorsLigne.js';
 import type { LibellesArticle } from '../libelles.js';
 

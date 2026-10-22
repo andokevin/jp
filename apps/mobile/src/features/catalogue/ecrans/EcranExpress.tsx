@@ -16,7 +16,7 @@ import { Compteur, UNIVERS_OUVERTS } from '../composants/controles.js';
 import { messageErreur } from '../erreur.js';
 import { lirePrix, saisiePrix } from '../formulaire.js';
 import { useAjoutPhotos } from '../hooks/useAjoutPhotos.js';
-import { useEnvoiUnique } from '../hooks/useEnvoiUnique.js';
+import { useEnvoiUnique } from '../../../noyau/useEnvoiUnique.js';
 import { useFilePhotos } from '../hooks/useFilePhotos.js';
 import { useHorsLigne } from '../hooks/useHorsLigne.js';
 import type { LibellesArticle } from '../libelles.js';

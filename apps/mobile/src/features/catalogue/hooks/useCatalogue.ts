@@ -5,6 +5,7 @@
  * relançable. Le client est construit une fois par pile (`contexte.tsx`).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { category } from '@jp/contracts';
 import type { Language } from '@jp/i18n';
 
 import { ClientCatalogue } from '../api.js';
@@ -59,5 +60,33 @@ export function useBoutique(client: ClientCatalogue) {
 /** « Mes articles » : la première page. */
 export function useMesArticles(client: ClientCatalogue) {
   const lire = useCallback(() => client.lister(), [client]);
+  return useCharge(lire);
+}
+
+/** F1.19 (RC-4) — « Mes ventes » : relu à chaque ouverture de l'écran boutique. */
+export function useTableauDeBord(client: ClientCatalogue) {
+  const lire = useCallback(() => client.tableauDeBord(), [client]);
+  return useCharge(lire);
+}
+
+/** Lot MVP 6 — « Mon argent » : relu à chaque ouverture de l'écran. */
+export function useArgent(client: ClientCatalogue) {
+  const lire = useCallback(() => client.argent(), [client]);
+  return useCharge(lire);
+}
+
+/** F1.7 (D4) — les catégories d'un univers : une lecture par pile, gardée ici. */
+const CATEGORIES = new Map<string, Promise<readonly category.Category[]>>();
+
+export function useCategories(client: ClientCatalogue, univers: string) {
+  const lire = useCallback(() => {
+    const deja = CATEGORIES.get(univers);
+    if (deja) return deja;
+    const p = client.categories(univers);
+    CATEGORIES.set(univers, p);
+    // Un échec n'est pas gardé : la lecture suivante réessaie.
+    p.catch(() => CATEGORIES.delete(univers));
+    return p;
+  }, [client, univers]);
   return useCharge(lire);
 }

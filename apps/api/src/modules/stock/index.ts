@@ -14,6 +14,11 @@
  */
 
 export { service } from './service.js';
+// F1.6 — l'alerte de rupture, pour le travail `alertes-stock`.
+export * as alertes from './alertes.js';
+// F1.10 — le moteur de réservation.
+export * as reservations from './reservations.js';
+export type { Porteur } from './reservations.js';
 export { routes } from './routes.js';
 export { ERREURS } from './erreurs.js';
 export type { CodeErreur } from './erreurs.js';

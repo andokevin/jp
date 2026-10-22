@@ -2,7 +2,7 @@
  * F1.1 — le client du catalogue, monté une fois par la pile `/boutique` et lu
  * par ses écrans. Même forme que `FournisseurCompte` (F0.11).
  */
-import { createContext, useContext, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, useRef, type ReactNode } from 'react';
 import type { Language } from '@jp/i18n';
 import { screenLanguage, type ScreenLanguage } from '@jp/identite';
 
@@ -15,6 +15,12 @@ interface Contexte {
   readonly l: LibellesArticle;
   /** La langue de l'écran. */
   readonly langue: ScreenLanguage;
+  /** F3.5 — de quoi monter le client d'un autre domaine (livraison) dans la pile. */
+  readonly acces: {
+    readonly base: string;
+    readonly language: Language;
+    readonly token: () => string | null;
+  };
 }
 
 const CONTEXTE = createContext<Contexte | null>(null);
@@ -33,7 +39,13 @@ export function FournisseurCatalogue(props: {
   const client = useClientCatalogue({ base: props.base, language: props.language, token });
   const langue = screenLanguage(props.language);
   const l = LIBELLES_ARTICLE[langue];
-  return <CONTEXTE.Provider value={{ client, l, langue }}>{props.children}</CONTEXTE.Provider>;
+  const acces = useMemo(
+    () => ({ base: props.base, language: props.language, token }),
+    [props.base, props.language, token],
+  );
+  return (
+    <CONTEXTE.Provider value={{ client, l, langue, acces }}>{props.children}</CONTEXTE.Provider>
+  );
 }
 
 export function useCatalogue(): Contexte {

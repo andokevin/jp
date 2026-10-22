@@ -39,13 +39,12 @@ export async function fixerGrille(
      FOR UPDATE`;
   const parCle = new Map(enPlace.map((v) => [contrat.cleVariante(v.taille, v.couleur), v]));
   const voulues = new Set(cases.map((c) => contrat.cleVariante(c.size, c.color)));
-  const reference = `article:${articleId}`;
 
   // RV-6 — une variante absente de la grille : stock à zéro (un mouvement),
   // puis archivée. `ajuster` refuse si elle est réservée (RV-4).
   for (const v of enPlace) {
     if (v.archived_at !== null || voulues.has(contrat.cleVariante(v.taille, v.couleur))) continue;
-    await stock.ajuster(tx, v.id, 0, auteurId, reference);
+    await stock.ajuster(tx, v.id, 0, auteurId, 'grille');
     await tx.variant.update({ where: { id: v.id }, data: { archivedAt: new Date() } });
   }
 
@@ -56,13 +55,13 @@ export async function fixerGrille(
         data: { articleId, taille: c.size, couleur: c.color },
         select: { id: true },
       });
-      await stock.entree(tx, neuve.id, c.quantity, auteurId, reference);
+      await stock.entree(tx, neuve.id, c.quantity, auteurId, 'grille');
       continue;
     }
     // RV-6 — remise dans la grille : la même variante, son historique suit.
     if (v.archived_at !== null) {
       await tx.variant.update({ where: { id: v.id }, data: { archivedAt: null } });
     }
-    await stock.ajuster(tx, v.id, c.quantity, auteurId, reference);
+    await stock.ajuster(tx, v.id, c.quantity, auteurId, 'grille');
   }
 }

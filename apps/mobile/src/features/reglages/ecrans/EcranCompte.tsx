@@ -28,6 +28,7 @@ import { BoutonPrincipal } from '../../../composants/champs.js';
 import { PALETTE } from '../../../composants/theme.js';
 import { PageVerification, Ressort } from '../../verification/composants/cadre.js';
 import { Barre, LigneReglage, MessageSous, PastilleEtat } from '../composants/blocs.js';
+import { LIBELLES_JURIDIQUE } from '../../juridique/index.js';
 import { useContexteCompte } from '../contexte.js';
 
 export function EcranCompte(props: {
@@ -35,6 +36,8 @@ export function EcranCompte(props: {
   readonly surDesactiver: () => void;
   readonly surSupprimer: () => void;
   readonly surProgrammee: () => void;
+  /** F13.7 — relire les conditions et la confidentialité. */
+  readonly surJuridique?: (document: 'cgu' | 'confidentialite') => void;
 }) {
   const { compte, language } = useContexteCompte();
   const { state } = compte;
@@ -128,6 +131,20 @@ export function EcranCompte(props: {
           danger
           surAppui={props.surSupprimer}
         />
+      ) : null}
+      {props.surJuridique ? (
+        <>
+          <LigneReglage
+            titre={LIBELLES_JURIDIQUE[language].ligneConfidentialite}
+            aide={LIBELLES_JURIDIQUE[language].ligneConfidentialiteAide}
+            surAppui={() => props.surJuridique?.('confidentialite')}
+          />
+          <LigneReglage
+            titre={LIBELLES_JURIDIQUE[language].ligneCgu}
+            aide={LIBELLES_JURIDIQUE[language].ligneCguAide}
+            surAppui={() => props.surJuridique?.('cgu')}
+          />
+        </>
       ) : null}
 
       <Ressort />

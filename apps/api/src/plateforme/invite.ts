@@ -70,6 +70,13 @@ export async function verifierJetonInvite(
  * Seules `active` et `queued` passent : une réservation consommée, expirée ou
  * annulée est de l'historique — la réécrire au nom du compte changerait
  * « qui avait réservé » après coup.
+ *
+ * Revue F1.10 (RR-4, une réservation par porteur et par variante) : sur une
+ * variante où le compte a déjà la sienne, celle de l'invité **reste à la
+ * session** et s'éteindra seule (expiration, ou file jamais servie) — le
+ * compte n'en porte jamais deux. Les variantes concernées sont verrouillées
+ * d'abord, dans l'ordre des identifiants : même ordre que le moteur de
+ * réservation (la variante, puis ses réservations), pas d'interblocage.
  */
 export async function rattacherInvite(
   db: PrismaClient,
@@ -93,10 +100,21 @@ export async function rattacherInvite(
 
     // Les deux colonnes dans le MÊME `UPDATE` : `reservation_porteur_unique`
     // est vérifié sur la ligne finale — un porteur, jamais deux ni zéro.
-    const { count } = await tx.reservation.updateMany({
-      where: { guestSessionId: session.id, status: { in: ['active', 'queued'] } },
-      data: { userId, guestSessionId: null },
-    });
+    await tx.$queryRaw`
+      SELECT v.id FROM variant v
+       WHERE v.id IN (SELECT variant_id FROM reservation
+                       WHERE guest_session_id = ${session.id}::uuid
+                         AND status IN ('active', 'queued'))
+       ORDER BY v.id
+         FOR UPDATE`;
+    const count = await tx.$executeRaw`
+      UPDATE reservation r SET user_id = ${userId}::uuid, guest_session_id = NULL
+       WHERE r.guest_session_id = ${session.id}::uuid
+         AND r.status IN ('active', 'queued')
+         AND NOT EXISTS (SELECT 1 FROM reservation c
+                          WHERE c.user_id = ${userId}::uuid
+                            AND c.variant_id = r.variant_id
+                            AND c.status IN ('active', 'queued'))`;
     await tx.guestSession.update({
       where: { id: session.id },
       data: { attachedUserId: userId, attachedAt: instant },

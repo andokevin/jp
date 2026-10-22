@@ -11,11 +11,25 @@
  * Usage : `pnpm --filter @jp/api travailleurs`
  */
 import { db, fermerDb } from './plateforme/db.js';
-import { configVerification } from './plateforme/config.js';
+import { configPaiement, configVerification } from './plateforme/config.js';
+import { clientPapi } from './modules/paiement/papi.js';
 import { dependancesVerification } from './modules/identite/index.js';
 import type { Worker } from 'bullmq';
 import { fermerFiles, file, travailleur } from './jobs/index.js';
 import { PERIODE_RECONCILIATION_MS, TACHES, traiterVerification } from './jobs/verification.js';
+import { MOTIF_ALERTES, TACHE_ALERTES, traiterAlertesStock } from './jobs/alertes-stock.js';
+import { MOTIF_DELAIS, TACHE_DELAIS, traiterDelaisExpedition } from './jobs/delais-expedition.js';
+import { MOTIF_PURGE, TACHE_PURGE, traiterPurgeRetention } from './jobs/purge-retention.js';
+import {
+  PERIODE_RATTRAPAGE_MS,
+  TACHE_RATTRAPAGE,
+  traiterRattrapagePaiements,
+} from './jobs/rattrapage-paiements.js';
+import {
+  PERIODE_EXPIRATION_MS,
+  TACHE_EXPIRATION,
+  traiterExpirationReservation,
+} from './jobs/expiration-reservation.js';
 import {
   MOTIF_BALAYAGE,
   TACHE_BALAYAGE,
@@ -36,6 +50,67 @@ await file('suppression-compte').upsertJobScheduler(
   { pattern: MOTIF_BALAYAGE },
   { name: TACHE_BALAYAGE, data: {} },
 );
+
+// F1.10 (D4) — le travail le plus critique : s'il s'arrête, le stock se bloque.
+// L'expiration paresseuse (à chaque lecture) couvre les passages manqués.
+travailleurs.push(
+  travailleur('expiration-reservation', traiterExpirationReservation(base), { concurrence: 1 }),
+);
+await file('expiration-reservation').upsertJobScheduler(
+  TACHE_EXPIRATION,
+  { every: PERIODE_EXPIRATION_MS },
+  { name: TACHE_EXPIRATION, data: {} },
+);
+
+// F1.6 (D3) — toujours actif : les alertes de rupture ne dépendent de rien.
+travailleurs.push(travailleur('alertes-stock', traiterAlertesStock(base), { concurrence: 1 }));
+await file('alertes-stock').upsertJobScheduler(
+  TACHE_ALERTES,
+  { pattern: MOTIF_ALERTES },
+  { name: TACHE_ALERTES, data: {} },
+);
+
+// F5.9 (D1) — toujours actif : le délai affiché avant l'achat ne dépend de rien.
+travailleurs.push(
+  travailleur('delais-expedition', traiterDelaisExpedition(base), { concurrence: 1 }),
+);
+await file('delais-expedition').upsertJobScheduler(
+  TACHE_DELAIS,
+  { pattern: MOTIF_DELAIS },
+  { name: TACHE_DELAIS, data: {} },
+);
+
+// F13.7 (RC-4) — toujours actif : les durées annoncées s'appliquent sans condition.
+travailleurs.push(travailleur('purge-retention', traiterPurgeRetention(base), { concurrence: 1 }));
+await file('purge-retention').upsertJobScheduler(
+  TACHE_PURGE,
+  { pattern: MOTIF_PURGE },
+  { name: TACHE_PURGE, data: {} },
+);
+
+// F4.10 (RB10) — le filet des paiements : seulement si Papi est configuré.
+const cfgPaiement = configPaiement(process.env);
+if (cfgPaiement) {
+  const deps = {
+    prestataire: clientPapi({ cle: cfgPaiement.cle, urlBase: cfgPaiement.urlBase }),
+    urlNotification: cfgPaiement.urlNotification,
+    urlRetour: cfgPaiement.urlRetour,
+    modeTest: cfgPaiement.modeTest,
+  };
+  // Un à la fois : deux passages simultanés reliraient les mêmes tentatives.
+  travailleurs.push(
+    travailleur('rattrapage-paiements', traiterRattrapagePaiements(base, deps), {
+      concurrence: 1,
+    }),
+  );
+  await file('rattrapage-paiements').upsertJobScheduler(
+    TACHE_RATTRAPAGE,
+    { every: PERIODE_RATTRAPAGE_MS },
+    { name: TACHE_RATTRAPAGE, data: {} },
+  );
+} else {
+  console.warn('[travailleurs] PAPI_CLE absent — file `rattrapage-paiements` non consommée.');
+}
 
 if (cfg) {
   const deps = dependancesVerification(cfg);

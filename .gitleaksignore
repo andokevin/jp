@@ -1,0 +1,6 @@
+# Faux positifs de gitleaks, par empreinte (commit:fichier:règle:ligne).
+# Chaque ligne dit pourquoi : un secret réel ne s'ignore jamais, il se révoque.
+
+# F4.1 — l'UUID d'exemple de la documentation Papi (`papiPaymentReference`)
+# dans un test du client ; remplacé depuis par une valeur sans entropie.
+1a95a6b4512f17e8684b823655dd885044a432cb:apps/api/test/papi.test.ts:generic-api-key:67

@@ -1,20 +1,21 @@
 /**
- * Les articles d'une boutique — F1.1 (RA-2 à RA-7, D2, D3, D5), F1.2 (RV-1 à RV-8)
+ * Les articles d'une boutique — F1.1 (RA-2 à RA-7, D2, D3, D5), F1.2 (RV-1 à RV-8),
+ * F1.7 (RE-1 à RE-7)
  *
  * Un article naît en BROUILLON, avec une variante `taille_unique` et le
  * mouvement d'entrée de sa quantité — ou avec sa grille de variantes (F1.2).
  * Ses photos, téléversées avant, lui sont rattachées dans l'ordre reçu.
  */
-import { article as contrat, decodeCursor, type Page } from '@jp/contracts';
+import { article as contrat, category, decodeCursor, measure, type Page } from '@jp/contracts';
 import { translate, type Language } from '@jp/i18n';
-import type { Prisma, PrismaClient } from '../../genere/prisma/client.js';
+import { Prisma, type PrismaClient } from '../../genere/prisma/client.js';
 import { erreurs } from '../../plateforme/erreurs.js';
 import { enPage } from '../../plateforme/pagination.js';
 import type { Stockage } from '../../plateforme/stockage.js';
 import { service as stock } from '../stock/index.js';
 import { ERREURS } from './erreurs.js';
 import { urlsPhoto } from './photos.js';
-import { estUuid } from './uuid.js';
+import { estUuid } from '../../plateforme/uuid.js';
 import { fixerGrille } from './variantes.js';
 
 /** Ce que la fiche lit en base — une seule forme, pour `lire` et `lister`. */
@@ -29,6 +30,11 @@ const SELECTION = {
   brand: true,
   material: true,
   createdAt: true,
+  publishedAt: true,
+  directPurchaseEnabled: true,
+  clothingCondition: true,
+  measurements: true,
+  hasMeasurements: true,
   photos: { select: { id: true, storageKey: true }, orderBy: { position: 'asc' } },
   // F1.2 — les actives seulement : une archivée n'est plus dans la grille (RV-6).
   variantes: {
@@ -89,6 +95,12 @@ function versFiche(stockage: Stockage, l: Ligne): contrat.ArticleOwn {
       soldOut: varianteEpuisee(v),
     })),
     soldOut: epuiseDe(l),
+    publishedAt: l.publishedAt?.toISOString() ?? null,
+    directPurchase: l.directPurchaseEnabled,
+    condition: l.clothingCondition,
+    measurements: mesuresDe(l.measurements),
+    measured: l.hasMeasurements,
+    publishWarnings: [...contrat.avertissementsPublication({ photoCount: l.photos.length })],
     missingToPublish: manqueDe(l),
     createdAt: l.createdAt.toISOString(),
   };
@@ -109,17 +121,51 @@ function versLigneListe(stockage: Stockage, l: Ligne): contrat.ArticleListItem {
   };
 }
 
+/**
+ * F1.18 — les mesures lues en base, relues par le schéma : le `CHECK` en
+ * garantit la forme, cette lecture en garantit le TYPE côté TypeScript. Une
+ * valeur qui ne le passerait pas (impossible par la base) ne sort pas.
+ */
+export function mesuresDe(brut: unknown): measure.Measurements | null {
+  const r = measure.MeasurementsSchema.safeParse(brut);
+  return r.success ? measure.normaliser(r.data) : null;
+}
+
+/** F1.18 (RF-2) — les mesures conviennent au gabarit de la catégorie, sinon 400. */
+function exigerMesures(
+  categoryId: string | null,
+  mesures: measure.Measurements | null,
+  categorieChangee = false,
+) {
+  const probleme = measure.validerMesures(categoryId, mesures);
+  if (probleme === null) return;
+  const champs: Record<string, string> =
+    probleme === 'sans_categorie'
+      ? { measurements: 'sans_categorie' }
+      : Object.fromEntries(Object.entries(probleme).map(([k, v]) => [`measurements.${k}`, v]));
+  // Revue — refus venu d'un changement de catégorie : la catégorie est nommée
+  // aussi, qu'un client sache quel champ corriger.
+  if (categorieChangee) champs['categoryId'] = 'incompatible';
+  throw ERREURS.MESURES_INVALIDES(champs);
+}
+
 /** R-Y1 — un univers fermé ne reçoit pas d'article. Lu en base : il s'ouvre sans déploiement. */
 async function exigerUniversOuvert(db: Prisma.TransactionClient, cle: string) {
   const u = await db.universe.findUnique({ where: { key: cle }, select: { isOpen: true } });
   if (!u?.isOpen) throw ERREURS.UNIVERS_FERME();
 }
 
-/** Une catégorie inconnue est une faute de la requête, pas une erreur de clé étrangère (500). */
-async function exigerCategorie(db: Prisma.TransactionClient, id: string | null | undefined) {
+/**
+ * F1.7 (RE-6) — une FEUILLE de la liste de référence, de l'univers de
+ * l'article. Lue dans le contrat (le seed l'a écrite en base) : une catégorie
+ * inconnue, un groupe ou un autre univers est une faute de la requête, pas
+ * une erreur de clé étrangère (500).
+ */
+function exigerCategorie(id: string | null | undefined, universeKey: string) {
   if (!id) return;
-  const c = await db.category.findUnique({ where: { id }, select: { id: true } });
-  if (!c) throw erreurs.requeteInvalide({ categoryId: 'inconnue' });
+  if (!category.estFeuille(id, universeKey)) {
+    throw erreurs.requeteInvalide({ categoryId: 'invalide' });
+  }
 }
 
 /**
@@ -209,6 +255,9 @@ interface Creation {
   readonly categoryId?: string | undefined;
   readonly brand?: string | undefined;
   readonly material?: string | undefined;
+  /** F1.18 (RF-1, RF-2) — facultatifs. */
+  readonly condition?: contrat.ClothingCondition | undefined;
+  readonly measurements?: measure.Measurements | undefined;
 }
 
 export const articles = {
@@ -226,7 +275,8 @@ export const articles = {
   ): Promise<contrat.ArticleOwn> {
     const ligne = await db.$transaction(async (tx) => {
       await exigerUniversOuvert(tx, saisie.universeKey);
-      await exigerCategorie(tx, saisie.categoryId);
+      exigerCategorie(saisie.categoryId, saisie.universeKey);
+      exigerMesures(saisie.categoryId ?? null, saisie.measurements ?? null);
       await verrouillerPhotos(tx, shopId, saisie.photoIds, null);
       const a = await tx.article.create({
         data: {
@@ -238,6 +288,10 @@ export const articles = {
           categoryId: saisie.categoryId ?? null,
           brand: saisie.brand ?? null,
           material: saisie.material ?? null,
+          clothingCondition: saisie.condition ?? null,
+          ...(measure.normaliser(saisie.measurements)
+            ? { measurements: measure.normaliser(saisie.measurements)! }
+            : {}),
         },
         select: { id: true },
       });
@@ -246,7 +300,7 @@ export const articles = {
         await fixerGrille(tx, a.id, auteurId, saisie.variants);
       } else {
         const v = await tx.variant.create({ data: { articleId: a.id }, select: { id: true } });
-        await stock.entree(tx, v.id, saisie.quantity ?? 0, auteurId, `article:${a.id}`);
+        await stock.entree(tx, v.id, saisie.quantity ?? 0, auteurId, 'creation');
       }
       return lireLigne(tx, shopId, a.id);
     });
@@ -337,6 +391,47 @@ export const articles = {
     return versFiche(stockage, ligne);
   },
 
+  /**
+   * F1.7 (RE-2, RE-3, RE-4, D3) — porte l'article à l'état `vers`, sous le
+   * verrou de sa ligne. Rester dans son état ne change rien. Mettre en ligne
+   * exige une fiche complète et un univers ouvert ; la PREMIÈRE mise en ligne
+   * date l'article (`premiere`), une suivante garde la date d'origine.
+   */
+  async changerEtat(
+    db: PrismaClient,
+    stockage: Stockage,
+    shopId: string,
+    articleId: string,
+    vers: contrat.ArticleStatusChange['status'],
+  ): Promise<{ readonly fiche: contrat.ArticleOwn; readonly premiere: boolean }> {
+    if (!estUuid(articleId)) throw erreurs.introuvable();
+    let premiere = false;
+    const ligne = await db.$transaction(async (tx) => {
+      const trouve = await tx.$queryRaw<
+        { status: contrat.ArticleStatus; universe_key: string; published_at: Date | null }[]
+      >`
+        SELECT status, universe_key, published_at FROM article
+         WHERE id = ${articleId}::uuid AND shop_id = ${shopId}::uuid AND deleted_at IS NULL
+         FOR UPDATE`;
+      const actuel = trouve[0];
+      if (!actuel) throw erreurs.introuvable();
+      if (actuel.status === vers) return lireLigne(tx, shopId, articleId);
+      if (!contrat.peutPasser(actuel.status, vers)) throw ERREURS.TRANSITION_INTERDITE();
+      if (vers === 'online') {
+        const manque = manqueDe(await lireLigne(tx, shopId, articleId));
+        if (manque.length > 0) throw ERREURS.ARTICLE_INCOMPLET(manque);
+        await exigerUniversOuvert(tx, actuel.universe_key);
+        premiere = actuel.published_at === null;
+      }
+      await tx.article.update({
+        where: { id: articleId },
+        data: { status: vers, ...(premiere ? { publishedAt: new Date() } : {}) },
+      });
+      return lireLigne(tx, shopId, articleId);
+    });
+    return { fiche: versFiche(stockage, ligne), premiere };
+  },
+
   /** Modifie un article de `shopId` ; `null` efface un facultatif. Les photos sont reposées dans l'ordre reçu. */
   async modifier(
     db: PrismaClient,
@@ -347,12 +442,34 @@ export const articles = {
   ): Promise<contrat.ArticleOwn> {
     if (!estUuid(articleId)) throw erreurs.introuvable();
     const ligne = await db.$transaction(async (tx) => {
-      const trouve = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM article
+      const trouve = await tx.$queryRaw<
+        {
+          universe_key: string;
+          status: contrat.ArticleStatus;
+          category_id: string | null;
+          measurements: unknown;
+        }[]
+      >`
+        SELECT universe_key, status, category_id, measurements FROM article
          WHERE id = ${articleId}::uuid AND shop_id = ${shopId}::uuid AND deleted_at IS NULL
          FOR UPDATE`;
-      if (!trouve[0]) throw erreurs.introuvable();
-      if (patch.categoryId) await exigerCategorie(tx, patch.categoryId);
+      const actuel = trouve[0];
+      if (!actuel) throw erreurs.introuvable();
+      exigerCategorie(patch.categoryId, actuel.universe_key);
+      // RE-7 — un article en ligne reste complet : sa catégorie ne s'efface pas.
+      if (patch.categoryId === null && actuel.status === 'online') {
+        throw ERREURS.ARTICLE_INCOMPLET(['category']);
+      }
+      // F1.18 (RF-2) — la paire FINALE (catégorie, mesures) est revalidée dès
+      // que l'une des deux change : une nouvelle catégorie peut ne plus
+      // accepter les mesures en place.
+      if (patch.categoryId !== undefined || patch.measurements !== undefined) {
+        exigerMesures(
+          patch.categoryId !== undefined ? patch.categoryId : actuel.category_id,
+          patch.measurements !== undefined ? patch.measurements : mesuresDe(actuel.measurements),
+          patch.categoryId !== undefined && patch.categoryId !== actuel.category_id,
+        );
+      }
       if (patch.photoIds) {
         await verrouillerPhotos(tx, shopId, patch.photoIds, articleId);
         await poserPhotos(tx, articleId, patch.photoIds);
@@ -364,6 +481,12 @@ export const articles = {
       if (patch.categoryId !== undefined) data.categoryId = patch.categoryId;
       if (patch.brand !== undefined) data.brand = patch.brand;
       if (patch.material !== undefined) data.material = patch.material;
+      if (patch.directPurchase !== undefined) data.directPurchaseEnabled = patch.directPurchase;
+      if (patch.condition !== undefined) data.clothingCondition = patch.condition;
+      if (patch.measurements !== undefined) {
+        // `{}` ou `null` efface ; `has_measurements` suit (déclencheur).
+        data.measurements = measure.normaliser(patch.measurements) ?? Prisma.DbNull;
+      }
       if (Object.keys(data).length > 0) {
         await tx.article.update({ where: { id: articleId }, data });
       }
