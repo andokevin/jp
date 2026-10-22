@@ -17,6 +17,7 @@ import type { Worker } from 'bullmq';
 import { fermerFiles, file, travailleur } from './jobs/index.js';
 import { PERIODE_RECONCILIATION_MS, TACHES, traiterVerification } from './jobs/verification.js';
 import { MOTIF_ALERTES, TACHE_ALERTES, traiterAlertesStock } from './jobs/alertes-stock.js';
+import { MOTIF_DELAIS, TACHE_DELAIS, traiterDelaisExpedition } from './jobs/delais-expedition.js';
 import {
   PERIODE_EXPIRATION_MS,
   TACHE_EXPIRATION,
@@ -60,6 +61,16 @@ await file('alertes-stock').upsertJobScheduler(
   TACHE_ALERTES,
   { pattern: MOTIF_ALERTES },
   { name: TACHE_ALERTES, data: {} },
+);
+
+// F5.9 (D1) — toujours actif : le délai affiché avant l'achat ne dépend de rien.
+travailleurs.push(
+  travailleur('delais-expedition', traiterDelaisExpedition(base), { concurrence: 1 }),
+);
+await file('delais-expedition').upsertJobScheduler(
+  TACHE_DELAIS,
+  { pattern: MOTIF_DELAIS },
+  { name: TACHE_DELAIS, data: {} },
 );
 
 if (cfg) {

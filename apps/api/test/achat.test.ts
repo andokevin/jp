@@ -167,8 +167,14 @@ describe('F1.15 — RA-2 : l’achat depuis la fiche, coupable', () => {
 
 describe('F1.15 — RA-7 : le délai d’expédition sur la fiche', () => {
   it('rendu en heures, `null` s’il est inconnu', async () => {
-    const connu = await unArticle({ ...ENCAISSE, averageShippingDelay: 50 });
+    // F5.9 — une moyenne mesurée suppose au moins 3 expéditions (`shop_delai_mesure`).
+    const connu = await unArticle({
+      ...ENCAISSE,
+      averageShippingDelay: 50,
+      shippingDelaySample: 3,
+    });
     expect((await fiche(connu.article.id)).averageShippingDelayH).toBe(50);
+    expect((await fiche(connu.article.id)).shippingDelay?.source).toBe('measured');
     const inconnu = await unArticle(ENCAISSE);
     expect((await fiche(inconnu.article.id)).averageShippingDelayH).toBeNull();
   });

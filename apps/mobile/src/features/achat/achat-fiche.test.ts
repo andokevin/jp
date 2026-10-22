@@ -33,11 +33,15 @@ describe('F1.15 — le bas de fiche (design §1)', () => {
   });
 });
 
-describe('F1.15 — RA-7, le délai', () => {
-  it('en jours, au singulier à 1, « pas encore connu » sans valeur', () => {
+describe('F1.15 — RA-7, F5.9 — le délai', () => {
+  it('mesuré (sur combien), déclaré (dit comme tel), « pas encore connu » sans valeur', () => {
     const fr = LIBELLES_ACHAT.fr;
-    expect(texteDelai(fr, 50)).toBe('Expédié en 3 jours');
-    expect(texteDelai(fr, 3)).toBe('Expédié en 1 jour');
+    expect(texteDelai(fr, { hours: 50, days: 3, source: 'measured', sample: 12 })).toBe(
+      'Expédié en 3 jours en moyenne, sur ses 12 dernières expéditions',
+    );
+    expect(texteDelai(fr, { hours: 24, days: 1, source: 'declared', sample: 0 })).toBe(
+      'Expédié en 1 jour (annoncé par la boutique)',
+    );
     expect(texteDelai(fr, null)).toBe('Délai d’expédition pas encore connu');
   });
 });

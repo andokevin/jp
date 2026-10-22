@@ -59,6 +59,7 @@ export const SELECT_COMMANDE = {
   cancelledAt: true,
   cancelledBy: true,
   cancelReason: true,
+  announcedDeliveryBy: true,
   buyerId: true,
   // F5.2 — la frise : « Payée » (le paiement confirmé), puis les étapes déclarées.
   paiements: {
@@ -160,6 +161,7 @@ export function vue(stockage: Stockage, o: LigneCommande): contrat.Order {
         : null,
     timeline: frise(o),
     shippingMethod: moyenDeclare(o.expedition?.declaredMethod ?? null),
+    announcedDeliveryBy: o.announcedDeliveryBy?.toISOString().slice(0, 10) ?? null,
   };
 }
 
@@ -255,6 +257,9 @@ export async function creer(
         subtotal: groupe.subtotalAriary,
         shippingFee: groupe.delivery.amountAriary,
         total: groupe.totalAriary,
+        // F5.9 (RD-4) — la promesse vue avant d'acheter, figée.
+        announcedShippingDays: groupe.shippingDelay?.days ?? null,
+        announcedDeliveryBy: groupe.deliveredBy ? new Date(groupe.deliveredBy) : null,
         lignes: {
           create: groupe.lines.map((l) => ({
             variantId: l.reservation.variantId,

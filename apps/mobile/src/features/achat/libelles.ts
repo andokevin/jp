@@ -1,5 +1,5 @@
 /** F1.10 — la microcopie de la réservation. Source : `docs/design/F1.10-reservation.md` §4. */
-import { storefront } from '@jp/contracts';
+import type { shipping } from '@jp/contracts';
 import type { ScreenLanguage } from '@jp/identite';
 
 export interface LibellesAchat {
@@ -50,6 +50,10 @@ export interface LibellesAchat {
   /** « Expédié en {n} jours » */
   readonly expedieEn: string;
   readonly expedieEn1: string;
+  /** F5.9 (RD-2) — « {delai} en moyenne, sur ses {k} dernières expéditions » */
+  readonly delaiMesure: string;
+  /** F5.9 (RD-2) — « {delai} (annoncé par la boutique) » */
+  readonly delaiDeclare: string;
   readonly delaiInconnu: string;
   /** « {variante}, épuisée » (lecteur d'écran). */
   readonly varianteEpuisee: string;
@@ -95,6 +99,8 @@ export const LIBELLES_ACHAT: Readonly<Record<ScreenLanguage, LibellesAchat>> = {
     fermer: 'Fermer',
     expedieEn: 'Expédié en {n} jours',
     expedieEn1: 'Expédié en 1 jour',
+    delaiMesure: '{delai} en moyenne, sur ses {k} dernières expéditions',
+    delaiDeclare: '{delai} (annoncé par la boutique)',
     delaiInconnu: 'Délai d’expédition pas encore connu',
     varianteEpuisee: '{variante}, épuisée',
   },
@@ -137,6 +143,8 @@ export const LIBELLES_ACHAT: Readonly<Record<ScreenLanguage, LibellesAchat>> = {
     fermer: 'Hidio',
     expedieEn: 'Alefa ao anatin’ny {n} andro',
     expedieEn1: 'Alefa ao anatin’ny 1 andro',
+    delaiMesure: '{delai} eo ho eo, tamin’ireo fandefasana {k} farany',
+    delaiDeclare: '{delai} (araka ny fivarotana)',
     delaiInconnu: 'Mbola tsy fantatra ny faharetan’ny fandefasana',
     varianteEpuisee: '{variante}, lany',
   },
@@ -158,9 +166,14 @@ export function texteFile(l: LibellesAchat, position: number): string {
   return position <= 1 ? l.fileTete : l.file.replace('{n}', String(position));
 }
 
-/** RA-7 — la ligne du délai d'expédition, en jours (arrondi au-dessus). */
-export function texteDelai(l: LibellesAchat, heures: number | null): string {
-  if (heures === null) return l.delaiInconnu;
-  const n = storefront.delaiEnJours(heures);
-  return n === 1 ? l.expedieEn1 : l.expedieEn.replace('{n}', String(n));
+/**
+ * RA-7, F5.9 (RD-2) — la ligne du délai d'expédition, en jours : mesuré (sur
+ * combien d'expéditions), déclaré (dit comme tel), ou pas encore connu.
+ */
+export function texteDelai(l: LibellesAchat, d: shipping.ShippingDelay | null): string {
+  if (d === null) return l.delaiInconnu;
+  const delai = d.days === 1 ? l.expedieEn1 : l.expedieEn.replace('{n}', String(d.days));
+  return d.source === 'measured'
+    ? l.delaiMesure.replace('{delai}', delai).replace('{k}', String(d.sample))
+    : l.delaiDeclare.replace('{delai}', delai);
 }

@@ -22,6 +22,13 @@ export interface LibellesPanier {
   readonly jours: string;
   /** « Ne livre pas ici ({zone}) » */
   readonly nonLivrable: string;
+  /** F5.9 (RD-3) — « Livré vers le {date} » */
+  readonly livreVers: string;
+  /** « préparation {p} j + transport {t} j » */
+  readonly decomposition: string;
+  readonly delaiAnnonceBoutique: string;
+  readonly delaiInconnu: string;
+  readonly moisCourts: readonly string[];
   readonly aChoisir: string;
   readonly sousTotal: string;
   readonly totalBoutique: string;
@@ -66,6 +73,24 @@ export const LIBELLES_PANIER: Readonly<Record<ScreenLanguage, LibellesPanier>> =
     unJour: '1 jour',
     jours: '{n} jours',
     nonLivrable: 'Ne livre pas ici ({zone})',
+    livreVers: 'Livré vers le {date}',
+    decomposition: 'préparation {p} j + transport {t} j',
+    delaiAnnonceBoutique: 'délai annoncé par la boutique',
+    delaiInconnu: 'Délai d’expédition pas encore connu',
+    moisCourts: [
+      'janv.',
+      'févr.',
+      'mars',
+      'avr.',
+      'mai',
+      'juin',
+      'juil.',
+      'août',
+      'sept.',
+      'oct.',
+      'nov.',
+      'déc.',
+    ],
     aChoisir: 'à choisir',
     sousTotal: 'Sous-total',
     totalBoutique: 'Total boutique',
@@ -103,6 +128,24 @@ export const LIBELLES_PANIER: Readonly<Record<ScreenLanguage, LibellesPanier>> =
     unJour: '1 andro',
     jours: '{n} andro',
     nonLivrable: 'Tsy mandefa eto ({zone})',
+    livreVers: 'Tonga eo ho eo amin’ny {date}',
+    decomposition: 'fanomanana {p} andro + dia {t} andro',
+    delaiAnnonceBoutique: 'araka ny fivarotana',
+    delaiInconnu: 'Mbola tsy fantatra ny faharetan’ny fandefasana',
+    moisCourts: [
+      'jan.',
+      'feb.',
+      'mar.',
+      'apr.',
+      'mey',
+      'jona',
+      'jol.',
+      'aog.',
+      'sep.',
+      'okt.',
+      'nov.',
+      'des.',
+    ],
     aChoisir: 'mbola hofidiana',
     sousTotal: 'Vidiny',
     totalBoutique: 'Totalin’ny fivarotana',

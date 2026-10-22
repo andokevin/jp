@@ -10,6 +10,7 @@
  * (« #1042 ») sert à l'oral.
  */
 import { z } from 'zod';
+import { dateCalendaire } from './shipping.js';
 import { ShopSummarySchema } from './shop.js';
 
 export const DOMAINE = 'commande' as const;
@@ -181,6 +182,8 @@ export const OrderSchema = z.object({
   timeline: z.array(TimelineStepSchema),
   /** F5.2 — le moyen déclaré à l'expédition, ou `null`. */
   shippingMethod: z.enum(SHIPPING_METHODS).nullable(),
+  /** F5.9 (RD-4) — la livraison annoncée à l'achat (`AAAA-MM-JJ`), figée ; `null` sans annonce. */
+  announcedDeliveryBy: dateCalendaire.nullable(),
 });
 export type Order = z.infer<typeof OrderSchema>;
 

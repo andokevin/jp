@@ -56,6 +56,14 @@ export interface LibellesArticle {
   /** « {n}/500 » */
   readonly presentationCompteur: string;
   readonly presentationEnregistree: string;
+  /** F5.9 (RD-2, RD-5) — le délai d'expédition annoncé. */
+  readonly delai: string;
+  readonly delaiAide: string;
+  readonly delaiAucun: string;
+  readonly delaiJours: string;
+  readonly delaiAvertissement: string;
+  readonly delaiMesure: string;
+  readonly delaiEnregistre: string;
   readonly nouvel: string;
   readonly express: string;
   readonly aucunArticle: string;
@@ -189,6 +197,13 @@ const FR: LibellesArticle = {
   presentationExemple: 'Robes wax cousues à Tana, livrées en 48 h.',
   presentationCompteur: '{n}/500',
   presentationEnregistree: 'Présentation enregistrée.',
+  delai: 'Délai d’expédition',
+  delaiAide: 'Combien de jours vous faut-il, après le paiement, pour expédier ?',
+  delaiAucun: 'Aucun',
+  delaiJours: '{n} j',
+  delaiAvertissement: 'Annoncez un délai que vous tenez : un retard compte dans votre score.',
+  delaiMesure: 'Votre délai mesuré : {n} j. C’est lui que voient les acheteuses.',
+  delaiEnregistre: 'Délai enregistré.',
   nouvel: 'Nouvel article',
   express: 'Création express',
   aucunArticle: 'Vous n’avez encore aucun article.',
@@ -338,6 +353,13 @@ const MG: LibellesArticle = {
   presentationExemple: 'Akanjo wax zaitra eto Tana, tonga ao anatin’ny 48 ora.',
   presentationCompteur: '{n}/500',
   presentationEnregistree: 'Voatahiry ny fampahafantarana.',
+  delai: 'Faharetan’ny fandefasana',
+  delaiAide: 'Andro firy aorian’ny fandoavana vao alefanao ?',
+  delaiAucun: 'Tsy misy',
+  delaiJours: '{n} andro',
+  delaiAvertissement: 'Ambarao izay tazominao : manisa amin’ny naotinao ny fahatarana.',
+  delaiMesure: 'Ny faharetana voarefy : {n} andro. Izy no hitan’ny mpividy.',
+  delaiEnregistre: 'Voatahiry.',
   nouvel: 'Entana vaovao',
   express: 'Famoronana haingana',
   aucunArticle: 'Mbola tsy manana entana ianao.',

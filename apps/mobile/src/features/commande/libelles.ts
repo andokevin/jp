@@ -72,6 +72,8 @@ export interface LibellesCommande {
   readonly moyens: Readonly<Record<order.ShippingMethod, string>>;
   readonly avertissementExpedition: string;
   readonly moisCourts: readonly string[];
+  /** F5.9 (RD-4) — « Livraison annoncée vers le {date} » */
+  readonly livraisonAnnoncee: string;
   /** F5.1 — le bordereau. */
   readonly bordereau: string;
   readonly bordereauEntree: string;
@@ -229,6 +231,7 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
     pieces: '{n} pièce(s) dans le colis',
     noteAcheteuse: 'Note de l’acheteuse',
     moyenDeclare: 'Moyen déclaré',
+    livraisonAnnoncee: 'Livraison annoncée vers le {date}',
     remise: 'Point de remise',
     remiseEntree: 'Point de remise',
     remiseAucun: 'Aucun lieu proposé pour l’instant.',
@@ -388,6 +391,7 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
     pieces: 'Entana {n} ao anaty fonosana',
     noteAcheteuse: 'Hafatry ny mpividy',
     moyenDeclare: 'Fomba nambara',
+    livraisonAnnoncee: 'Tonga eo ho eo amin’ny {date}',
     remise: 'Toerana fifanaterana',
     remiseEntree: 'Toerana fifanaterana',
     remiseAucun: 'Mbola tsy misy toerana natolotra.',

@@ -13,6 +13,7 @@ import {
   category,
   dashboard,
   HEADERS,
+  shipping,
   stock,
   storefront,
   type ApiError,
@@ -106,6 +107,13 @@ export class ClientCatalogue {
   async fixerPresentation(description: string, cle?: string): Promise<article.ShopOwn> {
     return article.ShopOwnSchema.parse(
       await this.appeler('PATCH', storefront.PATHS.description, { json: { description } }, cle),
+    );
+  }
+
+  /** F5.9 (RD-2) — le délai d'expédition annoncé ; `null` le retire. Rend la boutique. */
+  async fixerDelai(days: number | null, cle?: string): Promise<article.ShopOwn> {
+    return article.ShopOwnSchema.parse(
+      await this.appeler('PUT', shipping.PATHS.delaiDeclare, { json: { days } }, cle),
     );
   }
 

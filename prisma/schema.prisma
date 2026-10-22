@@ -850,8 +850,13 @@ model Shop {
   trustScore           Decimal @default(0) @map("trust_score") @db.Decimal(4, 2)
   reportRate           Decimal @default(0) @map("report_rate") @db.Decimal(5, 4)
   /// **Dénormalisé**, tâche quotidienne — affiché AVANT achat (F5.9). En
-  /// **heures** (F1.11 D6) ; l'écran l'arrondit en jours.
+  /// **heures** (F1.11 D6) ; l'écran l'arrondit en jours. F5.9 (RD-1) :
+  /// moyenne payée → expédiée des 30 dernières expéditions ; `NULL` sous 3.
   averageShippingDelay Int?    @map("average_shipping_delay")
+  /// F5.9 (D3) — le nombre d'expéditions derrière la moyenne. `CHECK` : ≥ 3 si mesurée.
+  shippingDelaySample  Int     @default(0) @map("shipping_delay_sample")
+  /// F5.9 (RD-2) — le délai que la boutique annonce, faute d'historique (1 à 14 jours).
+  declaredShippingDays Int?    @map("declared_shipping_days")
   /// **Dénormalisé** — abonnés au sens social, pas l'abonnement payant.
   followersCount       Int     @default(0) @map("followers_count")
   loyaltyEnabled       Boolean @default(false) @map("loyalty_enabled")
@@ -2352,6 +2357,11 @@ model SalesOrder {
   total            Int
 
   buyerNote String? @map("buyer_note")
+
+  /// F5.9 (RD-4) — la promesse faite à l'achat, figée : jours de préparation
+  /// annoncés et date de livraison estimée. Le score (F6.2) la confronte au réel.
+  announcedShippingDays Int?      @map("announced_shipping_days")
+  announcedDeliveryBy   DateTime? @map("announced_delivery_by") @db.Date
 
   /// F3.8 / F3.9 — qui a annulé (`buyer` | `shop`, `CHECK`), quand, pourquoi.
   /// Le motif est un code ; la note, un texte libre (« Autre », 200 au plus).

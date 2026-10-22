@@ -64,3 +64,6 @@ export {
   remiseOuverte,
   saisiePoint,
 } from './remise-vue.js';
+
+// F5.9 — la livraison annoncée à l'achat.
+export { texteAnnonce } from './commande-vue.js';
