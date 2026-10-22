@@ -12,7 +12,8 @@
     "start": "expo start",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src app",
-    "test": "vitest run"
+    "test": "vitest run",
+    "apk": "npx eas-cli@latest build --profile preview --platform android"
   },
   "dependencies": {
     "@jp/contracts": "workspace:*",
