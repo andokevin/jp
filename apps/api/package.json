@@ -13,7 +13,8 @@
     "lint": "eslint src",
     "test": "vitest run --passWithNoTests",
     "travailleurs": "tsx watch --env-file=../../.env src/travailleurs.ts",
-    "argent": "tsx --env-file=../../.env src/scripts/argent.ts"
+    "argent": "tsx --env-file=../../.env src/scripts/argent.ts",
+    "mesures": "tsx --env-file=../../.env src/scripts/mesures.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.3.0",
