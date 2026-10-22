@@ -165,6 +165,7 @@ function Fil(props: {
             {m.text}
           </Text>
           <Vignettes photos={m.photos.map((p) => p.list)} />
+          {m.kind === 'proposition' ? <Text style={styles.heure}>{l.parLaBoutique}</Text> : null}
           <Text style={styles.heure}>{props.date(m.at)}</Text>
         </View>
       ))}

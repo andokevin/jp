@@ -26,6 +26,8 @@ export interface LibellesLitige {
   readonly compteBoutique: string;
   readonly regleLe: string;
   readonly proposition: string;
+  /** RS-7 — sous chaque proposition : qui rembourse. */
+  readonly parLaBoutique: string;
   readonly cestRegle: string;
   readonly votreMessage: string;
   readonly proposer: string;
@@ -91,6 +93,7 @@ export const LIBELLES_LITIGE: Readonly<Record<ScreenLanguage, LibellesLitige>> =
       'Ce signalement compte dans votre note tant que l’acheteuse ne l’a pas dit réglé.',
     regleLe: 'Réglé le {date}.',
     proposition: 'Proposition de la boutique',
+    parLaBoutique: 'Le remboursement est fait par la boutique, pas par JP.',
     cestRegle: 'C’est réglé',
     votreMessage: 'Votre message',
     proposer: 'Proposer une solution',
@@ -149,6 +152,7 @@ export const LIBELLES_LITIGE: Readonly<Record<ScreenLanguage, LibellesLitige>> =
     compteBoutique: 'Manisa amin’ny naotinao raha tsy voavahan’ny mpividy.',
     regleLe: 'Voavaha ny {date}.',
     proposition: 'Tolo-kevitry ny fivarotana',
+    parLaBoutique: 'Ny fivarotana no mamerina ny vola, fa tsy JP.',
     cestRegle: 'Voavaha',
     votreMessage: 'Ny hafatrao',
     proposer: 'Hanolotra vahaolana',

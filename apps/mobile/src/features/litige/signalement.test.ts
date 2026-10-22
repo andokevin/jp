@@ -51,11 +51,15 @@ describe('F6.3 — le signalement (écran)', () => {
     ).toBe('Réglé le 2026-10-21.');
   });
 
-  it('RB12 — aucune phrase ne promet un remboursement ou un arbitrage par JP', () => {
+  it('RB12, RS-7 — aucune phrase ne promet un remboursement ou un arbitrage par JP', () => {
     for (const langue of [LIBELLES_LITIGE.fr, LIBELLES_LITIGE.mg]) {
       const tout = JSON.stringify(langue).toLowerCase();
-      expect(tout).not.toMatch(/rembours|arbitr|séquestre|garde l’argent|averin'i jp/);
+      expect(tout).not.toMatch(/jp (vous )?rembourse|arbitr|séquestre|garde l’argent|averin’i jp/);
     }
+    // RS-7 — la boutique rembourse elle-même, et le fil le dit.
+    expect(LIBELLES_LITIGE.fr.parLaBoutique).toBe(
+      'Le remboursement est fait par la boutique, pas par JP.',
+    );
   });
 
   it('la saisie : un motif et 10 caractères ; 4 photos au plus', () => {
