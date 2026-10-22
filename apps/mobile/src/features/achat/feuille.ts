@@ -11,6 +11,8 @@
  *     │                  ├──409 stock──▶ rupture ──choisir une autre──▶ choix
  *     │                  ├──409 encaissement / impossible──▶ indisponible
  *     └──réessayer───────┴──réseau, 5xx──▶ erreur
+ *
+ *   reservee ──relue « expired »──▶ expiree ──reprendre──▶ envoi   (F3.10)
  */
 import { article, type reservation, type storefront } from '@jp/contracts';
 import { ApiRequestFailed, Offline } from '@jp/identite';
@@ -37,6 +39,8 @@ export type EtatFeuille =
   | { readonly etape: 'envoi'; readonly variantId: string; readonly quantite: number }
   | { readonly etape: 'reservee'; readonly reservation: reservation.Reservation }
   | { readonly etape: 'enFile'; readonly reservation: reservation.Reservation }
+  /** F3.10 — le serveur l'a dite expirée ; « Reprendre » renvoie la même demande. */
+  | { readonly etape: 'expiree'; readonly reservation: reservation.Reservation }
   /** La variante demandée vient de partir ; `variantId` : laquelle. */
   | { readonly etape: 'rupture'; readonly variantId: string }
   | { readonly etape: 'indisponible'; readonly motif: MotifIndisponible }
@@ -160,6 +164,8 @@ export function changerQuantite(
 
 /** Le bouton « Je prends » de la feuille est-il actif ? */
 export function peutEnvoyer(etat: EtatFeuille, variantes: readonly VarianteFeuille[]): boolean {
+  // F3.10 — « Reprendre » : la même demande, le serveur tranche (stock, file).
+  if (etat.etape === 'expiree') return true;
   if (etat.etape !== 'choix' && etat.etape !== 'erreur') return false;
   const v = variantes.find((x) => x.id === etat.variantId);
   if (!v || etat.quantite < 1) return false;
@@ -170,6 +176,10 @@ export function peutEnvoyer(etat: EtatFeuille, variantes: readonly VarianteFeuil
 /** L'envoi part : l'état le dit (bouton en attente, pas de double appui). */
 export function envoyer(etat: EtatFeuille, variantes: readonly VarianteFeuille[]): EtatFeuille {
   if (!peutEnvoyer(etat, variantes)) return etat;
+  if (etat.etape === 'expiree') {
+    const r = etat.reservation;
+    return { etape: 'envoi', variantId: r.variantId, quantite: r.quantity };
+  }
   const e = etat as Extract<EtatFeuille, { etape: 'choix' | 'erreur' }>;
   return { etape: 'envoi', variantId: e.variantId!, quantite: e.quantite };
 }
@@ -229,4 +239,24 @@ export function autresDisponibles(
     ...libres.filter((v) => v.id === etat.variantId),
     ...libres.filter((v) => v.id !== etat.variantId),
   ];
+}
+
+/**
+ * La réservation relue (minuteur, file servie, expiration) fait avancer
+ * l'étape — seulement si la feuille montre CETTE réservation. F3.10 :
+ * expirée, la feuille le dit et propose « Reprendre » ; annulée, elle
+ * revient au choix.
+ */
+export function apresRelecture(
+  etat: EtatFeuille,
+  r: reservation.Reservation | null,
+  variantes: readonly VarianteFeuille[],
+  preferee: string | null,
+): EtatFeuille {
+  if (etat.etape !== 'reservee' && etat.etape !== 'enFile') return etat;
+  if (!r || r.id !== etat.reservation.id) return etat;
+  if (r.status === 'active') return { etape: 'reservee', reservation: r };
+  if (r.status === 'queued') return { etape: 'enFile', reservation: r };
+  if (r.status === 'expired') return { etape: 'expiree', reservation: r };
+  return etatInitial(variantes, preferee);
 }
