@@ -65,4 +65,5 @@ export const ACTIONS = {
   sessionsToutesRevoquees: 'identite.sessions.revoquees_toutes',
   sessionReutilisationDetectee: 'identite.session.reutilisation_detectee',
   sessionReverifiee: 'identite.session.reverifiee',
+  conditionsAcceptees: 'identite.conditions.acceptees',
 } as const;

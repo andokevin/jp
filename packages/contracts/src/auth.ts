@@ -176,6 +176,9 @@ export const verifyOtpSchema = z.object({
   // F0.10 (RI-4) — la session invitée à reprendre. Facultatif : un compte
   // qui n'a rien réservé en invité n'envoie rien.
   guestToken: guestToken.optional(),
+  // F13.7 — la version des conditions affichées à l'écran de connexion
+  // (`legal.LEGAL_VERSION`). Enregistrée si c'est celle en vigueur.
+  termsVersion: z.string().min(1).max(20).optional(),
 });
 export type VerifyOtpSchema = z.infer<typeof verifyOtpSchema>;
 

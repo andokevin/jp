@@ -12,7 +12,7 @@
  */
 import { Queue, Worker, type ConnectionOptions, type Job, type JobsOptions } from 'bullmq';
 
-/** Les onze files, et ce que chacune porte. */
+/** Les douze files, et ce que chacune porte. */
 export const FILES = {
   'expiration-reservation':
     'le travail le plus critique du projet — si elle prend du retard, le stock se bloque (RB1)',
@@ -30,6 +30,8 @@ export const FILES = {
   'delais-expedition': 'délai d’expédition mesuré de chaque boutique, recalculé chaque nuit (F5.9)',
   'rattrapage-paiements':
     'relecture chez Papi des paiements en suspens, toutes les deux minutes (F4.10, RB10)',
+  'purge-retention':
+    'effacement, chaque nuit, de ce qui dépasse la durée de conservation annoncée (F13.7)',
 } as const;
 
 export type NomFile = keyof typeof FILES;

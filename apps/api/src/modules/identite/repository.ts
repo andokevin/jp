@@ -19,6 +19,17 @@ export const depot = {
   },
 
   /** Crée un utilisateur complet + son profil acheteur (si nécessaire). */
+  /**
+   * F13.7 — la version des conditions acceptée. N'écrit que si elle change :
+   * rend `true` quand une acceptation nouvelle est enregistrée.
+   */
+  async accepterConditions(db: PrismaClient, userId: string, version: string, quand: Date) {
+    const n = await db.$executeRaw`
+      UPDATE app_user SET terms_version = ${version}, terms_accepted_at = ${quand}
+       WHERE id = ${userId}::uuid AND terms_version IS DISTINCT FROM ${version}`;
+    return n > 0;
+  },
+
   async creerUtilisateur(
     db: PrismaClient,
     params: auth.VerifyOtpSchema & { passwordFingerprint?: string | null },

@@ -10,6 +10,7 @@ export default function Compte() {
       surDesactiver={() => router.push('/compte/desactivation')}
       surSupprimer={() => router.push('/compte/suppression')}
       surProgrammee={() => router.push('/compte/programmee')}
+      surJuridique={(doc) => router.push({ pathname: '/juridique/[doc]', params: { doc } })}
     />
   );
 }

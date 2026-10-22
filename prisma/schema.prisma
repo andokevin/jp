@@ -673,6 +673,11 @@ model User {
   /// (contrainte et déclencheur).
   deletedAt           DateTime? @map("deleted_at") @db.Timestamptz(6)
 
+  /// F13.7 — la version des conditions (`legal.LEGAL_VERSION`) acceptée, et
+  /// quand. Posées ensemble (CHECK `app_user_conditions_completes`).
+  termsVersion    String?   @map("terms_version")
+  termsAcceptedAt DateTime? @map("terms_accepted_at") @db.Timestamptz(6)
+
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   /// `@default(now())` s'ajoute à `@updatedAt` : le second est tenu par le
   /// client Prisma, le premier par la base. Sans lui, un INSERT écrit à la main
@@ -3595,12 +3600,12 @@ model Discrepancy {
 model UsageEvent {
   id String @id @default(uuid(7)) @db.Uuid
 
-  nom        String
+  nom        String  @map("name")
   userId     String? @map("user_id") @db.Uuid
   sessionId  String? @map("session_id") @db.Uuid
-  proprietes Json?
+  proprietes Json?   @map("properties")
 
-  horodatage DateTime @default(now()) @db.Timestamptz(6)
+  horodatage DateTime @default(now()) @map("occurred_at") @db.Timestamptz(6)
 
   @@index([nom, horodatage])
   @@index([horodatage])

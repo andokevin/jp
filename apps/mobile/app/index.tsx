@@ -327,6 +327,10 @@ export default function Accueil() {
         surEntree: () => router.push('/recuperation'),
         surSuivi: dossier ? () => router.push(`/recuperation/${dossier}`) : null,
       }}
+      conditions={{
+        surCgu: () => router.push('/juridique/cgu'),
+        surConfidentialite: () => router.push('/juridique/confidentialite'),
+      }}
       lienInvite={
         vue.quoi === 'connexion-invite'
           ? { libelle: libellesInvite.back, surAppui: () => setVue({ quoi: 'invite' }) }

@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { auth } from '@jp/contracts';
+import { auth, legal } from '@jp/contracts';
 import { IdentityClient, Offline } from './api.js';
 
 // ── Un faux `fetch`, injecté plutôt que simulé ───────────────────────────────
@@ -120,6 +120,8 @@ describe('F0.1 — le client d’identité', () => {
       email: 'hanta.r@gmail.com',
       code: '482153',
       language: 'fr',
+      // F13.7 — la version des conditions affichées sous « Recevoir le code ».
+      termsVersion: legal.LEGAL_VERSION,
     });
   });
 
@@ -144,6 +146,7 @@ describe('F0.1 — le client d’identité', () => {
       email: 'hanta.r@gmail.com',
       code: '482153',
       language: 'mg',
+      termsVersion: legal.LEGAL_VERSION,
       firstName: 'Hanta',
     });
   });

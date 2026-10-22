@@ -60,6 +60,7 @@ import {
 } from '../../../composants/champs.js';
 import { IconeHorloge } from '../../../composants/icones.js';
 import { PALETTE } from '../../../composants/theme.js';
+import { LIBELLES_JURIDIQUE, MentionConditions } from '../../juridique/index.js';
 import { useAuthOtp } from '../hooks/useAuthOtp.js';
 
 export function EcranConnexion(props: {
@@ -108,6 +109,11 @@ export function EcranConnexion(props: {
   readonly recuperation?: {
     readonly surEntree: () => void;
     readonly surSuivi: (() => void) | null;
+  };
+  /** F13.7 (RC-1) — ouvrir les conditions et la confidentialité depuis la mention. */
+  readonly conditions?: {
+    readonly surCgu: () => void;
+    readonly surConfidentialite: () => void;
   };
 }) {
   /*
@@ -220,6 +226,13 @@ export function EcranConnexion(props: {
                 actif={flow.canSubmit}
                 surAppui={flow.submit}
               />
+              {props.conditions ? (
+                <MentionConditions
+                  l={LIBELLES_JURIDIQUE[language]}
+                  surCgu={props.conditions.surCgu}
+                  surConfidentialite={props.conditions.surConfidentialite}
+                />
+              ) : null}
               {props.lienInvite ? (
                 // Un LIEN, pas un second bouton (design §2) : deux boutons de
                 // même poids diraient que les deux chemins se valent.
