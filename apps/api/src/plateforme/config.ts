@@ -338,3 +338,66 @@ export function configMedias(env: Record<string, string | undefined>): {
   }
   return { dossier, urlBase: (url || 'http://127.0.0.1:3000/medias').replace(/\/+$/, '') };
 }
+
+// ── Le stockage objet (lot MVP 7) ────────────────────────────────────────────
+
+export const CLES_STOCKAGE = {
+  point: 'S3_POINT',
+  seau: 'S3_SEAU',
+  region: 'S3_REGION',
+  cleId: 'S3_CLE_ID',
+  cleSecrete: 'S3_CLE_SECRETE',
+  urlPublique: 'S3_URL_PUBLIQUE',
+} as const;
+
+export type ConfigStockage =
+  | ({ readonly mode: 'disque' } & ReturnType<typeof configMedias>)
+  | {
+      readonly mode: 'objet';
+      readonly point: string;
+      readonly seau: string;
+      readonly region: string;
+      readonly cleId: string;
+      readonly cleSecrete: string;
+      readonly urlPublique: string;
+    };
+
+/**
+ * Où vont les photos. **`S3_SEAU` posé : un stockage objet compatible S3**
+ * (Cloudflare R2 en v1), dont les six réglages sont alors tous exigés. Sinon le
+ * disque — **refusé en production** : des photos sur le disque d'une instance
+ * seraient perdues au prochain déploiement, et invisibles des autres.
+ */
+export function configStockage(env: Record<string, string | undefined>): ConfigStockage {
+  const lire = (cle: string) => env[cle]?.trim() ?? '';
+  const seau = lire(CLES_STOCKAGE.seau);
+  if (!seau) {
+    if (env['NODE_ENV'] === 'production') {
+      throw new Error(
+        `${CLES_STOCKAGE.seau} est obligatoire en production : les photos ne vont pas sur le disque.`,
+      );
+    }
+    return { mode: 'disque', ...configMedias(env) };
+  }
+  const manquants = [
+    CLES_STOCKAGE.point,
+    CLES_STOCKAGE.cleId,
+    CLES_STOCKAGE.cleSecrete,
+    CLES_STOCKAGE.urlPublique,
+  ].filter((c) => !lire(c));
+  if (manquants.length > 0) {
+    throw new Error(`Stockage objet : ${manquants.join(', ')} manquant(s).`);
+  }
+  for (const c of [CLES_STOCKAGE.point, CLES_STOCKAGE.urlPublique]) {
+    if (!/^https:\/\//.test(lire(c))) throw new Error(`${c} doit être une adresse https://.`);
+  }
+  return {
+    mode: 'objet',
+    point: lire(CLES_STOCKAGE.point),
+    seau,
+    region: lire(CLES_STOCKAGE.region) || 'auto',
+    cleId: lire(CLES_STOCKAGE.cleId),
+    cleSecrete: lire(CLES_STOCKAGE.cleSecrete),
+    urlPublique: lire(CLES_STOCKAGE.urlPublique),
+  };
+}
