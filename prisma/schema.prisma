@@ -727,6 +727,7 @@ model User {
   looks                   Look[]
   paniersCadeauComposes   GiftCart[]                @relation("compositrice")
   notifications           Notification[]
+  jetonsPush              PushToken[]
   compteursNotification   NotificationCounter[]
   preferencesNotification NotificationPreference[]
   adhesionClub            ClubMembership?
@@ -1102,6 +1103,8 @@ model Session {
   reverifiedAt DateTime? @map("reverified_at") @db.Timestamptz(6)
 
   accessTokens AccessToken[]
+
+  jetonsPush PushToken[]
 
   @@index([userId, expiresAt])
   @@index([family])
@@ -3497,6 +3500,31 @@ model Notification {
   @@index([recipientId, createdAt])
   @@index([status, createdAt])
   @@map("notification")
+}
+
+/// F13.3 (lot MVP 3) — le jeton Expo d'un appareil, où pousser les
+/// notifications du compte. Un jeton appartient à un seul compte à la fois :
+/// reconnecté sous un autre compte, il change de propriétaire.
+model PushToken {
+  id String @id @default(uuid(7)) @db.Uuid
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId String @map("user_id") @db.Uuid
+
+  /// La session qui l'a enregistré : coupée ou expirée, l'appareil ne reçoit
+  /// plus rien de ce compte (`pousser` ne lit que les sessions vivantes).
+  session   Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  sessionId String  @map("session_id") @db.Uuid
+
+  /// `ExponentPushToken[…]` (CHECK `push_token_forme`).
+  token    String @unique
+  platform String
+
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastSeenAt DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+
+  @@index([userId])
+  @@map("push_token")
 }
 
 /// **Les plafonds** (R-U4, R-W9). La clé primaire porte le jour : le compteur

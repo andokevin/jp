@@ -23,6 +23,8 @@ export {
   FOURNISSEUR_COURRIEL_DEV,
 } from './courriel.js';
 export type { EnvoiCourriel, FournisseurCourriel } from './courriel.js';
+export { expoPush, pousser } from './push.js';
+export type { BilanPush, FournisseurPush, MessagePush, RecuPush } from './push.js';
 export { routes } from './routes.js';
 export { ERREURS } from './erreurs.js';
 export type { CodeErreur } from './erreurs.js';

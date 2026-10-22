@@ -14,17 +14,25 @@
  * un contexte posé deux fois donne deux valeurs. Les écrans consomment
  * `SafeAreaView`, ils ne le fournissent pas.
  */
-import { Stack } from 'expo-router';
+import { useEffect } from 'react';
+import { router, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { baseApi } from '../src/noyau/config.js';
 import { FournisseurEconomie } from '../src/noyau/EconomieContexte.js';
 import { FournisseurLangue } from '../src/noyau/LangueContexte.js';
+import { afficherAuPremierPlan, ouvrirSurAppui } from '../src/features/notifications/index.js';
 
 const BASE = baseApi(process.env);
 
+// F13.3 — une notification reçue l'application ouverte s'affiche aussi.
+afficherAuPremierPlan();
+
 export default function Racine() {
+  // F13.3 — un appui sur une notification ouvre la boîte, d'où chaque ligne
+  // mène à son écran (commande, fil de remise…).
+  useEffect(() => ouvrirSurAppui(() => router.push('/notifications')), []);
   return (
     <SafeAreaProvider>
       {/* Fond clair partout : les icônes système doivent être sombres. */}

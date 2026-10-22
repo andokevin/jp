@@ -26,6 +26,12 @@
           "photosPermission": "JP ouvre vos photos pour les mettre sur la fiche d’un article.",
           "cameraPermission": "JP ouvre l’appareil photo pour photographier un article."
         }
+      ],
+      [
+        "expo-notifications",
+        {
+          "defaultChannel": "default"
+        }
       ]
     ],
     "experiments": {

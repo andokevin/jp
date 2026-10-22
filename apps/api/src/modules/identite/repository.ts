@@ -593,6 +593,8 @@ export const depotCompte = {
     // Plus aucun appareil connecté.
     await db.$executeRaw`DELETE FROM access_token WHERE session_id IN (SELECT id FROM session WHERE user_id = ${u}::uuid)`;
     await db.$executeRaw`DELETE FROM session WHERE user_id = ${u}::uuid`;
+    // F13.3 — plus aucune notification poussée vers ses téléphones.
+    await db.$executeRaw`DELETE FROM push_token WHERE user_id = ${u}::uuid`;
     // Ce qui désigne la personne ou porte son adresse en clair.
     await db.$executeRaw`DELETE FROM external_identity WHERE user_id = ${u}::uuid`;
     await db.$executeRaw`DELETE FROM otp_code WHERE email = ${emailActuel}`;
