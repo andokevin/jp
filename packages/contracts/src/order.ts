@@ -31,6 +31,41 @@ export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
 const montant = z.number().int().min(0);
 
+// ── F3.8 / F3.9 — l'annulation ──────────────────────────────────────────────
+
+/**
+ * F3.8 — l'acheteuse annule tant que rien n'est parti : en attente de
+ * paiement, payée, en attente du seuil, en préparation. Expédiée : le retour
+ * (F5.8), pas l'annulation.
+ */
+export const ANNULABLE_PAR_ACHETEUSE = [
+  'awaiting_payment',
+  'paid',
+  'awaiting_threshold',
+  'preparing',
+] as const satisfies readonly OrderStatus[];
+
+export const peutAnnulerAcheteuse = (s: OrderStatus): boolean =>
+  (ANNULABLE_PAR_ACHETEUSE as readonly OrderStatus[]).includes(s);
+
+/** F3.8 — le motif de l'acheteuse : facultatif (un motif obligatoire produit des motifs faux). */
+export const BUYER_CANCEL_REASONS = ['plus_besoin', 'erreur_taille', 'trop_long', 'autre'] as const;
+export type BuyerCancelReason = (typeof BUYER_CANCEL_REASONS)[number];
+
+/** `POST /commandes/:id/annuler` (acheteuse). */
+export const OrderCancelSchema = z
+  .object({ reason: z.enum(BUYER_CANCEL_REASONS).optional() })
+  .strict();
+export type OrderCancel = z.infer<typeof OrderCancelSchema>;
+
+export const OrderCancellationSchema = z.object({
+  by: z.enum(['buyer', 'shop']),
+  /** Le code du motif, ou `null` (l'acheteuse n'en a pas donné). */
+  reason: z.string().nullable(),
+  at: z.iso.datetime({ offset: true }),
+});
+export type OrderCancellation = z.infer<typeof OrderCancellationSchema>;
+
 /** `POST /commandes` — la boutique du panier à commander, l'adresse de livraison. */
 export const OrderCreateSchema = z.object({ shopId: z.uuid(), addressId: z.uuid() }).strict();
 export type OrderCreate = z.infer<typeof OrderCreateSchema>;
@@ -61,6 +96,8 @@ export const OrderSchema = z.object({
   totalAriary: montant,
   addressId: z.uuid().nullable(),
   createdAt: z.iso.datetime({ offset: true }),
+  /** F3.8 / F3.9 — `null` tant qu'elle n'est pas annulée. */
+  cancellation: OrderCancellationSchema.nullable(),
 });
 export type Order = z.infer<typeof OrderSchema>;
 
@@ -74,4 +111,5 @@ export const formatNumero = (numero: string): string => `#${numero}`;
 export const PATHS = {
   commandes: '/commandes',
   commande: (id: string) => `/commandes/${encodeURIComponent(id)}`,
+  annuler: (id: string) => `/commandes/${encodeURIComponent(id)}/annuler`,
 } as const;

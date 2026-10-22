@@ -35,6 +35,19 @@ export interface LibellesCommande {
   readonly rembourse: string;
   readonly paiementIndisponible: string;
   readonly reservationExpiree: string;
+  /** F3.8 — l'acheteuse annule. */
+  readonly annuler: string;
+  readonly annulerTitre: string;
+  readonly annulerAvantPaiement: string;
+  readonly annulerApresPaiement: string;
+  readonly motifTitre: string;
+  readonly motifs: Readonly<Record<order.BuyerCancelReason, string>>;
+  readonly confirmerAnnulation: string;
+  readonly garder: string;
+  readonly annuleeParVous: string;
+  readonly annuleeParBoutique: string;
+  readonly rembourseeTexte: string;
+  readonly dejaExpediee: string;
   readonly vide: string;
   readonly commander: string;
   readonly envoi: string;
@@ -82,6 +95,23 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
     rembourse: 'Article épuisé avant la confirmation : JP vous rembourse.',
     paiementIndisponible: 'Le paiement est indisponible pour l’instant. Réessayez bientôt.',
     reservationExpiree: 'Votre réservation a expiré. Recommandez depuis le panier.',
+    annuler: 'Annuler la commande',
+    annulerTitre: 'Annuler cette commande ?',
+    annulerAvantPaiement: 'Rien n’a été payé. L’article retournera en vente.',
+    annulerApresPaiement: 'JP vous rembourse {montant} Ar. L’article retournera en vente.',
+    motifTitre: 'Pourquoi ? (facultatif)',
+    motifs: {
+      plus_besoin: 'Je n’en ai plus besoin',
+      erreur_taille: 'Erreur de taille',
+      trop_long: 'Trop long',
+      autre: 'Autre',
+    },
+    confirmerAnnulation: 'Annuler ma commande',
+    garder: 'Garder ma commande',
+    annuleeParVous: 'Vous avez annulé cette commande.',
+    annuleeParBoutique: 'La boutique a annulé cette commande.',
+    rembourseeTexte: 'JP vous rembourse {montant} Ar.',
+    dejaExpediee: 'Déjà expédiée : l’annulation n’est plus possible.',
     vide: 'Aucune commande pour l’instant.',
     commander: 'Commander · {montant} Ar',
     envoi: 'Un instant…',
@@ -126,6 +156,23 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
     rembourse: 'Lany ny entana talohan’ny fanamafisana : averin’i JP ny volanao.',
     paiementIndisponible: 'Tsy azo andoavana aloha. Andramo indray afaka kelikely.',
     reservationExpiree: 'Lany ny fitahirizana. Avereno kaomandy avy ao amin’ny harona.',
+    annuler: 'Hanafoana ny kaomandy',
+    annulerTitre: 'Hofoanana ve ity kaomandy ity ?',
+    annulerAvantPaiement: 'Tsy mbola nisy vola naloa. Hamidy indray ny entana.',
+    annulerApresPaiement: 'Averin’i JP aminao ny {montant} Ar. Hamidy indray ny entana.',
+    motifTitre: 'Nahoana ? (tsy voatery)',
+    motifs: {
+      plus_besoin: 'Tsy ilaiko intsony',
+      erreur_taille: 'Diso habe',
+      trop_long: 'Ela loatra',
+      autre: 'Hafa',
+    },
+    confirmerAnnulation: 'Hofoanana ny kaomandiko',
+    garder: 'Hotazonina ny kaomandiko',
+    annuleeParVous: 'Nofoananao ity kaomandy ity.',
+    annuleeParBoutique: 'Nofoanan’ny fivarotana ity kaomandy ity.',
+    rembourseeTexte: 'Averin’i JP aminao ny {montant} Ar.',
+    dejaExpediee: 'Efa nalefa : tsy azo foanana intsony.',
     vide: 'Mbola tsy misy kaomandy.',
     commander: 'Hanao kaomandy · {montant} Ar',
     envoi: 'Kely monja…',

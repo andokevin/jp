@@ -5,6 +5,10 @@
  *
  * F4.1 — le bloc « paiement » sous le total : le bouton (payer, reprendre,
  * payer à nouveau), la phrase de l'étape, le refus du serveur.
+ *
+ * F3.8 — « Annuler la commande » : un lien discret, puis un panneau qui dit
+ * la conséquence AVANT l'appui (RB7), les motifs (facultatifs), un bouton
+ * rouge et « Garder ma commande ».
  */
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { order } from '@jp/contracts';
@@ -25,11 +29,27 @@ export interface BlocPaiement {
   readonly surPayer: () => void;
 }
 
+/** F3.8 — le panneau d'annulation, calculé par la route. */
+export interface BlocAnnulation {
+  readonly proposee: boolean;
+  readonly ouverte: boolean;
+  readonly motif: order.BuyerCancelReason | null;
+  readonly enCours: boolean;
+  readonly erreur: string | null;
+  readonly consequence: string;
+  readonly phraseAnnulee: string | null;
+  readonly ouvrir: () => void;
+  readonly fermer: () => void;
+  readonly choisir: (m: order.BuyerCancelReason) => void;
+  readonly confirmer: () => void;
+}
+
 export function EcranCommande(props: {
   readonly l: LibellesCommande;
   readonly commande: UseCommande;
   readonly surRetour: () => void;
   readonly paiement?: BlocPaiement | null;
+  readonly annulation?: BlocAnnulation | null;
 }) {
   const { l } = props;
   const e = props.commande.etat;
@@ -54,7 +74,12 @@ export function EcranCommande(props: {
           </Pressable>
         </View>
       ) : (
-        <Detail l={l} c={e.donnee} paiement={props.paiement ?? null} />
+        <Detail
+          l={l}
+          c={e.donnee}
+          paiement={props.paiement ?? null}
+          annulation={props.annulation ?? null}
+        />
       )}
     </PageVerification>
   );
@@ -64,10 +89,12 @@ function Detail({
   l,
   c,
   paiement,
+  annulation,
 }: {
   readonly l: LibellesCommande;
   readonly c: order.Order;
   readonly paiement: BlocPaiement | null;
+  readonly annulation: BlocAnnulation | null;
 }) {
   const numero = order.formatNumero(c.number);
   return (
@@ -124,6 +151,56 @@ function Detail({
       ) : c.status === 'awaiting_payment' ? (
         <Text style={styles.petit}>{l.paiementBientot}</Text>
       ) : null}
+      {annulation?.phraseAnnulee ? (
+        <Text style={styles.petit}>{annulation.phraseAnnulee}</Text>
+      ) : null}
+      {annulation?.proposee && !annulation.ouverte ? (
+        <Pressable onPress={annulation.ouvrir} accessibilityRole="button" style={styles.cible}>
+          <Text style={styles.lienDanger}>{l.annuler}</Text>
+        </Pressable>
+      ) : null}
+      {annulation?.proposee && annulation.ouverte ? (
+        <View style={styles.panneau} accessibilityLiveRegion="polite">
+          <Text style={styles.fort} accessibilityRole="header">
+            {l.annulerTitre}
+          </Text>
+          <Text style={styles.texte}>{annulation.consequence}</Text>
+          <Text style={styles.petitGauche}>{l.motifTitre}</Text>
+          <View style={styles.puces} accessibilityRole="radiogroup">
+            {order.BUYER_CANCEL_REASONS.map((m) => {
+              const choisi = annulation.motif === m;
+              return (
+                <Pressable
+                  key={m}
+                  onPress={() => annulation.choisir(m)}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: choisi }}
+                  style={[styles.puce, choisi && styles.puceChoisie]}
+                >
+                  <Text style={[styles.puceTexte, choisi && styles.puceTexteChoisie]}>
+                    {l.motifs[m]}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Pressable
+            onPress={annulation.confirmer}
+            disabled={annulation.enCours}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: annulation.enCours, busy: annulation.enCours }}
+            style={[styles.boutonDanger, annulation.enCours && styles.eteint]}
+          >
+            <Text style={styles.boutonDangerTexte}>
+              {annulation.enCours ? l.envoi : l.confirmerAnnulation}
+            </Text>
+          </Pressable>
+          {annulation.erreur ? <MessageErreur texte={annulation.erreur} /> : null}
+          <Pressable onPress={annulation.fermer} accessibilityRole="button" style={styles.cible}>
+            <Text style={styles.lien}>{l.garder}</Text>
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -161,4 +238,34 @@ const styles = StyleSheet.create({
   fantome: { height: 260, borderRadius: RAYONS.carte, backgroundColor: PALETTE.fondBandeau },
   cible: { minHeight: 48, justifyContent: 'center' },
   lien: { fontSize: 15, fontWeight: '600', color: PALETTE.action },
+  lienDanger: { fontSize: 15, fontWeight: '600', color: PALETTE.danger, textAlign: 'center' },
+  panneau: {
+    gap: 10,
+    padding: 16,
+    borderRadius: RAYONS.carte,
+    backgroundColor: PALETTE.fondDanger,
+  },
+  petitGauche: { fontSize: 13, lineHeight: 18, color: PALETTE.texteSecondaire },
+  puces: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  puce: {
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: PALETTE.bordure,
+    backgroundColor: PALETTE.fond,
+  },
+  puceChoisie: { borderColor: PALETTE.danger },
+  puceTexte: { fontSize: 14, color: PALETTE.texte },
+  puceTexteChoisie: { fontWeight: '700', color: PALETTE.danger },
+  boutonDanger: {
+    minHeight: 52,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: RAYONS.carte,
+    backgroundColor: PALETTE.danger,
+  },
+  boutonDangerTexte: { fontSize: 16, fontWeight: '700', color: PALETTE.texteInverse },
+  eteint: { opacity: 0.6 },
 });

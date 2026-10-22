@@ -16,6 +16,7 @@ import { champsFautifs, erreurs } from '../../plateforme/erreurs.js';
 import { Limiteur, REGLES } from '../../plateforme/debit.js';
 import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
 import type { Stockage } from '../../plateforme/stockage.js';
+import * as annulations from './annulations.js';
 import * as commandes from './commandes.js';
 import * as panier from './panier.js';
 
@@ -25,6 +26,7 @@ export const routes = [
   { methode: 'POST', chemin: '/commandes', quoi: 'Commander une boutique du panier (F3.7)' },
   { methode: 'GET', chemin: '/commandes', quoi: 'Mes commandes (F3.7)' },
   { methode: 'GET', chemin: '/commandes/:id', quoi: 'Ma commande (F3.7)' },
+  { methode: 'POST', chemin: '/commandes/:id/annuler', quoi: 'Annuler ma commande (F3.8)' },
 ] as const;
 
 function lireCle(req: FastifyRequest): string {
@@ -91,5 +93,39 @@ export function enregistrerRoutesCommande(
     const identite = exigerIdentite(req.identite);
     const { id } = req.params as { id: string };
     return reply.code(200).send(await commandes.lire(db, stockage, identite.userId, id));
+  });
+
+  // ── F3.8 — l'acheteuse annule ──────────────────────────────────────────
+
+  app.post('/commandes/:id/annuler', async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id } = req.params as { id: string };
+    const verdict = await limiteur.verifier(`commande:${identite.userId}`, REGLES.ecriture);
+    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+    const r = await executerUneSeuleFois(
+      db,
+      {
+        cle: lireCle(req),
+        methode: 'POST',
+        chemin: order.PATHS.annuler(id),
+        corps: req.body ?? null,
+        utilisateurId: identite.userId,
+      },
+      async () => {
+        const saisie = order.OrderCancelSchema.safeParse(req.body ?? {});
+        if (!saisie.success) throw erreurs.requeteInvalide(champsFautifs(saisie.error.issues));
+        return {
+          status: 200,
+          corps: await annulations.annulerParAcheteuse(
+            db,
+            stockage,
+            identite.userId,
+            id,
+            saisie.data,
+          ),
+        };
+      },
+    );
+    return reply.code(r.status).send(r.corps);
   });
 }

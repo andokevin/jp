@@ -35,6 +35,7 @@ function commande(lines: order.OrderLine[]): order.Order {
     totalAriary: 53_000,
     addressId: id(),
     createdAt: new Date().toISOString(),
+    cancellation: null,
   };
 }
 

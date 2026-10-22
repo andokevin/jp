@@ -108,6 +108,7 @@ const EN = {
   'error.order_in_payment': 'A payment is already in progress for this shop.',
   'error.order_transition': 'This order cannot go from {from} to {to}.',
   'error.order_changed': 'This order has just changed; reload it.',
+  'error.order_already_shipped': 'Already shipped: ask for a return instead.',
   'error.payment_provider_unavailable': 'Payment is unavailable right now. Try again shortly.',
   'error.order_not_payable': 'This order can no longer be paid.',
   'error.order_reservation_expired': 'Your reservation has expired. Order again from your cart.',
@@ -129,6 +130,8 @@ const EN = {
   'notification.order_received.body': 'Order #{number} is paid: prepare it.',
   'notification.order_refund_due.title': 'Order cancelled',
   'notification.order_refund_due.body': 'Order #{number} sold out before payment: JP refunds you.',
+  'notification.order_cancelled_buyer.title': 'Order cancelled',
+  'notification.order_cancelled_buyer.body': 'The buyer cancelled order #{number}.',
   'catalogue.provisional_name': 'Item of {date}',
 } as const;
 
@@ -222,6 +225,7 @@ const FR: Messages = {
   'error.order_in_payment': 'Un paiement est déjà en cours pour cette boutique.',
   'error.order_transition': 'Commande : passage de {from} à {to} impossible.',
   'error.order_changed': 'Cette commande vient de changer ; rechargez-la.',
+  'error.order_already_shipped': 'Déjà expédiée : demandez plutôt un retour.',
   'error.payment_provider_unavailable': 'Paiement indisponible pour l’instant. Réessayez bientôt.',
   'error.order_not_payable': 'Cette commande ne peut plus être payée.',
   'error.order_reservation_expired': 'Votre réservation a expiré. Recommandez depuis le panier.',
@@ -243,6 +247,8 @@ const FR: Messages = {
   'notification.order_received.body': 'Commande #{number} payée : préparez-la.',
   'notification.order_refund_due.title': 'Commande annulée',
   'notification.order_refund_due.body': '#{number} épuisée avant paiement : JP vous rembourse.',
+  'notification.order_cancelled_buyer.title': 'Commande annulée',
+  'notification.order_cancelled_buyer.body': 'L’acheteuse a annulé la commande #{number}.',
   'catalogue.provisional_name': 'Article du {date}',
 };
 
@@ -339,6 +345,7 @@ const MG: Messages = {
   'error.order_in_payment': 'Efa misy fandoavana mandeha ho an’ity fivarotana ity.',
   'error.order_transition': 'Kaomandy : tsy azo avadika ho {to} avy amin’ny {from}.',
   'error.order_changed': 'Niova ity kaomandy ity ; avereno jerena.',
+  'error.order_already_shipped': 'Efa nalefa : mangataha famerenana.',
   'error.payment_provider_unavailable': 'Tsy azo andoavana aloha. Andramo indray afaka kelikely.',
   'error.order_not_payable': 'Tsy azo aloa intsony ity kaomandy ity.',
   'error.order_reservation_expired':
@@ -361,6 +368,8 @@ const MG: Messages = {
   'notification.order_received.body': 'Voaloa ny kaomandy #{number} : omano.',
   'notification.order_refund_due.title': 'Nofoanana ny kaomandy',
   'notification.order_refund_due.body': 'Lany ny #{number} : averin’i JP ny volanao.',
+  'notification.order_cancelled_buyer.title': 'Nofoanana ny kaomandy',
+  'notification.order_cancelled_buyer.body': 'Nofoanan’ny mpividy ny kaomandy #{number}.',
   'catalogue.provisional_name': 'Entana tamin’ny {date}',
 };
 

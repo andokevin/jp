@@ -26,6 +26,7 @@ import { ERREURS as CATALOGUE } from '../src/modules/catalogue/erreurs.js';
 import { ERREURS as STOCK } from '../src/modules/stock/erreurs.js';
 import { ERREURS as LIVRAISON } from '../src/modules/livraison/erreurs.js';
 import { ERREURS as PAIEMENT } from '../src/modules/paiement/erreurs.js';
+import { ERREURS as COMMANDE } from '../src/modules/commande/erreurs.js';
 import { erreurs, ErreurMetier } from '../src/plateforme/erreurs.js';
 
 /** Toutes les erreurs du dépôt, construites avec des arguments plausibles. */
@@ -65,6 +66,8 @@ const TOUTES: readonly (readonly [string, ErreurMetier])[] = [
   ['ENCAISSEMENT_INDISPONIBLE', STOCK.ENCAISSEMENT_INDISPONIBLE()],
   // F3.3 — le carnet d'adresses.
   ['ADRESSES_TROP_NOMBREUSES', LIVRAISON.ADRESSES_TROP_NOMBREUSES(10)],
+  // F3.8 — l'annulation.
+  ['COMMANDE_EXPEDIEE', COMMANDE.COMMANDE_EXPEDIEE()],
   // F4.1 — le paiement.
   ['PAIEMENT_INDISPONIBLE', PAIEMENT.PAIEMENT_INDISPONIBLE()],
   ['COMMANDE_NON_PAYABLE', PAIEMENT.COMMANDE_NON_PAYABLE()],
