@@ -14,6 +14,8 @@
  * un contexte posé deux fois donne deux valeurs. Les écrans consomment
  * `SafeAreaView`, ils ne le fournissent pas.
  */
+// En premier : `crypto.randomUUID` doit exister avant toute clé d'idempotence.
+import '../src/noyau/crypto-appareil.js';
 import { useEffect } from 'react';
 import { router, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
