@@ -74,6 +74,11 @@ export class ClientCommande {
     );
   }
 
+  /** F5.1 — le bordereau de préparation (boutique seulement). */
+  async bordereau(id: string): Promise<order.PackingSlip> {
+    return order.PackingSlipSchema.parse(await this.appeler('GET', order.PATHS.bordereau(id)));
+  }
+
   /** F5.2 — la boutique déclare l'étape suivante (et le moyen à l'expédition). */
   async avancer(id: string, saisie: order.ShopOrderAdvance, cle: string): Promise<order.Order> {
     return order.OrderSchema.parse(

@@ -314,3 +314,53 @@ describe('F5.2 — une seule issue (RA-5)', () => {
     ).rejects.toMatchObject({ code: '42501' });
   });
 });
+
+// ── F5.1 — le bordereau (docs/specs/F5.1-bordereau.md §6) ────────────────────
+
+const bordereau = (entetes: Record<string, string>, id: string) =>
+  app.inject({ method: 'GET', url: order.PATHS.bordereau(id), headers: entetes });
+
+describe('F5.1 — le bordereau', () => {
+  it('RBo-1 — numéro, destinataire, quartier, articles et pièces ; jamais en cache', async () => {
+    const x = await payee();
+    await base.prisma.address.update({
+      where: { id: x.a.adresse },
+      data: { reperes: 'Portail bleu', telephoneDestinataire: '0341234567' },
+    });
+    await avancer(x.boutique, x.commande.id, { status: 'preparing' });
+    await avancer(x.boutique, x.commande.id, { status: 'shipped', method: 'transporteur' });
+    const r = await bordereau(x.boutique, x.commande.id);
+    expect(r.statusCode).toBe(200);
+    expect(r.headers['cache-control']).toBe('no-store');
+    const b = order.PackingSlipSchema.parse(r.json());
+    expect(b).toMatchObject({
+      number: x.commande.number,
+      address: { label: 'Maison', neighborhood: 'Isoraka', landmarks: 'Portail bleu' },
+      recipient: { phone: '0341234567', phoneVerified: false },
+      lines: [{ name: 'Robe wax', quantity: 2 }],
+      pieces: 2,
+      shippingMethod: 'transporteur',
+    });
+  });
+
+  it('RBo-3 — sans numéro sur l’adresse : celui du compte, vérifié par SMS', async () => {
+    const x = await payee();
+    await base.prisma.user.update({
+      where: { id: x.a.id },
+      data: { phone: '0329876543', phoneVerifiedAt: new Date() },
+    });
+    const b = (await bordereau(x.boutique, x.commande.id)).json();
+    expect(b.recipient).toMatchObject({ phone: '0329876543', phoneVerified: true });
+  });
+
+  it('RBo-2, RB8 — jamais payée, annulée, d’une autre boutique : 404 ; l’acheteuse : 403', async () => {
+    const x = await uneCommande();
+    expect((await bordereau(x.boutique, x.commande.id)).statusCode).toBe(404);
+    const y = await payee();
+    expect((await bordereau(x.boutique, y.commande.id)).statusCode).toBe(404);
+    const r = await bordereau(y.a.entetes, y.commande.id);
+    expect([r.statusCode, r.json().code]).toEqual([403, 'BOUTIQUE_ABSENTE']);
+    await annuler(y.a.entetes, y.commande.id);
+    expect((await bordereau(y.boutique, y.commande.id)).statusCode).toBe(404);
+  });
+});

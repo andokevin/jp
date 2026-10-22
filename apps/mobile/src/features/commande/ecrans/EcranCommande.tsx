@@ -89,6 +89,8 @@ export function EcranCommande(props: {
   readonly pourBoutique?: boolean;
   readonly frise?: readonly EtapeFrise[];
   readonly livraison?: BlocLivraison | null;
+  /** F5.1 — le lien vers le bordereau (boutique). */
+  readonly bordereau?: { readonly libelle: string; readonly surAppui: () => void } | null;
 }) {
   const { l } = props;
   const e = props.commande.etat;
@@ -116,6 +118,7 @@ export function EcranCommande(props: {
         <Detail
           frise={props.frise ?? []}
           livraison={props.livraison ?? null}
+          bordereau={props.bordereau ?? null}
           pourBoutique={props.pourBoutique ?? false}
           l={l}
           c={e.donnee}
@@ -135,7 +138,9 @@ function Detail({
   pourBoutique,
   frise,
   livraison,
+  bordereau,
 }: {
+  readonly bordereau: { readonly libelle: string; readonly surAppui: () => void } | null;
   readonly frise: readonly EtapeFrise[];
   readonly livraison: BlocLivraison | null;
   readonly pourBoutique: boolean;
@@ -183,6 +188,11 @@ function Detail({
         </View>
       </View>
       {frise.length > 0 ? <Frise l={l} etapes={frise} /> : null}
+      {bordereau ? (
+        <Pressable onPress={bordereau.surAppui} accessibilityRole="link" style={styles.cible}>
+          <Text style={styles.lien}>{bordereau.libelle} ›</Text>
+        </Pressable>
+      ) : null}
       {livraison ? (
         <View style={styles.colonne} accessibilityLiveRegion="polite">
           {livraison.avertissement ? (

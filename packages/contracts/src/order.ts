@@ -200,6 +200,45 @@ export const ShopOrderListSchema = z.object({
 });
 export type ShopOrderList = z.infer<typeof ShopOrderListSchema>;
 
+// ── F5.1 — le bordereau de préparation ───────────────────────────────────────
+
+/**
+ * F5.1 — ce que la boutique recopie sur le colis. **L'adresse complète
+ * n'apparaît qu'ici** (R-L8, RB8) : jamais dans une vue partageable.
+ */
+export const PackingSlipSchema = z.object({
+  orderId: z.uuid(),
+  number: z.string().min(1),
+  status: z.enum(ORDER_STATUSES),
+  recipient: z.object({
+    firstName: z.string().nullable(),
+    /** Le numéro du destinataire (adresse), sinon celui du compte ; `null` si aucun. */
+    phone: z.string().nullable(),
+    /** Vérifié par SMS (F0.16) — change la lecture d'un litige. */
+    phoneVerified: z.boolean(),
+  }),
+  address: z
+    .object({
+      label: z.string(),
+      neighborhood: z.string(),
+      landmarks: z.string().nullable(),
+    })
+    .nullable(),
+  lines: z.array(
+    z.object({
+      name: z.string(),
+      size: z.string(),
+      color: z.string(),
+      quantity: z.number().int().min(1),
+    }),
+  ),
+  /** Le nombre de pièces à mettre dans le colis. */
+  pieces: z.number().int().min(1),
+  buyerNote: z.string().nullable(),
+  shippingMethod: z.enum(SHIPPING_METHODS).nullable(),
+});
+export type PackingSlip = z.infer<typeof PackingSlipSchema>;
+
 /** « #1042 » — la forme dite et affichée. */
 export const formatNumero = (numero: string): string => `#${numero}`;
 
@@ -212,4 +251,5 @@ export const PATHS = {
   boutiqueAnnuler: (id: string) => `/boutique/commandes/${encodeURIComponent(id)}/annuler`,
   boutiqueStatut: (id: string) => `/boutique/commandes/${encodeURIComponent(id)}/statut`,
   recue: (id: string) => `/commandes/${encodeURIComponent(id)}/recue`,
+  bordereau: (id: string) => `/boutique/commandes/${encodeURIComponent(id)}/bordereau`,
 } as const;

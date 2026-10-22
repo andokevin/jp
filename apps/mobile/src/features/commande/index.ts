@@ -17,6 +17,7 @@ export {
   useCommandeBoutique,
   useCommandes,
   useCommandesBoutique,
+  useBordereau,
 } from './hooks/useCommande.js';
 export { LIBELLES_COMMANDE, type LibellesCommande } from './libelles.js';
 
@@ -44,3 +45,7 @@ export { useLivraison } from './hooks/useLivraison.js';
 export { actionBoutique, etapesFrise, receptionProposee, dateHeure } from './frise-vue.js';
 export type { EtapeFrise } from './frise-vue.js';
 export type { BlocLivraison } from './ecrans/EcranCommande.js';
+
+// F5.1 — le bordereau.
+export { EcranBordereau } from './ecrans/EcranBordereau.js';
+export { adresseBordereau, ligneBordereau, telephoneBordereau } from './bordereau-vue.js';
