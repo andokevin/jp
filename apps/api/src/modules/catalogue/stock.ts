@@ -12,7 +12,7 @@ import { enPage } from '../../plateforme/pagination.js';
 import type { Stockage } from '../../plateforme/stockage.js';
 import { ERREURS as ERREURS_STOCK, service as stock } from '../stock/index.js';
 import { urlsPhoto } from './photos.js';
-import { estUuid } from './uuid.js';
+import { estUuid } from '../../plateforme/uuid.js';
 
 /** Taille d'une page de l'écran et de l'historique. */
 const TAILLE_PAGE = 20;

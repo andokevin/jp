@@ -14,7 +14,7 @@ import { encaissementOuvert, resumeBoutique, SELECT_RESUME_BOUTIQUE } from '../i
 import { mesuresDe } from './articles.js';
 import { ERREURS } from './erreurs.js';
 import { urlsPhoto } from './photos.js';
-import { estUuid } from './uuid.js';
+import { estUuid } from '../../plateforme/uuid.js';
 
 /**
  * Une URL affichable : `https` seulement (une valeur saisie ne devient pas

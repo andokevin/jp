@@ -24,6 +24,7 @@ import { LANGUAGES, variablesOf, type MessageKey } from '@jp/i18n';
 import { ERREURS } from '../src/modules/identite/erreurs.js';
 import { ERREURS as CATALOGUE } from '../src/modules/catalogue/erreurs.js';
 import { ERREURS as STOCK } from '../src/modules/stock/erreurs.js';
+import { ERREURS as LIVRAISON } from '../src/modules/livraison/erreurs.js';
 import { erreurs, ErreurMetier } from '../src/plateforme/erreurs.js';
 
 /** Toutes les erreurs du dépôt, construites avec des arguments plausibles. */
@@ -61,6 +62,8 @@ const TOUTES: readonly (readonly [string, ErreurMetier])[] = [
   ['RESERVATION_EN_PAIEMENT', STOCK.RESERVATION_EN_PAIEMENT()],
   ['SERVICE_OCCUPE', STOCK.SERVICE_OCCUPE()],
   ['ENCAISSEMENT_INDISPONIBLE', STOCK.ENCAISSEMENT_INDISPONIBLE()],
+  // F3.3 — le carnet d'adresses.
+  ['ADRESSES_TROP_NOMBREUSES', LIVRAISON.ADRESSES_TROP_NOMBREUSES(10)],
   ['REQUETE_INVALIDE', erreurs.requeteInvalide()],
   ['NON_AUTHENTIFIE', erreurs.nonAuthentifie()],
   ['NON_AUTORISE', erreurs.nonAutorise()],

@@ -130,7 +130,7 @@ async function compteAvecHistorique() {
   // Le téléphone qui compte : celui d'une adresse de livraison (RR-3).
   await base.appli.query(
     `INSERT INTO address (id, user_id, label, neighborhood, recipient_phone)
-     VALUES (gen_random_uuid(), $1, 'Maison', 'Analamahitsy', '+261341234567')`,
+     VALUES (gen_random_uuid(), $1, 'Maison', 'Analamahitsy', '0341234567')`,
     [u.id],
   );
   const vendeuse = await base.prisma.user.create({ data: { email: unEmailNeuf('vend') } });

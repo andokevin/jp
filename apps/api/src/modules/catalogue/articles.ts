@@ -15,7 +15,7 @@ import type { Stockage } from '../../plateforme/stockage.js';
 import { service as stock } from '../stock/index.js';
 import { ERREURS } from './erreurs.js';
 import { urlsPhoto } from './photos.js';
-import { estUuid } from './uuid.js';
+import { estUuid } from '../../plateforme/uuid.js';
 import { fixerGrille } from './variantes.js';
 
 /** Ce que la fiche lit en base — une seule forme, pour `lire` et `lister`. */

@@ -42,6 +42,7 @@ import {
 import type { auth } from '@jp/contracts';
 import type { Language } from '@jp/i18n';
 
+import { LIBELLES_ADRESSES } from '../src/features/livraison/index.js';
 import { EcranConnexion } from '../src/features/identite/index.js';
 import { AccueilInvite } from '../src/features/invite/index.js';
 import {
@@ -414,6 +415,7 @@ function AccueilProvisoire({
           <LienCompte langue={langue} />
           <LienLangue langue={langue} />
           <LienEconomie langue={langue} />
+          <LienAdresses langue={langue} />
           <LienBoutique langue={langue} />
           <LienBlocages langue={langue} />
           <LienChangementEmail langue={langue} />
@@ -529,7 +531,7 @@ function LienChangementEmail({ langue }: { readonly langue: Language }) {
   );
 }
 
-/** L'entrée vers « Mon téléphone » (F0.16), en attendant la commande (F3.3). */
+/** L'entrée vers « Mon téléphone » (F0.16), en attendant la commande (F3.7). */
 function LienTelephone({ langue }: { readonly langue: Language }) {
   return (
     <Pressable
@@ -538,6 +540,19 @@ function LienTelephone({ langue }: { readonly langue: Language }) {
       style={styles.lienCompte}
     >
       <Text style={styles.lienCompteTexte}>{PHONE_LABELS[screenLanguage(langue)].entry}</Text>
+    </Pressable>
+  );
+}
+
+/** L'entrée vers « Mes adresses » (F3.3), en attendant l'écran Réglages. */
+function LienAdresses({ langue }: { readonly langue: Language }) {
+  return (
+    <Pressable
+      onPress={() => router.push('/adresses')}
+      accessibilityRole="link"
+      style={styles.lienCompte}
+    >
+      <Text style={styles.lienCompteTexte}>{LIBELLES_ADRESSES[screenLanguage(langue)].entree}</Text>
     </Pressable>
   );
 }
