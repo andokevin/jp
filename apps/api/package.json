@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src",
     "test": "vitest run --passWithNoTests",
-    "travailleurs": "tsx watch --env-file=../../.env src/travailleurs.ts"
+    "travailleurs": "tsx watch --env-file=../../.env src/travailleurs.ts",
+    "argent": "tsx --env-file=../../.env src/scripts/argent.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.3.0",

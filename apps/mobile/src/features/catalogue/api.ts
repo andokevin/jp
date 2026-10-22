@@ -13,6 +13,7 @@ import {
   category,
   dashboard,
   HEADERS,
+  payment,
   shipping,
   stock,
   storefront,
@@ -101,6 +102,11 @@ export class ClientCatalogue {
     return dashboard.TableauDeBordSchema.parse(
       await this.appeler('GET', dashboard.PATHS.tableauDeBord),
     );
+  }
+
+  /** Lot MVP 6 — ce que JP doit à la boutique, et ses mouvements. */
+  async argent(): Promise<payment.ShopMoney> {
+    return payment.ShopMoneySchema.parse(await this.appeler('GET', payment.PATHS.argent));
   }
 
   /** F1.11 (D3) — « À propos » ; une chaîne vide efface. Rend la boutique. */

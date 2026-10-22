@@ -19,6 +19,7 @@ export {
   useCategories,
   useMesArticles,
   useTableauDeBord,
+  useArgent,
   useCharge,
   type Charge,
 } from './hooks/useCatalogue.js';
@@ -30,6 +31,8 @@ export { EcranGrille } from './ecrans/EcranGrille.js';
 export { EcranStock } from './ecrans/EcranStock.js';
 export { EcranPresentation } from './ecrans/EcranPresentation.js';
 export { EcranDelai, JOURS_DELAI } from './ecrans/EcranDelai.js';
+export { EcranArgent } from './ecrans/EcranArgent.js';
+export { libelleMouvement, montantArgent } from './argent-vue.js';
 export { useAjoutPhotos } from './hooks/useAjoutPhotos.js';
 export { EcranCategorie } from './ecrans/EcranCategorie.js';
 export { PastilleEtat } from './composants/PastilleEtat.js';

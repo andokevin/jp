@@ -170,6 +170,10 @@ const EN = {
   'notification.dispute_resolved.body': 'The buyer says #{number} is settled.',
   'notification.review_received.title': 'New review',
   'notification.review_received.body': 'Order #{number} rated {note}/5.',
+  'notification.payout_sent.title': 'Payout sent',
+  'notification.payout_sent.body': 'JP sent you {amount} Ar (ref. {reference}).',
+  'notification.refund_sent.title': 'Refund sent',
+  'notification.refund_sent.body': 'JP refunded {amount} Ar (ref. {reference}).',
   'catalogue.provisional_name': 'Item of {date}',
 } as const;
 
@@ -325,6 +329,10 @@ const FR: Messages = {
   'notification.dispute_resolved.body': 'L’acheteuse dit que la #{number} est réglée.',
   'notification.review_received.title': 'Nouvel avis',
   'notification.review_received.body': 'La #{number} a reçu {note}/5.',
+  'notification.payout_sent.title': 'Versement envoyé',
+  'notification.payout_sent.body': 'JP vous a versé {amount} Ar (réf. {reference}).',
+  'notification.refund_sent.title': 'Remboursement envoyé',
+  'notification.refund_sent.body': 'JP vous a remboursé {amount} Ar (réf. {reference}).',
   'catalogue.provisional_name': 'Article du {date}',
 };
 
@@ -484,6 +492,10 @@ const MG: Messages = {
   'notification.dispute_resolved.body': 'Voavaha ny #{number}, hoy ny mpividy.',
   'notification.review_received.title': 'Hevitra vaovao',
   'notification.review_received.body': 'Nahazo {note}/5 ny #{number}.',
+  'notification.payout_sent.title': 'Vola nalefa',
+  'notification.payout_sent.body': 'Nandefa {amount} Ar ho anao i JP (laharana {reference}).',
+  'notification.refund_sent.title': 'Vola naverina',
+  'notification.refund_sent.body': 'Naverin’i JP {amount} Ar (laharana {reference}).',
   'catalogue.provisional_name': 'Entana tamin’ny {date}',
 };
 
