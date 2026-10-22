@@ -320,6 +320,8 @@ export const ArticlePatchSchema = z
     categoryId: z.uuid().nullable(),
     brand: texteCourt.nullable(),
     material: texteCourt.nullable(),
+    /** F1.15 (RA-2, D6) — l'achat depuis la fiche, hors direct. */
+    directPurchase: z.boolean(),
   })
   .partial()
   .strict()
@@ -381,6 +383,8 @@ export const ArticleOwnSchema = z.object({
   soldOut: z.boolean(),
   /** F1.7 (D3) — la première mise en ligne ; `null` tant que brouillon. */
   publishedAt: z.iso.datetime({ offset: true }).nullable(),
+  /** F1.15 (RA-2) — l'achat depuis la fiche. Défaut `true` : un serveur plus ancien ne l'envoie pas. */
+  directPurchase: z.boolean().default(true),
   missingToPublish: z.array(z.enum(MISSING_FIELDS)),
   createdAt: z.iso.datetime({ offset: true }),
 });

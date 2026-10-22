@@ -33,8 +33,15 @@ const cle = () => ({ 'idempotency-key': crypto.randomUUID() });
 
 async function uneVariante(stock: number, statut: 'online' | 'hidden' | 'draft' = 'online') {
   const u = await base.prisma.user.create({ data: { email: unEmailNeuf('vres') } });
+  // F1.15 (RA-3) — une boutique qui peut encaisser : sinon rien ne se réserve.
   const s = await base.prisma.shop.create({
-    data: { userId: u.id, name: 'B', slug: `res-${crypto.randomUUID()}` },
+    data: {
+      userId: u.id,
+      name: 'B',
+      slug: `res-${crypto.randomUUID()}`,
+      verificationStatus: 'verified',
+      mobileMoneyMsisdn: '+261340000001',
+    },
   });
   const a = await base.prisma.article.create({
     data: {

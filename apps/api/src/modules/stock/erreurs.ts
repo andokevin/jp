@@ -43,6 +43,14 @@ export const ERREURS = {
   RESERVATION_IMPOSSIBLE: () =>
     new ErreurMetier('RESERVATION_IMPOSSIBLE', 409, 'error.reservation_unavailable'),
 
+  /**
+   * F1.15 (RA-3) — la boutique ne peut pas encore encaisser (non vérifiée,
+   * ou sans mobile money) : rien n'est réservé, le stock n'est pas bloqué
+   * pour un achat qui ne pourrait pas être payé.
+   */
+  ENCAISSEMENT_INDISPONIBLE: () =>
+    new ErreurMetier('ENCAISSEMENT_INDISPONIBLE', 409, 'error.payment_unavailable'),
+
   /** Annuler une réservation déjà expirée, consommée ou annulée. */
   RESERVATION_TERMINEE: () =>
     new ErreurMetier('RESERVATION_TERMINEE', 409, 'error.reservation_over'),

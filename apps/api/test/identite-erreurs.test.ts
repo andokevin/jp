@@ -59,6 +59,7 @@ const TOUTES: readonly (readonly [string, ErreurMetier])[] = [
   ['RESERVATION_TERMINEE', STOCK.RESERVATION_TERMINEE()],
   ['RESERVATION_EN_PAIEMENT', STOCK.RESERVATION_EN_PAIEMENT()],
   ['SERVICE_OCCUPE', STOCK.SERVICE_OCCUPE()],
+  ['ENCAISSEMENT_INDISPONIBLE', STOCK.ENCAISSEMENT_INDISPONIBLE()],
   ['REQUETE_INVALIDE', erreurs.requeteInvalide()],
   ['NON_AUTHENTIFIE', erreurs.nonAuthentifie()],
   ['NON_AUTORISE', erreurs.nonAutorise()],

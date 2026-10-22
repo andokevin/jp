@@ -210,5 +210,23 @@ export function useFiche(client: ClientVitrine, id: string) {
     );
   }, [client, id]);
   useEffect(recharger, [recharger]);
-  return { lecture, recharger };
+
+  /**
+   * Revue F1.15 — relire SANS repasser par « chargement » : après une
+   * rupture, la feuille d'achat reste montée au-dessus de la fiche (elle en
+   * dépend) ; un écran de chargement la démonterait et effacerait son étape.
+   * Un échec garde l'ancienne fiche.
+   */
+  const rafraichir = useCallback(() => {
+    const moi = (tour.current += 1);
+    client.fiche(id).then(
+      (f) => {
+        if (moi !== tour.current) return;
+        MEMOIRE_FICHES.garder(f);
+        setLecture({ etat: 'pret', donnee: f, perimee: false });
+      },
+      () => undefined,
+    );
+  }, [client, id]);
+  return { lecture, recharger, rafraichir };
 }

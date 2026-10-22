@@ -28,6 +28,7 @@ const fiche = (extra: Partial<article.ArticleOwn> = {}): article.ArticleOwn => (
   variants: [],
   soldOut: false,
   publishedAt: null,
+  directPurchase: true,
   missingToPublish: [],
   createdAt: '2026-10-07T08:00:00Z',
   ...extra,

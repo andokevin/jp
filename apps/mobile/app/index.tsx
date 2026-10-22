@@ -22,7 +22,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
   ACCOUNT_LABELS,
   BLOCK_LABELS,
@@ -238,6 +238,22 @@ export default function Accueil() {
     });
     setVue({ quoi: 'connexion-invite' });
   }, []);
+
+  /*
+   * F1.15 (D5) — `/?connexion=1` : une invitée qui vient de réserver depuis
+   * une fiche (« Créer mon compte pour payer ») arrive directement sur
+   * l'écran de connexion, pas sur l'accueil invité. Lu aussi quand l'écran
+   * était déjà monté sous la fiche : la navigation ne le remonte pas, elle
+   * change ses paramètres.
+   */
+  const { connexion } = useLocalSearchParams<{ connexion?: string }>();
+  useEffect(() => {
+    if (connexion !== '1' || vue.quoi !== 'invite') return;
+    // Revue — consommé une fois : « Retour » depuis la connexion revient à
+    // l'accueil invité ; sans ceci, le paramètre resté la rouvrirait aussitôt.
+    router.setParams({ connexion: undefined });
+    ouvrirConnexionDepuisInvite();
+  }, [connexion, vue.quoi, ouvrirConnexionDepuisInvite]);
 
   /**
    * La session est morte pendant l'usage — rotation refusée.

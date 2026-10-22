@@ -17,7 +17,7 @@
  *   le badge arrive avec la boutique, dans la même requête.
  */
 import { shop as contrat } from '@jp/contracts';
-import type { Prisma } from '../../genere/prisma/client.js';
+import { Prisma } from '../../genere/prisma/client.js';
 
 /** Les colonnes nécessaires — et rien de plus. */
 export const SELECT_RESUME_BOUTIQUE = {
@@ -37,4 +37,26 @@ export type LigneResumeBoutique = Prisma.ShopGetPayload<{ select: typeof SELECT_
  */
 export function resumeBoutique(ligne: LigneResumeBoutique): contrat.ShopSummary {
   return contrat.toShopSummary(ligne);
+}
+
+/**
+ * F1.15 (RA-3) — la boutique peut-elle encaisser ? Vérifiée ET un numéro
+ * Mobile Money posé. La règle lit le statut brut : elle vit donc ici, et
+ * les autres modules n'en reçoivent que le booléen.
+ */
+export function encaissementOuvert(ligne: {
+  readonly verificationStatus: LigneResumeBoutique['verificationStatus'];
+  readonly mobileMoneyMsisdn: string | null;
+}): boolean {
+  return ligne.verificationStatus === 'verified' && ligne.mobileMoneyMsisdn !== null;
+}
+
+/**
+ * La même règle en SQL, pour une requête qui joint `shop` sous l'alias
+ * `alias` (le moteur de réservation la lit sous le verrou de la variante).
+ */
+export function encaissementOuvertSql(alias: string): Prisma.Sql {
+  if (!/^[a-z_]+$/.test(alias)) throw new Error(`alias SQL invalide : ${alias}`);
+  const a = Prisma.raw(alias);
+  return Prisma.sql`(${a}.verification_status = 'verified' AND ${a}.mobile_money_msisdn IS NOT NULL)`;
 }

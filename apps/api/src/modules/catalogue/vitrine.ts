@@ -10,7 +10,7 @@ import { Prisma, type PrismaClient } from '../../genere/prisma/client.js';
 import { erreurs } from '../../plateforme/erreurs.js';
 import { depuisCurseur, enPage } from '../../plateforme/pagination.js';
 import type { Stockage } from '../../plateforme/stockage.js';
-import { resumeBoutique, SELECT_RESUME_BOUTIQUE } from '../identite/index.js';
+import { encaissementOuvert, resumeBoutique, SELECT_RESUME_BOUTIQUE } from '../identite/index.js';
 import { ERREURS } from './erreurs.js';
 import { urlsPhoto } from './photos.js';
 import { estUuid } from './uuid.js';
@@ -354,7 +354,16 @@ export async function fiche(
       brand: true,
       material: true,
       status: true,
-      shop: { select: { ...SELECT_RESUME_BOUTIQUE, salesFrozen: true } },
+      directPurchaseEnabled: true,
+      shop: {
+        select: {
+          ...SELECT_RESUME_BOUTIQUE,
+          salesFrozen: true,
+          averageShippingDelay: true,
+          // F1.15 (RA-3) — lu pour un booléen, jamais renvoyé.
+          mobileMoneyMsisdn: true,
+        },
+      },
       photos: { select: { id: true, storageKey: true }, orderBy: { position: 'asc' } },
       variantes: {
         where: { archivedAt: null },
@@ -381,6 +390,9 @@ export async function fiche(
     });
   const soldOut = variants.every((v) => v.soldOut);
   const listed = l.status === 'online';
+  // F1.15 (RA-3) — la même règle que le moteur de réservation (`verrouiller`) ;
+  // `achat.test.ts` éprouve les deux ensemble, cas par cas (revue).
+  const paymentOpen = encaissementOuvert(l.shop);
   return {
     id: l.id,
     boutique: resumeBoutique(l.shop),
@@ -394,7 +406,11 @@ export async function fiche(
     photos: l.photos.map((p) => ({ id: p.id, urls: urlsPhoto(stockage, p.storageKey) })),
     variants,
     soldOut,
-    buyable: listed && !soldOut && !l.shop.salesFrozen,
+    buyable: listed && !soldOut && !l.shop.salesFrozen && l.directPurchaseEnabled,
+    salesOpen: !l.shop.salesFrozen,
+    directPurchase: l.directPurchaseEnabled,
+    paymentOpen,
+    averageShippingDelayH: l.shop.averageShippingDelay,
     listed,
   };
 }
