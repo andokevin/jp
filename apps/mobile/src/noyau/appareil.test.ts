@@ -80,4 +80,17 @@ describe('S8 — l’URL de l’API, gravée à la construction', () => {
     expect(baseApi({ [CLE_BASE_API]: 'https://api.jp.mg///' })).toBe('https://api.jp.mg');
     expect(baseApi({ [CLE_BASE_API]: 'https://api.jp.mg' })).toBe('https://api.jp.mg');
   });
+
+  it('lue par clé introuvable : repli sur la variable écrite en toutes lettres (ce qu’Expo remplace)', () => {
+    const avant = process.env.EXPO_PUBLIC_API_BASE;
+    process.env.EXPO_PUBLIC_API_BASE = 'https://tunnel.exemple.dev/';
+    try {
+      expect(baseApi({})).toBe('https://tunnel.exemple.dev');
+      // La valeur passée garde la priorité.
+      expect(baseApi({ [CLE_BASE_API]: 'https://api.jp.mg' })).toBe('https://api.jp.mg');
+    } finally {
+      if (avant === undefined) delete process.env.EXPO_PUBLIC_API_BASE;
+      else process.env.EXPO_PUBLIC_API_BASE = avant;
+    }
+  });
 });
