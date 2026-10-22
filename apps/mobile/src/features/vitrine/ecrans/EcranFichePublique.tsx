@@ -1,0 +1,209 @@
+/**
+ * F1.11 — la fiche publique d'un article (design §3) : photos `detail`,
+ * nom, boutique (badge, appui → sa vitrine), prix, variantes — une épuisée
+ * est BARRÉE, jamais retirée (R-A3). Masqué : « n'est plus proposé ».
+ * « Je prends » arrive avec F1.15.
+ */
+import { useState } from 'react';
+import { FlatList, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { article, type storefront } from '@jp/contracts';
+import type { ScreenLanguage } from '@jp/identite';
+
+import { BadgeVerifie } from '../../../design/BadgeVerifie.js';
+import { PALETTE, RAYONS } from '../../../composants/theme.js';
+import type { Lecture } from '../hooks/useVitrine.js';
+import type { LibellesVitrine } from '../libelles.js';
+import { nombre } from '../vue.js';
+
+export function EcranFichePublique(props: {
+  readonly l: LibellesVitrine;
+  readonly langue: ScreenLanguage;
+  readonly lecture: Lecture<storefront.ArticlePublic>;
+  readonly largeur: number;
+  /** Revue (C1) — en économie de données, la taille `list` suffit. */
+  readonly economie: boolean;
+  readonly surReessayer: () => void;
+  readonly surBoutique: (ref: string) => void;
+  readonly surRetour: () => void;
+}) {
+  const { l, lecture } = props;
+  return (
+    <SafeAreaView style={styles.page} edges={['top', 'bottom']}>
+      <Pressable
+        onPress={props.surRetour}
+        accessibilityRole="button"
+        accessibilityLabel={l.retour}
+        style={styles.retour}
+      >
+        <Text style={styles.retourTexte}>‹</Text>
+      </Pressable>
+      {lecture.etat === 'chargement' ? (
+        <View style={styles.contenu}>
+          <View style={[styles.squelette, { width: props.largeur - 32, aspectRatio: 1 }]} />
+          <View style={[styles.squelette, { height: 20, width: '60%' }]} />
+          <View style={[styles.squelette, { height: 20, width: '30%' }]} />
+        </View>
+      ) : lecture.etat !== 'pret' ? (
+        <View style={styles.centre}>
+          <Text style={styles.titre}>
+            {lecture.etat === 'introuvable'
+              ? l.introuvableArticle
+              : lecture.etat === 'horsLigne'
+                ? l.pasDeConnexion
+                : l.erreur}
+          </Text>
+          {lecture.etat === 'introuvable' ? null : (
+            <Pressable onPress={props.surReessayer} accessibilityRole="button" style={styles.lien}>
+              <Text style={styles.lienTexte}>{l.reessayer}</Text>
+            </Pressable>
+          )}
+        </View>
+      ) : (
+        <Fiche {...props} f={lecture.donnee} perimee={lecture.perimee} />
+      )}
+    </SafeAreaView>
+  );
+}
+
+function Fiche(props: {
+  readonly l: LibellesVitrine;
+  readonly langue: ScreenLanguage;
+  readonly f: storefront.ArticlePublic;
+  readonly perimee: boolean;
+  readonly largeur: number;
+  readonly economie: boolean;
+  readonly surBoutique: (ref: string) => void;
+}) {
+  const { l, f } = props;
+  const [photo, setPhoto] = useState(0);
+  // Une seule variante sans taille ni couleur : rien à choisir, rien à montrer.
+  const uniques =
+    f.variants.length === 1 &&
+    article.libelleVariante(f.variants[0]!.size, f.variants[0]!.color) === '—';
+  return (
+    <ScrollView contentContainerStyle={styles.contenu}>
+      {props.perimee ? (
+        <View style={styles.bandeau} accessibilityRole="alert">
+          <Text style={styles.texte}>{l.horsLigne}</Text>
+        </View>
+      ) : null}
+      <View>
+        <FlatList
+          horizontal
+          pagingEnabled
+          data={f.photos}
+          keyExtractor={(p) => p.id}
+          renderItem={({ item, index }) => (
+            <Image
+              source={{ uri: props.economie ? item.urls.list : item.urls.detail }}
+              style={{ width: props.largeur, aspectRatio: 1 }}
+              accessibilityLabel={l.photo
+                .replace('{i}', String(index + 1))
+                .replace('{n}', String(f.photos.length))}
+              accessibilityIgnoresInvertColors
+            />
+          )}
+          onMomentumScrollEnd={(e) =>
+            setPhoto(Math.round(e.nativeEvent.contentOffset.x / Math.max(1, props.largeur)))
+          }
+          showsHorizontalScrollIndicator={false}
+          style={styles.photos}
+        />
+        {f.photos.length > 1 ? (
+          <View style={styles.compteur} importantForAccessibility="no-hide-descendants">
+            <Text style={styles.compteurTexte}>
+              {photo + 1}/{f.photos.length}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+      {f.listed ? null : (
+        <View style={styles.bandeau} accessibilityRole="alert">
+          <Text style={styles.texte}>{l.plusPropose}</Text>
+        </View>
+      )}
+      <Text style={styles.titre} accessibilityRole="header">
+        {f.name}
+      </Text>
+      <Pressable
+        onPress={() => props.surBoutique(f.boutique.slug)}
+        accessibilityRole="link"
+        accessibilityLabel={l.voirBoutique.replace('{boutique}', f.boutique.nom)}
+        style={styles.boutique}
+      >
+        <Text style={styles.boutiqueNom}>{f.boutique.nom} ›</Text>
+        {f.boutique.verifiee ? <BadgeVerifie taille="small" langue={props.langue} /> : null}
+      </Pressable>
+      <Text style={styles.prix}>{nombre(f.priceAriary)} Ar</Text>
+      {f.listed && !uniques ? (
+        <View style={styles.section}>
+          <Text style={styles.sectionTitre}>{l.variantes}</Text>
+          <View style={styles.variantes}>
+            {f.variants.map((v) => {
+              const libelle = article.libelleVariante(v.size, v.color);
+              return (
+                <View
+                  key={v.id}
+                  style={[styles.variante, v.soldOut && styles.varianteEpuisee]}
+                  accessible
+                  accessibilityLabel={
+                    v.soldOut ? l.varianteEpuisee.replace('{variante}', libelle) : libelle
+                  }
+                >
+                  <Text style={[styles.texte, v.soldOut && styles.barre]}>{libelle}</Text>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      ) : null}
+      {[f.brand, f.material].some(Boolean) ? (
+        <Text style={styles.gris}>{[f.brand, f.material].filter(Boolean).join(' · ')}</Text>
+      ) : null}
+      {f.description ? <Text style={styles.texte}>{f.description}</Text> : null}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  page: { flex: 1, backgroundColor: PALETTE.fond },
+  retour: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  retourTexte: { fontSize: 28, color: PALETTE.texte },
+  contenu: { gap: 12, paddingHorizontal: 16, paddingBottom: 32 },
+  photos: { marginHorizontal: -16 },
+  compteur: {
+    position: 'absolute',
+    right: 0,
+    bottom: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: RAYONS.pilule,
+    backgroundColor: PALETTE.fond,
+  },
+  compteurTexte: { fontSize: 13, fontWeight: '600', color: PALETTE.texte },
+  bandeau: { padding: 12, borderRadius: RAYONS.carte, backgroundColor: PALETTE.fondBandeau },
+  titre: { fontSize: 20, fontWeight: '700', color: PALETTE.texte },
+  boutique: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48 },
+  boutiqueNom: { fontSize: 15, color: PALETTE.texte, textDecorationLine: 'underline' },
+  prix: { fontSize: 20, fontWeight: '700', color: PALETTE.texte },
+  section: { gap: 8 },
+  sectionTitre: { fontSize: 13, fontWeight: '700', color: PALETTE.texteSecondaire },
+  variantes: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  variante: {
+    minHeight: 48,
+    paddingHorizontal: 14,
+    justifyContent: 'center',
+    borderRadius: RAYONS.case,
+    borderWidth: 1,
+    borderColor: PALETTE.bordure,
+  },
+  varianteEpuisee: { backgroundColor: PALETTE.fondBandeau },
+  barre: { textDecorationLine: 'line-through', color: PALETTE.texteSecondaire },
+  texte: { fontSize: 15, lineHeight: 21, color: PALETTE.texte },
+  gris: { fontSize: 14, color: PALETTE.texteSecondaire },
+  centre: { alignItems: 'center', gap: 8, padding: 32 },
+  lien: { minHeight: 48, justifyContent: 'center' },
+  lienTexte: { fontSize: 15, color: PALETTE.texte, textDecorationLine: 'underline' },
+  squelette: { borderRadius: RAYONS.carte, backgroundColor: PALETTE.fondBandeau },
+});

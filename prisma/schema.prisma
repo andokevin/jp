@@ -811,8 +811,13 @@ model Shop {
   userId String @unique @map("user_id") @db.Uuid
 
   name String
-  /// Dans les URL publiques. Ne change pas sans redirection.
+  /// Dans les URL publiques. Ne change pas sans redirection. Jamais la forme
+  /// d'un uuid (`CHECK shop_slug_pas_uuid`, F1.11 RV-3) : `/boutiques/:ref`
+  /// prend l'un ou l'autre.
   slug String @unique
+
+  /// F1.11 (D3) — « À propos », 500 caractères au plus (`CHECK`).
+  description String?
 
   /// **Le logo.** Facultatif : une boutique ouvre avant d'avoir une image, et
   /// bloquer l'ouverture sur un fichier manquant coûterait des vendeuses.
@@ -842,7 +847,8 @@ model Shop {
   /// l'acheteuse** (`DP-07`) — il n'y a plus ni séquestre ni arbitre.
   trustScore           Decimal @default(0) @map("trust_score") @db.Decimal(4, 2)
   reportRate           Decimal @default(0) @map("report_rate") @db.Decimal(5, 4)
-  /// **Dénormalisé**, tâche quotidienne — affiché AVANT achat (F5.9).
+  /// **Dénormalisé**, tâche quotidienne — affiché AVANT achat (F5.9). En
+  /// **heures** (F1.11 D6) ; l'écran l'arrondit en jours.
   averageShippingDelay Int?    @map("average_shipping_delay")
   /// **Dénormalisé** — abonnés au sens social, pas l'abonnement payant.
   followersCount       Int     @default(0) @map("followers_count")
@@ -2200,7 +2206,9 @@ model Reservation {
   /// le suivant qui est prévenu — pas tout le monde en même temps.
   rank Int @default(0)
 
-  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(6)
+  /// F1.10 (RR-5) — `NULL` en file : le temps ne court qu'une fois servie.
+  /// `CHECK` : active ⇒ datée.
+  expiresAt      DateTime? @map("expires_at") @db.Timestamptz(6)
   /// Suspension pendant un incident réseau (R-S5) : le temps ne court plus.
   suspendedSince DateTime? @map("suspended_since") @db.Timestamptz(6)
 

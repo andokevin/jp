@@ -30,6 +30,36 @@ export const ERREURS = {
     new ErreurMetier('STOCK_MODIFIE', 409, 'error.stock_changed', {
       variables: { current: actuel },
     }),
+
+  // ── Réservation (F1.10) ──────────────────────────────────────────────────
+
+  /** RR-5 — le stock physique ne suffit pas : il n'y a rien à attendre. */
+  STOCK_INSUFFISANT: (disponible: number) =>
+    new ErreurMetier('STOCK_INSUFFISANT', 409, 'error.stock_insufficient', {
+      variables: { available: disponible },
+    }),
+
+  /** RR-11 — article hors ligne, boutique gelée, variante retirée. */
+  RESERVATION_IMPOSSIBLE: () =>
+    new ErreurMetier('RESERVATION_IMPOSSIBLE', 409, 'error.reservation_unavailable'),
+
+  /** Annuler une réservation déjà expirée, consommée ou annulée. */
+  RESERVATION_TERMINEE: () =>
+    new ErreurMetier('RESERVATION_TERMINEE', 409, 'error.reservation_over'),
+
+  /**
+   * Revue F1.10 — annuler une réservation suspendue : un paiement est en
+   * cours chez l'opérateur ; rendre la pièce maintenant la revendrait
+   * pendant que l'argent part.
+   */
+  RESERVATION_EN_PAIEMENT: () =>
+    new ErreurMetier('RESERVATION_EN_PAIEMENT', 409, 'error.reservation_paying'),
+
+  /**
+   * Revue F1.10 — la variante est trop disputée : le verrou n'a pas été
+   * obtenu dans le délai (Prisma P2028). 503, on peut réessayer.
+   */
+  SERVICE_OCCUPE: () => new ErreurMetier('SERVICE_OCCUPE', 503, 'error.unavailable'),
 } as const;
 
 export type CodeErreur = keyof typeof ERREURS;

@@ -100,6 +100,15 @@ const EN = {
   'stock.alert_body': 'Restock it or update the quantity in Stock.',
   'error.article_incomplete': 'Complete the item before publishing it.',
   'error.transition_forbidden': 'This item cannot take this state.',
+  // F1.10 — réservation.
+  'error.stock_insufficient': 'Sorry, only {available} left.',
+  'error.reservation_unavailable': 'This item cannot be reserved right now.',
+  'error.reservation_over': 'This reservation is already over.',
+  'error.reservation_paying': 'A payment is under way: cannot cancel.',
+  'notification.reservation_expired.title': 'Your reservation has expired',
+  'notification.reservation_expired.body': '{article} may still be available.',
+  'notification.reservation_yours.title': 'It is yours',
+  'notification.reservation_yours.body': '{article} is reserved for you. Pay before it expires.',
   'catalogue.provisional_name': 'Item of {date}',
 } as const;
 
@@ -186,6 +195,14 @@ const FR: Messages = {
   'stock.alert_body': 'Réassortez ou corrigez la quantité dans Stock.',
   'error.article_incomplete': 'Complétez la fiche avant de la mettre en ligne.',
   'error.transition_forbidden': 'Cet état n’est pas possible ici.',
+  'error.stock_insufficient': 'Désolé, plus que {available}.',
+  'error.reservation_unavailable': 'Impossible de réserver cet article.',
+  'error.reservation_over': 'Cette réservation est terminée.',
+  'error.reservation_paying': 'Paiement en cours : pas d’annulation.',
+  'notification.reservation_expired.title': 'Réservation expirée',
+  'notification.reservation_expired.body': '{article} est peut-être encore là.',
+  'notification.reservation_yours.title': 'C’est pour vous',
+  'notification.reservation_yours.body': '{article} vous est réservé. Payez vite.',
   'catalogue.provisional_name': 'Article du {date}',
 };
 
@@ -275,6 +292,14 @@ const MG: Messages = {
   'stock.alert_body': 'Ampio na ahitsio ny isa ao amin’ny Tahiry.',
   'error.article_incomplete': 'Fenoy aloha ny antsipiriany vao asehoy.',
   'error.transition_forbidden': 'Tsy azo atao eto io toe-javatra io.',
+  'error.stock_insufficient': 'Miala tsiny, {available} sisa.',
+  'error.reservation_unavailable': 'Tsy azo tehirizina izao.',
+  'error.reservation_over': 'Tapitra ity fitehirizana ity.',
+  'error.reservation_paying': 'Eo am-pandoavana : tsy foanana.',
+  'notification.reservation_expired.title': 'Lany fotoana',
+  'notification.reservation_expired.body': 'Mety mbola misy {article}.',
+  'notification.reservation_yours.title': 'Anao io',
+  'notification.reservation_yours.body': 'Voatokana ho anao {article}. Aloavy.',
   'catalogue.provisional_name': 'Entana tamin’ny {date}',
 };
 

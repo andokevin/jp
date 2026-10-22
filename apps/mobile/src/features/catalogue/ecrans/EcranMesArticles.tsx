@@ -30,6 +30,12 @@ export function EcranMesArticles(props: {
   readonly surStock: () => void;
   readonly surOuvrir: (id: string) => void;
   readonly surRetour: () => void;
+  /** F1.11 (RV-9) — « Voir ma vitrine », « Partager le lien », « Présentation ». */
+  readonly vitrine?: {
+    readonly surVoir: () => void;
+    readonly surPartager: () => void;
+    readonly surPresentation: () => void;
+  };
 }) {
   const { l, liste } = props;
   const horsLigne = useHorsLigne();
@@ -40,6 +46,26 @@ export function EcranMesArticles(props: {
       texteHorsLigne={l.horsLigne}
       surRetour={props.surRetour}
     >
+      {props.vitrine ? (
+        <View style={styles.vitrine}>
+          {[
+            { libelle: l.voirVitrine, surAppui: props.vitrine.surVoir },
+            { libelle: l.partagerLien, surAppui: props.vitrine.surPartager },
+            { libelle: l.presentation, surAppui: props.vitrine.surPresentation },
+          ].map((b) => (
+            <Pressable
+              key={b.libelle}
+              onPress={b.surAppui}
+              accessibilityRole="button"
+              style={styles.vitrineBouton}
+            >
+              <Text style={styles.vitrineTexte} numberOfLines={2}>
+                {b.libelle}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
       <BoutonPrincipal
         libelle={l.nouvel}
         libelleAttente={l.nouvel}
@@ -113,6 +139,17 @@ function Ligne({
 }
 
 const styles = StyleSheet.create({
+  vitrine: { flexDirection: 'row', gap: ESPACE.s, marginBottom: ESPACE.s },
+  vitrineBouton: {
+    flex: 1,
+    minHeight: 48,
+    paddingHorizontal: ESPACE.s,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: RAYONS.carte,
+    backgroundColor: PALETTE.fondBandeau,
+  },
+  vitrineTexte: { fontSize: 14, fontWeight: '600', color: PALETTE.texte, textAlign: 'center' },
   secondaire: { minHeight: 48, justifyContent: 'center', alignItems: 'center' },
   secondaireTexte: { fontSize: 16, fontWeight: '600', color: PALETTE.texte },
   gris: { fontSize: 14, lineHeight: 20, color: PALETTE.texteSecondaire },

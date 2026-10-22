@@ -13,6 +13,8 @@
  */
 
 export { service } from './service.js';
+/** F1.11 — la vitrine publique (lecture seule, sans compte). */
+export * as vitrine from './vitrine.js';
 export { routes } from './routes.js';
 export { ERREURS } from './erreurs.js';
 export type { CodeErreur } from './erreurs.js';
