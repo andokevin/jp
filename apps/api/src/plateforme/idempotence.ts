@@ -57,7 +57,9 @@ export async function executerUneSeuleFois(
   },
   action: () => Promise<ResultatIdempotent>,
 ): Promise<ResultatIdempotent> {
-  const trace = empreinte(params.corps);
+  // F1.2 (D7) — la méthode et le chemin font partie de la requête : la même
+  // clé sur une autre route, même avec le même corps, est une autre requête.
+  const trace = empreinte({ methode: params.methode, chemin: params.chemin, corps: params.corps });
 
   // On tente d'abord de POSER la clé. `create` échoue en 23505 si elle existe
   // déjà — c'est la BASE qui arbitre la course, pas nous. Un `findUnique`

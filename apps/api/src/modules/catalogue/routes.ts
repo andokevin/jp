@@ -37,6 +37,11 @@ export const routes = [
   },
   { methode: 'GET', chemin: contrat.PATHS.article, quoi: 'Un de mes articles (F1.1)' },
   { methode: 'PATCH', chemin: contrat.PATHS.article, quoi: 'Modifier un de mes articles (F1.1)' },
+  {
+    methode: 'PUT',
+    chemin: contrat.PATHS.grille,
+    quoi: 'Remplacer la grille de variantes d’un article (F1.2)',
+  },
 ] as const;
 
 /** RB10 — la clé d'idempotence, lue avant le corps : son absence est un défaut du client. */
@@ -217,6 +222,22 @@ export function enregistrerRoutesCatalogue(
     return reply
       .code(200)
       .send(await articles.modifier(db, stockage, shopId, idDe(req), parse.data));
+  });
+
+  // ── La grille de variantes (F1.2) ───────────────────────────────────────
+  // D5 — sans clé d'idempotence : des quantités CIBLES, rejouer ne change rien.
+
+  app.put(contrat.PATHS.grille, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    await exigerDebit(limiteur, `articles:${identite.userId}`);
+    const parse = contrat.VariantGridSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return reply
+      .code(200)
+      .send(
+        await articles.fixerGrille(db, stockage, shopId, identite.userId, idDe(req), parse.data),
+      );
   });
 }
 

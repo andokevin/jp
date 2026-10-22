@@ -1,5 +1,5 @@
 /**
- * Le client du catalogue côté boutique — F1.1
+ * Le client du catalogue côté boutique — F1.1, F1.2
  *
  * Même forme que les clients de `@jp/identite` (langue, jeton lu à chaque
  * appel, `Offline` distingué d'un refus), avec deux différences :
@@ -123,6 +123,13 @@ export class ClientCatalogue {
   ): Promise<article.ArticleOwn> {
     return article.ArticleOwnSchema.parse(
       await this.appeler('PATCH', article.articlePath(id), { json: patch }, cle),
+    );
+  }
+
+  /** F1.2 (D1) — remplace la grille de l'article ; rend la fiche à jour. */
+  async fixerGrille(id: string, grille: article.VariantGrid): Promise<article.ArticleOwn> {
+    return article.ArticleOwnSchema.parse(
+      await this.appeler('PUT', article.grillePath(id), { json: grille }),
     );
   }
 }

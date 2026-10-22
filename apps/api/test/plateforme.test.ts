@@ -91,6 +91,23 @@ describe('idempotence — RB10', () => {
     ).rejects.toMatchObject({ code: 'CLE_IDEMPOTENCE_REUTILISEE' });
   });
 
+  it('F1.2 (D7) — refuse la même clé et le même corps sur une AUTRE route', async () => {
+    // Avant : l'empreinte ne portait que le corps, et `{ quantity: 1 }` envoyé
+    // à deux routes sous la même clé rendait la réponse de la première.
+    const cle = crypto.randomUUID();
+    await executerUneSeuleFois(base.prisma, requete(cle, { quantity: 1 }), async () => ({
+      status: 201,
+      corps: { id: 1 },
+    }));
+    await expect(
+      executerUneSeuleFois(
+        base.prisma,
+        { ...requete(cle, { quantity: 1 }), chemin: '/boutique/articles/express' },
+        async () => ({ status: 201, corps: { id: 2 } }),
+      ),
+    ).rejects.toMatchObject({ code: 'CLE_IDEMPOTENCE_REUTILISEE' });
+  });
+
   it('refuse une seconde requête pendant que la première tourne', async () => {
     const cle = crypto.randomUUID();
     let libere: () => void = () => {};

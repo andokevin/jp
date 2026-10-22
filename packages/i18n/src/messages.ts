@@ -92,6 +92,8 @@ const EN = {
   'error.universe_closed': 'This universe is not open yet.',
   'error.photo_invalid': 'This photo cannot be read. Choose another one.',
   'error.photo_unavailable': 'A photo is missing. Send it again.',
+  'error.variant_reserved':
+    '{variant}: {reserved} reserved by buyers, the quantity cannot go lower.',
   'catalogue.provisional_name': 'Item of {date}',
 } as const;
 
@@ -170,6 +172,7 @@ const FR: Messages = {
   'error.universe_closed': 'Cet univers n’est pas encore ouvert.',
   'error.photo_invalid': 'Photo illisible. Choisissez-en une autre.',
   'error.photo_unavailable': 'Une photo manque. Renvoyez-la.',
+  'error.variant_reserved': '{variant} : {reserved} réservée(s) par des clientes, pas moins.',
   'catalogue.provisional_name': 'Article du {date}',
 };
 
@@ -250,6 +253,8 @@ const MG: Messages = {
   'error.universe_closed': 'Mbola tsy misokatra ity sehatra ity.',
   'error.photo_invalid': 'Tsy voavaky ny sary. Misafidiana hafa.',
   'error.photo_unavailable': 'Misy sary tsy tonga. Alefaso indray.',
+  'error.variant_reserved':
+    '{variant} : {reserved} voatokan’ny mpividy, tsy azo ahena intsony ny isa.',
   'catalogue.provisional_name': 'Entana tamin’ny {date}',
 };
 

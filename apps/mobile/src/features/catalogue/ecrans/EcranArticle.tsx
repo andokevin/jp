@@ -4,9 +4,13 @@
  * Un seul écran défilant. Les photos partent dès qu'elles sont choisies (D2) ;
  * « Enregistrer » envoie la fiche sous une clé gardée tant que son contenu ne
  * change pas (D5) : un appui rejoué après une coupure rend le même article.
+ *
+ * F1.2 — « Tailles et quantités » ouvre la grille à la place de la fiche.
+ * Nouvel article : la grille revient à la fiche et part avec elle (`variants`
+ * au lieu de `quantity`). Article existant : elle part seule (`PUT`).
  */
 import { useEffect, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { article as contrat } from '@jp/contracts';
 
 import { PageVerification } from '../../verification/composants/cadre.js';
@@ -22,11 +26,21 @@ import {
 import { SelecteurPhotos } from '../composants/SelecteurPhotos.js';
 import { messageErreur } from '../erreur.js';
 import { facultatif, lirePrix, lireQuantite, peutEnregistrer, saisiePrix } from '../formulaire.js';
+import {
+  casesDe,
+  depuisVariantes,
+  estSimple,
+  grilleSimple,
+  phraseGrille,
+  saisieDe,
+  type EtatGrille,
+} from '../grille.js';
 import { useAjoutPhotos } from '../hooks/useAjoutPhotos.js';
 import { useEnvoiUnique } from '../hooks/useEnvoiUnique.js';
 import { useFilePhotos } from '../hooks/useFilePhotos.js';
 import { useHorsLigne } from '../hooks/useHorsLigne.js';
 import { phrasePourPublier, type LibellesArticle } from '../libelles.js';
+import { EcranGrille } from './EcranGrille.js';
 
 export function EcranArticle(props: {
   readonly l: LibellesArticle;
@@ -48,6 +62,12 @@ export function EcranArticle(props: {
   const [matiere, setMatiere] = useState(existant?.material ?? '');
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
+  // F1.2 — la dernière fiche lue (la grille d'un article existant la renvoie),
+  // la grille d'un nouvel article (`null` : le champ « Quantité » suffit), et
+  // la grille ouverte à la place de la fiche.
+  const [courant, setCourant] = useState(existant);
+  const [grille, setGrille] = useState<EtatGrille | null>(null);
+  const [grilleOuverte, setGrilleOuverte] = useState(false);
   const horsLigne = useHorsLigne();
   const unique = useEnvoiUnique();
   const photos = useFilePhotos(props.client);
@@ -65,14 +85,17 @@ export function EcranArticle(props: {
       photosPretes: photos.ids.length,
       photosEnCours: photos.enCours,
     }) &&
-    (existant !== undefined || lireQuantite(quantite) !== null);
+    (existant !== undefined || grille !== null || lireQuantite(quantite) !== null);
   // RA-2 — recalculé à la frappe, avec la même fonction que le serveur.
   const manque = contrat.missingToPublish({
     photoCount: photos.ids.length,
     name: nom,
     priceAriary: lirePrix(prix),
-    categoryId: existant?.categoryId ?? null,
+    categoryId: courant?.categoryId ?? null,
   });
+  const etatGrille: EtatGrille = courant
+    ? depuisVariantes(courant.variants)
+    : (grille ?? grilleSimple(lireQuantite(quantite) ?? 0));
 
   const enregistrer = async () => {
     const prixLu = lirePrix(prix);
@@ -98,7 +121,9 @@ export function EcranArticle(props: {
               name: nom.trim(),
               priceAriary: prixLu,
               photoIds: photos.ids,
-              quantity: lireQuantite(quantite) ?? 0,
+              ...(grille
+                ? { variants: casesDe(grille) ?? [] }
+                : { quantity: lireQuantite(quantite) ?? 0 }),
               ...(facultatif(description) ? { description: facultatif(description)! } : {}),
               ...(facultatif(marque) ? { brand: facultatif(marque)! } : {}),
               ...(facultatif(matiere) ? { material: facultatif(matiere)! } : {}),
@@ -133,6 +158,32 @@ export function EcranArticle(props: {
       />
     </View>
   );
+
+  if (grilleOuverte) {
+    return (
+      <EcranGrille
+        l={l}
+        initial={etatGrille}
+        variantes={courant?.variants ?? []}
+        libelleBouton={courant ? l.enregistrer : l.valider}
+        messageErreur={(e) => messageErreur(l, e)}
+        surRetour={() => setGrilleOuverte(false)}
+        surValider={async (etat, cases) => {
+          if (courant) {
+            // D5 — sans clé : des quantités cibles, rejouer ne change rien.
+            setCourant(await props.client.fixerGrille(courant.id, { variants: cases }));
+          } else if (estSimple(etat)) {
+            // Revenue au cas simple : le champ « Quantité » reprend la main.
+            setGrille(null);
+            setQuantite(saisieDe(etat, contrat.SIZE_ONE, ''));
+          } else {
+            setGrille(etat);
+          }
+          setGrilleOuverte(false);
+        }}
+      />
+    );
+  }
 
   return (
     <PageVerification
@@ -184,7 +235,7 @@ export function EcranArticle(props: {
         unite="Ar"
         returnKeyType="next"
       />
-      {existant ? null : (
+      {existant || grille ? null : (
         <ChampTexte
           label={l.quantite}
           valeur={quantite}
@@ -194,6 +245,16 @@ export function EcranArticle(props: {
           keyboardType="number-pad"
         />
       )}
+      <Pressable
+        onPress={() => setGrilleOuverte(true)}
+        disabled={envoi}
+        accessibilityRole="button"
+        accessibilityHint={phraseGrille(l, etatGrille)}
+        style={styles.lienGrille}
+      >
+        <Text style={styles.lienGrilleTexte}>{l.definirGrille} ›</Text>
+        <Text style={styles.gris}>{phraseGrille(l, etatGrille)}</Text>
+      </Pressable>
       {existant ? null : (
         <ChoixUnivers
           titre={l.univers}
@@ -224,4 +285,6 @@ const styles = StyleSheet.create({
     color: PALETTE.texte,
   },
   saisieLongue: { minHeight: 112, paddingTop: ESPACE.s, textAlignVertical: 'top' },
+  lienGrille: { marginTop: ESPACE.m, minHeight: 56, justifyContent: 'center', gap: 2 },
+  lienGrilleTexte: { fontSize: 16, color: PALETTE.texte, fontWeight: '600' },
 });

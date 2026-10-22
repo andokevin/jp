@@ -1,12 +1,14 @@
 /**
- * Les libellés du catalogue côté boutique — F1.1, design §6
+ * Les libellés du catalogue côté boutique — F1.1, design §6 ; F1.2, design §5
  *
  * MG et FR seulement : ce sont les mots d'un écran, pas des messages du
  * serveur. ⚠ **Le malgache est proposé, non certifié** : il attend une
  * relecture par un locuteur.
  */
-import type { article } from '@jp/contracts';
+import { article } from '@jp/contracts';
 import type { ScreenLanguage } from '@jp/identite';
+
+const GRILLE_MAX = article.GRID_MAX;
 
 export interface LibellesArticle {
   readonly ouvrir: string;
@@ -49,6 +51,21 @@ export interface LibellesArticle {
   readonly horsLigne: string;
   readonly erreurInconnue: string;
   readonly photoRefusee: string;
+  // ── F1.2 — la grille de variantes (design §5) ───────────────────────────
+  readonly definirGrille: string;
+  readonly tailles: string;
+  readonly couleurs: string;
+  readonly ajouter: string;
+  readonly nouvelleTaille: string;
+  readonly nouvelleCouleur: string;
+  readonly tailleUnique: string;
+  readonly toutA: (n: number) => string;
+  readonly pieces: (n: number) => string;
+  readonly resumeGrille: (variantes: number, pieces: number) => string;
+  readonly reservees: (n: number) => string;
+  readonly reserveesMin: (variante: string, n: number) => string;
+  readonly tropDeVariantes: string;
+  readonly valider: string;
 }
 
 const FR: LibellesArticle = {
@@ -92,6 +109,22 @@ const FR: LibellesArticle = {
   horsLigne: 'Hors connexion : l’envoi attendra le réseau.',
   erreurInconnue: 'L’envoi a échoué. Réessayez.',
   photoRefusee: 'Cette photo n’a pas pu être lue.',
+  definirGrille: 'Tailles et quantités',
+  tailles: 'Tailles',
+  couleurs: 'Couleurs',
+  ajouter: 'Ajouter',
+  nouvelleTaille: '38, 4 ans…',
+  nouvelleCouleur: 'Bleu ciel…',
+  tailleUnique: 'Taille unique',
+  toutA: (n) => `Tout à ${n}`,
+  pieces: (n) => (n > 1 ? `${n} pièces` : `${n} pièce`),
+  resumeGrille: (v, p) =>
+    `${v} ${v > 1 ? 'variantes' : 'variante'} · ${p} ${p > 1 ? 'pièces' : 'pièce'} au total`,
+  reservees: (n) => `${n} rés.`,
+  reserveesMin: (variante, n) =>
+    `${variante} : ${n} ${n > 1 ? 'pièces réservées' : 'pièce réservée'}, pas moins.`,
+  tropDeVariantes: `${GRILLE_MAX} variantes au plus.`,
+  valider: 'Valider',
 };
 
 const MG: LibellesArticle = {
@@ -135,6 +168,20 @@ const MG: LibellesArticle = {
   horsLigne: 'Tsy misy tambajotra : hiandry ny tambajotra ny fandefasana.',
   erreurInconnue: 'Tsy tafita ny fandefasana. Andramo indray.',
   photoRefusee: 'Tsy voavaky io sary io.',
+  definirGrille: 'Habe sy isa',
+  tailles: 'Habe',
+  couleurs: 'Loko',
+  ajouter: 'Ampio',
+  nouvelleTaille: '38, 4 taona…',
+  nouvelleCouleur: 'Manga mazava…',
+  tailleUnique: 'Habe tokana',
+  toutA: (n) => `Izy rehetra ${n}`,
+  pieces: (n) => `${n} ny isa`,
+  resumeGrille: (v, p) => `Karazany ${v} · ${p} ny totaliny`,
+  reservees: (n) => `${n} voatokana`,
+  reserveesMin: (variante, n) => `${variante} : ${n} voatokana, tsy latsaka.`,
+  tropDeVariantes: `${GRILLE_MAX} karazany farafahabetsany.`,
+  valider: 'Ekena',
 };
 
 export const LIBELLES_ARTICLE: Readonly<Record<ScreenLanguage, LibellesArticle>> = {

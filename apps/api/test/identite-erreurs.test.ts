@@ -23,6 +23,7 @@ import { LANGUAGES, variablesOf, type MessageKey } from '@jp/i18n';
 
 import { ERREURS } from '../src/modules/identite/erreurs.js';
 import { ERREURS as CATALOGUE } from '../src/modules/catalogue/erreurs.js';
+import { ERREURS as STOCK } from '../src/modules/stock/erreurs.js';
 import { erreurs, ErreurMetier } from '../src/plateforme/erreurs.js';
 
 /** Toutes les erreurs du dépôt, construites avec des arguments plausibles. */
@@ -48,6 +49,8 @@ const TOUTES: readonly (readonly [string, ErreurMetier])[] = [
   ['UNIVERS_FERME', CATALOGUE.UNIVERS_FERME()],
   ['PHOTO_INVALIDE', CATALOGUE.PHOTO_INVALIDE()],
   ['PHOTO_INDISPONIBLE', CATALOGUE.PHOTO_INDISPONIBLE()],
+  // F1.2 — le stock.
+  ['VARIANTE_RESERVEE', STOCK.VARIANTE_RESERVEE('M Bleu', 2)],
   ['REQUETE_INVALIDE', erreurs.requeteInvalide()],
   ['NON_AUTHENTIFIE', erreurs.nonAuthentifie()],
   ['NON_AUTORISE', erreurs.nonAutorise()],
