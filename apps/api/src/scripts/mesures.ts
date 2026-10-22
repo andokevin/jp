@@ -43,7 +43,9 @@ async function main(): Promise<void> {
   const depuis = jours === null ? new Date(0) : new Date(jusqua.getTime() - jours * JOUR_MS);
   const m = await mesurer(db(), depuis, jusqua);
 
-  dire(`Les quatre mesures — ${jours === null ? 'depuis le lancement' : `${jours} derniers jours`}`);
+  dire(
+    `Les quatre mesures — ${jours === null ? 'depuis le lancement' : `${jours} derniers jours`}`,
+  );
   const v = m.ventesNonConclues;
   bloc(
     'ventesNonConclues',
