@@ -104,7 +104,7 @@ describe('F0.9 — l’économie de données', () => {
   });
 
   it('le bandeau « Connexion lente » s’affiche sous celui du compte', () => {
-    const accueil = readFileSync(join(APP, 'index.tsx'), 'utf8');
+    const accueil = readFileSync(join(APP, '(onglets)', 'accueil.tsx'), 'utf8');
     expect(accueil.indexOf('<BandeauCompte')).toBeLessThan(accueil.indexOf('<BandeauEconomie'));
   });
 });
@@ -131,8 +131,8 @@ describe('F0.12 — « Personnes bloquées »', () => {
     expect(c).toContain('canUnblock(state)');
   });
 
-  it('la route existe et l’accueil connecté y mène', () => {
+  it('la route existe et l’onglet « Moi » y mène', () => {
     expect(lire('../../../app/blocages.tsx')).toContain('<EcranBlocages');
-    expect(code('../../../app/index.tsx')).toContain("router.push('/blocages')");
+    expect(code('../coquille/vue.ts')).toContain("route: '/blocages'");
   });
 });

@@ -550,6 +550,39 @@ describe('DELETE /identite/sessions', () => {
   });
 });
 
+describe('POST /identite/deconnexion', () => {
+  it('coupe la session de cet appareil, et elle seule ; rejouée : 401', async () => {
+    const { utilisateur, session } = await unCompteConnecte();
+    const autre = await ouvrirUneSession(base.prisma, utilisateur.id);
+
+    const reponse = await app.inject({
+      method: 'POST',
+      url: '/identite/deconnexion',
+      headers: enTeteBearer(session.jetonAcces),
+    });
+    expect(reponse.statusCode).toBe(204);
+
+    const coupee = await base.prisma.session.findUniqueOrThrow({
+      where: { id: session.sessionId },
+    });
+    expect(coupee.revokedReason).toBe('deconnexion');
+    // Sans preuve d'identité récente, et l'autre appareil reste connecté.
+    const ailleurs = await app.inject({
+      method: 'GET',
+      url: '/identite/sessions',
+      headers: enTeteBearer(autre.jetonAcces),
+    });
+    expect(ailleurs.statusCode).toBe(200);
+
+    const encore = await app.inject({
+      method: 'POST',
+      url: '/identite/deconnexion',
+      headers: enTeteBearer(session.jetonAcces),
+    });
+    expect(encore.statusCode).toBe(401);
+  });
+});
+
 describe('POST /identite/reverifier', () => {
   it('un compte SANS mot de passe se re-vérifie par code', async () => {
     // Le cas courant, pas l'exception : un compte ouvert par code ou par

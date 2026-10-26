@@ -38,7 +38,8 @@ export function EcranPanier(props: {
   readonly la: LibellesAchat;
   readonly panier: UsePanier;
   readonly adresses: AdressesPanier;
-  readonly surRetour: () => void;
+  /** Absent dans un onglet : on n'en revient pas, on en change. */
+  readonly surRetour?: () => void;
   readonly surArticle: (articleId: string) => void;
   readonly surReprendre: (e: LigneExpiree) => void;
   readonly surPayer?: () => void;
@@ -57,7 +58,7 @@ export function EcranPanier(props: {
       titre={titre}
       horsLigne={e.etat === 'horsLigne'}
       texteHorsLigne={l.horsLigne}
-      surRetour={props.surRetour}
+      {...(props.surRetour ? { surRetour: props.surRetour } : {})}
       {...(props.surPayer && e.etat === 'pret' && e.panier.totalAriary !== null && motif === null
         ? {
             pied: (

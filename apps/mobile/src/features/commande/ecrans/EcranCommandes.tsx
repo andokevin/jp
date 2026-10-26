@@ -20,7 +20,8 @@ export function EcranCommandes(props: {
     readonly reessayer: () => void;
   };
   readonly surOuvrir: (id: string) => void;
-  readonly surRetour: () => void;
+  /** Absent dans un onglet : on n'en revient pas, on en change. */
+  readonly surRetour?: () => void;
   /** F3.9 — « Commandes reçues ». */
   readonly titre?: string;
   readonly vide?: string;
@@ -34,7 +35,7 @@ export function EcranCommandes(props: {
       titre={props.titre ?? l.liste}
       horsLigne={e.etat === 'horsLigne'}
       texteHorsLigne={l.horsLigne}
-      surRetour={props.surRetour}
+      {...(props.surRetour ? { surRetour: props.surRetour } : {})}
     >
       {props.avertissement ? (
         <Text style={styles.avertissement} accessibilityRole="alert">
