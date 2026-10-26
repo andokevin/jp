@@ -216,6 +216,8 @@ describe('F1.7 — D4, GET /categories', () => {
       'GET /boutiques/:ref/directs (public)',
       'GET /boutiques/:ref/vitrine (public)',
       'GET /categories (public)',
+      // Lot B — la découverte : publique comme la vitrine, rien de personnel.
+      'GET /decouverte (public)',
       'GET /sante (public)',
     ]);
   });

@@ -17,6 +17,7 @@ import {
   idempotencyKeySchema,
   paginationSchema,
   storefront as contratVitrine,
+  discovery as contratDecouverte,
   stock as contratStock,
   dashboard as contratTableau,
   shipping as contratLivraison,
@@ -38,6 +39,7 @@ import { boutique } from './boutique.js';
 import { televerser } from './photos.js';
 import { stockBoutique } from './stock.js';
 import * as tableauDeBord from './tableau-de-bord.js';
+import { decouvrir } from './decouverte.js';
 import * as vitrine from './vitrine.js';
 
 /** Les routes du domaine. Remplies au fil des fonctionnalités. */
@@ -79,6 +81,11 @@ export const routes = [
   { methode: 'GET', chemin: '/boutiques/:ref/avis', quoi: 'Avis publics (F1.11)' },
   { methode: 'GET', chemin: '/boutiques/:ref/directs', quoi: 'Directs publics (F1.11)' },
   { methode: 'GET', chemin: '/articles/:id', quoi: 'Fiche publique (F1.11)' },
+  {
+    methode: 'GET',
+    chemin: '/decouverte',
+    quoi: 'La découverte : boutiques vérifiées, catégories, nouveautés (F8.1, F8.7)',
+  },
   {
     methode: 'GET',
     chemin: '/boutique/tableau-de-bord',
@@ -420,7 +427,7 @@ export function enregistrerRoutesCatalogue(
    * pas d'autre porteur. La réponse ne dépend ni du jeton ni de la session
    * (rien de personnel) : elle peut aller dans un cache partagé.
    */
-  const lirePublic = async (req: FastifyRequest) => {
+  const debitPublic = async (req: FastifyRequest) => {
     // Revue — le réseau (/64 en IPv6), pas l'adresse : un abonné en tire
     // des milliards. Même règle que l'identité.
     const verdict = await limiteur.verifier(
@@ -428,6 +435,9 @@ export function enregistrerRoutesCatalogue(
       REGLES.lecture,
     );
     if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+  };
+  const lirePublic = async (req: FastifyRequest) => {
+    await debitPublic(req);
     const parse = paginationSchema.safeParse(req.query);
     if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
     return parse.data;
@@ -465,6 +475,14 @@ export function enregistrerRoutesCatalogue(
     await lirePublic(req);
     const { id } = req.params as { id: string };
     return publique(reply, await vitrine.fiche(db, stockage, id));
+  });
+
+  // Lot B — la découverte : publique, même débit et même cache que la vitrine.
+  app.get(contratDecouverte.PATHS.decouverte, PUBLIQUE, async (req, reply) => {
+    await debitPublic(req);
+    const parse = contratDecouverte.DiscoveryQuerySchema.safeParse(req.query);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return publique(reply, await decouvrir(db, stockage, parse.data));
   });
 
   /** D3 — « À propos », par la propriétaire ; rend sa boutique. */

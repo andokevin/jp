@@ -10,7 +10,7 @@
  * l'écran sans pouvoir y revenir.
  */
 import type { ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ESPACE, HAUTEUR_CONTROLE, PALETTE, RAYONS, SERIF } from '../../../composants/theme.js';
@@ -26,6 +26,8 @@ export function EcranAccueil(props: {
   readonly bandeaux?: ReactNode;
   /** La découverte (lot B) ; absente : l'état vide qui dit ce qui viendra ici. */
   readonly decouverte?: ReactNode;
+  /** Tirer pour actualiser : la découverte et les pastilles relues. */
+  readonly actualisation?: { readonly enCours: boolean; readonly surActualiser: () => void };
   readonly surPanier: () => void;
   readonly surNotifications: () => void;
 }) {
@@ -54,7 +56,21 @@ export function EcranAccueil(props: {
         </Pressable>
       </View>
 
-      <ScrollView contentContainerStyle={styles.defilement}>
+      <ScrollView
+        contentContainerStyle={styles.defilement}
+        {...(props.actualisation
+          ? {
+              refreshControl: (
+                <RefreshControl
+                  refreshing={props.actualisation.enCours}
+                  onRefresh={props.actualisation.surActualiser}
+                  colors={[PALETTE.action]}
+                  tintColor={PALETTE.action}
+                />
+              ),
+            }
+          : {})}
+      >
         {props.bandeaux}
         <View style={styles.accroche}>
           <Text style={styles.bonjour}>{l.bonjour}</Text>
