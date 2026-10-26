@@ -14,15 +14,27 @@
  * un contexte posé deux fois donne deux valeurs. Les écrans consomment
  * `SafeAreaView`, ils ne le fournissent pas.
  */
+// En premier : `crypto.randomUUID` doit exister avant toute clé d'idempotence.
+import '../src/noyau/crypto-appareil.js';
 import { useEffect } from 'react';
 import { router, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { LogBox } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { baseApi } from '../src/noyau/config.js';
+import { brancherDiagnosticReseau } from '../src/noyau/diagnostic-reseau.js';
 import { FournisseurEconomie } from '../src/noyau/EconomieContexte.js';
 import { FournisseurLangue } from '../src/noyau/LangueContexte.js';
 import { afficherAuPremierPlan, ouvrirSurAppui } from '../src/features/notifications/index.js';
+
+// Avant tout client : en développement, chaque requête s'écrit dans le
+// terminal d'Expo (noyau/diagnostic-reseau). Les lignes « [dev] » restent dans
+// le terminal : pas de bulle par requête par-dessus les boutons.
+if (__DEV__) {
+  LogBox.ignoreLogs(['[dev]']);
+  brancherDiagnosticReseau();
+}
 
 const BASE = baseApi(process.env);
 

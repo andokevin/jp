@@ -100,6 +100,23 @@ describe('F0.1 — le client d’identité', () => {
     await expect(client.requestCode('hanta.r@gmail.com')).rejects.toBeInstanceOf(Offline);
   });
 
+  it('une erreur AVANT l’envoi n’est pas une coupure : remontée telle quelle, rien n’est parti', async () => {
+    // Le cas réel : React Native sans `crypto` global, la clé ne se tire pas.
+    const { f, appels } = fauxFetch([{ statut: 200, body: {} }]);
+    const client = new IdentityClient({
+      base: 'https://api.jp.mg',
+      fetch: f,
+      newKey: () => {
+        throw new ReferenceError("Property 'crypto' doesn't exist");
+      },
+    });
+
+    const echec = client.requestCode('hanta.r@gmail.com');
+    await expect(echec).rejects.toBeInstanceOf(ReferenceError);
+    await expect(echec).rejects.not.toBeInstanceOf(Offline);
+    expect(appels).toHaveLength(0);
+  });
+
   it('remonte l’enveloppe d’erreur telle quelle, déjà traduite', async () => {
     const { f } = fauxFetch([
       { statut: 400, body: { code: 'OTP_INVALIDE', message: 'Diso ny kaody.' } },

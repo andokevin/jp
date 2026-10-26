@@ -27,7 +27,10 @@ export const CLE_BASE_API = 'EXPO_PUBLIC_API_BASE';
  * certains serveurs répondent 404, d'autres normalisent en silence.
  */
 export function baseApi(env: Record<string, string | undefined>): string {
-  const brut = env[CLE_BASE_API]?.trim();
+  // Expo ne remplace une variable EXPO_PUBLIC_… par sa valeur que si elle est
+  // écrite en toutes lettres : lue par clé (`env[CLE_BASE_API]`), elle peut
+  // manquer — et manque à coup sûr dans l'APK. La lecture littérale est le repli.
+  const brut = (env[CLE_BASE_API] ?? process.env.EXPO_PUBLIC_API_BASE)?.trim();
   if (!brut) {
     throw new Error(
       `${CLE_BASE_API} n'est pas définie. Elle est gravée à la construction du paquet : ` +

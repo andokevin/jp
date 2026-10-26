@@ -184,25 +184,30 @@ export class IdentityClient {
     body: unknown,
     token?: string,
   ): Promise<unknown> {
+    // Les en-têtes sont construits HORS du `try` : seul `fetch` y reste, car
+    // seule son erreur est une coupure. Une erreur ici (un `crypto` absent)
+    // est un défaut, pas « pas de connexion ».
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      [HEADERS.language]: this.language,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(this.options.deviceLabel ? { [HEADERS.deviceLabel]: this.options.deviceLabel } : {}),
+      // La clé est posée ICI et nulle part ailleurs : un écran qui
+      // l'oublierait ouvrirait un trou dans RB10, invisible jusqu'au jour
+      // où un renvoi de code compterait double.
+      [HEADERS.idempotency]: this.newKey(),
+      // The data-saver header is CONDITIONAL. Sending `X-Data-Saver: 0`
+      // when disabled would be a lie — the standard reads the mere
+      // presence of the header as opt-in, so absence IS the opt-out.
+      ...(this.options.dataSaver ? { [HEADERS.dataSaver]: '1' } : {}),
+    };
+    const corps = JSON.stringify(body);
     let response: Response;
     try {
       response = await this.f(`${this.options.base}${path}`, {
         method: methode,
-        headers: {
-          'Content-Type': 'application/json',
-          [HEADERS.language]: this.language,
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          ...(this.options.deviceLabel ? { [HEADERS.deviceLabel]: this.options.deviceLabel } : {}),
-          // La clé est posée ICI et nulle part ailleurs : un écran qui
-          // l'oublierait ouvrirait un trou dans RB10, invisible jusqu'au jour
-          // où un renvoi de code compterait double.
-          [HEADERS.idempotency]: this.newKey(),
-          // The data-saver header is CONDITIONAL. Sending `X-Data-Saver: 0`
-          // when disabled would be a lie — the standard reads the mere
-          // presence of the header as opt-in, so absence IS the opt-out.
-          ...(this.options.dataSaver ? { [HEADERS.dataSaver]: '1' } : {}),
-        },
-        body: JSON.stringify(body),
+        headers,
+        body: corps,
       });
     } catch {
       throw new Offline('pas de connexion');
