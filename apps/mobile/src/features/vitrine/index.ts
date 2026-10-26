@@ -28,4 +28,5 @@ export {
   type Lecture,
 } from './hooks/useVitrine.js';
 export { EcranVitrine } from './ecrans/EcranVitrine.js';
+export { VignetteArticle } from './composants/VignetteArticle.js';
 export { EcranFichePublique } from './ecrans/EcranFichePublique.js';

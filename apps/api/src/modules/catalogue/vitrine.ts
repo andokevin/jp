@@ -140,7 +140,8 @@ const DATE_CURSEUR = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 /** Aucun article n'a été publié avant JP. */
 const ANNEE_MIN_MS = Date.UTC(2020, 0, 1);
 
-function positionGrille(curseur: string | undefined): { p: string; i: string } | null {
+/** Le curseur (date de publication, identifiant) — forgé ou illisible : `null`, la première page. */
+export function positionGrille(curseur: string | undefined): { p: string; i: string } | null {
   const c = depuisCurseur(curseur);
   const p = c?.['p'];
   const i = c?.['i'];
@@ -158,6 +159,37 @@ function positionGrille(curseur: string | undefined): { p: string; i: string } |
     return null;
   }
   return { p, i };
+}
+
+/** Ce qu'une vignette lit d'un article — la vitrine et la découverte (lot B). */
+export const SELECT_TUILE = {
+  id: true,
+  shopId: true,
+  name: true,
+  priceAriary: true,
+  hasMeasurements: true,
+  photos: { select: { id: true, storageKey: true }, orderBy: { position: 'asc' }, take: 1 },
+  variantes: {
+    where: { archivedAt: null },
+    select: { stockQuantity: true, reservedQuantity: true },
+  },
+} as const satisfies Prisma.ArticleSelect;
+
+export function versTuile(
+  stockage: Stockage,
+  l: Prisma.ArticleGetPayload<{ select: typeof SELECT_TUILE }>,
+): contrat.StorefrontTile {
+  const photo = l.photos[0];
+  const urls = photo ? urlsPhoto(stockage, photo.storageKey) : null;
+  return {
+    id: l.id,
+    name: l.name,
+    priceAriary: l.priceAriary,
+    // RV-8 — jamais `detail` dans une vignette.
+    cover: urls ? { thumb: urls.thumb, list: urls.list } : null,
+    soldOut: l.variantes.reduce((s, v) => s + v.stockQuantity - v.reservedQuantity, 0) <= 0,
+    measured: l.hasMeasurements,
+  };
 }
 
 async function grille(
@@ -189,37 +221,13 @@ async function grille(
   const ids = page.elements.map((l) => l.id);
   const lignes = await db.article.findMany({
     where: { id: { in: ids } },
-    select: {
-      id: true,
-      shopId: true,
-      name: true,
-      priceAriary: true,
-      hasMeasurements: true,
-      photos: { select: { id: true, storageKey: true }, orderBy: { position: 'asc' }, take: 1 },
-      variantes: {
-        where: { archivedAt: null },
-        select: { stockQuantity: true, reservedQuantity: true },
-      },
-    },
+    select: SELECT_TUILE,
   });
   const parId = new Map(lignes.map((l) => [l.id, l]));
   return {
     elements: ids.flatMap((id) => {
       const l = parId.get(id);
-      if (!l) return [];
-      const photo = l.photos[0];
-      const urls = photo ? urlsPhoto(stockage, photo.storageKey) : null;
-      return [
-        {
-          id: l.id,
-          name: l.name,
-          priceAriary: l.priceAriary,
-          // RV-8 — jamais `detail` dans une vignette.
-          cover: urls ? { thumb: urls.thumb, list: urls.list } : null,
-          soldOut: l.variantes.reduce((s, v) => s + v.stockQuantity - v.reservedQuantity, 0) <= 0,
-          measured: l.hasMeasurements,
-        },
-      ];
+      return l ? [versTuile(stockage, l)] : [];
     }),
     curseurSuivant: page.curseurSuivant,
   };

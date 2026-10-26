@@ -2,6 +2,9 @@
  * F1.11 — une vignette de la grille (design §1) : image carrée `list`
  * (`thumb` en économie de données), nom sur deux lignes, prix. Épuisé :
  * atténuée, pastille « Épuisé » — elle reste dans la grille (R-A3).
+ *
+ * Lot B — réutilisée par la découverte, avec le nom de la boutique sous le
+ * prix (`boutique`) : hors de sa vitrine, on doit savoir chez qui on achète.
  */
 import { memo } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -16,6 +19,7 @@ export const VignetteArticle = memo(function VignetteArticle(props: {
   readonly t: storefront.StorefrontTile;
   readonly economie: boolean;
   readonly surOuvrir: (id: string) => void;
+  readonly boutique?: string;
 }) {
   const { l, t } = props;
   const prix = `${nombre(t.priceAriary)} Ar`;
@@ -23,7 +27,13 @@ export const VignetteArticle = memo(function VignetteArticle(props: {
     <Pressable
       onPress={() => props.surOuvrir(t.id)}
       accessibilityRole="button"
-      accessibilityLabel={[t.name, prix, t.soldOut ? l.epuise : null, t.measured ? l.mesure : null]
+      accessibilityLabel={[
+        t.name,
+        prix,
+        props.boutique ?? null,
+        t.soldOut ? l.epuise : null,
+        t.measured ? l.mesure : null,
+      ]
         .filter(Boolean)
         .join(', ')}
       style={styles.vignette}
@@ -47,6 +57,11 @@ export const VignetteArticle = memo(function VignetteArticle(props: {
         {t.name}
       </Text>
       <Text style={styles.prix}>{prix}</Text>
+      {props.boutique ? (
+        <Text style={styles.boutique} numberOfLines={1}>
+          {props.boutique}
+        </Text>
+      ) : null}
       {t.measured ? <Text style={styles.puce}>{l.mesure}</Text> : null}
     </Pressable>
   );
@@ -69,6 +84,7 @@ const styles = StyleSheet.create({
   pastilleTexte: { fontSize: 12, fontWeight: '700', color: PALETTE.texteInverse },
   nom: { fontSize: 15, color: PALETTE.texte },
   prix: { fontSize: 15, fontWeight: '700', color: PALETTE.texte },
+  boutique: { fontSize: 13, color: PALETTE.texteSecondaire },
   puce: {
     alignSelf: 'flex-start',
     fontSize: 12,
