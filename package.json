@@ -25,6 +25,7 @@
     "db:role": "node scripts/db-role.mjs",
     "db:migrer": "prisma migrate dev",
     "db:seed": "tsx prisma/seed.mts",
+    "db:demo": "pnpm --filter @jp/api demo",
     "db:studio": "prisma studio",
     "db:psql": "docker compose exec postgres psql -U postgres -d jp",
     "contrat": "node scripts/check-contrat.mjs",
