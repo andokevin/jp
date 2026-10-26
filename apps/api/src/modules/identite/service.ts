@@ -477,6 +477,24 @@ export const service = {
   },
 
   /**
+   * `POST /identite/deconnexion` — la session de cet appareil, coupée.
+   *
+   * Les jetons d'accès et de rafraîchissement tombent avec elle (la jointure,
+   * I-9), et l'envoi push ne vise plus l'appareil (D4 : session révoquée).
+   * Rejouée, elle ne trouve plus de session : le 401 vient avant.
+   */
+  async seDeconnecter(db: PrismaClient, identite: Identite): Promise<void> {
+    await revoquerSession(db, identite.sessionId, 'deconnexion');
+    mesurer(EVENEMENTS.sessionRevoquee, { sessionId: identite.sessionId });
+    await journaliser(db, {
+      action: ACTIONS.sessionRevoquee,
+      cibleType: 'session',
+      targetId: identite.sessionId,
+      actorId: identite.userId,
+    });
+  },
+
+  /**
    * `DELETE /identite/sessions` — tout déconnecter sauf ici *(§8.5, RG-8)*.
    *
    * Une seule écriture ; les jetons d'accès tombent par la jointure,

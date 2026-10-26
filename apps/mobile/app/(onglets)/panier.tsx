@@ -1,72 +1,46 @@
 /**
- * La route « /panier » — F3.1 / F3.2. Compte requis : la session est relue
- * au trousseau ; sans session, retour à « / ». L'adresse des frais vient du
- * carnet (F3.3), relu à chaque retour sur l'écran (une adresse ajoutée
- * depuis « Ajouter une adresse » est aussitôt proposée).
+ * L'onglet « Panier » (`/panier`) — F3.1 / F3.2. La session vient des onglets
+ * (`useConnecte`) : le jeton est celui que la rotation tient à jour. L'adresse
+ * des frais vient du carnet (F3.3), relu à chaque retour sur l'onglet (une
+ * adresse ajoutée depuis « Ajouter une adresse » est aussitôt proposée).
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { useCallback, useRef, useState } from 'react';
 import { router, useFocusEffect } from 'expo-router';
 import { screenLanguage } from '@jp/identite';
 
-import { LIBELLES_ACHAT } from '../src/features/achat/index.js';
-import { useClientCommande } from '../src/features/commande/index.js';
-import { useCarnet } from '../src/features/livraison/index.js';
+import { LIBELLES_ACHAT } from '../../src/features/achat/index.js';
+import { useClientCommande } from '../../src/features/commande/index.js';
+import { useConnecte } from '../../src/features/coquille/index.js';
+import { useCarnet } from '../../src/features/livraison/index.js';
 import {
   adresseChoisie,
   EcranPanier,
   LIBELLES_PANIER,
   usePanier,
-} from '../src/features/panier/index.js';
-import { PALETTE } from '../src/composants/theme.js';
-import { baseApi } from '../src/noyau/config.js';
-import { useLangue } from '../src/noyau/LangueContexte.js';
-import { useEnvoiUnique } from '../src/noyau/useEnvoiUnique.js';
-import { etatSession } from '../src/noyau/session.js';
-import { secret } from '../src/noyau/stockage.js';
+} from '../../src/features/panier/index.js';
+import { baseApi } from '../../src/noyau/config.js';
+import { useLangue } from '../../src/noyau/LangueContexte.js';
+import { useEnvoiUnique } from '../../src/noyau/useEnvoiUnique.js';
 
 const BASE = baseApi(process.env);
 
 export default function Panier() {
-  const jeton = useRef<string | null>(null);
-  const [pret, setPret] = useState(false);
-
-  useEffect(() => {
-    let vivant = true;
-    void etatSession(secret).then((session) => {
-      if (!vivant) return;
-      if (session.quoi !== 'ouverte') {
-        router.replace('/');
-        return;
-      }
-      jeton.current = session.token;
-      setPret(true);
-    });
-    return () => {
-      vivant = false;
-    };
-  }, []);
-
-  if (!pret) return <View style={{ flex: 1, backgroundColor: PALETTE.fond }} />;
-  return <EcranAvecSession lireJeton={() => jeton.current} />;
-}
-
-function EcranAvecSession({ lireJeton }: { readonly lireJeton: () => string | null }) {
   const { langue } = useLangue();
   const ecran = screenLanguage(langue);
-  const token = useRef(lireJeton).current;
+  const { token, recharger: rechargerPastilles } = useConnecte();
   const carnet = useCarnet({ base: BASE, language: langue, token });
   const [choix, setChoix] = useState<string | null>(null);
 
   // Revenue d'« Ajouter une adresse » : le carnet est relu (le premier
-  // passage est déjà fait par `useCarnet`).
+  // passage est déjà fait par `useCarnet`). La pastille de l'onglet suit.
   const vu = useRef(false);
   const { recharger } = carnet;
   useFocusEffect(
     useCallback(() => {
       if (vu.current) recharger();
       vu.current = true;
-    }, [recharger]),
+      rechargerPastilles();
+    }, [recharger, rechargerPastilles]),
   );
 
   const items = carnet.etat.etat === 'pret' ? carnet.etat.carnet.items : null;
@@ -97,7 +71,6 @@ function EcranAvecSession({ lireJeton }: { readonly lireJeton: () => string | nu
         surChoisir: setChoix,
         surAjouter: () => router.push('/adresses'),
       }}
-      surRetour={() => (router.canGoBack() ? router.back() : router.replace('/'))}
       surArticle={(id) => router.push({ pathname: '/article/[id]', params: { id } })}
       surCommander={commander}
       // F3.10 — la même demande, renvoyée par la fiche (reprise, D4).

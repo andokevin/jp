@@ -48,7 +48,7 @@ describe('F0.10 — l’invité', () => {
 
   it('la route « / » ouvre en invité sans session, et joint le jeton au code (RI-1, RI-4)', () => {
     const racine = code('../../../app/index.tsx');
-    expect(racine).toContain("else if (suite.motif === 'aucune') setVue({ quoi: 'invite' });");
+    expect(racine).toContain("if (raison === 'aucune') setVue({ quoi: 'invite' });");
     expect(racine).toContain('guestToken={lireJetonInvite}');
     expect(racine).toContain('onCodeVerified={surCodeVerifie}');
     expect(racine).toContain('session.guestReservationsAttached');

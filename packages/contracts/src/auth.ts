@@ -479,3 +479,9 @@ export const MAX_LIVE_SESSIONS = 5;
 
 /** La fenêtre de confiance ouverte par une preuve d'identité (D10) — un paramètre à revoir. */
 export const REVERIFICATION_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
+
+/**
+ * `POST /identite/deconnexion` — la session de CET appareil, coupée (204).
+ * Sans preuve d'identité récente : quitter sa propre session ne donne rien.
+ */
+export const LOGOUT_PATH = '/identite/deconnexion';

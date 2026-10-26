@@ -164,6 +164,11 @@ export const routes = [
   },
   {
     methode: 'POST',
+    chemin: auth.LOGOUT_PATH,
+    quoi: 'Se déconnecter : la session de cet appareil est coupée',
+  },
+  {
+    methode: 'POST',
     chemin: contratVerification.PATHS.deposer,
     quoi: 'Déposer le dossier de vérification boutique (F0.6)',
   },
@@ -474,6 +479,15 @@ export function enregistrerRoutes(
 
     await exigerFenetreDeConfiance(db, identite);
     await service.couperAppareil(db, identite, parse.data.id);
+    return reply.code(204).send();
+  });
+
+  // 8 bis. Se déconnecter — couper la session de CET appareil. Sans preuve
+  // d'identité récente : quitter sa propre session ne donne rien à un voleur,
+  // et l'exiger empêcherait de se déconnecter d'un téléphone prêté.
+  app.post(auth.LOGOUT_PATH, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    await service.seDeconnecter(db, identite);
     return reply.code(204).send();
   });
 
