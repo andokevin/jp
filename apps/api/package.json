@@ -14,7 +14,8 @@
     "test": "vitest run --passWithNoTests",
     "travailleurs": "tsx watch --env-file=../../.env src/travailleurs.ts",
     "argent": "tsx --env-file=../../.env src/scripts/argent.ts",
-    "mesures": "tsx --env-file=../../.env src/scripts/mesures.ts"
+    "mesures": "tsx --env-file=../../.env src/scripts/mesures.ts",
+    "demo": "tsx --env-file=../../.env src/scripts/demo.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.3.0",
