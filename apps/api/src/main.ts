@@ -20,6 +20,7 @@ import {
   originesAutorisees,
   dureeJetonAcces,
   configPaiement,
+  configC4M,
   configVerification,
   configStockage,
   configCourriel,
@@ -31,6 +32,7 @@ import { enregistrerRoutesReservation } from './modules/stock/routes.js';
 import { enregistrerRoutesLivraison } from './modules/livraison/routes.js';
 import { enregistrerRoutesCommande } from './modules/commande/routes.js';
 import { clientPapi } from './modules/paiement/papi.js';
+import { clientC4M } from './modules/paiement/c4m.js';
 import { enregistrerRoutesPaiement } from './modules/paiement/routes.js';
 import { enregistrerRoutesNotification } from './modules/notification/routes.js';
 import { brancherCourriel, brevo } from './modules/notification/index.js';
@@ -174,7 +176,19 @@ const PAIEMENT = cfgPaiement
       modeTest: cfgPaiement.modeTest,
     }
   : null;
-if (!PAIEMENT) console.warn('PAPI_CLE absent : le paiement est désactivé (503).');
+if (!PAIEMENT) console.warn('PAPI_CLE absent : le paiement par Papi est désactivé (503).');
+
+// Lot P — C4M, le second prestataire (MVola dans l'application). Sans clé : non
+// proposé ; posée sans le secret du webhook : refus de démarrer.
+const cfgC4M = configC4M(process.env);
+const C4M = cfgC4M
+  ? {
+      client: clientC4M({ cle: cfgC4M.cle, urlBase: cfgC4M.urlBase }),
+      secretWebhook: cfgC4M.secretWebhook,
+    }
+  : null;
+if (!C4M) console.warn('C4M_CLE absent : MVola par C4M n’est pas proposé.');
+else if (cfgC4M?.modeTest) console.warn('C4M en mode test : aucun argent réel ne bouge.');
 
 const app = await creerServeur({
   db: base,
@@ -189,7 +203,7 @@ const app = await creerServeur({
     enregistrerRoutesReservation(fastify, prisma, limiteur);
     enregistrerRoutesLivraison(fastify, prisma, limiteur);
     enregistrerRoutesCommande(fastify, prisma, STOCKAGE, limiteur);
-    enregistrerRoutesPaiement(fastify, prisma, PAIEMENT, limiteur);
+    enregistrerRoutesPaiement(fastify, prisma, PAIEMENT, limiteur, C4M);
     enregistrerRoutesNotification(fastify, prisma, limiteur);
     enregistrerRoutesLitige(fastify, prisma, STOCKAGE, limiteur);
     // D4 — le dossier des photos, servi tant qu'aucun stockage objet n'existe.

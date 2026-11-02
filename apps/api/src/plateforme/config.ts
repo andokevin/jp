@@ -316,6 +316,51 @@ export function configPaiement(env: Record<string, string | undefined>): ConfigP
   };
 }
 
+// ── Paiement — C4M (lot P), le second prestataire ────────────────────────────
+
+export const CLES_C4M = {
+  cle: 'C4M_CLE',
+  secretWebhook: 'C4M_WEBHOOK_SECRET',
+  urlBase: 'C4M_URL_BASE',
+} as const;
+
+export interface ConfigC4M {
+  readonly cle: string;
+  readonly secretWebhook: string;
+  readonly urlBase: string;
+  /** `c4m_sk_test_…` : aucun argent réel ne bouge (doc C4M §2). */
+  readonly modeTest: boolean;
+}
+
+/**
+ * **`null` sans `C4M_CLE`** : MVola par C4M n'est pas proposé, Papi seul reste.
+ * La clé sans le secret du webhook (ou l'inverse) refuse de démarrer : des
+ * paiements dont le webhook serait rejeté, ou un webhook sans paiements.
+ */
+export function configC4M(env: Record<string, string | undefined>): ConfigC4M | null {
+  const lire = (cle: string) => env[cle]?.trim() ?? '';
+  const cle = lire(CLES_C4M.cle);
+  const secret = lire(CLES_C4M.secretWebhook);
+  if (!cle && !secret) return null;
+  if (!cle || !secret) {
+    throw new Error(`${CLES_C4M.cle} et ${CLES_C4M.secretWebhook} se posent ensemble.`);
+  }
+  if (!/^c4m_sk_(test|live)_/.test(cle)) {
+    throw new Error(`${CLES_C4M.cle} doit commencer par c4m_sk_test_ ou c4m_sk_live_.`);
+  }
+  if (!secret.startsWith('whsec_')) {
+    throw new Error(`${CLES_C4M.secretWebhook} doit commencer par whsec_.`);
+  }
+  const urlBase = (lire(CLES_C4M.urlBase) || 'https://host-api.c4m.mg/api/pay/v1').replace(
+    /\/+$/,
+    '',
+  );
+  if (!urlBase.startsWith('https://')) {
+    throw new Error(`${CLES_C4M.urlBase} doit être une adresse https://.`);
+  }
+  return { cle, secretWebhook: secret, urlBase, modeTest: cle.startsWith('c4m_sk_test_') };
+}
+
 // ── Les fichiers (F1.1, D4) ──────────────────────────────────────────────────
 
 export const CLES_MEDIAS = { dossier: 'MEDIAS_DOSSIER', url: 'MEDIAS_URL' } as const;

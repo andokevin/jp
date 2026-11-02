@@ -23,7 +23,13 @@ export { LIBELLES_COMMANDE, type LibellesCommande } from './libelles.js';
 
 // F4.1 — le paiement par Papi.
 export { usePaiement, type UsePaiement } from './hooks/usePaiement.js';
-export { boutonPaiement, erreurPaiement, etapePaiement, phrasePaiement } from './paiement-vue.js';
+export {
+  boutonPaiement,
+  erreurPaiement,
+  etapePaiement,
+  mvolaPropose,
+  phrasePaiement,
+} from './paiement-vue.js';
 export type { BlocPaiement } from './ecrans/EcranCommande.js';
 
 // F3.8 — l'acheteuse annule.

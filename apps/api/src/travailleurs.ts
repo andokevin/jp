@@ -11,8 +11,9 @@
  * Usage : `pnpm --filter @jp/api travailleurs`
  */
 import { db, fermerDb } from './plateforme/db.js';
-import { configPaiement, configVerification } from './plateforme/config.js';
+import { configC4M, configPaiement, configVerification } from './plateforme/config.js';
 import { clientPapi } from './modules/paiement/papi.js';
+import { clientC4M } from './modules/paiement/c4m.js';
 import { dependancesVerification } from './modules/identite/index.js';
 import type { Worker } from 'bullmq';
 import { fermerFiles, file, travailleur } from './jobs/index.js';
@@ -106,20 +107,31 @@ await file('purge-retention').upsertJobScheduler(
   { name: TACHE_PURGE, data: {} },
 );
 
-// F4.10 (RB10) — le filet des paiements : seulement si Papi est configuré.
+// F4.10 (RB10) — le filet des paiements : Papi et/ou C4M (lot P), s'ils sont configurés.
 const cfgPaiement = configPaiement(process.env);
-if (cfgPaiement) {
-  const deps = {
-    prestataire: clientPapi({ cle: cfgPaiement.cle, urlBase: cfgPaiement.urlBase }),
-    urlNotification: cfgPaiement.urlNotification,
-    urlRetour: cfgPaiement.urlRetour,
-    modeTest: cfgPaiement.modeTest,
-  };
+const cfgC4M = configC4M(process.env);
+const depsPapi = cfgPaiement
+  ? {
+      prestataire: clientPapi({ cle: cfgPaiement.cle, urlBase: cfgPaiement.urlBase }),
+      urlNotification: cfgPaiement.urlNotification,
+      urlRetour: cfgPaiement.urlRetour,
+      modeTest: cfgPaiement.modeTest,
+    }
+  : null;
+const depsC4M = cfgC4M
+  ? {
+      client: clientC4M({ cle: cfgC4M.cle, urlBase: cfgC4M.urlBase }),
+      secretWebhook: cfgC4M.secretWebhook,
+    }
+  : null;
+if (depsPapi || depsC4M) {
   // Un à la fois : deux passages simultanés reliraient les mêmes tentatives.
   travailleurs.push(
-    travailleur('rattrapage-paiements', traiterRattrapagePaiements(base, deps), {
-      concurrence: 1,
-    }),
+    travailleur(
+      'rattrapage-paiements',
+      traiterRattrapagePaiements(base, depsPapi, () => new Date(), depsC4M),
+      { concurrence: 1 },
+    ),
   );
   await file('rattrapage-paiements').upsertJobScheduler(
     TACHE_RATTRAPAGE,
@@ -127,7 +139,9 @@ if (cfgPaiement) {
     { name: TACHE_RATTRAPAGE, data: {} },
   );
 } else {
-  console.warn('[travailleurs] PAPI_CLE absent — file `rattrapage-paiements` non consommée.');
+  console.warn(
+    '[travailleurs] ni PAPI_CLE ni C4M_CLE — file `rattrapage-paiements` non consommée.',
+  );
 }
 
 if (cfg) {

@@ -35,6 +35,16 @@ export interface LibellesCommande {
   readonly rembourse: string;
   readonly paiementIndisponible: string;
   readonly reservationExpiree: string;
+  /** Lot P — MVola dans l'application (C4M). */
+  readonly payerMvola: string;
+  readonly mvolaTitre: string;
+  readonly mvolaNumero: string;
+  readonly mvolaExemple: string;
+  readonly mvolaAide: string;
+  readonly mvolaEnvoyer: string;
+  readonly mvolaNumeroInvalide: string;
+  readonly mvolaAnnuler: string;
+  readonly confirmerTelephone: string;
   /** F3.8 — l'acheteuse annule. */
   readonly annuler: string;
   readonly annulerTitre: string;
@@ -165,6 +175,17 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
     rembourse: 'Article épuisé avant la confirmation : JP vous rembourse.',
     paiementIndisponible: 'Le paiement est indisponible pour l’instant. Réessayez bientôt.',
     reservationExpiree: 'Votre réservation a expiré. Recommandez depuis le panier.',
+    payerMvola: 'Payer avec MVola dans l’application',
+    mvolaTitre: 'Payer avec MVola',
+    mvolaNumero: 'Votre numéro MVola',
+    mvolaExemple: '034 12 345 67',
+    mvolaAide:
+      'Une demande de paiement arrive sur ce téléphone : confirmez-la avec votre code secret MVola.',
+    mvolaEnvoyer: 'Envoyer la demande',
+    mvolaNumeroInvalide: 'Un numéro MVola commence par 034 ou 038.',
+    mvolaAnnuler: 'Annuler',
+    confirmerTelephone:
+      'Confirmez le paiement sur votre téléphone avec votre code secret MVola. Cette page se met à jour toute seule.',
     annuler: 'Annuler la commande',
     annulerTitre: 'Annuler cette commande ?',
     annulerAvantPaiement: 'Rien n’a été payé. L’article retournera en vente.',
@@ -329,6 +350,17 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
     rembourse: 'Lany ny entana talohan’ny fanamafisana : averin’i JP ny volanao.',
     paiementIndisponible: 'Tsy azo andoavana aloha. Andramo indray afaka kelikely.',
     reservationExpiree: 'Lany ny fitahirizana. Avereno kaomandy avy ao amin’ny harona.',
+    payerMvola: 'Handoa amin’ny MVola ato amin’ny fampiharana',
+    mvolaTitre: 'Handoa amin’ny MVola',
+    mvolaNumero: 'Ny laharana MVola-nao',
+    mvolaExemple: '034 12 345 67',
+    mvolaAide:
+      'Hisy fangatahana fandoavana ho tonga amin’ity finday ity : hamafiso amin’ny kaody miafina MVola.',
+    mvolaEnvoyer: 'Alefaso ny fangatahana',
+    mvolaNumeroInvalide: 'Manomboka amin’ny 034 na 038 ny laharana MVola.',
+    mvolaAnnuler: 'Aoka ihany',
+    confirmerTelephone:
+      'Hamafiso ny fandoavana amin’ny findainao amin’ny kaody miafina MVola. Mihavaozina ho azy ity pejy ity.',
     annuler: 'Hanafoana ny kaomandy',
     annulerTitre: 'Hofoanana ve ity kaomandy ity ?',
     annulerAvantPaiement: 'Tsy mbola nisy vola naloa. Hamidy indray ny entana.',

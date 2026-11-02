@@ -23,6 +23,13 @@ export const ERREURS = {
   /** F4.1 (RP-6) — une notification dont le jeton ne correspond pas. */
   NOTIFICATION_REFUSEE: () =>
     new ErreurMetier('NOTIFICATION_REFUSEE', 403, 'error.payment_notification_refused'),
+
+  /** Lot P — un paiement vit déjà chez l'autre prestataire : il se termine ou expire d'abord. */
+  PAIEMENT_EN_COURS: () => new ErreurMetier('PAIEMENT_EN_COURS', 409, 'error.payment_in_progress'),
+
+  /** Lot P — C4M refuse la demande MVola (numéro, montant) : rien n'est débité. */
+  NUMERO_MVOLA_REFUSE: () =>
+    new ErreurMetier('NUMERO_MVOLA_REFUSE', 409, 'error.mvola_request_refused'),
 } as const;
 
 export type CodeErreur = keyof typeof ERREURS;

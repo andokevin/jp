@@ -24,6 +24,7 @@ import { montant, texteAnnonce, texteFrais, texteLigne } from '../commande-vue.j
 import type { UseCommande } from '../hooks/useCommande.js';
 import type { EtapeFrise } from '../frise-vue.js';
 import type { LibellesCommande } from '../libelles.js';
+import { FeuilleMvola } from '../composants/FeuilleMvola.js';
 
 /** F4.1 — ce que la route a calculé pour le bloc de paiement. */
 export interface BlocPaiement {
@@ -32,6 +33,15 @@ export interface BlocPaiement {
   readonly enCours: boolean;
   readonly erreur: string | null;
   readonly surPayer: () => void;
+  /** Lot P — « Payer avec MVola dans l'application » (C4M), sous le bouton Papi. */
+  readonly mvola?: {
+    readonly libelle: string;
+    readonly ouverte: boolean;
+    readonly erreur: string | null;
+    readonly surOuvrir: () => void;
+    readonly surFermer: () => void;
+    readonly surEnvoyer: (numero: string) => void;
+  } | null;
 }
 
 /**
@@ -274,8 +284,29 @@ function Detail({
               surAppui={paiement.surPayer}
             />
           ) : null}
+          {paiement.mvola ? (
+            <Pressable
+              onPress={paiement.mvola.surOuvrir}
+              disabled={paiement.enCours}
+              accessibilityRole="button"
+              style={styles.boutonSecondaire}
+            >
+              <Text style={styles.boutonSecondaireTexte}>{paiement.mvola.libelle}</Text>
+            </Pressable>
+          ) : null}
           <Text style={styles.petit}>{paiement.phrase}</Text>
-          {paiement.erreur ? <MessageErreur texte={paiement.erreur} /> : null}
+          {paiement.erreur && !paiement.mvola?.ouverte ? (
+            <MessageErreur texte={paiement.erreur} />
+          ) : null}
+          {paiement.mvola?.ouverte ? (
+            <FeuilleMvola
+              l={l}
+              enCours={paiement.enCours}
+              erreur={paiement.mvola.erreur}
+              surFermeture={paiement.mvola.surFermer}
+              surEnvoyer={paiement.mvola.surEnvoyer}
+            />
+          ) : null}
         </View>
       ) : c.status === 'awaiting_payment' ? (
         <Text style={styles.petit}>{l.paiementBientot}</Text>
@@ -394,6 +425,21 @@ function Rangee(props: { readonly texte: string; readonly valeur: string }) {
 }
 
 const styles = StyleSheet.create({
+  boutonSecondaire: {
+    minHeight: 56,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    borderRadius: RAYONS.carte,
+    borderWidth: 1.5,
+    borderColor: PALETTE.action,
+  },
+  boutonSecondaireTexte: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: PALETTE.action,
+    textAlign: 'center',
+  },
   colonne: { gap: 12 },
   entete: { alignItems: 'center', gap: 6, paddingVertical: 12 },
   numero: { fontSize: 44, fontWeight: '800', letterSpacing: 1, color: PALETTE.texte },
