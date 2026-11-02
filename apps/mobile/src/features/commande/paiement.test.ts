@@ -5,7 +5,13 @@ import type { payment } from '@jp/contracts';
 
 import { ClientCommande } from './api.js';
 import { LIBELLES_COMMANDE } from './libelles.js';
-import { boutonPaiement, erreurPaiement, etapePaiement, phrasePaiement } from './paiement-vue.js';
+import {
+  boutonPaiement,
+  erreurPaiement,
+  etapePaiement,
+  mvolaPropose,
+  phrasePaiement,
+} from './paiement-vue.js';
 
 const l = LIBELLES_COMMANDE.fr;
 const P = (o: Partial<payment.PaymentView> = {}): payment.PaymentView => ({
@@ -17,6 +23,8 @@ const P = (o: Partial<payment.PaymentView> = {}): payment.PaymentView => ({
   expiresAt: null,
   method: null,
   message: null,
+  provider: null,
+  nextAction: null,
   ...o,
 });
 const attente = { status: 'awaiting_payment' as const };
@@ -93,5 +101,63 @@ describe('F4.1 — ClientCommande', () => {
     expect(appels[0]?.url).toBe(`https://api.test/commandes/${id}/paiement`);
     expect((appels[0]?.init.headers as Record<string, string>)['Idempotency-Key']).toBe('cle-1');
     expect(await c.paiement(id)).toBeNull();
+  });
+});
+
+describe('Lot P — MVola dans l’application (C4M)', () => {
+  const mvola = P({ provider: 'c4m', nextAction: 'confirm_on_phone', paymentUrl: null });
+
+  it('la demande est sur le téléphone : on attend, sans bouton', () => {
+    const e = etapePaiement(attente, mvola, false);
+    expect(e).toBe('confirmerTelephone');
+    expect(boutonPaiement(e, 53_000, l)).toBeNull();
+    expect(phrasePaiement(e, mvola, l)).toContain('code secret MVola');
+  });
+
+  it('refusée chez MVola : le motif, et on peut repayer', () => {
+    const e = etapePaiement(
+      attente,
+      P({ ...mvola, status: 'expired', message: 'Solde insuffisant' }),
+      false,
+    );
+    expect(e).toBe('expire');
+    expect(mvolaPropose(e, true)).toBe(true);
+  });
+
+  it('« Payer avec MVola » : seulement si C4M est là, et s’il y a quelque chose à payer', () => {
+    expect(mvolaPropose('aPayer', true)).toBe(true);
+    expect(mvolaPropose('aPayer', false)).toBe(false);
+    expect(mvolaPropose('confirmerTelephone', true)).toBe(false);
+    expect(mvolaPropose('paye', true)).toBe(false);
+  });
+
+  it('le refus du serveur est dit avec son message', () => {
+    const e = new ApiRequestFailed(409, {
+      code: 'PAIEMENT_EN_COURS',
+      message: 'Un paiement est déjà en cours.',
+    });
+    expect(erreurPaiement(e, l)).toBe('Un paiement est déjà en cours.');
+  });
+
+  it('le client envoie le choix et lit les moyens', async () => {
+    const appels: { url: string; init: RequestInit }[] = [];
+    const faux = (async (url: string, init: RequestInit) => {
+      appels.push({ url, init });
+      return new Response(
+        JSON.stringify(url.endsWith('/paiements/moyens') ? { papi: true, c4mMvola: true } : mvola),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+    const c = new ClientCommande({ base: 'https://api.test', token: () => 't', fetch: faux });
+    expect(await c.moyens()).toEqual({ papi: true, c4mMvola: true });
+    const v = await c.payer('id-1', 'cle-1', { provider: 'c4m', phone: '0341234567' });
+    expect(v.nextAction).toBe('confirm_on_phone');
+    expect(JSON.parse(appels[1]!.init.body as string)).toEqual({
+      provider: 'c4m',
+      phone: '0341234567',
+    });
+    // Sans choix : sans corps, comme avant (Papi).
+    await c.payer('id-1', 'cle-2');
+    expect(appels[2]!.init.body).toBeUndefined();
   });
 });

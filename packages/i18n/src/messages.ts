@@ -123,6 +123,9 @@ const EN = {
   'error.review_already': 'You have already reviewed this order.',
   'error.payment_provider_unavailable': 'Payment is unavailable right now. Try again shortly.',
   'error.order_not_payable': 'This order can no longer be paid.',
+  'error.payment_in_progress':
+    'A payment is already in progress. Finish it or wait for it to expire.',
+  'error.mvola_request_refused': 'MVola refused this request. Check the number and try again.',
   'error.order_reservation_expired': 'Your reservation has expired. Order again from your cart.',
   'error.payment_notification_refused': 'Notification refused.',
   'error.reservation_over': 'This reservation is already over.',
@@ -285,6 +288,9 @@ const FR: Messages = {
   'error.review_already': 'Vous avez déjà noté cette commande.',
   'error.payment_provider_unavailable': 'Paiement indisponible pour l’instant. Réessayez bientôt.',
   'error.order_not_payable': 'Cette commande ne peut plus être payée.',
+  'error.payment_in_progress':
+    'Un paiement est déjà en cours. Terminez-le ou attendez qu’il expire.',
+  'error.mvola_request_refused': 'MVola a refusé la demande. Vérifiez le numéro et réessayez.',
   'error.order_reservation_expired': 'Votre réservation a expiré. Recommandez depuis le panier.',
   'error.payment_notification_refused': 'Notification refusée.',
   'error.reservation_over': 'Cette réservation est terminée.',
@@ -450,6 +456,8 @@ const MG: Messages = {
   'error.review_already': 'Efa nanome naoty ianao.',
   'error.payment_provider_unavailable': 'Tsy azo andoavana aloha. Andramo indray afaka kelikely.',
   'error.order_not_payable': 'Tsy azo aloa intsony ity kaomandy ity.',
+  'error.payment_in_progress': 'Misy fandoavana efa mandeha. Vitao na andraso ho lany daty.',
+  'error.mvola_request_refused': 'Nolavin’ny MVola ny fangatahana. Hamarino ny laharana.',
   'error.order_reservation_expired':
     'Lany ny fitahirizana. Avereno kaomandy avy ao amin’ny harona.',
   'error.payment_notification_refused': 'Notification nolavina.',

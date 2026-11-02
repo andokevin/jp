@@ -152,10 +152,18 @@ export class ClientCommande {
    * F4.1 — `POST /commandes/:id/paiement` : le lien Papi à ouvrir. Une
    * tentative vivante est rendue telle quelle (un seul lien).
    */
-  async payer(id: string, cle: string): Promise<payment.PaymentView> {
+  async payer(id: string, cle: string, choix?: payment.PaymentStart): Promise<payment.PaymentView> {
     return payment.PaymentViewSchema.parse(
-      await this.appeler('POST', payment.PATHS.paiement(id), { cle }),
+      await this.appeler('POST', payment.PATHS.paiement(id), {
+        cle,
+        ...(choix ? { corps: choix } : {}),
+      }),
     );
+  }
+
+  /** Lot P — les moyens que le serveur propose (Papi, MVola par C4M). */
+  async moyens(): Promise<payment.PaymentOptions> {
+    return payment.PaymentOptionsSchema.parse(await this.appeler('GET', payment.PATHS.moyens));
   }
 
   /** F4.1 — où en est le paiement (relu chez Papi par le serveur) ; `null` : jamais tenté. */

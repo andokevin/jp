@@ -36,6 +36,13 @@ import { service as commande } from '../commande/index.js';
 import { reservations } from '../stock/index.js';
 import { ERREURS } from './erreurs.js';
 import {
+  DemandeRefuseeC4M,
+  etatDepuisC4M,
+  verifierSignature,
+  WebhookC4MSchema,
+  type ClientC4M,
+} from './c4m.js';
+import {
   LienEnConflit,
   PrestataireIndisponible,
   type EtatLien,
@@ -54,6 +61,15 @@ export interface DependancesPaiement {
   readonly urlRetour: string;
   readonly modeTest: boolean;
 }
+
+/** Lot P — C4M, le second prestataire : MVola dans l'application, webhook signé. */
+export interface DependancesC4M {
+  readonly client: ClientC4M;
+  readonly secretWebhook: string;
+}
+
+/** Lot P — la demande MVola vit 15 minutes chez C4M ; sans échéance rendue, celle-ci. */
+const DUREE_DEMANDE_C4M_MS = 15 * 60_000;
 
 const empreinte = (jeton: string) => createHash('sha256').update(jeton, 'utf8').digest('hex');
 
@@ -95,27 +111,46 @@ const SELECT_TENTATIVE = {
   linkUrl: true,
   linkExpiresAt: true,
   createdAt: true,
+  provider: true,
+  providerPaymentId: true,
   order: { select: { status: true } },
 } as const satisfies Prisma.PaymentSelect;
 type Tentative = Prisma.PaymentGetPayload<{ select: typeof SELECT_TENTATIVE }>;
 
 const vivante = (s: contrat.PaymentStatus) => s === 'initiated' || s === 'awaiting_operator';
 
+/** Lot P — sans prestataire noté (avant le lot P) : Papi. */
+const prestataireDe = (t: { readonly provider: string | null }): contrat.PaymentProvider =>
+  t.provider === 'c4m' ? 'c4m' : 'papi';
+
+/**
+ * Lot P — une demande MVola expirée peut encore être confirmée au dernier
+ * moment sur le téléphone (doc C4M §6, « confirmation tardive ») : l'argent est
+ * pris. Une tentative C4M expirée ou échouée reste donc applicable si C4M la
+ * dit payée — livrée si c'est encore possible, sinon remboursement dû.
+ */
+const rattrapable = (t: Tentative) =>
+  vivante(t.status) ||
+  (prestataireDe(t) === 'c4m' && (t.status === 'expired' || t.status === 'failed'));
+
 export function vue(t: Tentative, maintenant: Date): contrat.PaymentView {
+  const prestataire = prestataireDe(t);
+  const echeance = t.linkExpiresAt !== null && t.linkExpiresAt > maintenant;
   const ouvert =
     vivante(t.status) &&
-    t.linkUrl !== null &&
-    t.linkExpiresAt !== null &&
-    t.linkExpiresAt > maintenant;
+    echeance &&
+    (prestataire === 'c4m' ? t.providerPaymentId !== null : t.linkUrl !== null);
   return {
     paymentId: t.id,
     status: t.status,
     orderStatus: t.order.status,
     amountAriary: t.amount,
-    paymentUrl: ouvert ? t.linkUrl : null,
+    paymentUrl: ouvert && prestataire === 'papi' ? t.linkUrl : null,
     expiresAt: t.linkExpiresAt?.toISOString() ?? null,
     method: t.method,
     message: t.failureReason,
+    provider: t.provider === null ? null : prestataire,
+    nextAction: !ouvert ? null : prestataire === 'c4m' ? 'confirm_on_phone' : 'open_url',
   };
 }
 
@@ -164,9 +199,12 @@ export async function demarrer(
   userId: string,
   orderId: string,
   maintenant: Date = new Date(),
+  /** Lot P — payer par MVola chez C4M ; absent : Papi. */
+  c4m?: { readonly deps: DependancesC4M | null; readonly telephone: string },
 ): Promise<contrat.PaymentView> {
   if (!estUuid(orderId)) throw erreurs.introuvable();
-  if (!deps) throw ERREURS.PAIEMENT_INDISPONIBLE();
+  const prestataire: contrat.PaymentProvider = c4m ? 'c4m' : 'papi';
+  if (c4m ? !c4m.deps : !deps) throw ERREURS.PAIEMENT_INDISPONIBLE();
 
   const prep = await db.$transaction(async (tx) => {
     const [o] = await tx.$queryRaw<
@@ -196,9 +234,20 @@ export async function demarrer(
         OR: [{ linkExpiresAt: null }, { linkExpiresAt: { gt: maintenant } }],
       },
       orderBy: { createdAt: 'desc' },
-      select: { id: true, linkUrl: true, merchantReference: true },
+      select: {
+        id: true,
+        linkUrl: true,
+        merchantReference: true,
+        provider: true,
+        providerPaymentId: true,
+      },
     });
-    if (enCours?.linkUrl) return { id: enCours.id, aCreer: false as const };
+    // Lot P — un paiement vivant chez l'autre prestataire : on ne le double
+    // pas (deux débits possibles). Il se termine, ou il expire.
+    if (enCours && prestataireDe(enCours) !== prestataire) throw ERREURS.PAIEMENT_EN_COURS();
+    if (enCours?.linkUrl || enCours?.providerPaymentId) {
+      return { id: enCours.id, aCreer: false as const };
+    }
 
     // RP-2 — le minuteur s'arrête pendant le paiement ; une réservation
     // échue arrête tout (rien n'est suspendu : la transaction est annulée).
@@ -237,12 +286,12 @@ export async function demarrer(
         orderId,
         rank: 'pivot',
         beneficiaryType: 'jp',
-        destinationMsisdn: DESTINATION_COMPTE_JP,
+        destinationMsisdn: prestataire === 'c4m' ? 'C4M' : DESTINATION_COMPTE_JP,
         amount: o.total,
         status: 'initiated',
         idempotencyKey: reference,
         merchantReference: reference,
-        provider: 'papi',
+        provider: prestataire,
         payerUserId: userId,
       },
       select: { id: true },
@@ -250,7 +299,9 @@ export async function demarrer(
     return { ...base, id: t.id, aCreer: true as const, reference };
   }, OPTIONS_TX);
 
-  if (prep.aCreer) {
+  if (prep.aCreer && c4m?.deps) {
+    await creerChezC4M(db, c4m.deps, prep, c4m.telephone, orderId, maintenant);
+  } else if (prep.aCreer && deps) {
     try {
       const lien = await deps.prestataire.creerLien({
         reference: prep.reference,
@@ -292,6 +343,74 @@ export async function demarrer(
     select: SELECT_TENTATIVE,
   });
   return vue(t, maintenant);
+}
+
+/** Échoue une tentative jamais partie, et rend le minuteur aux réservations. */
+async function abandonner(
+  db: PrismaClient,
+  paymentId: string,
+  orderId: string,
+  motif: string,
+  maintenant: Date,
+) {
+  await db.$transaction(async (tx) => {
+    await tx.payment.updateMany({
+      where: { id: paymentId, status: 'initiated' },
+      data: { status: 'failed', failureReason: motif },
+    });
+    await reprendreTout(tx, orderId, maintenant);
+  }, OPTIONS_TX);
+}
+
+/**
+ * Lot P — la demande MVola chez C4M. La clé d'idempotence est notre référence
+ * de tentative : rejouée après une coupure, C4M rend le même paiement. Le
+ * paiement est noté par son identifiant (« XP-… ») et son échéance ; s'il est
+ * déjà fini (refus immédiat), il est appliqué aussitôt.
+ */
+async function creerChezC4M(
+  db: PrismaClient,
+  c4m: DependancesC4M,
+  prep: {
+    readonly id: string;
+    readonly reference: string;
+    readonly numero: string;
+    readonly total: number;
+    readonly shop: string;
+    readonly prenom: string;
+  },
+  telephone: string,
+  orderId: string,
+  maintenant: Date,
+): Promise<void> {
+  let p;
+  try {
+    p = await c4m.client.creer({
+      reference: prep.reference,
+      montant: prep.total,
+      telephone,
+      nom: prep.prenom,
+      description: `Commande ${order.formatNumero(prep.numero)} — ${prep.shop}`,
+      referenceExterne: prep.numero,
+      paymentId: prep.id,
+    });
+  } catch (e) {
+    if (e instanceof DemandeRefuseeC4M) {
+      await abandonner(db, prep.id, orderId, `demande refusée (${e.code})`, maintenant);
+      throw ERREURS.NUMERO_MVOLA_REFUSE();
+    }
+    if (!(e instanceof PrestataireIndisponible)) throw e;
+    await abandonner(db, prep.id, orderId, 'prestataire indisponible', maintenant);
+    throw ERREURS.PAIEMENT_INDISPONIBLE();
+  }
+  const echeance = p.expires_at
+    ? new Date(p.expires_at)
+    : new Date(maintenant.getTime() + DUREE_DEMANDE_C4M_MS);
+  await db.payment.updateMany({
+    where: { id: prep.id, providerPaymentId: null },
+    data: { status: 'awaiting_operator', providerPaymentId: p.id, linkExpiresAt: echeance },
+  });
+  if (p.status !== 'pending') await appliquer(db, prep.id, etatDepuisC4M(p), maintenant);
 }
 
 // ── Relire, appliquer ─────────────────────────────────────────────────────────
@@ -489,7 +608,7 @@ async function appliquer(
       await db.$transaction(async (tx) => {
         await verrouiller(tx);
         const t = await lire(tx);
-        if (!vivante(t.status)) return;
+        if (!rattrapable(t)) return;
         if (Math.round(etat.montant) !== t.amount) {
           // Jamais confirmer un montant qui n'est pas celui de la commande.
           console.error(`[paiement] montant incohérent — ${t.merchantReference}`);
@@ -507,7 +626,7 @@ async function appliquer(
       await db.$transaction(async (tx) => {
         await verrouiller(tx);
         const t = await lire(tx);
-        if (vivante(t.status)) await rembourserDu(tx, t, etat, maintenant);
+        if (rattrapable(t)) await rembourserDu(tx, t, etat, maintenant);
       }, OPTIONS_TX);
     }
     return;
@@ -532,14 +651,21 @@ async function appliquer(
   }, OPTIONS_TX);
 }
 
-/** Relire une tentative chez le prestataire et appliquer ce qui en revient. */
+/** Relire une tentative chez son prestataire et appliquer ce qui en revient. */
 async function synchroniser(
   db: PrismaClient,
-  deps: DependancesPaiement,
+  deps: DependancesPaiement | null,
+  c4m: DependancesC4M | null,
   t: Tentative,
   maintenant: Date,
 ): Promise<void> {
-  if (!vivante(t.status) || !t.merchantReference || !t.linkUrl) return;
+  if (prestataireDe(t) === 'c4m') {
+    if (!c4m || !t.providerPaymentId || !rattrapable(t)) return;
+    const p = await c4m.client.relire(t.providerPaymentId);
+    if (p) await appliquer(db, t.id, etatDepuisC4M(p), maintenant);
+    return;
+  }
+  if (!deps || !vivante(t.status) || !t.merchantReference || !t.linkUrl) return;
   const etat = await deps.prestataire.relire(t.merchantReference);
   if (etat) await appliquer(db, t.id, etat, maintenant);
 }
@@ -555,6 +681,7 @@ export async function lire(
   userId: string,
   orderId: string,
   maintenant: Date = new Date(),
+  c4m: DependancesC4M | null = null,
 ): Promise<contrat.PaymentView> {
   if (!estUuid(orderId)) throw erreurs.introuvable();
   const trouver = () =>
@@ -565,9 +692,9 @@ export async function lire(
     });
   const t = await trouver();
   if (!t) throw erreurs.introuvable();
-  if (deps && vivante(t.status)) {
+  if (vivante(t.status)) {
     try {
-      await synchroniser(db, deps, t, maintenant);
+      await synchroniser(db, deps, c4m, t, maintenant);
     } catch (e) {
       if (!(e instanceof PrestataireIndisponible)) throw e;
     }
@@ -597,7 +724,45 @@ export async function notifier(
     throw ERREURS.NOTIFICATION_REFUSEE();
   }
   try {
-    await synchroniser(db, deps, t, maintenant);
+    await synchroniser(db, deps, null, t, maintenant);
+  } catch (e) {
+    if (e instanceof PrestataireIndisponible) throw ERREURS.PAIEMENT_INDISPONIBLE();
+    throw e;
+  }
+}
+
+/**
+ * Lot P — `POST /paiements/c4m/webhook`. La signature est vérifiée sur le
+ * corps **brut** ; le corps n'est ensuite qu'un signal (l'identifiant du
+ * paiement) : la relecture chez C4M décide. Un paiement inconnu est ignoré
+ * (200) — C4M cesse de renvoyer.
+ */
+export async function notifierC4M(
+  db: PrismaClient,
+  c4m: DependancesC4M | null,
+  corpsBrut: string,
+  signature: string | undefined,
+  maintenant: Date = new Date(),
+): Promise<void> {
+  if (!c4m) throw ERREURS.PAIEMENT_INDISPONIBLE();
+  if (!verifierSignature(corpsBrut, signature, c4m.secretWebhook, maintenant.getTime() / 1000)) {
+    throw ERREURS.NOTIFICATION_REFUSEE();
+  }
+  let brut: unknown;
+  try {
+    brut = JSON.parse(corpsBrut);
+  } catch {
+    throw erreurs.requeteInvalide();
+  }
+  const evenement = WebhookC4MSchema.safeParse(brut);
+  if (!evenement.success) throw erreurs.requeteInvalide();
+  const t = await db.payment.findUnique({
+    where: { providerPaymentId: evenement.data.data.id },
+    select: SELECT_TENTATIVE,
+  });
+  if (!t) return;
+  try {
+    await synchroniser(db, null, c4m, t, maintenant);
   } catch (e) {
     if (e instanceof PrestataireIndisponible) throw ERREURS.PAIEMENT_INDISPONIBLE();
     throw e;
@@ -675,6 +840,62 @@ export async function rattraper(
       return count === 1;
     }, OPTIONS_TX);
     if (echouee) abandonnees += 1;
+  }
+  return { relues, abandonnees, interrompu: false };
+}
+
+/** Lot P — une demande C4M expirée est encore relue pendant une heure (confirmation tardive). */
+const FENETRE_TARDIVE_MS = 60 * 60_000;
+
+/**
+ * Lot P — le filet C4M, au même rythme que celui de Papi : chaque tentative
+ * vivante depuis plus de 2 minutes, et chaque demande expirée depuis moins
+ * d'une heure (la confirmation tardive, si le webhook s'est perdu), est relue
+ * et appliquée. Une tentative jamais partie après 10 minutes : échouée.
+ */
+export async function rattraperC4M(
+  db: PrismaClient,
+  c4m: DependancesC4M,
+  maintenant: Date = new Date(),
+): Promise<BilanRattrapage> {
+  const tentatives = await db.payment.findMany({
+    where: {
+      provider: 'c4m',
+      OR: [
+        {
+          status: { in: ['initiated', 'awaiting_operator'] },
+          createdAt: { lt: new Date(maintenant.getTime() - DELAI_RATTRAPAGE_MS) },
+        },
+        {
+          status: 'expired',
+          providerPaymentId: { not: null },
+          linkExpiresAt: { gt: new Date(maintenant.getTime() - FENETRE_TARDIVE_MS) },
+        },
+      ],
+    },
+    orderBy: { createdAt: 'asc' },
+    take: PAR_PASSAGE,
+    select: SELECT_TENTATIVE,
+  });
+  let relues = 0;
+  let abandonnees = 0;
+  for (const t of tentatives) {
+    if (!t.providerPaymentId) {
+      if (t.status !== 'initiated') continue;
+      if (t.createdAt.getTime() >= maintenant.getTime() - DELAI_SANS_LIEN_MS) continue;
+      await abandonner(db, t.id, t.orderId, 'demande jamais partie', maintenant);
+      abandonnees += 1;
+      continue;
+    }
+    let p;
+    try {
+      p = await c4m.client.relire(t.providerPaymentId);
+    } catch (e) {
+      if (e instanceof PrestataireIndisponible) return { relues, abandonnees, interrompu: true };
+      throw e;
+    }
+    relues += 1;
+    if (p) await appliquer(db, t.id, etatDepuisC4M(p), maintenant);
   }
   return { relues, abandonnees, interrompu: false };
 }

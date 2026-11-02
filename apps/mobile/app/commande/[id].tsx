@@ -3,7 +3,7 @@
  * F4.1 — et son paiement : le bloc est calculé ici (`paiement-vue`), l'écran
  * l'affiche.
  */
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { order } from '@jp/contracts';
 import { screenLanguage } from '@jp/identite';
@@ -15,6 +15,7 @@ import {
   useLivraison,
   annulable,
   boutonPaiement,
+  mvolaPropose,
   consequence,
   erreurAnnulation,
   phraseAnnulee,
@@ -49,6 +50,7 @@ function Vue(props: { readonly id: string; readonly lireJeton: () => string | nu
   const l = LIBELLES_COMMANDE[screenLanguage(langue)];
   const c = commande.etat.etat === 'pret' ? commande.etat.donnee : null;
   const p = usePaiement(client, props.id, c?.status ?? null, commande.reessayer);
+  const [feuilleMvola, setFeuilleMvola] = useState(false);
   const etape = c ? etapePaiement(c, p.vue, p.revenu) : 'aucune';
   const a = useAnnulation(client, props.id, commande.reessayer);
   const liv = useLivraison(client, props.id, commande.reessayer);
@@ -109,6 +111,20 @@ function Vue(props: { readonly id: string; readonly lireJeton: () => string | nu
               enCours: p.enCours,
               erreur: p.erreur ? erreurPaiement(p.erreur, l) : null,
               surPayer: () => void p.payer(),
+              // Lot P — MVola dans l'application, quand C4M est configuré.
+              mvola: mvolaPropose(etape, p.moyens.c4mMvola)
+                ? {
+                    libelle: l.payerMvola,
+                    ouverte: feuilleMvola,
+                    erreur: p.erreur ? erreurPaiement(p.erreur, l) : null,
+                    surOuvrir: () => setFeuilleMvola(true),
+                    surFermer: () => setFeuilleMvola(false),
+                    surEnvoyer: (numero) =>
+                      void p.payer({ provider: 'c4m', phone: numero }).then((parti) => {
+                        if (parti) setFeuilleMvola(false);
+                      }),
+                  }
+                : null,
             }
           : null
       }

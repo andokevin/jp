@@ -16,7 +16,7 @@ import type { PrismaClient } from '../../genere/prisma/client.js';
 import { PUBLIQUE } from '../../plateforme/acces.js';
 import { exigerIdentite } from '../../plateforme/auth.js';
 import { Limiteur, REGLES, reseauIp } from '../../plateforme/debit.js';
-import { erreurs } from '../../plateforme/erreurs.js';
+import { champsFautifs, erreurs } from '../../plateforme/erreurs.js';
 import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
 import { service as catalogue } from '../catalogue/index.js';
 import * as paiements from './paiements.js';
@@ -32,6 +32,12 @@ export const routes = [
     quoi: 'Notification de Papi (F4.1, publique)',
   },
   { methode: 'GET', chemin: contrat.PATHS.argent, quoi: 'Ce que JP doit à ma boutique (lot 6)' },
+  { methode: 'GET', chemin: contrat.PATHS.moyens, quoi: 'Les moyens de paiement proposés (lot P)' },
+  {
+    methode: 'POST',
+    chemin: contrat.PATHS.webhookC4M,
+    quoi: 'Webhook de C4M (lot P, public, signé)',
+  },
 ] as const;
 
 /** Le seul contenu lu de la notification : la référence et le jeton (D3). */
@@ -52,7 +58,15 @@ export function enregistrerRoutesPaiement(
   db: PrismaClient,
   deps: paiements.DependancesPaiement | null,
   limiteur: Limiteur = new Limiteur(),
+  /** Lot P — le second prestataire ; absent : seul Papi est proposé. */
+  c4m: paiements.DependancesC4M | null = null,
 ): void {
+  app.get(contrat.PATHS.moyens, async (req, reply) => {
+    exigerIdentite(req.identite);
+    const moyens: contrat.PaymentOptions = { papi: deps !== null, c4mMvola: c4m !== null };
+    return reply.code(200).send(moyens);
+  });
+
   app.post('/commandes/:id/paiement', async (req, reply) => {
     const identite = exigerIdentite(req.identite);
     const { id } = req.params as { id: string };
@@ -67,10 +81,24 @@ export function enregistrerRoutesPaiement(
         corps: req.body ?? null,
         utilisateurId: identite.userId,
       },
-      async () => ({
-        status: 200,
-        corps: await paiements.demarrer(db, deps, identite.userId, id),
-      }),
+      async () => {
+        // Sans corps : Papi, comme avant le lot P.
+        const parse = contrat.PaymentStartSchema.safeParse(req.body ?? {});
+        if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+        const telephone =
+          parse.data.provider === 'c4m' ? contrat.numeroMvola(parse.data.phone ?? '') : null;
+        return {
+          status: 200,
+          corps: await paiements.demarrer(
+            db,
+            deps,
+            identite.userId,
+            id,
+            new Date(),
+            telephone ? { deps: c4m, telephone } : undefined,
+          ),
+        };
+      },
     );
     return reply.code(r.status).send(r.corps);
   });
@@ -81,7 +109,9 @@ export function enregistrerRoutesPaiement(
     // Chaque lecture peut interroger Papi : bornée comme une écriture.
     const verdict = await limiteur.verifier(`paiement-lu:${identite.userId}`, REGLES.lecture);
     if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
-    return reply.code(200).send(await paiements.lire(db, deps, identite.userId, id));
+    return reply
+      .code(200)
+      .send(await paiements.lire(db, deps, identite.userId, id, new Date(), c4m));
   });
 
   // Lot MVP 6 — ce que JP doit à la boutique, et ses mouvements. Lecture seule :
@@ -93,6 +123,27 @@ export function enregistrerRoutesPaiement(
       .code(200)
       .header('Cache-Control', 'no-store')
       .send(await reversements.situation(db, shopId));
+  });
+
+  // Lot P — le webhook C4M : la signature se calcule sur le corps BRUT. Dans sa
+  // propre portée, le JSON est lu comme texte (le reste de l'API garde son analyseur).
+  void app.register(async (portee) => {
+    portee.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, corps, fait) =>
+      fait(null, corps),
+    );
+    portee.post(contrat.PATHS.webhookC4M, PUBLIQUE, async (req, reply) => {
+      const verdict = await limiteur.verifier(`c4m:${reseauIp(req.ip)}`, REGLES.ecriture);
+      if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+      const brut = typeof req.body === 'string' ? req.body : '';
+      const signature = req.headers['c4m-signature'];
+      await paiements.notifierC4M(
+        db,
+        c4m,
+        brut,
+        typeof signature === 'string' ? signature : undefined,
+      );
+      return reply.code(200).send({ recu: true });
+    });
   });
 
   app.post(contrat.PATHS.notificationPapi, PUBLIQUE, async (req, reply) => {

@@ -17,6 +17,8 @@ export type EtapePaiement =
   | 'aucune'
   | 'aPayer'
   | 'lienOuvert'
+  /** Lot P — la demande MVola est sur le téléphone : on attend la confirmation. */
+  | 'confirmerTelephone'
   | 'enConfirmation'
   | 'refuse'
   | 'expire'
@@ -36,6 +38,7 @@ export function etapePaiement(
   if (p.status === 'failed' || p.status === 'refunded') return 'aPayer';
   // Une tentative vivante.
   if (p.message) return 'refuse';
+  if (p.nextAction === 'confirm_on_phone') return 'confirmerTelephone';
   if (!p.paymentUrl) return 'expire';
   return revenu ? 'enConfirmation' : 'lienOuvert';
 }
@@ -69,6 +72,8 @@ export function phrasePaiement(
   switch (etape) {
     case 'enConfirmation':
       return l.enConfirmation;
+    case 'confirmerTelephone':
+      return l.confirmerTelephone;
     case 'refuse':
       return l.refuse.replace('{motif}', p?.message ?? '—');
     case 'expire':
@@ -88,5 +93,20 @@ export function erreurPaiement(e: unknown, l: LibellesCommande): string {
   const code = e instanceof ApiRequestFailed ? e.body?.code : undefined;
   if (code === 'PAIEMENT_INDISPONIBLE') return l.paiementIndisponible;
   if (code === 'RESERVATION_EXPIREE') return l.reservationExpiree;
+  // Lot P — le serveur dit pourquoi, dans la langue de l'écran.
+  if (
+    (code === 'PAIEMENT_EN_COURS' || code === 'NUMERO_MVOLA_REFUSE') &&
+    e instanceof ApiRequestFailed
+  ) {
+    return e.body?.message ?? l.erreur;
+  }
   return l.erreur;
+}
+
+/**
+ * Lot P — « Payer avec MVola » est proposé quand C4M est configuré et qu'il y
+ * a quelque chose à payer (première fois, ou après une expiration).
+ */
+export function mvolaPropose(etape: EtapePaiement, c4mMvola: boolean): boolean {
+  return c4mMvola && (etape === 'aPayer' || etape === 'expire');
 }

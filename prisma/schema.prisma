@@ -2502,6 +2502,10 @@ model Payment {
   notificationTokenHash String?   @map("notification_token_hash")
   linkUrl               String?   @map("link_url")
   linkExpiresAt         DateTime? @map("link_expires_at") @db.Timestamptz(6)
+  /// Lot P — l'identifiant du paiement chez C4M (« XP-… ») : la relecture et
+  /// le webhook le retrouvent par lui. `NULL` pour Papi (qui relit par
+  /// `merchantReference`).
+  providerPaymentId     String?   @unique @map("provider_payment_id")
 
   externalReference String? @map("external_reference")
   /// Porte RB10 : un rejeu renvoie le résultat initial sans nouveau
