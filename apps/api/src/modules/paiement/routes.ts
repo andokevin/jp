@@ -16,10 +16,11 @@ import type { PrismaClient } from '../../genere/prisma/client.js';
 import { PUBLIQUE } from '../../plateforme/acces.js';
 import { exigerIdentite } from '../../plateforme/auth.js';
 import { Limiteur, REGLES, reseauIp } from '../../plateforme/debit.js';
-import { erreurs } from '../../plateforme/erreurs.js';
+import { champsFautifs, erreurs } from '../../plateforme/erreurs.js';
 import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
 import { service as catalogue } from '../catalogue/index.js';
 import * as paiements from './paiements.js';
+import * as retraits from './retraits.js';
 import * as reversements from './reversements.js';
 
 /** Les routes du domaine. Remplies au fil des fonctionnalités. */
@@ -32,6 +33,8 @@ export const routes = [
     quoi: 'Notification de Papi (F4.1, publique)',
   },
   { methode: 'GET', chemin: contrat.PATHS.argent, quoi: 'Ce que JP doit à ma boutique (lot 6)' },
+  { methode: 'GET', chemin: contrat.PATHS.retraits, quoi: 'Mes retraits et leurs règles (lot R)' },
+  { methode: 'POST', chemin: contrat.PATHS.retraits, quoi: 'Demander un retrait (lot R)' },
 ] as const;
 
 /** Le seul contenu lu de la notification : la référence et le jeton (D3). */
@@ -93,6 +96,43 @@ export function enregistrerRoutesPaiement(
       .code(200)
       .header('Cache-Control', 'no-store')
       .send(await reversements.situation(db, shopId));
+  });
+
+  // Lot R — la boutique demande un retrait ; l'équipe JP vire, puis l'inscrit
+  // (`scripts/argent.ts`). La route ne fait que demander : elle n'écrit pas d'argent.
+  app.get(contrat.PATHS.retraits, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await catalogue.boutique.exiger(db, identite.userId);
+    return reply
+      .code(200)
+      .header('Cache-Control', 'no-store')
+      .send(await retraits.lister(db, shopId));
+  });
+
+  app.post(contrat.PATHS.retraits, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await catalogue.boutique.exiger(db, identite.userId);
+    const verdict = await limiteur.verifier(`retrait:${identite.userId}`, REGLES.ecriture);
+    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+    const r = await executerUneSeuleFois(
+      db,
+      {
+        cle: lireCle(req),
+        methode: 'POST',
+        chemin: contrat.PATHS.retraits,
+        corps: req.body ?? null,
+        utilisateurId: identite.userId,
+      },
+      async () => {
+        const parse = contrat.WithdrawalCreateSchema.safeParse(req.body);
+        if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+        return {
+          status: 201,
+          corps: await retraits.demander(db, shopId, identite.userId, parse.data.amountAriary),
+        };
+      },
+    );
+    return reply.code(r.status).send(r.corps);
   });
 
   app.post(contrat.PATHS.notificationPapi, PUBLIQUE, async (req, reply) => {

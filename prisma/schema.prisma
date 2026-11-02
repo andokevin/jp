@@ -422,6 +422,15 @@ enum LedgerDirection {
   @@map("ledger_direction")
 }
 
+/// Lot R — un retrait demandé par la boutique, versé ou refusé par l'équipe JP.
+enum WithdrawalStatus {
+  requested
+  paid
+  refused
+
+  @@map("withdrawal_status")
+}
+
 enum LedgerAccount {
   shop
   creator
@@ -698,6 +707,7 @@ model User {
   rappelsEvenement        EventReminder[]
   reservations            Reservation[]
   guestSessionsAttached   GuestSession[]
+  retraitsDemandes        Withdrawal[]
   commandes               SalesOrder[]              @relation("acheteur")
   commandesGenerees       SalesOrder[]              @relation("createur_attribue")
   promotionsNominatives   PromotionBeneficiary[]
@@ -894,6 +904,7 @@ model Shop {
   misesEnAvant         Featured[]
   agregats             ShopAggregate[]
   signalementsCommande OrderDispute[]
+  retraits             Withdrawal[]
 
   @@index([verificationStatus])
   @@map("shop")
@@ -2552,6 +2563,45 @@ model LedgerEntry {
 
   @@index([holderId, account, createdAt])
   @@map("ledger_entry")
+}
+
+/// Lot R — **un retrait demandé par la boutique** (« Retirer » dans « Mon argent »).
+///
+/// L'argent réel est sur le compte du prestataire de JP (C4M) ; l'équipe fait le
+/// virement depuis son espace, puis inscrit la référence (`scripts/argent.ts`).
+/// Tant qu'il est `requested`, son montant est retiré du **disponible** de la
+/// boutique (`reversements.soldes`) : deux demandes ne peuvent pas dépenser le
+/// même argent. Versé, il devient une écriture `reversement` du grand livre.
+///
+/// Garanties posées à la main dans la migration, que Prisma ne sait pas dire :
+/// - un seul retrait `requested` par boutique (index unique partiel) ;
+/// - `CHECK` : montant > 0, et chaque statut a exactement ses champs ;
+/// - `REVOKE DELETE` : l'historique des retraits ne s'efface pas.
+model Withdrawal {
+  id String @id @default(uuid(7)) @db.Uuid
+
+  shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  shopId String @map("shop_id") @db.Uuid
+
+  requestedBy   User   @relation(fields: [requestedById], references: [id], onDelete: Restrict)
+  requestedById String @map("requested_by") @db.Uuid
+
+  amount Int
+  /// Le numéro mobile money vérifié **au moment de la demande** (DP-16) : un
+  /// numéro changé ensuite ne détourne pas un retrait déjà demandé.
+  msisdn String
+  status WithdrawalStatus @default(requested)
+
+  /// La référence du virement, inscrite au versement.
+  reference     String?
+  refusedReason String? @map("refused_reason")
+
+  requestedAt DateTime  @default(now()) @map("requested_at") @db.Timestamptz(6)
+  paidAt      DateTime? @map("paid_at") @db.Timestamptz(6)
+  refusedAt   DateTime? @map("refused_at") @db.Timestamptz(6)
+
+  @@index([shopId, requestedAt(sort: Desc)])
+  @@map("withdrawal")
 }
 
 /// `emiseLe` est **inaltérable** (R-F1). La numérotation est continue : un trou

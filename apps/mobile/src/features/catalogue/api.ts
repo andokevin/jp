@@ -109,6 +109,18 @@ export class ClientCatalogue {
     return payment.ShopMoneySchema.parse(await this.appeler('GET', payment.PATHS.argent));
   }
 
+  /** Lot R — mes retraits et leurs règles (minimum, délai, destination). */
+  async retraits(): Promise<payment.WithdrawalList> {
+    return payment.WithdrawalListSchema.parse(await this.appeler('GET', payment.PATHS.retraits));
+  }
+
+  /** Lot R — demander un retrait ; la clé vient de l'appelant (un appui répété = une demande). */
+  async demanderRetrait(montant: number, cle?: string): Promise<payment.Withdrawal> {
+    return payment.WithdrawalSchema.parse(
+      await this.appeler('POST', payment.PATHS.retraits, { json: { amountAriary: montant } }, cle),
+    );
+  }
+
   /** F1.11 (D3) — « À propos » ; une chaîne vide efface. Rend la boutique. */
   async fixerPresentation(description: string, cle?: string): Promise<article.ShopOwn> {
     return article.ShopOwnSchema.parse(

@@ -123,6 +123,11 @@ const EN = {
   'error.review_already': 'You have already reviewed this order.',
   'error.payment_provider_unavailable': 'Payment is unavailable right now. Try again shortly.',
   'error.order_not_payable': 'This order can no longer be paid.',
+  'error.withdrawal_not_allowed':
+    'Withdrawals open once your shop and mobile money number are verified.',
+  'error.withdrawal_below_minimum': 'The minimum withdrawal is {minimum} Ar.',
+  'error.withdrawal_over_available': 'You can withdraw up to {available} Ar.',
+  'error.withdrawal_pending': 'A withdrawal is already in progress. Wait until it is paid.',
   'error.order_reservation_expired': 'Your reservation has expired. Order again from your cart.',
   'error.payment_notification_refused': 'Notification refused.',
   'error.reservation_over': 'This reservation is already over.',
@@ -177,6 +182,9 @@ const EN = {
   'notification.payout_sent.body': 'JP sent you {amount} Ar (ref. {reference}).',
   'notification.refund_sent.title': 'Refund sent',
   'notification.refund_sent.body': 'JP refunded {amount} Ar (ref. {reference}).',
+  'notification.withdrawal_refused.title': 'Withdrawal declined',
+  'notification.withdrawal_refused.body':
+    'Your {amount} Ar withdrawal was declined: {reference}. The amount is available again.',
   'catalogue.provisional_name': 'Item of {date}',
 } as const;
 
@@ -285,6 +293,11 @@ const FR: Messages = {
   'error.review_already': 'Vous avez déjà noté cette commande.',
   'error.payment_provider_unavailable': 'Paiement indisponible pour l’instant. Réessayez bientôt.',
   'error.order_not_payable': 'Cette commande ne peut plus être payée.',
+  'error.withdrawal_not_allowed':
+    'Retraits possibles une fois la boutique et le numéro mobile money vérifiés.',
+  'error.withdrawal_below_minimum': 'Le retrait minimum est de {minimum} Ar.',
+  'error.withdrawal_over_available': 'Vous pouvez retirer au plus {available} Ar.',
+  'error.withdrawal_pending': 'Un retrait est déjà en cours. Attendez qu’il soit versé.',
   'error.order_reservation_expired': 'Votre réservation a expiré. Recommandez depuis le panier.',
   'error.payment_notification_refused': 'Notification refusée.',
   'error.reservation_over': 'Cette réservation est terminée.',
@@ -339,6 +352,9 @@ const FR: Messages = {
   'notification.payout_sent.body': 'JP vous a versé {amount} Ar (réf. {reference}).',
   'notification.refund_sent.title': 'Remboursement envoyé',
   'notification.refund_sent.body': 'JP vous a remboursé {amount} Ar (réf. {reference}).',
+  'notification.withdrawal_refused.title': 'Retrait refusé',
+  'notification.withdrawal_refused.body':
+    'Votre retrait de {amount} Ar a été refusé : {reference}. Le montant est de nouveau disponible.',
   'catalogue.provisional_name': 'Article du {date}',
 };
 
@@ -450,6 +466,11 @@ const MG: Messages = {
   'error.review_already': 'Efa nanome naoty ianao.',
   'error.payment_provider_unavailable': 'Tsy azo andoavana aloha. Andramo indray afaka kelikely.',
   'error.order_not_payable': 'Tsy azo aloa intsony ity kaomandy ity.',
+  'error.withdrawal_not_allowed':
+    'Azo atao ny fanalana vola rehefa voamarina ny fivarotana sy ny laharana mobile money.',
+  'error.withdrawal_below_minimum': '{minimum} Ar ny fanalana vola kely indrindra.',
+  'error.withdrawal_over_available': '{available} Ar no azonao alaina farafahabetsany.',
+  'error.withdrawal_pending': 'Misy fanalana vola efa mandeha. Andraso aloha mandra-pandefa azy.',
   'error.order_reservation_expired':
     'Lany ny fitahirizana. Avereno kaomandy avy ao amin’ny harona.',
   'error.payment_notification_refused': 'Notification nolavina.',
@@ -505,6 +526,9 @@ const MG: Messages = {
   'notification.payout_sent.body': 'Nandefa {amount} Ar ho anao i JP (laharana {reference}).',
   'notification.refund_sent.title': 'Vola naverina',
   'notification.refund_sent.body': 'Naverin’i JP {amount} Ar (laharana {reference}).',
+  'notification.withdrawal_refused.title': 'Nolavina ny fanalana vola',
+  'notification.withdrawal_refused.body':
+    'Nolavina ny fanalana vola {amount} Ar : {reference}. Azo ampiasaina indray ilay vola.',
   'catalogue.provisional_name': 'Entana tamin’ny {date}',
 };
 

@@ -20,6 +20,7 @@ export {
   useMesArticles,
   useTableauDeBord,
   useArgent,
+  useRetraits,
   useCharge,
   type Charge,
 } from './hooks/useCatalogue.js';
@@ -32,7 +33,15 @@ export { EcranStock } from './ecrans/EcranStock.js';
 export { EcranPresentation } from './ecrans/EcranPresentation.js';
 export { EcranDelai, JOURS_DELAI } from './ecrans/EcranDelai.js';
 export { EcranArgent } from './ecrans/EcranArgent.js';
-export { libelleMouvement, montantArgent } from './argent-vue.js';
+export {
+  blocageRetrait,
+  fauteMontant,
+  libelleMouvement,
+  lireMontant,
+  montantArgent,
+  statutRetrait,
+} from './argent-vue.js';
+export { messageErreur } from './erreur.js';
 export { useAjoutPhotos } from './hooks/useAjoutPhotos.js';
 export { EcranCategorie } from './ecrans/EcranCategorie.js';
 export { PastilleEtat } from './composants/PastilleEtat.js';

@@ -75,6 +75,12 @@ export function useArgent(client: ClientCatalogue) {
   return useCharge(lire);
 }
 
+/** Lot R — les retraits de la boutique, relus avec « Mon argent ». */
+export function useRetraits(client: ClientCatalogue) {
+  const lire = useCallback(() => client.retraits(), [client]);
+  return useCharge(lire);
+}
+
 /** F1.7 (D4) — les catégories d'un univers : une lecture par pile, gardée ici. */
 const CATEGORIES = new Map<string, Promise<readonly category.Category[]>>();
 

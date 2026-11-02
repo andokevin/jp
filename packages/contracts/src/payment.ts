@@ -86,8 +86,77 @@ export const ShopMoneySchema = z.object({
 });
 export type ShopMoney = z.infer<typeof ShopMoneySchema>;
 
+// ── Lot R — les retraits demandés par la boutique ──────────────────────────
+
+/**
+ * `requested` : demandé, montant bloqué ; `paid` : versé (référence du
+ * virement) ; `refused` : refusé (motif), le montant redevient disponible.
+ */
+export const WITHDRAWAL_STATUSES = ['requested', 'paid', 'refused'] as const;
+export type WithdrawalStatus = (typeof WITHDRAWAL_STATUSES)[number];
+
+/** Le plancher absolu, sous le paramètre `retrait_minimum_ar` (5 000 par défaut). */
+export const WITHDRAWAL_AMOUNT_MAX = 50_000_000;
+
+/** `POST /boutique/retraits` — le montant ; la destination est le numéro vérifié (DP-16). */
+export const WithdrawalCreateSchema = z
+  .object({ amountAriary: z.number().int().min(1).max(WITHDRAWAL_AMOUNT_MAX) })
+  .strict();
+export type WithdrawalCreate = z.infer<typeof WithdrawalCreateSchema>;
+
+export const WithdrawalSchema = z.object({
+  id: z.uuid(),
+  amountAriary: z.number().int().min(1),
+  status: z.enum(WITHDRAWAL_STATUSES),
+  /** Le numéro de destination, masqué (« 034 •• ••• 67 ») : l'écran ne montre jamais le numéro entier. */
+  destination: z.string(),
+  /** La référence du virement, une fois versé. */
+  reference: z.string().nullable(),
+  /** Le motif, s'il est refusé. */
+  refusedReason: z.string().nullable(),
+  requestedAt: z.iso.datetime({ offset: true }),
+  /** Versé ou refusé. */
+  closedAt: z.iso.datetime({ offset: true }).nullable(),
+});
+export type Withdrawal = z.infer<typeof WithdrawalSchema>;
+
+/**
+ * Ce que l'écran « Retirer » doit savoir. Défauts : un serveur plus ancien
+ * n'envoie pas ces champs, et l'écran n'affiche alors pas le bouton.
+ */
+export const WithdrawalRulesSchema = z.object({
+  /** Le minimum d'un retrait, en ariary. */
+  minimumAriary: z.number().int().min(1),
+  /** Le délai annoncé pour le versement, en heures. */
+  delayHours: z.number().int().min(1),
+  /** `false` : la boutique ne peut pas retirer (non vérifiée, sans numéro). */
+  allowed: z.boolean(),
+  /** Le numéro de destination, masqué ; `null` sans numéro vérifié. */
+  destination: z.string().nullable(),
+});
+export type WithdrawalRules = z.infer<typeof WithdrawalRulesSchema>;
+
+/** `GET /boutique/retraits` — les règles, et les retraits du plus récent au plus ancien. */
+export const WithdrawalListSchema = z.object({
+  rules: WithdrawalRulesSchema,
+  /** Le retrait en cours, s'il y en a un : au plus un à la fois. */
+  pending: WithdrawalSchema.nullable(),
+  items: z.array(WithdrawalSchema),
+});
+export type WithdrawalList = z.infer<typeof WithdrawalListSchema>;
+
+/** Le numéro masqué : les trois premiers chiffres et les deux derniers (« 034 •• ••• 67 »). */
+export function masquerNumero(msisdn: string): string {
+  const chiffres = msisdn.replace(/\D/g, '');
+  const local = chiffres.startsWith('261') ? `0${chiffres.slice(3)}` : chiffres;
+  if (local.length < 6) return '•••';
+  return `${local.slice(0, 3)} •• ••• ${local.slice(-2)}`;
+}
+
 export const PATHS = {
   argent: '/boutique/argent',
+  /** Lot R — demander un retrait, lister les siens. */
+  retraits: '/boutique/retraits',
   paiement: (orderId: string) => `/commandes/${encodeURIComponent(orderId)}/paiement`,
   /** Appelée par Papi depuis Internet : publique, protégée par jeton et relecture. */
   notificationPapi: '/paiements/papi/notification',
