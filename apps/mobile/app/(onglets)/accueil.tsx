@@ -72,6 +72,16 @@ export default function Accueil() {
           surArticle={(id) => router.push({ pathname: '/article/[id]', params: { id } })}
           surSuite={decouverte.suite}
           surReessayer={decouverte.actualiser}
+          recherche={{
+            saisie: decouverte.saisie,
+            filtres: decouverte.filtres,
+            recentes: decouverte.recentes,
+            surSaisie: decouverte.saisir,
+            surValider: decouverte.valider,
+            surOublierRecentes: decouverte.oublierRecentes,
+            surAppliquer: decouverte.appliquer,
+            surToutEffacer: decouverte.toutEffacer,
+          }}
         />
       }
       actualisation={{

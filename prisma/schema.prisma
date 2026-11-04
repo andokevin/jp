@@ -1217,6 +1217,9 @@ model Article {
 
   /// **Entiers en Ariary, jamais de flottant** (D6).
   priceAriary         Int  @map("price_ariary")
+  /// V2-1 — colonne générée par la base (nom, marque, description, sans
+  /// accents) : la recherche la lit en SQL, le client ne l'écrit jamais.
+  searchVector        Unsupported("tsvector")? @map("search_vector")
   originalPriceAriary Int? @map("original_price_ariary")
 
   /// F1.7 (RE-1, D2) — `draft`, `online`, `hidden` seulement : `CHECK` refuse

@@ -50,6 +50,8 @@ export const CLES = {
   aUnMotDePasse: 'jp.compte.mot-de-passe',
   email: 'jp.compte.email',
   universCourant: 'jp.univers.courant',
+  /** V2-1 — les recherches récentes (F8.8), en JSON, sur l'appareil seulement. */
+  recherchesRecentes: 'jp.recherche.recentes',
   universVus: 'jp.univers.vus',
   fileEcritures: 'jp.hors-ligne.file',
   economieDonnees: 'jp.preference.economie',

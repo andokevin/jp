@@ -106,6 +106,8 @@ describe('GET /decouverte', () => {
       boutiques: [],
       categories: [],
       nouveautes: { elements: [], curseurSuivant: null },
+      sizes: [],
+      count: null,
     });
 
     const ok = await uneBoutique('Tiana');
@@ -170,5 +172,125 @@ describe('GET /decouverte', () => {
     expect(r.statusCode).toBe(400);
     const forge = await decouvrir('?curseur=nimporte');
     expect(forge.nouveautes.elements.length).toBeGreaterThan(0);
+  });
+});
+
+/** V2-1 — un article complet : texte, marque, état, prix, et ses tailles disponibles. */
+async function unArticleComplet(
+  shopId: string,
+  o: {
+    nom: string;
+    prix: number;
+    marque?: string;
+    description?: string;
+    etat?: 'new_with_tags' | 'excellent' | 'good' | 'fair';
+    tailles?: readonly { taille: string; stock: number }[];
+  },
+) {
+  const a = await base.prisma.article.create({
+    data: {
+      shopId,
+      universeKey: 'mode',
+      name: o.nom,
+      priceAriary: o.prix,
+      ...(o.marque ? { brand: o.marque } : {}),
+      ...(o.description ? { description: o.description } : {}),
+      ...(o.etat ? { clothingCondition: o.etat } : {}),
+    },
+  });
+  await base.proprietaire.query(
+    `UPDATE article SET status = 'online', published_at = now() WHERE id = $1`,
+    [a.id],
+  );
+  for (const t of o.tailles ?? [{ taille: 'taille_unique', stock: 2 }]) {
+    await base.prisma.variant.create({
+      data: { articleId: a.id, taille: t.taille, stockQuantity: t.stock },
+    });
+  }
+  return a;
+}
+
+describe('V2-1 — rechercher, filtrer, trier', () => {
+  it('le texte : nom, marque ou description, sans accents, en début de mot ; chaque mot doit y être', async () => {
+    const b = await uneBoutique('Cherche');
+    const lin = await unArticleComplet(b.id, {
+      nom: 'Robe d’été en lin',
+      prix: 40_000,
+      description: 'Légère, coupe ample',
+    });
+    const jean = await unArticleComplet(b.id, { nom: 'Veste', prix: 60_000, marque: 'Levi’s' });
+
+    const ids = async (q: string) =>
+      (await decouvrir(`?q=${encodeURIComponent(q)}`)).nouveautes.elements.map((a) => a.id);
+    expect(await ids('robe ete')).toEqual([lin.id]);
+    expect(await ids('LEGERE')).toEqual([lin.id]);
+    expect(await ids('lev')).toEqual([jean.id]);
+    expect(await ids('robe veste')).toEqual([]);
+    // Ce qui ressemble à la syntaxe de la base n'est qu'un mot de plus.
+    expect(
+      (await app.inject({ method: 'GET', url: "/decouverte?q=robe')%20|%20(veste" })).statusCode,
+    ).toBe(200);
+  });
+
+  it('les filtres : taille disponible, budget, état — et le nombre de résultats', async () => {
+    const b = await uneBoutique('Filtre');
+    const s = await unArticleComplet(b.id, {
+      nom: 'Chemise filtre',
+      prix: 20_000,
+      etat: 'good',
+      tailles: [
+        { taille: 'S', stock: 1 },
+        { taille: 'M', stock: 0 },
+      ],
+    });
+    await unArticleComplet(b.id, {
+      nom: 'Chemise filtre luxe',
+      prix: 90_000,
+      etat: 'new_with_tags',
+      tailles: [{ taille: 'M', stock: 3 }],
+    });
+
+    const d = await decouvrir('?q=filtre&tailles=S');
+    expect(d.nouveautes.elements.map((a) => a.id)).toEqual([s.id]);
+    expect(d.count).toBe(1);
+    // M épuisée sur la première : seule la seconde.
+    expect((await decouvrir('?q=filtre&tailles=M')).nouveautes.elements).toHaveLength(1);
+    expect((await decouvrir('?q=filtre&prixMax=50000')).count).toBe(1);
+    expect((await decouvrir('?q=filtre&prixMin=50000&prixMax=100000')).count).toBe(1);
+    expect((await decouvrir('?q=filtre&etats=good,excellent')).count).toBe(1);
+    expect((await decouvrir('?q=filtre')).count).toBe(2);
+    // Sans filtre : pas de compte.
+    expect((await decouvrir()).count).toBeNull();
+    // Les tailles proposées : celles qu'on trouve, dans l'ordre du vêtement.
+    const tailles = (await decouvrir()).sizes;
+    expect(tailles.indexOf('S')).toBeLessThan(tailles.indexOf('M'));
+    expect(tailles).not.toContain('taille_unique');
+  });
+
+  it('le tri par prix, page par page, dans les deux sens', async () => {
+    const b = await uneBoutique('Prix');
+    const prix = [15_000, 5_000, 25_000, 10_000];
+    for (const p of prix) await unArticleComplet(b.id, { nom: `Tri prix ${p}`, prix: p });
+
+    const lire = async (tri: string) => {
+      const vus: number[] = [];
+      let curseur: string | null = null;
+      do {
+        const d: Awaited<ReturnType<typeof decouvrir>> = await decouvrir(
+          `?q=tri%20prix&tri=${tri}&taille=3${curseur ? `&curseur=${encodeURIComponent(curseur)}` : ''}`,
+        );
+        vus.push(...d.nouveautes.elements.map((a) => a.priceAriary));
+        curseur = d.nouveautes.curseurSuivant;
+      } while (curseur);
+      return vus;
+    };
+    expect(await lire('prix_croissant')).toEqual([5_000, 10_000, 15_000, 25_000]);
+    expect(await lire('prix_decroissant')).toEqual([25_000, 15_000, 10_000, 5_000]);
+  });
+
+  it('une requête mal formée : 400 (état inconnu, tri inconnu, minimum au-dessus du maximum)', async () => {
+    for (const q of ['?etats=casse', '?tri=popularite', '?prixMin=9&prixMax=1']) {
+      expect((await app.inject({ method: 'GET', url: `/decouverte${q}` })).statusCode).toBe(400);
+    }
   });
 });
