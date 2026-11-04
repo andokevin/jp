@@ -14,6 +14,7 @@ import { encaissementOuvert, resumeBoutique, SELECT_RESUME_BOUTIQUE } from '../i
 import { mesuresDe } from './articles.js';
 import { ERREURS } from './erreurs.js';
 import { urlsPhoto } from './photos.js';
+import { promoDe } from './promotions.js';
 import { estUuid } from '../../plateforme/uuid.js';
 
 /**
@@ -167,6 +168,9 @@ export const SELECT_TUILE = {
   shopId: true,
   name: true,
   priceAriary: true,
+  // V2-2 (F1.9) — le prix barré et la fin d'une promotion.
+  originalPriceAriary: true,
+  promoEndsAt: true,
   hasMeasurements: true,
   photos: { select: { id: true, storageKey: true }, orderBy: { position: 'asc' }, take: 1 },
   variantes: {
@@ -189,6 +193,7 @@ export function versTuile(
     cover: urls ? { thumb: urls.thumb, list: urls.list } : null,
     soldOut: l.variantes.reduce((s, v) => s + v.stockQuantity - v.reservedQuantity, 0) <= 0,
     measured: l.hasMeasurements,
+    promo: promoDe(l),
   };
 }
 
@@ -413,6 +418,8 @@ export async function fiche(
       name: true,
       description: true,
       priceAriary: true,
+      originalPriceAriary: true,
+      promoEndsAt: true,
       universeKey: true,
       categoryId: true,
       brand: true,
@@ -468,6 +475,7 @@ export async function fiche(
     name: l.name,
     description: l.description,
     priceAriary: l.priceAriary,
+    promo: promoDe(l),
     universeKey: l.universeKey as contrat.ArticlePublic['universeKey'],
     categoryId: l.categoryId,
     brand: l.brand,

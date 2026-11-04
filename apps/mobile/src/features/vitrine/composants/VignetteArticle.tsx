@@ -12,7 +12,8 @@ import type { storefront } from '@jp/contracts';
 
 import { PALETTE, RAYONS } from '../../../composants/theme.js';
 import type { LibellesVitrine } from '../libelles.js';
-import { nombre } from '../vue.js';
+import { prixLu } from '../vue.js';
+import { PrixArticle } from './PrixArticle.js';
 
 export const VignetteArticle = memo(function VignetteArticle(props: {
   readonly l: LibellesVitrine;
@@ -22,7 +23,8 @@ export const VignetteArticle = memo(function VignetteArticle(props: {
   readonly boutique?: string;
 }) {
   const { l, t } = props;
-  const prix = `${nombre(t.priceAriary)} Ar`;
+  // V2-2 (F1.9) — le prix lu dit aussi la remise.
+  const prix = prixLu(l, t.priceAriary, t.promo);
   return (
     <Pressable
       onPress={() => props.surOuvrir(t.id)}
@@ -56,7 +58,7 @@ export const VignetteArticle = memo(function VignetteArticle(props: {
       <Text style={styles.nom} numberOfLines={2}>
         {t.name}
       </Text>
-      <Text style={styles.prix}>{prix}</Text>
+      <PrixArticle l={l} prix={t.priceAriary} promo={t.promo} />
       {props.boutique ? (
         <Text style={styles.boutique} numberOfLines={1}>
           {props.boutique}
@@ -83,7 +85,6 @@ const styles = StyleSheet.create({
   },
   pastilleTexte: { fontSize: 12, fontWeight: '700', color: PALETTE.texteInverse },
   nom: { fontSize: 15, color: PALETTE.texte },
-  prix: { fontSize: 15, fontWeight: '700', color: PALETTE.texte },
   boutique: { fontSize: 13, color: PALETTE.texteSecondaire },
   puce: {
     alignSelf: 'flex-start',

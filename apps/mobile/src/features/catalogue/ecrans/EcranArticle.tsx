@@ -12,6 +12,9 @@
  * F1.7 — « Catégorie » ouvre le choix à la place de la fiche ; pour un
  * article existant, la pastille d'état et les boutons des transitions
  * permises (« Mettre en ligne », « Masquer », « Repasser en brouillon »).
+ *
+ * V2-2 — pour un article existant : la promotion (F1.9 ; pendant elle, le
+ * prix ne se change que par elle) et « Dupliquer » (F1.8).
  */
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
@@ -34,7 +37,16 @@ import { SelecteurEtatVetement } from '../composants/SelecteurEtatVetement.js';
 import { SelecteurPhotos } from '../composants/SelecteurPhotos.js';
 import { messageErreur } from '../erreur.js';
 import { actionsEtat, cheminCategorie, etatAffiche, explicationEtat } from '../etat-vue.js';
-import { facultatif, lirePrix, lireQuantite, peutEnregistrer, saisiePrix } from '../formulaire.js';
+import {
+  facultatif,
+  formaterPrix,
+  lirePrix,
+  lireQuantite,
+  peutEnregistrer,
+  saisiePrix,
+} from '../formulaire.js';
+import { FeuillePromo } from '../composants/FeuillePromo.js';
+import { dateCourte } from '../promo-vue.js';
 import {
   casesDe,
   depuisVariantes,
@@ -68,6 +80,8 @@ export function EcranArticle(props: {
   readonly existant?: contrat.ArticleOwn;
   readonly surEnregistre: (fiche: contrat.ArticleOwn) => void;
   readonly surRetour: () => void;
+  /** V2-2 (F1.8) — la copie créée ; absente : pas de « Dupliquer ». */
+  readonly surDuplique?: (copie: contrat.ArticleOwn) => void;
 }) {
   const { l, existant } = props;
   const [nom, setNom] = useState(existant?.name ?? '');
@@ -103,6 +117,11 @@ export function EcranArticle(props: {
   );
   // F1.15 (D6) — l'achat depuis la fiche, coupable par la propriétaire.
   const [achatFiche, setAchatFiche] = useState(existant?.directPurchase ?? true);
+  // V2-2 — la feuille « Promotion », et la copie en cours.
+  const [promoOuverte, setPromoOuverte] = useState(false);
+  const [envoiPromo, setEnvoiPromo] = useState(false);
+  const [erreurPromo, setErreurPromo] = useState<string | null>(null);
+  const [envoiCopie, setEnvoiCopie] = useState(false);
   const horsLigne = useHorsLigne();
   const unique = useEnvoiUnique();
   const photos = useFilePhotos(props.client);
@@ -150,6 +169,36 @@ export function EcranArticle(props: {
       setEnvoiEtat(false);
     }
   };
+  // V2-2 (F1.9) — la promotion change le prix payé : le champ suit la fiche rendue.
+  const appliquerPromo = async (envoyer: () => Promise<contrat.ArticleOwn>) => {
+    setEnvoiPromo(true);
+    setErreurPromo(null);
+    try {
+      const fiche = await envoyer();
+      setCourant(fiche);
+      setPrix(saisiePrix(String(fiche.priceAriary)));
+      setPromoOuverte(false);
+    } catch (e) {
+      setErreurPromo(messageErreur(l, e));
+    } finally {
+      setEnvoiPromo(false);
+    }
+  };
+  const dupliquer = async () => {
+    if (!courant || !props.surDuplique) return;
+    setEnvoiCopie(true);
+    setErreurEtat(null);
+    try {
+      props.surDuplique(
+        await unique({ copie: courant.id }, (cle) => props.client.dupliquer(courant.id, cle)),
+      );
+    } catch (e) {
+      setErreurEtat(messageErreur(l, e));
+    } finally {
+      setEnvoiCopie(false);
+    }
+  };
+
   const etatGrille: EtatGrille = courant
     ? depuisVariantes(courant.variants)
     : (grille ?? grilleSimple(lireQuantite(quantite) ?? 0));
@@ -164,7 +213,8 @@ export function EcranArticle(props: {
         ? await (async () => {
             const patch: contrat.ArticlePatch = {
               name: nom.trim(),
-              priceAriary: prixLu,
+              // V2-2 — pendant une promotion, le prix se change par elle (409 sinon).
+              ...(courant?.promo ? {} : { priceAriary: prixLu }),
               photoIds: photos.ids,
               description: facultatif(description) ?? null,
               brand: facultatif(marque) ?? null,
@@ -336,6 +386,70 @@ export function EcranArticle(props: {
             />
           </View>
           {achatFiche ? null : <Text style={styles.gris}>{l.achatFicheNon}</Text>}
+          <View style={styles.promo}>
+            <Text style={styles.titreChamp}>{l.promotion}</Text>
+            {courant.promo ? (
+              <>
+                <Text style={styles.remise}>
+                  {l.promoEnCours
+                    .replace('{p}', String(courant.promo.percent))
+                    .replace('{date}', dateCourte(courant.promo.endsAt, l.mois))}
+                </Text>
+                <Text style={styles.gris}>
+                  {l.prixAvant.replace('{prix}', formaterPrix(courant.promo.originalPriceAriary))}
+                </Text>
+              </>
+            ) : null}
+            <Pressable
+              onPress={() => {
+                setErreurPromo(null);
+                setPromoOuverte(true);
+              }}
+              disabled={envoiPromo}
+              accessibilityRole="button"
+              style={styles.action}
+            >
+              <Text style={styles.lienGrilleTexte}>
+                {courant.promo ? l.modifierPromo : l.mettreEnPromo}
+              </Text>
+            </Pressable>
+            {courant.promo ? (
+              <Pressable
+                onPress={() => void appliquerPromo(() => props.client.arreterPromo(courant.id))}
+                disabled={envoiPromo}
+                accessibilityRole="button"
+                style={styles.action}
+              >
+                <Text style={styles.lienGrilleTexte}>{l.arreterPromo}</Text>
+              </Pressable>
+            ) : null}
+            {erreurPromo && !promoOuverte ? <MessageErreur texte={erreurPromo} /> : null}
+          </View>
+          {props.surDuplique ? (
+            <Pressable
+              onPress={() => void dupliquer()}
+              disabled={envoiCopie}
+              accessibilityRole="button"
+              accessibilityHint={l.dupliquerAide}
+              style={styles.action}
+            >
+              <Text style={styles.lienGrilleTexte}>
+                {envoiCopie ? l.enregistrement : `⧉ ${l.dupliquer}`}
+              </Text>
+            </Pressable>
+          ) : null}
+          {promoOuverte ? (
+            <FeuillePromo
+              l={l}
+              fiche={courant}
+              envoi={envoiPromo}
+              erreur={erreurPromo}
+              surFermeture={() => setPromoOuverte(false)}
+              surValider={(saisie) =>
+                void appliquerPromo(() => props.client.lancerPromo(courant.id, saisie))
+              }
+            />
+          ) : null}
         </View>
       ) : null}
       <Libelle texte={l.photos} />
@@ -357,16 +471,24 @@ export function EcranArticle(props: {
         maxLength={contrat.NAME_MAX}
         returnKeyType="next"
       />
-      <ChampTexte
-        label={l.prix}
-        valeur={prix}
-        exemple="45 000"
-        enErreur={prix.length > 0 && lirePrix(prix) === null}
-        surSaisie={(v) => setPrix(saisiePrix(v))}
-        keyboardType="number-pad"
-        unite="Ar"
-        returnKeyType="next"
-      />
+      {courant?.promo ? (
+        <View style={styles.bloc}>
+          <Text style={styles.titreChamp}>{l.prix}</Text>
+          <Text style={styles.ligneTexte}>{formaterPrix(courant.priceAriary)}</Text>
+          <Text style={styles.gris}>{l.prixParPromo}</Text>
+        </View>
+      ) : (
+        <ChampTexte
+          label={l.prix}
+          valeur={prix}
+          exemple="45 000"
+          enErreur={prix.length > 0 && lirePrix(prix) === null}
+          surSaisie={(v) => setPrix(saisiePrix(v))}
+          keyboardType="number-pad"
+          unite="Ar"
+          returnKeyType="next"
+        />
+      )}
       {existant || grille ? null : (
         <ChampTexte
           label={l.quantite}
@@ -453,4 +575,6 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   ligneTexte: { flex: 1, fontSize: 15, color: PALETTE.texte },
+  promo: { gap: 4, marginTop: ESPACE.s },
+  remise: { fontSize: 15, fontWeight: '700', color: PALETTE.danger },
 });

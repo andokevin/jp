@@ -100,6 +100,7 @@ const EN = {
   'stock.alert_body': 'Restock it or update the quantity in Stock.',
   'error.article_incomplete': 'Complete the item before publishing it.',
   'error.transition_forbidden': 'This item cannot take this state.',
+  'error.promotion_running': 'A promotion is running. Stop it to change the price.',
   // F1.10 — réservation.
   'error.stock_insufficient': 'Sorry, only {available} left.',
   'error.reservation_unavailable': 'This item cannot be reserved right now.',
@@ -263,6 +264,7 @@ const FR: Messages = {
   'stock.alert_body': 'Réassortez ou corrigez la quantité dans Stock.',
   'error.article_incomplete': 'Complétez la fiche avant de la mettre en ligne.',
   'error.transition_forbidden': 'Cet état n’est pas possible ici.',
+  'error.promotion_running': 'Une promotion est en cours. Arrêtez-la pour changer le prix.',
   'error.stock_insufficient': 'Désolé, plus que {available}.',
   'error.reservation_unavailable': 'Impossible de réserver cet article.',
   'error.order_nothing': 'Plus rien de cette boutique n’est réservé pour vous.',
@@ -428,6 +430,7 @@ const MG: Messages = {
   'stock.alert_body': 'Ampio na ahitsio ny isa ao amin’ny Tahiry.',
   'error.article_incomplete': 'Fenoy aloha ny antsipiriany vao asehoy.',
   'error.transition_forbidden': 'Tsy azo atao eto io toe-javatra io.',
+  'error.promotion_running': 'Misy fihenam-bidy mandeha. Ajanony aloha vao ovay ny vidiny.',
   'error.stock_insufficient': 'Miala tsiny, {available} sisa.',
   'error.reservation_unavailable': 'Tsy azo tehirizina izao.',
   'error.order_nothing': 'Tsy misy voatahiry ho anao intsony amin’ity fivarotana ity.',

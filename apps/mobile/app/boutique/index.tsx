@@ -82,6 +82,7 @@ function Liste({
       surRecharger={toutRecharger}
       surNouvel={() => router.push('/boutique/nouveau')}
       surExpress={() => router.push('/boutique/express')}
+      surLot={() => router.push('/boutique/lot')}
       surStock={() => router.push('/boutique/stock')}
       commandes={{
         libelle: LIBELLES_COMMANDE[langue].recues,

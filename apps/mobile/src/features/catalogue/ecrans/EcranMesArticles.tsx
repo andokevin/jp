@@ -27,6 +27,8 @@ export function EcranMesArticles(props: {
   readonly surRecharger: () => void;
   readonly surNouvel: () => void;
   readonly surExpress: () => void;
+  /** V2-2 (F1.3) — « Créer en lot ». */
+  readonly surLot?: () => void;
   /** F1.6 — l'écran « Stock ». */
   readonly surStock: () => void;
   /** F3.5 — l'entrée « Frais de livraison » (libellé du domaine livraison). */
@@ -92,6 +94,11 @@ export function EcranMesArticles(props: {
       <Pressable onPress={props.surExpress} accessibilityRole="button" style={styles.secondaire}>
         <Text style={styles.secondaireTexte}>⚡ {l.express}</Text>
       </Pressable>
+      {props.surLot ? (
+        <Pressable onPress={props.surLot} accessibilityRole="button" style={styles.secondaire}>
+          <Text style={styles.secondaireTexte}>▦ {l.lot}</Text>
+        </Pressable>
+      ) : null}
       <Pressable onPress={props.surStock} accessibilityRole="link" style={styles.secondaire}>
         <Text style={styles.secondaireTexte}>{l.stock} ›</Text>
       </Pressable>
@@ -164,7 +171,9 @@ function Ligne({
           {a.name}
         </Text>
         <Text style={styles.gris}>
-          {formaterPrix(a.priceAriary)} · {l.enStock(a.stock)}
+          {formaterPrix(a.priceAriary)}
+          {a.promo ? <Text style={styles.remise}> −{a.promo.percent} %</Text> : null} ·{' '}
+          {l.enStock(a.stock)}
         </Text>
       </View>
       <PastilleEtat l={l} etat={etatAffiche(a)} />
@@ -200,4 +209,5 @@ const styles = StyleSheet.create({
   vignetteVide: { backgroundColor: PALETTE.fondBandeau },
   textes: { flex: 1, gap: 2 },
   nom: { fontSize: 16, fontWeight: '600', color: PALETTE.texte },
+  remise: { color: PALETTE.danger, fontWeight: '700' },
 });

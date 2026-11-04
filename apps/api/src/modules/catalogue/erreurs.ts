@@ -54,6 +54,11 @@ export const ERREURS = {
   /** RE-2 — une transition qui n'existe pas (brouillon → masqué). */
   TRANSITION_INTERDITE: () =>
     new ErreurMetier('TRANSITION_INTERDITE', 409, 'error.transition_forbidden'),
+
+  // ── Promotion (V2-2, F1.9) ───────────────────────────────────────────────
+
+  /** Un autre prix pendant une promotion : il se change par la promotion, ou après l'avoir arrêtée. */
+  PROMOTION_EN_COURS: () => new ErreurMetier('PROMOTION_EN_COURS', 409, 'error.promotion_running'),
 } as const;
 
 export type CodeErreur = keyof typeof ERREURS;

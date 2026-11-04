@@ -151,6 +151,42 @@ export interface LibellesArticle {
   readonly expEnLigne: string;
   readonly expEpuise: string;
   readonly expMasque: string;
+  // ── V2-2 — promotion (F1.9), copie (F1.8), lot (F1.3) ───────────────────
+  readonly promotion: string;
+  readonly mettreEnPromo: string;
+  readonly modifierPromo: string;
+  readonly arreterPromo: string;
+  readonly prixPromo: string;
+  /** « Prix d'avant, barré : {prix} » */
+  readonly prixAvant: string;
+  readonly dureePromo: string;
+  readonly jours: (n: number) => string;
+  readonly lancerPromo: string;
+  /** « −{p} % jusqu'au {date} » */
+  readonly promoEnCours: string;
+  /** « Remise : −{p} % » */
+  readonly remiseVue: string;
+  readonly promoProblemes: Readonly<
+    Record<'pas_moins_cher' | 'remise_faible' | 'remise_forte', string>
+  >;
+  readonly prixParPromo: string;
+  readonly dupliquer: string;
+  readonly dupliquerAide: string;
+  readonly lot: string;
+  readonly lotAide: string;
+  readonly lotChoisir: string;
+  readonly lotPrix: string;
+  readonly lotCreer: (n: number) => string;
+  /** « Envoi des photos : {n} restantes » */
+  readonly lotEnvoi: string;
+  readonly lotEchecs: string;
+  /** « {k} sur {n} complétés » */
+  readonly lotProgression: string;
+  readonly taille: string;
+  readonly suivant: string;
+  readonly passer: string;
+  readonly terminer: string;
+  readonly lotFini: string;
 }
 
 const FR: LibellesArticle = {
@@ -310,6 +346,38 @@ const FR: LibellesArticle = {
   expEnLigne: 'Visible dans votre vitrine.',
   expEpuise: 'En ligne, mais plus rien n’est disponible : réassortez dans Stock.',
   expMasque: 'Caché de votre vitrine ; les commandes en cours le voient encore.',
+  promotion: 'Promotion',
+  mettreEnPromo: 'Mettre en promotion',
+  modifierPromo: 'Modifier la promotion',
+  arreterPromo: 'Arrêter la promotion',
+  prixPromo: 'Prix pendant la promotion',
+  prixAvant: 'Prix d’avant, barré : {prix}',
+  dureePromo: 'Durée',
+  jours: (n) => (n === 1 ? '1 jour' : `${n} jours`),
+  lancerPromo: 'Lancer la promotion',
+  promoEnCours: '−{p} % jusqu’au {date}',
+  remiseVue: 'Remise : −{p} %',
+  promoProblemes: {
+    pas_moins_cher: 'Le prix doit être plus bas que le prix d’avant.',
+    remise_faible: 'Une remise de 5 % au moins, sinon elle ne se voit pas.',
+    remise_forte: 'Plus de 90 % de remise : vérifiez le prix.',
+  },
+  prixParPromo: 'En promotion : le prix se change par la promotion.',
+  dupliquer: 'Dupliquer',
+  dupliquerAide: 'Une copie en brouillon, avec les photos et les tailles, quantités à zéro.',
+  lot: 'Créer en lot',
+  lotAide: 'Jusqu’à 30 photos : une photo, un article. Vous les complétez ensuite.',
+  lotChoisir: 'Choisir les photos',
+  lotPrix: 'Prix de départ, pour tous',
+  lotCreer: (n) => (n === 1 ? 'Créer 1 brouillon' : `Créer ${n} brouillons`),
+  lotEnvoi: 'Envoi des photos : {n} restantes',
+  lotEchecs: 'Des photos ne sont pas parties : touchez-les pour réessayer.',
+  lotProgression: '{k} sur {n} complétés',
+  taille: 'Taille',
+  suivant: 'Suivant',
+  passer: 'Passer',
+  terminer: 'Terminer',
+  lotFini: 'Tout est complété. Les brouillons sont dans Mes articles.',
   mois: [
     'janv.',
     'févr.',
@@ -479,6 +547,38 @@ const MG: LibellesArticle = {
   expEnLigne: 'Hita ao amin’ny fivarotanao.',
   expEpuise: 'Aseho, fa tsy misy intsony : ampio ao amin’ny Tahiry.',
   expMasque: 'Miafina ; mbola hitan’ny baiko efa natao.',
+  promotion: 'Fihenam-bidy',
+  mettreEnPromo: 'Atao fihenam-bidy',
+  modifierPromo: 'Ovay ny fihenam-bidy',
+  arreterPromo: 'Ajanony ny fihenam-bidy',
+  prixPromo: 'Vidiny mandritra ny fihenam-bidy',
+  prixAvant: 'Vidiny teo aloha, voatsipika : {prix}',
+  dureePromo: 'Faharetany',
+  jours: (n) => `${n} andro`,
+  lancerPromo: 'Atombohy ny fihenam-bidy',
+  promoEnCours: '−{p} % hatramin’ny {date}',
+  remiseVue: 'Fihenany : −{p} %',
+  promoProblemes: {
+    pas_moins_cher: 'Tokony ho ambany noho ny vidiny teo aloha ny vidiny.',
+    remise_faible: 'Farafahakeliny 5 % ny fihenany, raha tsy izany tsy hita.',
+    remise_forte: 'Mihoatra ny 90 % ny fihenany : hamarino ny vidiny.',
+  },
+  prixParPromo: 'Fihenam-bidy : ny fihenam-bidy no anovana ny vidiny.',
+  dupliquer: 'Adikao',
+  dupliquerAide: 'Dika mitovy ho drafitra, misy sary sy habe, aotra ny isany.',
+  lot: 'Mamorona maromaro',
+  lotAide: 'Sary 30 farafahabetsany : sary iray, entana iray. Fenoinao avy eo.',
+  lotChoisir: 'Fidio ny sary',
+  lotPrix: 'Vidiny fanombohana, ho an’ny rehetra',
+  lotCreer: (n) => `Mamorona drafitra ${n}`,
+  lotEnvoi: 'Mandefa sary : {n} sisa',
+  lotEchecs: 'Misy sary tsy lasa : tsindrio raha hamerina.',
+  lotProgression: '{k} amin’ny {n} vita',
+  taille: 'Habe',
+  suivant: 'Manaraka',
+  passer: 'Dingano',
+  terminer: 'Vita',
+  lotFini: 'Vita daholo. Ao amin’ny « Ny entako » ireo drafitra.',
   mois: ['Jan', 'Feb', 'Mar', 'Apr', 'Mey', 'Jon', 'Jol', 'Aog', 'Sep', 'Okt', 'Nov', 'Des'],
 };
 

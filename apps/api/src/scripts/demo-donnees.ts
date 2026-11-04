@@ -38,6 +38,8 @@ interface ArticleDemo {
   readonly fond: string;
   /** Une grille de tailles, ou une quantité pour une taille unique. */
   readonly tailles: readonly { readonly taille: string; readonly quantite: number }[] | number;
+  /** V2-2 (F1.9) — un prix promotionnel pendant sept jours : le prix barré à l'écran. */
+  readonly promo?: number;
 }
 
 interface BoutiqueDemo {
@@ -70,6 +72,7 @@ export const DEMO: {
         {
           nom: 'Robe portefeuille en lin',
           prix: 85_000,
+          promo: 68_000,
           categorie: ['Femme', 'Robes'],
           etat: 'new_with_tags',
           description: 'Lin lavé, ceinture à nouer. Coupe ample, longueur genou.',
@@ -347,6 +350,12 @@ export async function semerDemo(db: PrismaClient, stockage: Stockage): Promise<B
               }),
         })) as { id: string };
         await appeler(app, jeton, 'PATCH', article.PATHS.statut(fiche.id), { status: 'online' });
+        if (a.promo) {
+          await appeler(app, jeton, 'PUT', article.PATHS.promotion(fiche.id), {
+            priceAriary: a.promo,
+            endsAt: new Date(Date.now() + 7 * 24 * 3_600_000).toISOString(),
+          });
+        }
         nbArticles++;
       }
       boutiquesCreees++;

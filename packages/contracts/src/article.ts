@@ -267,6 +267,94 @@ const grilleSchema = z
 export const VariantGridSchema = z.object({ variants: grilleSchema }).strict();
 export type VariantGrid = z.infer<typeof VariantGridSchema>;
 
+// ── V2-2 — la promotion d'un article (F1.9, R-U2, R-U9, R-U11) ────────────
+
+/**
+ * R-U11 — une promotion a TOUJOURS une fin : un prix barré qui reste barré
+ * est un mensonge commercial. Une heure au moins, trente jours au plus.
+ */
+export const PROMO_DUREE_MIN_MS = 60 * 60 * 1000;
+export const PROMO_DUREE_MAX_JOURS = 30;
+/** Les durées proposées à l'écran, en jours. */
+export const PROMO_DUREES_JOURS = [1, 3, 7, 14, 30] as const;
+/** Sous 5 %, la remise est du bruit ; au-delà de 90 %, une faute de frappe. */
+export const REMISE_MIN_POURCENT = 5;
+export const REMISE_MAX_POURCENT = 90;
+
+/** La remise affichée, en pour cent entier (« -23 % »). `0` si le prix n'est pas plus bas. */
+export function remisePourcent(origine: number, prix: number): number {
+  if (origine <= 0 || prix >= origine) return 0;
+  return Math.round(((origine - prix) * 100) / origine);
+}
+
+export const PROMO_PROBLEMS = ['pas_moins_cher', 'remise_faible', 'remise_forte'] as const;
+export type PromoProblem = (typeof PROMO_PROBLEMS)[number];
+
+/**
+ * Le prix promotionnel convient-il au prix d'origine ? Appelée par le
+ * serveur ET par la feuille « Promotion » : le bouton s'éteint dès la frappe.
+ */
+export function problemePromo(origine: number, prix: number): PromoProblem | null {
+  if (prix >= origine) return 'pas_moins_cher';
+  const remise = ((origine - prix) * 100) / origine;
+  if (remise < REMISE_MIN_POURCENT) return 'remise_faible';
+  if (remise > REMISE_MAX_POURCENT) return 'remise_forte';
+  return null;
+}
+
+export const PROMO_END_PROBLEMS = ['trop_tot', 'trop_tard'] as const;
+export type PromoEndProblem = (typeof PROMO_END_PROBLEMS)[number];
+
+/** La fin choisie est-elle dans la fenêtre permise, vue de `maintenant` ? */
+export function problemeFinPromo(fin: Date, maintenant: Date): PromoEndProblem | null {
+  const ecart = fin.getTime() - maintenant.getTime();
+  // Cinq minutes de grâce de chaque côté : l'horloge du téléphone dérive.
+  const grace = 5 * 60 * 1000;
+  if (ecart < PROMO_DUREE_MIN_MS - grace) return 'trop_tot';
+  if (ecart > PROMO_DUREE_MAX_JOURS * 24 * 3_600_000 + grace) return 'trop_tard';
+  return null;
+}
+
+/** La promotion en cours d'un article : le prix barré, la fin, la remise. */
+export const PromoSchema = z.object({
+  originalPriceAriary: z.number().int(),
+  endsAt: z.iso.datetime({ offset: true }),
+  percent: z.number().int().min(1).max(99),
+});
+export type Promo = z.infer<typeof PromoSchema>;
+
+/**
+ * `PUT /boutique/articles/:id/promotion` — le prix payé pendant la promotion
+ * et sa fin. Le prix barré n'est PAS saisi : c'est le prix d'avant (RB7).
+ */
+export const ArticlePromoSetSchema = z
+  .object({ priceAriary: priceSchema, endsAt: z.iso.datetime({ offset: true }) })
+  .strict();
+export type ArticlePromoSet = z.infer<typeof ArticlePromoSetSchema>;
+
+// ── V2-2 — la création en lot (F1.3) ───────────────────────────────────────
+
+/** Un arrivage photographié d'un coup : trente pièces au plus par envoi. */
+export const BATCH_MAX = 30;
+
+/**
+ * `POST /boutique/articles/lot` — une photo par article, un prix de départ
+ * commun ; chaque fiche se complète ensuite (`PATCH`). Des brouillons.
+ */
+export const ArticleBatchSchema = z
+  .object({
+    universeKey: z.enum(UNIVERSE_KEYS),
+    priceAriary: priceSchema,
+    quantity: quantitySchema.default(1),
+    photoIds: z
+      .array(z.uuid())
+      .min(1)
+      .max(BATCH_MAX)
+      .refine((ids) => new Set(ids).size === ids.length, { message: 'doublon' }),
+  })
+  .strict();
+export type ArticleBatch = z.infer<typeof ArticleBatchSchema>;
+
 // ── L'article ───────────────────────────────────────────────────────────────
 
 /** Les valeurs de la base. `sold_out` n'y est plus jamais écrit (F1.7, D2). */
@@ -422,6 +510,8 @@ export const ArticleOwnSchema = z.object({
   /** RF-4 — ce que la publication signale sans l'empêcher (moins de 3 photos). */
   publishWarnings: z.array(z.enum(PUBLISH_WARNINGS)).default([]),
   missingToPublish: z.array(z.enum(MISSING_FIELDS)),
+  /** V2-2 (F1.9) — la promotion en cours. Défaut `null` : un serveur plus ancien ne l'envoie pas. */
+  promo: PromoSchema.nullable().default(null),
   createdAt: z.iso.datetime({ offset: true }),
 });
 export type ArticleOwn = z.infer<typeof ArticleOwnSchema>;
@@ -436,11 +526,17 @@ export const ArticleListItemSchema = z.object({
   stock: z.number().int(),
   soldOut: z.boolean(),
   missingToPublish: z.array(z.enum(MISSING_FIELDS)),
+  /** V2-2 (F1.9) — la promotion en cours. */
+  promo: PromoSchema.nullable().default(null),
 });
 export type ArticleListItem = z.infer<typeof ArticleListItemSchema>;
 
 export const ArticleListSchema = pageSchema(ArticleListItemSchema);
 export type ArticleList = z.infer<typeof ArticleListSchema>;
+
+/** `POST /boutique/articles/lot` → 201 : les fiches créées, dans l'ordre des photos. */
+export const ArticleBatchResultSchema = z.object({ articles: z.array(ArticleOwnSchema) });
+export type ArticleBatchResult = z.infer<typeof ArticleBatchResultSchema>;
 
 export const PATHS = {
   boutique: '/moi/boutique',
@@ -456,6 +552,14 @@ export const PATHS = {
    */
   statut: (id: string = ':id') =>
     `/boutique/articles/${id === ':id' ? id : encodeURIComponent(id)}/statut`,
+  /** V2-2 (F1.3) — des brouillons, une photo chacun. */
+  lot: '/boutique/articles/lot',
+  /** V2-2 (F1.9) — `PUT` lance ou change, `DELETE` arrête. Sans argument : le motif. */
+  promotion: (id: string = ':id') =>
+    `/boutique/articles/${id === ':id' ? id : encodeURIComponent(id)}/promotion`,
+  /** V2-2 (F1.8) — une copie en brouillon, quantités à zéro. */
+  dupliquer: (id: string = ':id') =>
+    `/boutique/articles/${id === ':id' ? id : encodeURIComponent(id)}/dupliquer`,
 } as const;
 
 /** L'adresse d'UN article de sa boutique. */

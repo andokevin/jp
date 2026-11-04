@@ -15,7 +15,8 @@ import { BlocMesures } from '../composants/BlocMesures.js';
 import { PALETTE, RAYONS } from '../../../composants/theme.js';
 import type { Lecture } from '../hooks/useVitrine.js';
 import type { LibellesVitrine } from '../libelles.js';
-import { nombre } from '../vue.js';
+import { PrixArticle } from '../composants/PrixArticle.js';
+import { finPromo } from '../vue.js';
 
 export function EcranFichePublique(props: {
   readonly l: LibellesVitrine;
@@ -147,7 +148,10 @@ function Fiche(props: {
         <Text style={styles.boutiqueNom}>{f.boutique.nom} ›</Text>
         {f.boutique.verifiee ? <BadgeVerifie taille="small" langue={props.langue} /> : null}
       </Pressable>
-      <Text style={styles.prix}>{nombre(f.priceAriary)} Ar</Text>
+      <PrixArticle l={l} prix={f.priceAriary} promo={f.promo} grand />
+      {f.promo && finPromo(l, f.promo.endsAt) ? (
+        <Text style={styles.finPromo}>{finPromo(l, f.promo.endsAt)}</Text>
+      ) : null}
       {f.listed && !uniques ? (
         <View style={styles.section}>
           <Text style={styles.sectionTitre}>{l.variantes}</Text>
@@ -220,7 +224,7 @@ const styles = StyleSheet.create({
   titre: { fontSize: 20, fontWeight: '700', color: PALETTE.texte },
   boutique: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48 },
   boutiqueNom: { fontSize: 15, color: PALETTE.texte, textDecorationLine: 'underline' },
-  prix: { fontSize: 20, fontWeight: '700', color: PALETTE.texte },
+  finPromo: { fontSize: 14, fontWeight: '600', color: PALETTE.danger },
   section: { gap: 8 },
   sectionTitre: { fontSize: 13, fontWeight: '700', color: PALETTE.texteSecondaire },
   variantes: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

@@ -24,6 +24,7 @@ function ligne(prix: number, quantite: number) {
     size: 'M',
     color: '',
     unitPriceAriary: prix,
+    originalPriceAriary: null,
   };
 }
 

@@ -39,6 +39,7 @@ function ligne(o: { remainingS?: number | null; suspended?: boolean } = {}): car
     size: 'M',
     color: '',
     unitPriceAriary: 10_000,
+    originalPriceAriary: null,
     lineTotalAriary: 10_000,
   };
 }

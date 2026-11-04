@@ -54,8 +54,24 @@ export const routes = [
     chemin: contrat.PATHS.express,
     quoi: 'Créer un article en trois champs, en direct (F1.1)',
   },
+  { methode: 'POST', chemin: contrat.PATHS.lot, quoi: 'Créer des brouillons en lot (F1.3)' },
   { methode: 'GET', chemin: contrat.PATHS.article, quoi: 'Un de mes articles (F1.1)' },
   { methode: 'PATCH', chemin: contrat.PATHS.article, quoi: 'Modifier un de mes articles (F1.1)' },
+  {
+    methode: 'POST',
+    chemin: contrat.PATHS.dupliquer(),
+    quoi: 'Dupliquer un article en brouillon (F1.8)',
+  },
+  {
+    methode: 'PUT',
+    chemin: contrat.PATHS.promotion(),
+    quoi: 'Lancer ou changer la promotion d’un article (F1.9)',
+  },
+  {
+    methode: 'DELETE',
+    chemin: contrat.PATHS.promotion(),
+    quoi: 'Arrêter la promotion d’un article (F1.9)',
+  },
   {
     methode: 'PUT',
     chemin: contrat.PATHS.grille,
@@ -296,6 +312,85 @@ export function enregistrerRoutesCatalogue(
       },
     );
     return reply.code(r.status).send(r.corps);
+  });
+
+  // ── V2-2 — le lot, la copie (F1.3, F1.8) ────────────────────────────────
+  // Deux créations : sous clé d'idempotence, un envoi rejoué après une
+  // coupure rend le même lot, la même copie — jamais un doublon.
+
+  app.post(contrat.PATHS.lot, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const cle = lireCle(req);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    const r = await executerUneSeuleFois(
+      db,
+      {
+        cle,
+        methode: 'POST',
+        chemin: contrat.PATHS.lot,
+        corps: req.body,
+        utilisateurId: identite.userId,
+      },
+      async () => {
+        await exigerDebit(limiteur, `articles:${identite.userId}`);
+        const parse = contrat.ArticleBatchSchema.safeParse(req.body);
+        if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+        const langue = contexte()?.language ?? 'fr';
+        const lot = await articles.creerLot(
+          db,
+          stockage,
+          shopId,
+          identite.userId,
+          parse.data,
+          langue,
+        );
+        return { status: 201, corps: lot };
+      },
+    );
+    return reply.code(r.status).send(r.corps);
+  });
+
+  app.post(contrat.PATHS.dupliquer(), async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const cle = lireCle(req);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    const r = await executerUneSeuleFois(
+      db,
+      {
+        cle,
+        methode: 'POST',
+        chemin: contrat.PATHS.dupliquer(idDe(req)),
+        corps: req.body ?? null,
+        utilisateurId: identite.userId,
+      },
+      async () => {
+        await exigerDebit(limiteur, `articles:${identite.userId}`);
+        const copie = await articles.dupliquer(db, stockage, shopId, identite.userId, idDe(req));
+        return { status: 201, corps: copie };
+      },
+    );
+    return reply.code(r.status).send(r.corps);
+  });
+
+  // ── V2-2 — la promotion (F1.9) ──────────────────────────────────────────
+  // Sans clé d'idempotence : un état CIBLE (prix et fin), rejouer ne change rien.
+
+  app.put(contrat.PATHS.promotion(), async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    await exigerDebit(limiteur, `articles:${identite.userId}`);
+    const parse = contrat.ArticlePromoSetSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return reply
+      .code(200)
+      .send(await articles.lancerPromo(db, stockage, shopId, idDe(req), parse.data));
+  });
+
+  app.delete(contrat.PATHS.promotion(), async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    await exigerDebit(limiteur, `articles:${identite.userId}`);
+    return reply.code(200).send(await articles.arreterPromo(db, stockage, shopId, idDe(req)));
   });
 
   app.get(contrat.PATHS.article, async (req, reply) => {
