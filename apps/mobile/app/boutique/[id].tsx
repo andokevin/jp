@@ -30,6 +30,10 @@ export default function ModifierArticle() {
       existant={fiche.etat.donnee}
       surEnregistre={() => router.back()}
       surRetour={() => router.back()}
+      // V2-2 (F1.8) — la copie s'ouvre à la place de l'original.
+      surDuplique={(copie) =>
+        router.replace({ pathname: '/boutique/[id]', params: { id: copie.id } })
+      }
     />
   );
 }

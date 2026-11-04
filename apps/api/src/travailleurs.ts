@@ -33,6 +33,11 @@ import {
   traiterExpirationReservation,
 } from './jobs/expiration-reservation.js';
 import {
+  PERIODE_FIN_PROMOTIONS_MS,
+  TACHE_FIN_PROMOTIONS,
+  traiterFinPromotions,
+} from './jobs/fin-promotions.js';
+import {
   MOTIF_BALAYAGE,
   TACHE_BALAYAGE,
   traiterSuppressionCompte,
@@ -62,6 +67,16 @@ await file('expiration-reservation').upsertJobScheduler(
   TACHE_EXPIRATION,
   { every: PERIODE_EXPIRATION_MS },
   { name: TACHE_EXPIRATION, data: {} },
+);
+
+// V2-2 (F1.9, R-U11) — toujours actif : une promotion finie rend son prix d'avant.
+travailleurs.push(
+  travailleur('promotion-programmee', traiterFinPromotions(base), { concurrence: 1 }),
+);
+await file('promotion-programmee').upsertJobScheduler(
+  TACHE_FIN_PROMOTIONS,
+  { every: PERIODE_FIN_PROMOTIONS_MS },
+  { name: TACHE_FIN_PROMOTIONS, data: {} },
 );
 
 // F1.6 (D3) — toujours actif : les alertes de rupture ne dépendent de rien.

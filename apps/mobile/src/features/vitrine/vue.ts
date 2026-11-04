@@ -2,7 +2,7 @@
  * F1.11 — la vitrine vue de l'écran : ce qui se calcule sans React, éprouvé
  * à part (`vitrine.test.ts`).
  */
-import type { storefront } from '@jp/contracts';
+import type { article, storefront } from '@jp/contracts';
 import { share } from '@jp/contracts';
 import { formatBare, ariary } from '@jp/money';
 
@@ -164,4 +164,34 @@ export function quandDirect(
   if (jours === 1) return `${l.demain} ${heure}`;
   if (jours > 1 && jours < 7) return `${l.joursSemaine[d.getDay()] ?? ''} ${heure}`;
   return `${deux(d.getDate())}/${deux(d.getMonth() + 1)} · ${heure}`;
+}
+
+/**
+ * V2-2 (F1.9) — la fin d'une promotion, dite à l'acheteuse : « encore 5 h »
+ * le dernier jour, « jusqu'au 12 novembre » avant. `null` si elle est finie.
+ */
+export function finPromo(
+  l: Pick<LibellesVitrine, 'promoJusquau' | 'promoHeures' | 'mois'>,
+  endsAt: string,
+  maintenant: Date = new Date(),
+): string | null {
+  const fin = new Date(endsAt);
+  const resteMs = fin.getTime() - maintenant.getTime();
+  if (resteMs <= 0) return null;
+  if (resteMs < 24 * 3_600_000) {
+    return l.promoHeures.replace('{n}', String(Math.max(1, Math.ceil(resteMs / 3_600_000))));
+  }
+  return l.promoJusquau.replace('{date}', `${fin.getDate()} ${l.mois[fin.getMonth()] ?? ''}`);
+}
+
+/** V2-2 (F1.9) — le prix lu par le lecteur d'écran : « 36 000 Ar, au lieu de 45 000 Ar, −20 % ». */
+export function prixLu(
+  l: Pick<LibellesVitrine, 'auLieuDe'>,
+  prix: number,
+  promo: article.Promo | null,
+): string {
+  const p = `${nombre(prix)} Ar`;
+  if (!promo) return p;
+  const avant = l.auLieuDe.replace('{prix}', `${nombre(promo.originalPriceAriary)} Ar`);
+  return `${p}, ${avant}, −${promo.percent} %`;
 }

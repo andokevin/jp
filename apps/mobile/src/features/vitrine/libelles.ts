@@ -78,6 +78,13 @@ export interface LibellesVitrine {
   readonly aujourdhui: string;
   readonly demain: string;
   readonly mois: readonly string[];
+  // ── V2-2 — la promotion (F1.9) ─────────────────────────────────────────
+  /** « au lieu de {prix} » (lecteur d'écran). */
+  readonly auLieuDe: string;
+  /** « Promotion jusqu'au {date} » */
+  readonly promoJusquau: string;
+  /** « Promotion : encore {n} h » */
+  readonly promoHeures: string;
 }
 
 export const LIBELLES_VITRINE: Readonly<Record<ScreenLanguage, LibellesVitrine>> = {
@@ -170,6 +177,9 @@ export const LIBELLES_VITRINE: Readonly<Record<ScreenLanguage, LibellesVitrine>>
       'novembre',
       'décembre',
     ],
+    auLieuDe: 'au lieu de {prix}',
+    promoJusquau: 'Promotion jusqu’au {date}',
+    promoHeures: 'Promotion : encore {n} h',
   },
   mg: {
     onglets: { articles: 'Entana', directs: 'Mivantana', avis: 'Hevitra', apropos: 'Momba' },
@@ -260,5 +270,8 @@ export const LIBELLES_VITRINE: Readonly<Record<ScreenLanguage, LibellesVitrine>>
       'novambra',
       'desambra',
     ],
+    auLieuDe: 'fa tsy {prix}',
+    promoJusquau: 'Fihenam-bidy hatramin’ny {date}',
+    promoHeures: 'Fihenam-bidy : {n} ora sisa',
   },
 };

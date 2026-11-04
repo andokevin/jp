@@ -1217,7 +1217,14 @@ model Article {
 
   /// **Entiers en Ariary, jamais de flottant** (D6).
   priceAriary         Int  @map("price_ariary")
+  /// V2-2 (F1.9) — le prix d'avant la promotion (le prix barré). `CHECK` :
+  /// plus haut que `price_ariary`, et présent si et seulement si
+  /// `promo_ends_at` l'est. `price_ariary` reste le prix payé (R-U2).
   originalPriceAriary Int? @map("original_price_ariary")
+  /// V2-2 (F1.9, R-U11) — la fin de la promotion ; le travailleur
+  /// `fin-promotions` remet alors le prix d'avant. Index partiel
+  /// `article_fin_promo` (migration).
+  promoEndsAt         DateTime? @map("promo_ends_at") @db.Timestamptz(6)
 
   /// F1.7 (RE-1, D2) — `draft`, `online`, `hidden` seulement : `CHECK` refuse
   /// `sold_out`, calculé sur le disponible.

@@ -12,6 +12,7 @@ const tuile = (id: string): discovery.DiscoveryTile => ({
   cover: null,
   soldOut: false,
   measured: false,
+  promo: null,
   boutique,
 });
 

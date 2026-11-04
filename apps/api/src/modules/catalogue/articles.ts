@@ -17,6 +17,7 @@ import { ERREURS } from './erreurs.js';
 import { urlsPhoto } from './photos.js';
 import { estUuid } from '../../plateforme/uuid.js';
 import { fixerGrille } from './variantes.js';
+import { promoDe } from './promotions.js';
 
 /** Ce que la fiche lit en base — une seule forme, pour `lire` et `lister`. */
 const SELECTION = {
@@ -25,6 +26,9 @@ const SELECTION = {
   name: true,
   description: true,
   priceAriary: true,
+  // V2-2 (F1.9) — la promotion en cours.
+  originalPriceAriary: true,
+  promoEndsAt: true,
   status: true,
   categoryId: true,
   brand: true,
@@ -102,6 +106,7 @@ function versFiche(stockage: Stockage, l: Ligne): contrat.ArticleOwn {
     measured: l.hasMeasurements,
     publishWarnings: [...contrat.avertissementsPublication({ photoCount: l.photos.length })],
     missingToPublish: manqueDe(l),
+    promo: promoDe(l),
     createdAt: l.createdAt.toISOString(),
   };
 }
@@ -118,6 +123,7 @@ function versLigneListe(stockage: Stockage, l: Ligne): contrat.ArticleListItem {
     stock: l.variantes.reduce((total, v) => total + v.stockQuantity, 0),
     soldOut: epuiseDe(l),
     missingToPublish: manqueDe(l),
+    promo: promoDe(l),
   };
 }
 
@@ -260,12 +266,69 @@ interface Creation {
   readonly measurements?: measure.Measurements | undefined;
 }
 
+/**
+ * RA-2, RA-4 — dans la transaction de l'appelant : univers ouvert → photos
+ * verrouillées → article en brouillon → photos posées dans l'ordre →
+ * variante `taille_unique` et entrée en stock (RA-7), ou la grille (F1.2,
+ * RV-7). Rend l'identifiant du nouvel article.
+ */
+async function creerDans(
+  tx: Prisma.TransactionClient,
+  shopId: string,
+  auteurId: string,
+  saisie: Creation,
+): Promise<string> {
+  await exigerUniversOuvert(tx, saisie.universeKey);
+  exigerCategorie(saisie.categoryId, saisie.universeKey);
+  exigerMesures(saisie.categoryId ?? null, saisie.measurements ?? null);
+  await verrouillerPhotos(tx, shopId, saisie.photoIds, null);
+  const a = await tx.article.create({
+    data: {
+      shopId,
+      universeKey: saisie.universeKey,
+      name: saisie.name,
+      description: saisie.description ?? null,
+      priceAriary: saisie.priceAriary,
+      categoryId: saisie.categoryId ?? null,
+      brand: saisie.brand ?? null,
+      material: saisie.material ?? null,
+      clothingCondition: saisie.condition ?? null,
+      ...(measure.normaliser(saisie.measurements)
+        ? { measurements: measure.normaliser(saisie.measurements)! }
+        : {}),
+    },
+    select: { id: true },
+  });
+  await poserPhotos(tx, a.id, saisie.photoIds);
+  if (saisie.variants) {
+    await fixerGrille(tx, a.id, auteurId, saisie.variants);
+  } else {
+    const v = await tx.variant.create({ data: { articleId: a.id }, select: { id: true } });
+    await stock.entree(tx, v.id, saisie.quantity ?? 0, auteurId, 'creation');
+  }
+  return a.id;
+}
+
+/**
+ * V2-2 — verrouille la ligne d'un article de `shopId` et rend ses colonnes
+ * de prix, ou 404. Le verrou sérialise promotion, modification et balayage.
+ */
+async function verrouillerPrix(tx: Prisma.TransactionClient, shopId: string, articleId: string) {
+  const trouve = await tx.$queryRaw<
+    { price_ariary: number; original_price_ariary: number | null; promo_ends_at: Date | null }[]
+  >`
+    SELECT price_ariary, original_price_ariary, promo_ends_at FROM article
+     WHERE id = ${articleId}::uuid AND shop_id = ${shopId}::uuid AND deleted_at IS NULL
+     FOR UPDATE`;
+  const actuel = trouve[0];
+  if (!actuel) throw erreurs.introuvable();
+  return actuel;
+}
+
+/** Une transaction de lot : trente articles et leurs écritures tiennent dans le délai. */
+const OPTIONS_LOT = { timeout: 30_000 } as const;
+
 export const articles = {
-  /**
-   * RA-2, RA-4 — dans une transaction : univers ouvert → photos verrouillées →
-   * article en brouillon → photos posées dans l'ordre → variante
-   * `taille_unique` et entrée en stock (RA-7), ou la grille (F1.2, RV-7).
-   */
   async creer(
     db: PrismaClient,
     stockage: Stockage,
@@ -274,35 +337,186 @@ export const articles = {
     saisie: Creation,
   ): Promise<contrat.ArticleOwn> {
     const ligne = await db.$transaction(async (tx) => {
-      await exigerUniversOuvert(tx, saisie.universeKey);
-      exigerCategorie(saisie.categoryId, saisie.universeKey);
-      exigerMesures(saisie.categoryId ?? null, saisie.measurements ?? null);
+      const id = await creerDans(tx, shopId, auteurId, saisie);
+      return lireLigne(tx, shopId, id);
+    });
+    return versFiche(stockage, ligne);
+  },
+
+  /**
+   * V2-2 (F1.3) — un brouillon par photo, dans UNE transaction : tout le lot
+   * ou rien. Le nom provisoire porte le rang (« … · 7 ») : trente fiches du
+   * même nom ne se distingueraient pas dans « Mes articles ». Rejoué sous la
+   * même clé, l'envoi rend le même lot (idempotence, à la route) ; sans
+   * elle, les photos déjà rattachées refusent un doublon (D3).
+   */
+  async creerLot(
+    db: PrismaClient,
+    stockage: Stockage,
+    shopId: string,
+    auteurId: string,
+    saisie: contrat.ArticleBatch,
+    langue: Language,
+    maintenant: Date = new Date(),
+  ): Promise<contrat.ArticleBatchResult> {
+    const nom = nomProvisoire(maintenant, langue);
+    const lignes = await db.$transaction(async (tx) => {
+      // D3 — toutes les photos d'un coup, dans l'ordre des identifiants.
       await verrouillerPhotos(tx, shopId, saisie.photoIds, null);
-      const a = await tx.article.create({
+      const ids: string[] = [];
+      for (const [k, photoId] of saisie.photoIds.entries()) {
+        ids.push(
+          await creerDans(tx, shopId, auteurId, {
+            universeKey: saisie.universeKey,
+            name: `${nom} · ${k + 1}`.slice(0, contrat.NAME_MAX),
+            priceAriary: saisie.priceAriary,
+            photoIds: [photoId],
+            quantity: saisie.quantity,
+          }),
+        );
+      }
+      return Promise.all(ids.map((id) => lireLigne(tx, shopId, id)));
+    }, OPTIONS_LOT);
+    return { articles: lignes.map((l) => versFiche(stockage, l)) };
+  },
+
+  /**
+   * V2-2 (F1.8) — une copie en BROUILLON, jamais en ligne (un doublon sans
+   * stock serait en vente) : la fiche, les mesures, la grille à zéro, et les
+   * photos RÉFÉRENCÉES — de nouvelles lignes `article_photo` sur les mêmes
+   * fichiers, rien n'est recopié dans le stockage. Le prix est celui d'avant
+   * une éventuelle promotion : la copie n'en hérite pas.
+   */
+  async dupliquer(
+    db: PrismaClient,
+    stockage: Stockage,
+    shopId: string,
+    auteurId: string,
+    articleId: string,
+  ): Promise<contrat.ArticleOwn> {
+    if (!estUuid(articleId)) throw erreurs.introuvable();
+    const ligne = await db.$transaction(async (tx) => {
+      const source = await tx.article.findFirst({
+        where: { id: articleId, shopId, deletedAt: null },
+        select: {
+          universeKey: true,
+          name: true,
+          description: true,
+          priceAriary: true,
+          originalPriceAriary: true,
+          categoryId: true,
+          brand: true,
+          material: true,
+          clothingCondition: true,
+          measurements: true,
+          attributes: true,
+          directPurchaseEnabled: true,
+          saleType: true,
+          oneOfAKind: true,
+          photos: { select: { storageKey: true }, orderBy: { position: 'asc' } },
+          variantes: { where: { archivedAt: null }, select: { taille: true, couleur: true } },
+        },
+      });
+      if (!source) throw erreurs.introuvable();
+      await exigerUniversOuvert(tx, source.universeKey);
+      const copie = await tx.article.create({
         data: {
           shopId,
-          universeKey: saisie.universeKey,
-          name: saisie.name,
-          description: saisie.description ?? null,
-          priceAriary: saisie.priceAriary,
-          categoryId: saisie.categoryId ?? null,
-          brand: saisie.brand ?? null,
-          material: saisie.material ?? null,
-          clothingCondition: saisie.condition ?? null,
-          ...(measure.normaliser(saisie.measurements)
-            ? { measurements: measure.normaliser(saisie.measurements)! }
-            : {}),
+          universeKey: source.universeKey,
+          name: source.name,
+          description: source.description,
+          priceAriary: source.originalPriceAriary ?? source.priceAriary,
+          categoryId: source.categoryId,
+          brand: source.brand,
+          material: source.material,
+          clothingCondition: source.clothingCondition,
+          directPurchaseEnabled: source.directPurchaseEnabled,
+          saleType: source.saleType,
+          oneOfAKind: source.oneOfAKind,
+          ...(source.measurements !== null ? { measurements: source.measurements } : {}),
+          ...(source.attributes !== null ? { attributes: source.attributes } : {}),
         },
         select: { id: true },
       });
-      await poserPhotos(tx, a.id, saisie.photoIds);
-      if (saisie.variants) {
-        await fixerGrille(tx, a.id, auteurId, saisie.variants);
-      } else {
-        const v = await tx.variant.create({ data: { articleId: a.id }, select: { id: true } });
-        await stock.entree(tx, v.id, saisie.quantity ?? 0, auteurId, 'creation');
+      for (const [position, p] of source.photos.entries()) {
+        await tx.articlePhoto.create({
+          data: { shopId, articleId: copie.id, position, storageKey: p.storageKey },
+        });
       }
-      return lireLigne(tx, shopId, a.id);
+      const cases = source.variantes.map((v) => ({
+        size: v.taille,
+        color: v.couleur,
+        quantity: 0,
+      }));
+      // Un article sans variante active n'existe pas (F1.2) ; la garde rend
+      // quand même une copie vendable plus tard.
+      await fixerGrille(
+        tx,
+        copie.id,
+        auteurId,
+        cases.length > 0 ? cases : [{ size: contrat.SIZE_ONE, color: '', quantity: 0 }],
+      );
+      return lireLigne(tx, shopId, copie.id);
+    });
+    return versFiche(stockage, ligne);
+  },
+
+  /**
+   * V2-2 (F1.9, RB7) — lance ou change la promotion. Le prix barré est le
+   * prix d'AVANT : celui de l'article hors promotion, ou celui déjà barré si
+   * une promotion court (la changer ne déplace pas la référence).
+   */
+  async lancerPromo(
+    db: PrismaClient,
+    stockage: Stockage,
+    shopId: string,
+    articleId: string,
+    saisie: contrat.ArticlePromoSet,
+    maintenant: Date = new Date(),
+  ): Promise<contrat.ArticleOwn> {
+    if (!estUuid(articleId)) throw erreurs.introuvable();
+    const fin = new Date(saisie.endsAt);
+    const ligne = await db.$transaction(async (tx) => {
+      const actuel = await verrouillerPrix(tx, shopId, articleId);
+      const probleme = contrat.problemeFinPromo(fin, maintenant);
+      if (probleme) throw erreurs.requeteInvalide({ endsAt: probleme });
+      const origine = actuel.original_price_ariary ?? actuel.price_ariary;
+      const prix = contrat.problemePromo(origine, saisie.priceAriary);
+      if (prix) throw erreurs.requeteInvalide({ priceAriary: prix });
+      await tx.article.update({
+        where: { id: articleId },
+        data: {
+          priceAriary: saisie.priceAriary,
+          originalPriceAriary: origine,
+          promoEndsAt: fin,
+        },
+      });
+      return lireLigne(tx, shopId, articleId);
+    });
+    return versFiche(stockage, ligne);
+  },
+
+  /** V2-2 (R-U11) — arrête la promotion : le prix d'avant revient. Sans promotion, rien ne change. */
+  async arreterPromo(
+    db: PrismaClient,
+    stockage: Stockage,
+    shopId: string,
+    articleId: string,
+  ): Promise<contrat.ArticleOwn> {
+    if (!estUuid(articleId)) throw erreurs.introuvable();
+    const ligne = await db.$transaction(async (tx) => {
+      const actuel = await verrouillerPrix(tx, shopId, articleId);
+      if (actuel.original_price_ariary !== null) {
+        await tx.article.update({
+          where: { id: articleId },
+          data: {
+            priceAriary: actuel.original_price_ariary,
+            originalPriceAriary: null,
+            promoEndsAt: null,
+          },
+        });
+      }
+      return lireLigne(tx, shopId, articleId);
     });
     return versFiche(stockage, ligne);
   },
@@ -448,13 +662,26 @@ export const articles = {
           status: contrat.ArticleStatus;
           category_id: string | null;
           measurements: unknown;
+          price_ariary: number;
+          original_price_ariary: number | null;
         }[]
       >`
-        SELECT universe_key, status, category_id, measurements FROM article
+        SELECT universe_key, status, category_id, measurements, price_ariary,
+               original_price_ariary FROM article
          WHERE id = ${articleId}::uuid AND shop_id = ${shopId}::uuid AND deleted_at IS NULL
          FOR UPDATE`;
       const actuel = trouve[0];
       if (!actuel) throw erreurs.introuvable();
+      // V2-2 (F1.9) — pendant une promotion, le prix se change par la
+      // promotion : un autre prix ici ferait mentir le prix barré. Le même
+      // prix renvoyé (la fiche entière enregistrée) passe.
+      if (
+        patch.priceAriary !== undefined &&
+        actuel.original_price_ariary !== null &&
+        patch.priceAriary !== actuel.price_ariary
+      ) {
+        throw ERREURS.PROMOTION_EN_COURS();
+      }
       exigerCategorie(patch.categoryId, actuel.universe_key);
       // RE-7 — un article en ligne reste complet : sa catégorie ne s'efface pas.
       if (patch.categoryId === null && actuel.status === 'online') {

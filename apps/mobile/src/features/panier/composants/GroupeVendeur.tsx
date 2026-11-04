@@ -149,6 +149,10 @@ function LignePanier(props: {
       </View>
       <View style={styles.droite}>
         <Text style={styles.fort}>{montant(ligne.lineTotalAriary)} Ar</Text>
+        {ligne.originalPriceAriary !== null ? (
+          // V2-2 (F1.9) — le prix d'avant, barré ; le total reste le prix payé.
+          <Text style={styles.barre}>{montant(ligne.originalPriceAriary * r.quantity)} Ar</Text>
+        ) : null}
         {r.suspended ? (
           <Text style={styles.gris}>{l.enPaiement}</Text>
         ) : (
@@ -203,6 +207,7 @@ const styles = StyleSheet.create({
   rangee: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
   texte: { fontSize: 15, color: PALETTE.texte },
   fort: { fontSize: 15, fontWeight: '700', color: PALETTE.texte },
+  barre: { fontSize: 13, color: PALETTE.texteSecondaire, textDecorationLine: 'line-through' },
   gris: { flexShrink: 1, fontSize: 13, lineHeight: 18, color: PALETTE.texteSecondaire },
   alerte: { color: PALETTE.danger },
   cible: { minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'flex-end' },

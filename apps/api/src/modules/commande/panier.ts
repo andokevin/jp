@@ -129,6 +129,8 @@ export async function lire(
           id: true,
           name: true,
           priceAriary: true,
+          originalPriceAriary: true,
+          promoEndsAt: true,
           photos: { select: { storageKey: true }, orderBy: { position: 'asc' }, take: 1 },
           shop: {
             select: {
@@ -172,6 +174,8 @@ export async function lire(
       size: v.taille,
       color: v.couleur,
       unitPriceAriary: a.priceAriary,
+      // V2-2 (F1.9) — affiché barré, jamais facturé : la commande fige `unitPriceAriary`.
+      originalPriceAriary: catalogue.promo.de(a)?.originalPriceAriary ?? null,
     });
     parBoutique.set(a.shop.id, groupe);
   }

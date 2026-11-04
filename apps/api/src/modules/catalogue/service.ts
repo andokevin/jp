@@ -7,6 +7,7 @@
 
 import { boutique } from './boutique.js';
 import { reduire, urlsPhoto } from './photos.js';
+import { promoDe, terminerEchues } from './promotions.js';
 
 export const service = {
   /** F3.5 — la boutique de la session, ou 403 `BOUTIQUE_ABSENTE` (tarifs de livraison). */
@@ -17,4 +18,9 @@ export const service = {
    * signalement).
    */
   photo: { urls: urlsPhoto, reduire },
+  /**
+   * V2-2 (F1.9) — la promotion affichée d'un article (le panier montre le
+   * prix barré) ; la fin des promotions échues (travailleur `fin-promotions`).
+   */
+  promo: { de: promoDe, terminerEchues },
 } as const;

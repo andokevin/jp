@@ -34,6 +34,8 @@ export const CartLineSchema = z.object({
   color: z.string(),
   /** Le prix courant de l'article ; F3.7 le fige dans la commande. */
   unitPriceAriary: montant,
+  /** V2-2 (F1.9) — le prix barré d'une promotion en cours, pour l'afficher ; jamais facturé. */
+  originalPriceAriary: montant.nullable().default(null),
   lineTotalAriary: montant,
 });
 export type CartLine = z.infer<typeof CartLineSchema>;

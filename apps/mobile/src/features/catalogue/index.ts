@@ -27,6 +27,7 @@ export { EcranOuvrirBoutique, lienAffiche } from './ecrans/EcranOuvrirBoutique.j
 export { EcranMesArticles } from './ecrans/EcranMesArticles.js';
 export { EcranArticle } from './ecrans/EcranArticle.js';
 export { EcranExpress } from './ecrans/EcranExpress.js';
+export { EcranLot } from './ecrans/EcranLot.js';
 export { EcranGrille } from './ecrans/EcranGrille.js';
 export { EcranStock } from './ecrans/EcranStock.js';
 export { EcranPresentation } from './ecrans/EcranPresentation.js';

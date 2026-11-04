@@ -170,6 +170,36 @@ export class ClientCatalogue {
     );
   }
 
+  // ── V2-2 — promotion, copie, lot (F1.9, F1.8, F1.3) ─────────────────────
+
+  /** F1.9 — lance ou change la promotion (un état cible) ; rend la fiche. */
+  async lancerPromo(id: string, saisie: article.ArticlePromoSet): Promise<article.ArticleOwn> {
+    return article.ArticleOwnSchema.parse(
+      await this.appeler('PUT', article.PATHS.promotion(id), { json: saisie }),
+    );
+  }
+
+  /** R-U11 — arrête la promotion : le prix d'avant revient. */
+  async arreterPromo(id: string): Promise<article.ArticleOwn> {
+    return article.ArticleOwnSchema.parse(
+      await this.appeler('DELETE', article.PATHS.promotion(id)),
+    );
+  }
+
+  /** F1.8 — une copie en brouillon ; la clé de l'appelant évite un doublon au renvoi. */
+  async dupliquer(id: string, cle?: string): Promise<article.ArticleOwn> {
+    return article.ArticleOwnSchema.parse(
+      await this.appeler('POST', article.PATHS.dupliquer(id), undefined, cle),
+    );
+  }
+
+  /** F1.3 — un brouillon par photo, sous la clé de l'appelant (renvoi sans doublon). */
+  async creerLot(saisie: article.ArticleBatch, cle?: string): Promise<article.ArticleBatchResult> {
+    return article.ArticleBatchResultSchema.parse(
+      await this.appeler('POST', article.PATHS.lot, { json: saisie }, cle),
+    );
+  }
+
   // ── États et catégories (F1.7) ──────────────────────────────────────────
 
   /** RE-2 — l'état CIBLE ; rend la fiche à jour (et sa `publishedAt`). */

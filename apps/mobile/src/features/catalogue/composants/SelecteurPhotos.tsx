@@ -34,6 +34,8 @@ export function SelecteurPhotos({
   surRenvoyer,
   surRetirer,
   surPremiere,
+  max = article.PHOTOS_MAX,
+  lot = false,
 }: {
   readonly l: LibellesArticle;
   readonly file: readonly PhotoEnFile[];
@@ -42,6 +44,10 @@ export function SelecteurPhotos({
   readonly surRenvoyer: (cle: string) => void;
   readonly surRetirer: (cle: string) => void;
   readonly surPremiere: (cle: string) => void;
+  /** V2-2 (F1.3) — le plafond de la rangée ; huit pour une fiche. */
+  readonly max?: number;
+  /** V2-2 (F1.3) — une photo par article : pas de « Principale ». */
+  readonly lot?: boolean;
 }) {
   const menu = (cle: string) => {
     const choix = [l.mettreEnPremier, l.retirer];
@@ -75,7 +81,7 @@ export function SelecteurPhotos({
           accessibilityLabel={
             p.etat === 'echec'
               ? l.renvoyer
-              : i === 0
+              : i === 0 && !lot
                 ? `${l.photos} 1, ${l.principale}`
                 : `${l.photos} ${i + 1}`
           }
@@ -91,12 +97,12 @@ export function SelecteurPhotos({
             </View>
           ) : null}
           {p.etat === 'envoi' || p.etat === 'attente' ? <View style={styles.anneau} /> : null}
-          {i === 0 && p.etat === 'envoyee' ? (
+          {i === 0 && !lot && p.etat === 'envoyee' ? (
             <Text style={styles.principale}>{l.principale}</Text>
           ) : null}
         </Pressable>
       ))}
-      {file.length < article.PHOTOS_MAX ? (
+      {file.length < max ? (
         <Pressable
           onPress={surAjouter}
           disabled={!actif}
