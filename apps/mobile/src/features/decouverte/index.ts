@@ -7,13 +7,21 @@
 export const DOMAINE = 'decouverte' as const;
 
 export { ClientDecouverte, type OptionsDecouverte } from './api.js';
-export { FilDecouverte } from './composants/FilDecouverte.js';
+export { FilDecouverte, type RechercheDecouverte } from './composants/FilDecouverte.js';
 export { useDecouverte, type EtatDecouverte, type UseDecouverte } from './hooks/useDecouverte.js';
 export { LIBELLES_DECOUVERTE, type LibellesDecouverte } from './libelles.js';
 export {
   ajouterNouveautes,
+  ajouterRecente,
+  basculer,
+  estFiltre,
+  FILTRES_VIDES,
+  lirePrix,
+  lireRecentes,
+  nombreFiltres,
   nomCategorie,
   parDeux,
   requeteDecouverte,
   type DemandeDecouverte,
+  type Filtres,
 } from './vue.js';

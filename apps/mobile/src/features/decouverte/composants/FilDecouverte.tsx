@@ -8,7 +8,13 @@
  *
  * La grille n'est pas une liste virtualisée : elle vit dans le défilement de
  * l'accueil, et vingt vignettes par page restent légères.
+ *
+ * V2-1 — la barre de recherche est toujours en haut, même pendant le
+ * chargement : on peut taper sans attendre. Une recherche ou un filtre posé :
+ * le nombre de résultats, les boutiques masquées (on cherche un article), et
+ * « Tout effacer » si rien ne correspond.
  */
+import { useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -32,7 +38,21 @@ import {
 import { LIBELLES_VITRINE, VignetteArticle } from '../../vitrine/index.js';
 import type { EtatDecouverte } from '../hooks/useDecouverte.js';
 import type { LibellesDecouverte } from '../libelles.js';
-import { nomCategorie, parDeux } from '../vue.js';
+import { estFiltre, nomCategorie, parDeux, type Filtres } from '../vue.js';
+import { BarreRecherche } from './BarreRecherche.js';
+import { FeuilleFiltres } from './FeuilleFiltres.js';
+
+/** V2-1 — ce que la barre et la feuille lisent et font. */
+export interface RechercheDecouverte {
+  readonly saisie: string;
+  readonly filtres: Filtres;
+  readonly recentes: readonly string[];
+  readonly surSaisie: (t: string) => void;
+  readonly surValider: (t: string) => void;
+  readonly surOublierRecentes: () => void;
+  readonly surAppliquer: (f: Omit<Filtres, 'texte'>) => void;
+  readonly surToutEffacer: () => void;
+}
 
 export function FilDecouverte(props: {
   readonly l: LibellesDecouverte;
@@ -45,8 +65,41 @@ export function FilDecouverte(props: {
   readonly surArticle: (id: string) => void;
   readonly surSuite: () => void;
   readonly surReessayer: () => void;
+  readonly recherche: RechercheDecouverte;
 }) {
+  const r = props.recherche;
+  const [feuille, setFeuille] = useState(false);
+  const tailles = props.etat.etat === 'pret' ? props.etat.donnees.sizes : [];
+  return (
+    <View style={styles.fil}>
+      <BarreRecherche
+        l={props.l}
+        saisie={r.saisie}
+        filtres={r.filtres}
+        recentes={r.recentes}
+        surSaisie={r.surSaisie}
+        surValider={r.surValider}
+        surOublierRecentes={r.surOublierRecentes}
+        surOuvrirFiltres={() => setFeuille(true)}
+      />
+      <Contenu {...props} />
+      {feuille ? (
+        <FeuilleFiltres
+          l={props.l}
+          langue={props.langue}
+          filtres={r.filtres}
+          tailles={tailles}
+          surFermeture={() => setFeuille(false)}
+          surAppliquer={r.surAppliquer}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function Contenu(props: Parameters<typeof FilDecouverte>[0]) {
   const { l, etat } = props;
+  const filtre = estFiltre(props.recherche.filtres);
 
   if (etat.etat === 'chargement') return <Squelette />;
   if (etat.etat === 'horsLigne' || etat.etat === 'erreur') {
@@ -89,7 +142,7 @@ export function FilDecouverte(props: {
         </ScrollView>
       ) : null}
 
-      {d.boutiques.length > 0 && props.categorie === null ? (
+      {d.boutiques.length > 0 && props.categorie === null && !filtre ? (
         <View style={styles.bloc}>
           <Text style={styles.titre} accessibilityRole="header">
             {l.boutiques}
@@ -116,8 +169,26 @@ export function FilDecouverte(props: {
         <Text style={styles.titre} accessibilityRole="header">
           {l.nouveautes}
         </Text>
+        {d.count !== null ? (
+          <Text style={styles.compte} accessibilityLiveRegion="polite">
+            {d.count === 1 ? l.unResultat : l.resultats.replace('{n}', String(d.count))}
+          </Text>
+        ) : null}
         {d.nouveautes.elements.length === 0 ? (
-          <Text style={styles.vide}>{props.categorie ? l.videCategorie : l.vide}</Text>
+          filtre ? (
+            <View style={styles.colonneVide}>
+              <Text style={styles.vide}>{l.aucunResultat}</Text>
+              <Pressable
+                onPress={props.recherche.surToutEffacer}
+                accessibilityRole="button"
+                style={styles.bouton}
+              >
+                <Text style={styles.boutonTexte}>{l.toutEffacer}</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <Text style={styles.vide}>{props.categorie ? l.videCategorie : l.vide}</Text>
+          )
         ) : (
           parDeux(d.nouveautes.elements).map(([a, b]) => (
             <View key={a.id} style={styles.ligne}>
@@ -275,6 +346,8 @@ const styles = StyleSheet.create({
   trouCarre: { flex: 1, aspectRatio: 1, margin: 6 },
   bloque: { backgroundColor: PALETTE.fondBandeau, borderRadius: RAYONS.carte },
   vide: { fontSize: 15, lineHeight: 22, color: PALETTE.texteSecondaire },
+  colonneVide: { gap: ESPACE.s },
+  compte: { fontSize: 14, color: PALETTE.texteSecondaire },
   message: {
     gap: ESPACE.s,
     padding: ESPACE.m,

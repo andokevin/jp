@@ -13,7 +13,8 @@
  */
 import { category, discovery as contrat } from '@jp/contracts';
 import { Prisma, type PrismaClient } from '../../genere/prisma/client.js';
-import { enPage } from '../../plateforme/pagination.js';
+import { depuisCurseur, enPage } from '../../plateforme/pagination.js';
+import { estUuid } from '../../plateforme/uuid.js';
 import type { Stockage } from '../../plateforme/stockage.js';
 import {
   encaissementOuvertSql,
@@ -108,27 +109,87 @@ async function categories(db: PrismaClient): Promise<contrat.DiscoveryCategory[]
   }));
 }
 
+/**
+ * V2-1 — les filtres, ajoutés à `MONTRE` : catégorie (et ses filles), texte
+ * (chaque mot au début d'un mot de l'article), tailles disponibles, budget,
+ * état. Les mots ne contiennent que `[a-z0-9]` (`motsRecherche`) : la syntaxe
+ * de `to_tsquery` ne peut pas être détournée.
+ */
+function filtres(q: contrat.DiscoveryQuery): Prisma.Sql {
+  const parts: Prisma.Sql[] = [];
+  const cats = categoriesDe(q.categorie);
+  if (cats) parts.push(Prisma.sql`a.category_id = ANY(${cats}::uuid[])`);
+  const mots = q.q ? contrat.motsRecherche(q.q) : [];
+  if (mots.length > 0) {
+    const requete = mots.map((m) => `${m}:*`).join(' & ');
+    parts.push(Prisma.sql`a.search_vector @@ to_tsquery('simple', ${requete})`);
+  }
+  if (q.tailles?.length) {
+    parts.push(Prisma.sql`EXISTS (
+      SELECT 1 FROM variant vt
+       WHERE vt.article_id = a.id AND vt.archived_at IS NULL
+         AND vt.stock_quantity - vt.reserved_quantity > 0
+         AND vt.taille = ANY(${q.tailles}::text[]))`);
+  }
+  if (q.prixMin !== undefined) parts.push(Prisma.sql`a.price_ariary >= ${q.prixMin}`);
+  if (q.prixMax !== undefined) parts.push(Prisma.sql`a.price_ariary <= ${q.prixMax}`);
+  if (q.etats?.length) {
+    parts.push(Prisma.sql`a.clothing_condition::text = ANY(${q.etats}::text[])`);
+  }
+  return parts.length > 0 ? Prisma.sql`AND ${Prisma.join(parts, ' AND ')}` : Prisma.empty;
+}
+
+/** Le curseur d'un tri par prix : `{ x: prix, i: id }` ; forgé ou d'un autre tri : `null`. */
+function positionPrix(curseur: string | undefined): { x: number; i: string } | null {
+  const c = depuisCurseur(curseur);
+  const x = c?.['x'];
+  const i = c?.['i'];
+  if (typeof x !== 'number' || !Number.isInteger(x) || x < 0) return null;
+  if (typeof i !== 'string' || !estUuid(i)) return null;
+  return { x, i };
+}
+
+/** L'ordre et la reprise après le curseur, selon le tri — l'ordre de l'index sert la requête. */
+function ordre(q: contrat.DiscoveryQuery): { apres: Prisma.Sql; par: Prisma.Sql } {
+  if (q.tri === 'recent') {
+    const p = positionGrille(q.curseur);
+    return {
+      apres: p
+        ? Prisma.sql`AND (a.published_at, a.id) < (${p.p}::timestamptz, ${p.i}::uuid)`
+        : Prisma.empty,
+      par: Prisma.sql`a.published_at DESC, a.id DESC`,
+    };
+  }
+  const p = positionPrix(q.curseur);
+  const monte = q.tri === 'prix_croissant';
+  return {
+    apres: p
+      ? monte
+        ? Prisma.sql`AND (a.price_ariary, a.id) > (${p.x}, ${p.i}::uuid)`
+        : Prisma.sql`AND (a.price_ariary, a.id) < (${p.x}, ${p.i}::uuid)`
+      : Prisma.empty,
+    par: monte
+      ? Prisma.sql`a.price_ariary ASC, a.id ASC`
+      : Prisma.sql`a.price_ariary DESC, a.id DESC`,
+  };
+}
+
 async function nouveautes(
   db: PrismaClient,
   stockage: Stockage,
   q: contrat.DiscoveryQuery,
 ): Promise<contrat.Discovery['nouveautes']> {
-  const apres = positionGrille(q.curseur);
-  const filtre = categoriesDe(q.categorie);
-  const lot = await db.$queryRaw<{ id: string; p: string }[]>`
-    SELECT a.id,
+  const { apres, par } = ordre(q);
+  const lot = await db.$queryRaw<{ id: string; p: string; x: number }[]>`
+    SELECT a.id, a.price_ariary AS x,
            to_char(a.published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS p
       FROM article a JOIN shop s ON s.id = a.shop_id
-     WHERE ${MONTRE}
-       ${filtre ? Prisma.sql`AND a.category_id = ANY(${filtre}::uuid[])` : Prisma.empty}
-       ${
-         apres
-           ? Prisma.sql`AND (a.published_at, a.id) < (${apres.p}::timestamptz, ${apres.i}::uuid)`
-           : Prisma.empty
-       }
-     ORDER BY a.published_at DESC, a.id DESC
+     WHERE ${MONTRE} ${filtres(q)} ${apres}
+     ORDER BY ${par}
      LIMIT ${q.taille + 1}`;
-  const page = enPage(lot, q.taille, (l) => ({ p: l.p, i: l.id }));
+  const page = enPage(lot, q.taille, (l) =>
+    q.tri === 'recent' ? { p: l.p, i: l.id } : { x: l.x, i: l.id },
+  );
   const ids = page.elements.map((l) => l.id);
   const lignes = await db.article.findMany({
     where: { id: { in: ids } },
@@ -144,6 +205,40 @@ async function nouveautes(
   };
 }
 
+/** Le rang d'une taille : lettres dans l'ordre du vêtement, puis pointures, puis le reste. */
+const LETTRES = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL'];
+export function rangTaille(t: string): number {
+  const i = LETTRES.indexOf(t.toUpperCase());
+  if (i >= 0) return i;
+  const n = Number(t.replace(',', '.'));
+  return Number.isFinite(n) ? 100 + n : 1000;
+}
+
+/** V2-1 — les tailles proposées par la feuille « Filtres » : celles qu'on trouve vraiment. */
+async function tailles(db: PrismaClient): Promise<string[]> {
+  const lot = await db.$queryRaw<{ taille: string }[]>`
+    SELECT DISTINCT v.taille
+      FROM variant v
+      JOIN article a ON a.id = v.article_id
+      JOIN shop s ON s.id = a.shop_id
+     WHERE ${MONTRE} AND v.archived_at IS NULL
+       AND v.stock_quantity - v.reserved_quantity > 0
+       AND v.taille <> 'taille_unique'
+     LIMIT 60`;
+  return lot
+    .map((l) => l.taille)
+    .sort((x, y) => rangTaille(x) - rangTaille(y) || x.localeCompare(y))
+    .slice(0, 30);
+}
+
+async function compter(db: PrismaClient, q: contrat.DiscoveryQuery): Promise<number> {
+  const [r] = await db.$queryRaw<{ n: number }[]>`
+    SELECT count(*)::int AS n
+      FROM article a JOIN shop s ON s.id = a.shop_id
+     WHERE ${MONTRE} ${filtres(q)}`;
+  return r?.n ?? 0;
+}
+
 /**
  * La page suivante (`curseur`) ne relit que les nouveautés : les boutiques et
  * les catégories ne changent pas d'une page à l'autre, l'écran les garde.
@@ -154,12 +249,20 @@ export async function decouvrir(
   q: contrat.DiscoveryQuery,
 ): Promise<contrat.Discovery> {
   if (q.curseur) {
-    return { boutiques: [], categories: [], nouveautes: await nouveautes(db, stockage, q) };
+    return {
+      boutiques: [],
+      categories: [],
+      nouveautes: await nouveautes(db, stockage, q),
+      sizes: [],
+      count: null,
+    };
   }
-  const [b, c, n] = await Promise.all([
+  const [b, c, n, t, nombre] = await Promise.all([
     boutiques(db, stockage),
     categories(db),
     nouveautes(db, stockage, q),
+    tailles(db),
+    contrat.estFiltree(q) ? compter(db, q) : Promise.resolve(null),
   ]);
-  return { boutiques: b, categories: c, nouveautes: n };
+  return { boutiques: b, categories: c, nouveautes: n, sizes: t, count: nombre };
 }
