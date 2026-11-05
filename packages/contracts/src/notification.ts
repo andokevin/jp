@@ -19,6 +19,8 @@ export const CIBLES = [
   'article',
   // V2-4a — un direct d'une boutique suivie.
   'direct',
+  // V2-6 — une question à laquelle répondre (côté boutique).
+  'questionsBoutique',
 ] as const;
 export type Cible = (typeof CIBLES)[number];
 

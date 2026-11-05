@@ -46,6 +46,11 @@ function cible(
     return { kind: moi ? 'commande' : 'commandeRecue', id: orderId };
   }
   const articleId = champ(n.data, 'articleId');
+  // V2-6 (F1.20) — une question à la boutique ouvre « Questions » ; une
+  // réponse à l'acheteuse ouvre la fiche.
+  if (articleId && n.type === 'question.nouvelle')
+    return { kind: 'questionsBoutique', id: articleId };
+  if (articleId && n.type === 'question.reponse') return { kind: 'article', id: articleId };
   // V2-4a (F2.2) — une boutique suivie passe en direct : l'appui ouvre le direct.
   const liveStreamId = champ(n.data, 'liveStreamId');
   if (liveStreamId && n.type === 'abonnement.direct') return { kind: 'direct', id: liveStreamId };

@@ -1843,6 +1843,8 @@ model ArticleQuestion {
 
   text      String
   replyText String?        @map("reply_text")
+  /// V2-6 — `CHECK` : daté si et seulement si répondu.
+  repliedAt DateTime?      @map("replied_at") @db.Timestamptz(6)
   status    QuestionStatus @default(published)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)

@@ -53,6 +53,7 @@ export * as discovery from './discovery.js';
 export * as follow from './follow.js';
 export * as live from './live.js';
 export * as feed from './feed.js';
+export * as question from './question.js';
 export * as measure from './measure.js';
 export * as dashboard from './dashboard.js';
 export * as share from './share.js';

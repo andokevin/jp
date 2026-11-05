@@ -30,6 +30,8 @@ export function EcranFichePublique(props: {
   readonly delai?: (f: storefront.ArticlePublic) => string;
   /** F1.15 — le bas de fiche fixé (« Je prends » ou son motif). */
   readonly pied?: (f: storefront.ArticlePublic) => ReactNode;
+  /** V2-6 (F1.20) — la section « Questions », au bas de la fiche. */
+  readonly questions?: (f: storefront.ArticlePublic) => ReactNode;
   /** F1.18 (D2) — les mesures du profil de l'acheteuse, pour la comparaison. */
   readonly corps?: measure.MesuresCorps | null;
   readonly surReessayer: () => void;
@@ -92,6 +94,7 @@ function Fiche(props: {
   readonly delai?: (f: storefront.ArticlePublic) => string;
   readonly corps?: measure.MesuresCorps | null;
   readonly surBoutique: (ref: string) => void;
+  readonly questions?: (f: storefront.ArticlePublic) => ReactNode;
 }) {
   const { l, f } = props;
   const [photo, setPhoto] = useState(0);
@@ -204,6 +207,7 @@ function Fiche(props: {
         <Text style={styles.gris}>{[f.brand, f.material].filter(Boolean).join(' · ')}</Text>
       ) : null}
       {f.description ? <Text style={styles.texte}>{f.description}</Text> : null}
+      {props.questions?.(f)}
     </ScrollView>
   );
 }

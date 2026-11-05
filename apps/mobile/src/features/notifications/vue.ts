@@ -21,6 +21,8 @@ export function ecranDe(
       return { pathname: '/article/[id]', params: { id: t.id } };
     case 'direct':
       return { pathname: '/direct/[id]', params: { id: t.id } };
+    case 'questionsBoutique':
+      return { pathname: '/boutique/questions', params: { id: t.id } };
   }
 }
 
