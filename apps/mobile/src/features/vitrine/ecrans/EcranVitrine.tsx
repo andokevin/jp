@@ -42,6 +42,8 @@ export function EcranVitrine(props: {
   readonly refBoutique: string;
   readonly economie: boolean;
   readonly surOuvrirArticle: (id: string) => void;
+  /** V2-8 (F7.11) — partager la vitrine par la feuille de partage. */
+  readonly surPartager?: (h: storefront.StorefrontHeader) => void;
   /** V2-4a — ouvrir un direct de la boutique. */
   readonly surOuvrirDirect?: (id: string) => void;
   readonly surRetour: () => void;
@@ -75,11 +77,17 @@ export function EcranVitrine(props: {
   );
   const passes = useOnglet(onglet === 'directs', chargerDirects);
 
+  const { surPartager } = props;
   const partager = useCallback(() => {
     if (v.lecture.etat !== 'pret') return;
+    // V2-8 (F7.11) — la feuille de partage (lien court, aperçu) si l'écran la fournit.
+    if (surPartager) {
+      surPartager(v.lecture.donnee);
+      return;
+    }
     const b = v.lecture.donnee.boutique;
     void Share.share({ message: `${b.nom} — ${lienVitrine(b.slug)}` });
-  }, [v.lecture]);
+  }, [v.lecture, surPartager]);
 
   if (v.lecture.etat !== 'pret') {
     return (

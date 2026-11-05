@@ -218,9 +218,15 @@ describe('F1.7 — D4, GET /categories', () => {
       'GET /boutiques/:ref/directs (public)',
       'GET /boutiques/:ref/vitrine (public)',
       'GET /categories (public)',
+      // V2-8 — l'aperçu d'un direct, comme /a et /b : lu par les robots de WhatsApp.
+      'GET /d/:id (public)',
       // Lot B — la découverte : publique comme la vitrine, rien de personnel.
       'GET /decouverte (public)',
+      // V2-8 — le lien court partagé : ouvert depuis WhatsApp, sans compte.
+      'GET /p/:code (public)',
       'GET /sante (public)',
+      // V2-8 — partager se fait sans compte (une invitée partage aussi).
+      'POST /partages (public)',
     ]);
   });
 });

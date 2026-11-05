@@ -24,6 +24,7 @@ import {
   configStockage,
   configCourriel,
   urlWeb,
+  urlPartage,
 } from './plateforme/config.js';
 import { enregistrerRoutes } from './modules/identite/routes.js';
 import { enregistrerRoutesCatalogue } from './modules/catalogue/routes.js';
@@ -189,7 +190,8 @@ const app = await creerServeur({
   // seize : cette fonction est l'unique endroit où la liste s'allonge.
   modules: (fastify, prisma) => {
     enregistrerRoutes(fastify, prisma, verification, limiteur);
-    enregistrerRoutesCatalogue(fastify, prisma, limiteur, STOCKAGE);
+    // V2-8 — les liens partagés pointent vers JP_URL_PARTAGE.
+    enregistrerRoutesCatalogue(fastify, prisma, limiteur, STOCKAGE, urlPartage(process.env));
     enregistrerRoutesReservation(fastify, prisma, limiteur);
     enregistrerRoutesLivraison(fastify, prisma, limiteur);
     enregistrerRoutesCommande(fastify, prisma, STOCKAGE, limiteur);

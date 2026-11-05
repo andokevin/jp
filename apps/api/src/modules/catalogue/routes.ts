@@ -26,7 +26,7 @@ import {
   restock as contratRetour,
   share,
 } from '@jp/contracts';
-import { translate } from '@jp/i18n';
+import { translate, type Language } from '@jp/i18n';
 import { ariary, formatBare } from '@jp/money';
 import type { PrismaClient } from '../../genere/prisma/client.js';
 import { PUBLIQUE } from '../../plateforme/acces.js';
@@ -46,6 +46,7 @@ import * as tableauDeBord from './tableau-de-bord.js';
 import { decouvrir } from './decouverte.js';
 import { questions } from './questions.js';
 import { retours } from './retours.js';
+import { apercuDe, partages } from './partages.js';
 import * as vitrine from './vitrine.js';
 
 /** Les routes du domaine. Remplies au fil des fonctionnalités. */
@@ -212,7 +213,10 @@ export function enregistrerRoutesCatalogue(
   db: PrismaClient,
   limiteur: Limiteur,
   stockage: Stockage,
+  /** V2-8 (F7.11) — l'adresse publique des liens courts (`JP_URL_PARTAGE`). */
+  basePartage: string = share.BASE_PUBLIQUE,
 ) {
+  const liens = partages(basePartage);
   // ── La boutique (RA-1) ──────────────────────────────────────────────────
 
   app.get(contrat.PATHS.boutique, async (req, reply) => {
@@ -826,6 +830,89 @@ export function enregistrerRoutesCatalogue(
       libelleOuvrir: translate('preview.open', langue),
     });
     return envoyerApercu(reply, html);
+  });
+
+  // ── V2-8 — le partage (F7.11) ───────────────────────────────────────────
+
+  /** Une page d'état : le lien circule encore, la page doit rester utile (jamais une erreur brute). */
+  const pageEtat = (reply: FastifyReply, statut: number, titre: string, langue: Language) =>
+    reply
+      .code(statut)
+      .header('cache-control', 'public, max-age=60')
+      .header('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'")
+      .type('text/html; charset=utf-8')
+      .send(
+        share.pageApercu({
+          titre,
+          description: translate('preview.gone_body', langue),
+          url: share.BASE_PUBLIQUE,
+          image: null,
+          type: 'website',
+          langue,
+          lienApplication: 'jp://accueil',
+          libelleOuvrir: translate('preview.open', langue),
+        }),
+      );
+
+  /** `POST /partages` — sans compte possible ; le partage d'une personne connectée lui est rattaché. */
+  app.post(share.PATHS.partages, PUBLIQUE, async (req, reply) => {
+    const verdict = await limiteur.verifier(
+      `partage:${reseauIp(req.ip || 'inconnue')}`,
+      REGLES.ecriture,
+    );
+    if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+    const parse = share.ShareCreateSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    const langue = req.contexte?.language ?? 'fr';
+    return reply
+      .code(201)
+      .send(await liens.creer(db, stockage, req.identite?.userId ?? null, parse.data, langue));
+  });
+
+  /** `GET /p/:code` — l'aperçu de la cible (balises Open Graph), et l'ouverture comptée. */
+  app.get(share.PATHS.court(), PUBLIQUE, async (req, reply) => {
+    await lireApercu(req);
+    const langue = req.contexte?.language ?? 'fr';
+    const { code } = req.params as { code: string };
+    const agent = req.headers['user-agent'];
+    const r = await liens.ouvrir(db, stockage, code, agent, langue);
+    if (r === null) return pageEtat(reply, 404, translate('preview.unknown_title', langue), langue);
+    if ('disparue' in r)
+      return pageEtat(reply, 410, translate('preview.gone_title', langue), langue);
+    const a = r.apercu;
+    return envoyerApercu(
+      reply,
+      share.pageApercu({
+        titre: a.titre,
+        description: a.description,
+        url: a.url,
+        image: a.image,
+        type: a.type,
+        langue,
+        lienApplication: a.lienApplication,
+        libelleOuvrir: translate('preview.open', langue),
+      }),
+    );
+  });
+
+  /** `GET /d/:id` — l'aperçu d'un direct, comme `/a` et `/b`. */
+  app.get(share.PATHS.apercuDirect, PUBLIQUE, async (req, reply) => {
+    await lireApercu(req);
+    const langue = req.contexte?.language ?? 'fr';
+    const a = await apercuDe(db, stockage, 'direct', (req.params as { id: string }).id, langue);
+    return envoyerApercu(
+      reply,
+      share.pageApercu({
+        titre: a.titre,
+        description: a.description,
+        url: a.url,
+        image: a.image,
+        type: a.type,
+        langue,
+        lienApplication: a.lienApplication,
+        libelleOuvrir: translate('preview.open', langue),
+      }),
+    );
   });
 
   /** RC-5 — l'aperçu d'une fiche : en ligne ou masquée (RE-5), comme la fiche publique. */

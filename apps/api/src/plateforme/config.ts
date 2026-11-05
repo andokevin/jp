@@ -253,6 +253,23 @@ export function urlWeb(env: Record<string, string | undefined>): string {
   return (brut || 'http://localhost:5173').replace(/\/+$/, '');
 }
 
+/**
+ * V2-8 (F7.11) — l'adresse publique des liens partagés (`/p/:code`, `/a/…`).
+ * C'est l'API qui les sert : en développement, l'adresse du tunnel ; hébergée,
+ * celle de l'API (ou du domaine qui la relaie). Défaut : `https://jp.mg`.
+ */
+export const CLE_URL_PARTAGE = 'JP_URL_PARTAGE';
+
+export function urlPartage(env: Record<string, string | undefined>): string {
+  const brut = env[CLE_URL_PARTAGE]?.trim();
+  if (brut && !/^https?:\/\//.test(brut)) {
+    throw new Error(
+      `${CLE_URL_PARTAGE} doit commencer par http:// ou https:// ; reçu « ${brut} ».`,
+    );
+  }
+  return (brut || 'https://jp.mg').replace(/\/+$/, '');
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // F4.1 — le prestataire de paiement (Papi)
 // ═══════════════════════════════════════════════════════════════════════════
