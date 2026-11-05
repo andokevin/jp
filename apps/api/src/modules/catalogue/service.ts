@@ -8,6 +8,7 @@
 import { boutique } from './boutique.js';
 import { reduire, urlsPhoto } from './photos.js';
 import { promoDe, terminerEchues } from './promotions.js';
+import { retours } from './retours.js';
 
 export const service = {
   /** F3.5 — la boutique de la session, ou 403 `BOUTIQUE_ABSENTE` (tarifs de livraison). */
@@ -23,4 +24,6 @@ export const service = {
    * prix barré) ; la fin des promotions échues (travailleur `fin-promotions`).
    */
   promo: { de: promoDe, terminerEchues },
+  /** V2-7 (F7.4) — le balayage des retours en stock (travailleur `alertes-stock`). */
+  retours: { prevenir: retours.prevenir },
 } as const;

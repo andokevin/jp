@@ -17,7 +17,13 @@ import { dependancesVerification } from './modules/identite/index.js';
 import type { Worker } from 'bullmq';
 import { fermerFiles, file, travailleur } from './jobs/index.js';
 import { PERIODE_RECONCILIATION_MS, TACHES, traiterVerification } from './jobs/verification.js';
-import { MOTIF_ALERTES, TACHE_ALERTES, traiterAlertesStock } from './jobs/alertes-stock.js';
+import {
+  MOTIF_ALERTES,
+  PERIODE_RETOURS_MS,
+  TACHE_ALERTES,
+  TACHE_RETOURS,
+  traiterAlertesStock,
+} from './jobs/alertes-stock.js';
 import { MOTIF_DELAIS, TACHE_DELAIS, traiterDelaisExpedition } from './jobs/delais-expedition.js';
 import { MOTIF_PURGE, TACHE_PURGE, traiterPurgeRetention } from './jobs/purge-retention.js';
 import { PERIODE_PUSH_MS, TACHE_PUSH, traiterEnvoiPush } from './jobs/envoi-push.js';
@@ -85,6 +91,12 @@ await file('alertes-stock').upsertJobScheduler(
   TACHE_ALERTES,
   { pattern: MOTIF_ALERTES },
   { name: TACHE_ALERTES, data: {} },
+);
+// V2-7 (F7.4) — même file : les retours en stock, chaque minute.
+await file('alertes-stock').upsertJobScheduler(
+  TACHE_RETOURS,
+  { every: PERIODE_RETOURS_MS },
+  { name: TACHE_RETOURS, data: {} },
 );
 
 // F5.9 (D1) — toujours actif : le délai affiché avant l'achat ne dépend de rien.

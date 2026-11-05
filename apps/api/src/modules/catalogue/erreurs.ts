@@ -55,6 +55,11 @@ export const ERREURS = {
   TRANSITION_INTERDITE: () =>
     new ErreurMetier('TRANSITION_INTERDITE', 409, 'error.transition_forbidden'),
 
+  // ── Retour en stock (V2-7, F7.4) ─────────────────────────────────────────
+
+  /** Une alerte sur une taille disponible : on la prend tout de suite, on ne l'attend pas. */
+  ALERTE_INUTILE: () => new ErreurMetier('ALERTE_INUTILE', 409, 'error.restock_available'),
+
   // ── Questions (V2-6, F1.20) ──────────────────────────────────────────────
 
   /** Une boutique ne pose pas de question sur son propre article. */
