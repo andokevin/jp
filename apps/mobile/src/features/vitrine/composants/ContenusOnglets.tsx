@@ -65,15 +65,30 @@ const quand = (iso: string) => {
 function LigneDirect(props: {
   readonly l: LibellesVitrine;
   readonly d: storefront.StorefrontLive;
+  readonly surOuvrir?: (id: string) => void;
 }) {
   const { d } = props;
   const enDirect = d.status === 'ongoing' || d.status === 'paused';
-  return (
-    <View style={styles.ligne} accessible>
+  const contenu = (
+    <>
       <Text style={styles.sousTitre}>
         {enDirect ? props.l.enDirect : quand(d.scheduledStartAt)}
       </Text>
       <Text style={styles.texte}>{d.title}</Text>
+    </>
+  );
+  // V2-4a — un direct s'ouvre : en cours, on le regarde ; à venir, on attend devant.
+  return props.surOuvrir ? (
+    <Pressable
+      onPress={() => props.surOuvrir?.(d.id)}
+      accessibilityRole="button"
+      style={styles.ligne}
+    >
+      {contenu}
+    </Pressable>
+  ) : (
+    <View style={styles.ligne} accessible>
+      {contenu}
     </View>
   );
 }
@@ -81,13 +96,20 @@ function LigneDirect(props: {
 export function ListeDirects(props: {
   readonly l: LibellesVitrine;
   readonly d: storefront.StorefrontLives;
+  /** V2-4a — ouvrir un direct (en cours ou à venir). */
+  readonly surOuvrir?: (id: string) => void;
 }) {
   const { l, d } = props;
   return (
     <View style={styles.liste}>
       {d.upcoming.length > 0 ? <Text style={styles.section}>{l.aVenir}</Text> : null}
       {d.upcoming.map((x) => (
-        <LigneDirect key={x.id} l={l} d={x} />
+        <LigneDirect
+          key={x.id}
+          l={l}
+          d={x}
+          {...(props.surOuvrir ? { surOuvrir: props.surOuvrir } : {})}
+        />
       ))}
       {d.past.elements.length > 0 ? <Text style={styles.section}>{l.replays}</Text> : null}
       {d.past.elements.map((x) => (

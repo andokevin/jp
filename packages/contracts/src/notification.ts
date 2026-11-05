@@ -11,7 +11,15 @@ import { z } from 'zod';
 export const DOMAINE = 'notification' as const;
 
 /** Les écrans qu'une notification peut ouvrir. */
-export const CIBLES = ['commande', 'commandeRecue', 'remise', 'remiseBoutique', 'article'] as const;
+export const CIBLES = [
+  'commande',
+  'commandeRecue',
+  'remise',
+  'remiseBoutique',
+  'article',
+  // V2-4a — un direct d'une boutique suivie.
+  'direct',
+] as const;
 export type Cible = (typeof CIBLES)[number];
 
 export const NotificationItemSchema = z.object({

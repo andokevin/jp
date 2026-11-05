@@ -33,6 +33,8 @@ export function EcranMesArticles(props: {
   readonly surStock: () => void;
   /** F3.5 — l'entrée « Frais de livraison » (libellé du domaine livraison). */
   readonly frais?: { readonly libelle: string; readonly surAppui: () => void };
+  /** V2-4a — l'entrée « Mes directs » (libellé du domaine direct). */
+  readonly directs?: { readonly libelle: string; readonly surAppui: () => void };
   /** V2-3 (F7.15) — l'entrée « Mes abonnées » (libellé du domaine abonnements). */
   readonly abonnees?: { readonly libelle: string; readonly surAppui: () => void };
   /** F3.9 — l'entrée « Commandes reçues » (libellé du domaine commande). */
@@ -111,6 +113,15 @@ export function EcranMesArticles(props: {
           style={styles.secondaire}
         >
           <Text style={styles.secondaireTexte}>{props.commandes.libelle} ›</Text>
+        </Pressable>
+      ) : null}
+      {props.directs ? (
+        <Pressable
+          onPress={props.directs.surAppui}
+          accessibilityRole="link"
+          style={styles.secondaire}
+        >
+          <Text style={styles.secondaireTexte}>● {props.directs.libelle} ›</Text>
         </Pressable>
       ) : null}
       {props.abonnees ? (

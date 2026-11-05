@@ -20,6 +20,11 @@ import {
   BandeauEconomie,
   useContexteCompte,
 } from '../../src/features/reglages/index.js';
+import {
+  BandeauDirects,
+  LIBELLES_DIRECT,
+  useDirectsEnCours,
+} from '../../src/features/direct/index.js';
 import { baseApi } from '../../src/noyau/config.js';
 import { useEconomie } from '../../src/noyau/EconomieContexte.js';
 import { useLangue } from '../../src/noyau/LangueContexte.js';
@@ -32,6 +37,8 @@ export default function Accueil() {
   const { pastilles, recharger } = useConnecte();
   const { actif: economie } = useEconomie();
   const decouverte = useDecouverte({ base: BASE, language: langue });
+  // V2-4a — les directs en cours, en tête de l'accueil (relus toutes les 30 s).
+  const directs = useDirectsEnCours({ base: BASE, language: langue });
 
   // Un compteur de visites, incrémenté quand l'accueil PERD le focus : au
   // retour, le bandeau d'économie est remonté (la confirmation « activée »
@@ -52,6 +59,11 @@ export default function Accueil() {
       bandeaux={
         <>
           <RechargerAuRetour />
+          <BandeauDirects
+            l={LIBELLES_DIRECT[ecran]}
+            directs={directs}
+            surOuvrir={(id) => router.push({ pathname: '/direct/[id]', params: { id } })}
+          />
           <BandeauCompte surAnnuler={() => router.push('/compte/programmee')} />
           <BandeauEconomie
             key={visite}

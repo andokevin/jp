@@ -34,6 +34,8 @@ import { clientPapi } from './modules/paiement/papi.js';
 import { enregistrerRoutesPaiement } from './modules/paiement/routes.js';
 import { enregistrerRoutesNotification } from './modules/notification/routes.js';
 import { enregistrerRoutesFidelite } from './modules/fidelite/routes.js';
+import { enregistrerRoutesDirect } from './modules/direct/routes.js';
+import { prestataireFactice } from './modules/direct/index.js';
 import { brancherCourriel, brevo } from './modules/notification/index.js';
 import { enregistrerRoutesLitige } from './modules/litige/routes.js';
 import { enregistrerMedias, stockageDisque, stockageObjet } from './plateforme/stockage.js';
@@ -194,6 +196,8 @@ const app = await creerServeur({
     enregistrerRoutesNotification(fastify, prisma, limiteur);
     // V2-3 — suivre une boutique.
     enregistrerRoutesFidelite(fastify, prisma, limiteur);
+    // V2-4a — le direct ; la vidéo factice tant que le prestataire n'est pas choisi (V2-4b).
+    enregistrerRoutesDirect(fastify, prisma, limiteur, STOCKAGE, prestataireFactice);
     enregistrerRoutesLitige(fastify, prisma, STOCKAGE, limiteur);
     // D4 — le dossier des photos, servi tant qu'aucun stockage objet n'existe.
     // Le stockage objet sert ses fichiers lui-même : `/medias/*` n'existe qu'en disque.

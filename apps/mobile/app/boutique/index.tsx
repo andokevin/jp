@@ -19,6 +19,7 @@ import { PALETTE } from '../../src/composants/theme.js';
 import { LIBELLES_COMMANDE } from '../../src/features/commande/index.js';
 import { LIBELLES_FRAIS } from '../../src/features/livraison/index.js';
 import { LIBELLES_ABONNEMENTS } from '../../src/features/abonnements/index.js';
+import { LIBELLES_DIRECT } from '../../src/features/direct/index.js';
 import { lienVitrine } from '../../src/features/vitrine/index.js';
 
 export default function Boutique() {
@@ -88,6 +89,10 @@ function Liste({
       commandes={{
         libelle: LIBELLES_COMMANDE[langue].recues,
         surAppui: () => router.push('/boutique/commandes'),
+      }}
+      directs={{
+        libelle: LIBELLES_DIRECT[langue].mesDirects,
+        surAppui: () => router.push('/boutique/directs'),
       }}
       abonnees={{
         libelle: LIBELLES_ABONNEMENTS[langue].mesAbonnees,

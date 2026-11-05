@@ -67,6 +67,46 @@ async function etatDe(
   };
 }
 
+/**
+ * F7.23 — écrit la notification pour chaque abonnée, une instruction par
+ * langue (`INSERT … SELECT`), au plus une par boutique, par abonnée et par
+ * type sur 24 h. Rend le nombre de lignes écrites.
+ */
+async function diffuser(
+  db: PrismaClient,
+  o: {
+    readonly proprietaire: string;
+    readonly type: string;
+    readonly donnees: Readonly<Record<string, string>>;
+    readonly seulementPromo: boolean;
+    readonly textes: (langue: Language) => { readonly titre: string; readonly corps: string };
+  },
+): Promise<number> {
+  const donnees = JSON.stringify(o.donnees);
+  let n = 0;
+  for (const langue of LANGUES) {
+    const { titre, corps } = o.textes(langue);
+    n += await db.$executeRaw`
+      INSERT INTO notification (id, recipient_id, type, channel, status, title, body, data, sender_id)
+      SELECT gen_random_uuid(), f.follower_id, ${o.type}, 'in_app', 'pending', ${titre}, ${corps},
+             ${donnees}::jsonb, ${o.proprietaire}::uuid
+        FROM follow f
+        JOIN app_user u ON u.id = f.follower_id
+       WHERE f.followed_id = ${o.proprietaire}::uuid
+         AND f.type = 'shop'
+         AND u.language = ${langue}::language
+         AND u.deleted_at IS NULL
+         AND (${o.seulementPromo} = false OR f.promo_notifications)
+         AND NOT EXISTS (
+           SELECT 1 FROM notification n
+            WHERE n.recipient_id = f.follower_id
+              AND n.sender_id = ${o.proprietaire}::uuid
+              AND n.type = ${o.type}
+              AND n.created_at > now() - make_interval(hours => ${ESPACEMENT_H}))`;
+  }
+  return n;
+}
+
 export const abonnements = {
   /** L'état de l'abonnement de `userId` à la boutique `ref`. */
   async etat(db: PrismaClient, userId: string, ref: string): Promise<contrat.FollowState> {
@@ -297,34 +337,41 @@ export const abonnements = {
         ? Math.round(((a.originalPriceAriary - a.priceAriary) * 100) / a.originalPriceAriary)
         : 0;
     if (quoi.type === 'promo' && percent <= 0) return 0;
-    const donnees = JSON.stringify({ articleId: a.id, shopSlug: a.shop.slug });
-    const seulementPromo = quoi.type === 'promo';
-    let n = 0;
-    for (const langue of LANGUES) {
-      const titre = translate(`notification.${cle}.title`, langue, { shop: a.shop.name });
-      const corps = translate(`notification.${cle}.body`, langue, {
-        article: a.name,
-        price: prix,
-        percent: String(percent),
-      });
-      n += await db.$executeRaw`
-        INSERT INTO notification (id, recipient_id, type, channel, status, title, body, data, sender_id)
-        SELECT gen_random_uuid(), f.follower_id, ${type}, 'in_app', 'pending', ${titre}, ${corps},
-               ${donnees}::jsonb, ${a.shop.userId}::uuid
-          FROM follow f
-          JOIN app_user u ON u.id = f.follower_id
-         WHERE f.followed_id = ${a.shop.userId}::uuid
-           AND f.type = 'shop'
-           AND u.language = ${langue}::language
-           AND u.deleted_at IS NULL
-           AND (${seulementPromo} = false OR f.promo_notifications)
-           AND NOT EXISTS (
-             SELECT 1 FROM notification n
-              WHERE n.recipient_id = f.follower_id
-                AND n.sender_id = ${a.shop.userId}::uuid
-                AND n.type = ${type}
-                AND n.created_at > now() - make_interval(hours => ${ESPACEMENT_H}))`;
-    }
-    return n;
+    return diffuser(db, {
+      proprietaire: a.shop.userId,
+      type,
+      donnees: { articleId: a.id, shopSlug: a.shop.slug },
+      seulementPromo: quoi.type === 'promo',
+      textes: (langue) => ({
+        titre: translate(`notification.${cle}.title`, langue, { shop: a.shop.name }),
+        corps: translate(`notification.${cle}.body`, langue, {
+          article: a.name,
+          price: prix,
+          percent: String(percent),
+        }),
+      }),
+    });
+  },
+
+  /**
+   * V2-4a (F2.2) — la boutique passe en direct : ses abonnées le savent, au
+   * plus une fois par 24 h. L'appui sur la notification ouvre le direct.
+   */
+  async prevenirDirect(db: PrismaClient, shopId: string, liveStreamId: string): Promise<number> {
+    const d = await db.liveStream.findFirst({
+      where: { id: liveStreamId, shopId, status: { in: ['ongoing', 'paused'] } },
+      select: { id: true, title: true, shop: { select: { userId: true, name: true } } },
+    });
+    if (!d) return 0;
+    return diffuser(db, {
+      proprietaire: d.shop.userId,
+      type: 'abonnement.direct',
+      donnees: { liveStreamId: d.id },
+      seulementPromo: false,
+      textes: (langue) => ({
+        titre: translate('notification.follow_live.title', langue, { shop: d.shop.name }),
+        corps: translate('notification.follow_live.body', langue, { title: d.title }),
+      }),
+    });
   },
 };

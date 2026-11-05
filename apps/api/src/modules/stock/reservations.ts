@@ -349,7 +349,9 @@ export async function reserver(
       // Revue — un direct inconnu, ou d'une autre boutique : pas une 500.
       const [d] = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM live_stream
-         WHERE id = ${saisie.liveStreamId}::uuid AND shop_id = ${v0.shop_id}::uuid`;
+         WHERE id = ${saisie.liveStreamId}::uuid AND shop_id = ${v0.shop_id}::uuid
+           -- V2-4a — « Je prends » en direct : seulement pendant le direct.
+           AND status IN ('ongoing', 'paused')`;
       if (!d) throw ERREURS.RESERVATION_IMPOSSIBLE();
     }
     const { variante: v } = await assainir(tx, v0, r, maintenant);

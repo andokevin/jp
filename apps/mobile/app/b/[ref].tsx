@@ -40,6 +40,7 @@ export default function Vitrine() {
       refBoutique={String(ref)}
       economie={useEconomie().actif}
       surOuvrirArticle={(id) => router.push({ pathname: '/article/[id]', params: { id } })}
+      surOuvrirDirect={(id) => router.push({ pathname: '/direct/[id]', params: { id } })}
       surRetour={() => (router.canGoBack() ? router.back() : router.replace('/'))}
       abonnes={abonnement.etat?.followersCount ?? null}
       suivre={(nom) =>
