@@ -51,6 +51,8 @@ function cible(
   if (articleId && n.type === 'question.nouvelle')
     return { kind: 'questionsBoutique', id: articleId };
   if (articleId && n.type === 'question.reponse') return { kind: 'article', id: articleId };
+  // V2-7 (F7.4) — la taille est revenue : l'appui ouvre la fiche, pour réserver.
+  if (articleId && n.type === 'stock.retour') return { kind: 'article', id: articleId };
   // V2-4a (F2.2) — une boutique suivie passe en direct : l'appui ouvre le direct.
   const liveStreamId = champ(n.data, 'liveStreamId');
   if (liveStreamId && n.type === 'abonnement.direct') return { kind: 'direct', id: liveStreamId };

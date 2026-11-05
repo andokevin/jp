@@ -20,6 +20,7 @@ export type CleEntreeMoi =
   | 'adresses'
   | 'notifications'
   | 'abonnements'
+  | 'alertes'
   | 'profil'
   | 'email'
   | 'telephone'
@@ -51,6 +52,8 @@ export const SECTIONS_MOI: readonly SectionMoi[] = [
       { cle: 'notifications', route: '/notifications' },
       // V2-3 (F7.15) — les boutiques suivies.
       { cle: 'abonnements', route: '/abonnements' },
+      // V2-7 (F7.4) — les tailles attendues.
+      { cle: 'alertes', route: '/alertes' },
     ],
   },
   {

@@ -23,6 +23,7 @@ import {
   shipping as contratLivraison,
   follow as contratAbonnement,
   question as contratQuestion,
+  restock as contratRetour,
   share,
 } from '@jp/contracts';
 import { translate } from '@jp/i18n';
@@ -44,6 +45,7 @@ import { stockBoutique } from './stock.js';
 import * as tableauDeBord from './tableau-de-bord.js';
 import { decouvrir } from './decouverte.js';
 import { questions } from './questions.js';
+import { retours } from './retours.js';
 import * as vitrine from './vitrine.js';
 
 /** Les routes du domaine. Remplies au fil des fonctionnalités. */
@@ -59,6 +61,10 @@ export const routes = [
     quoi: 'Créer un article en trois champs, en direct (F1.1)',
   },
   { methode: 'POST', chemin: contrat.PATHS.lot, quoi: 'Créer des brouillons en lot (F1.3)' },
+  { methode: 'GET', chemin: contratRetour.PATHS.alerte(), quoi: 'Mon alerte de retour (F7.4)' },
+  { methode: 'PUT', chemin: contratRetour.PATHS.alerte(), quoi: 'Me prévenir au retour (F7.4)' },
+  { methode: 'DELETE', chemin: contratRetour.PATHS.alerte(), quoi: 'Ne plus me prévenir (F7.4)' },
+  { methode: 'GET', chemin: contratRetour.PATHS.mesAlertes, quoi: 'Mes alertes de retour (F7.4)' },
   {
     methode: 'GET',
     chemin: contratQuestion.PATHS.questions(),
@@ -481,6 +487,30 @@ export function enregistrerRoutesCatalogue(
         .catch((e: unknown) => req.log.warn({ err: e }, 'abonnées non prévenues (nouveauté)'));
     }
     return reply.code(200).send(r.fiche);
+  });
+
+  // ── V2-7 — « Prévenez-moi quand ça revient » (F7.4) ────────────────────
+  // Des états cibles : rejouer ne change rien, aucune clé d'idempotence.
+
+  app.get(contratRetour.PATHS.alerte(), async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    return reply.code(200).send(await retours.etat(db, identite.userId, idDe(req)));
+  });
+
+  app.put(contratRetour.PATHS.alerte(), async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    await exigerDebit(limiteur, `alertes:${identite.userId}`);
+    return reply.code(200).send(await retours.demander(db, identite.userId, idDe(req)));
+  });
+
+  app.delete(contratRetour.PATHS.alerte(), async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    return reply.code(200).send(await retours.annuler(db, identite.userId, idDe(req)));
+  });
+
+  app.get(contratRetour.PATHS.mesAlertes, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    return reply.code(200).send(await retours.lister(db, stockage, identite.userId));
   });
 
   // ── V2-6 — les questions publiques (F1.20) ─────────────────────────────

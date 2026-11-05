@@ -32,6 +32,10 @@ export function EcranFichePublique(props: {
   readonly pied?: (f: storefront.ArticlePublic) => ReactNode;
   /** V2-6 (F1.20) — la section « Questions », au bas de la fiche. */
   readonly questions?: (f: storefront.ArticlePublic) => ReactNode;
+  /** V2-7 (F7.4) — l'appui sur une taille épuisée : « Prévenez-moi ». */
+  readonly surVarianteEpuisee?: (v: storefront.PublicVariant) => void;
+  /** V2-7 — le texte lu par le lecteur d'écran sur une taille épuisée appuyable. */
+  readonly indiceEpuisee?: string;
   /** F1.18 (D2) — les mesures du profil de l'acheteuse, pour la comparaison. */
   readonly corps?: measure.MesuresCorps | null;
   readonly surReessayer: () => void;
@@ -95,6 +99,8 @@ function Fiche(props: {
   readonly corps?: measure.MesuresCorps | null;
   readonly surBoutique: (ref: string) => void;
   readonly questions?: (f: storefront.ArticlePublic) => ReactNode;
+  readonly surVarianteEpuisee?: (v: storefront.PublicVariant) => void;
+  readonly indiceEpuisee?: string;
 }) {
   const { l, f } = props;
   const [photo, setPhoto] = useState(0);
@@ -166,6 +172,22 @@ function Fiche(props: {
           <View style={styles.variantes}>
             {f.variants.map((v) => {
               const libelle = article.libelleVariante(v.size, v.color);
+              // V2-7 (F7.4) — une taille épuisée s'appuie : « Prévenez-moi ».
+              if (v.soldOut && props.surVarianteEpuisee) {
+                const surAppui = props.surVarianteEpuisee;
+                return (
+                  <Pressable
+                    key={v.id}
+                    onPress={() => surAppui(v)}
+                    accessibilityRole="button"
+                    accessibilityLabel={l.varianteEpuisee.replace('{variante}', libelle)}
+                    {...(props.indiceEpuisee ? { accessibilityHint: props.indiceEpuisee } : {})}
+                    style={[styles.variante, styles.varianteEpuisee]}
+                  >
+                    <Text style={[styles.texte, styles.barre]}>🔔 {libelle}</Text>
+                  </Pressable>
+                );
+              }
               return (
                 <View
                   key={v.id}

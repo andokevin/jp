@@ -24,6 +24,11 @@ import {
   useFiche,
 } from '../../src/features/vitrine/index.js';
 import {
+  FeuilleAlerte,
+  LIBELLES_ALERTES,
+  useAlerteVariante,
+} from '../../src/features/alertes/index.js';
+import {
   LIBELLES_QUESTIONS,
   SectionQuestions,
   useQuestionsFiche,
@@ -52,6 +57,8 @@ export default function FichePublique() {
   const achat = useAchatFiche({ base: BASE, langue, articleId: id, reprise });
   // V2-6 (F1.20) — les questions publiques, sous la fiche.
   const questions = useQuestionsFiche({ base: BASE, language: langue, articleId: id });
+  // V2-7 (F7.4) — « Prévenez-moi quand ça revient » sur une taille épuisée.
+  const alerte = useAlerteVariante({ base: BASE, language: langue });
   const f = fiche.lecture.etat === 'pret' ? fiche.lecture.donnee : null;
   const preferee = useMemo(
     () => (f ? feuille.taillePreferee(f.variants, achat.profil) : null),
@@ -68,6 +75,8 @@ export default function FichePublique() {
         economie={useEconomie().actif}
         delai={(x) => texteDelai(la, x.shippingDelay)}
         corps={achat.corps}
+        surVarianteEpuisee={alerte.ouvrir}
+        indiceEpuisee={LIBELLES_ALERTES[ecran].epuiseeA11y}
         questions={(x) => (
           <SectionQuestions
             l={LIBELLES_QUESTIONS[ecran]}
@@ -134,6 +143,14 @@ export default function FichePublique() {
           dureeMinutes={DUREE_CATALOGUE_MIN}
         />
       ) : null}
+      <FeuilleAlerte
+        l={LIBELLES_ALERTES[ecran]}
+        a={alerte}
+        surConnexion={() => {
+          alerte.fermer();
+          router.push('/');
+        }}
+      />
     </>
   );
 }
