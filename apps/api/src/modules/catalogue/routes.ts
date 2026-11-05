@@ -22,6 +22,7 @@ import {
   dashboard as contratTableau,
   shipping as contratLivraison,
   follow as contratAbonnement,
+  question as contratQuestion,
   share,
 } from '@jp/contracts';
 import { translate } from '@jp/i18n';
@@ -42,6 +43,7 @@ import { televerser } from './photos.js';
 import { stockBoutique } from './stock.js';
 import * as tableauDeBord from './tableau-de-bord.js';
 import { decouvrir } from './decouverte.js';
+import { questions } from './questions.js';
 import * as vitrine from './vitrine.js';
 
 /** Les routes du domaine. Remplies au fil des fonctionnalités. */
@@ -57,6 +59,31 @@ export const routes = [
     quoi: 'Créer un article en trois champs, en direct (F1.1)',
   },
   { methode: 'POST', chemin: contrat.PATHS.lot, quoi: 'Créer des brouillons en lot (F1.3)' },
+  {
+    methode: 'GET',
+    chemin: contratQuestion.PATHS.questions(),
+    quoi: 'Les questions d’un article (F1.20)',
+  },
+  {
+    methode: 'POST',
+    chemin: contratQuestion.PATHS.questions(),
+    quoi: 'Poser une question (F1.20)',
+  },
+  {
+    methode: 'GET',
+    chemin: contratQuestion.PATHS.boutique,
+    quoi: 'Les questions à ma boutique (F1.20)',
+  },
+  {
+    methode: 'PUT',
+    chemin: contratQuestion.PATHS.reponse(),
+    quoi: 'Répondre à une question (F1.20)',
+  },
+  {
+    methode: 'PATCH',
+    chemin: contratQuestion.PATHS.moderer(),
+    quoi: 'Masquer une question (F1.20)',
+  },
   {
     methode: 'GET',
     chemin: contratAbonnement.PATHS.abonnes,
@@ -454,6 +481,60 @@ export function enregistrerRoutesCatalogue(
         .catch((e: unknown) => req.log.warn({ err: e }, 'abonnées non prévenues (nouveauté)'));
     }
     return reply.code(200).send(r.fiche);
+  });
+
+  // ── V2-6 — les questions publiques (F1.20) ─────────────────────────────
+  // Lire : public (la lectrice connectée voit lesquelles sont les siennes).
+  // Poser : un compte, débit limité. Répondre, masquer : des états cibles.
+
+  app.get(contratQuestion.PATHS.questions(), PUBLIQUE, async (req, reply) => {
+    const parse = paginationSchema.safeParse(req.query);
+    const curseur = parse.success ? (parse.data.curseur ?? undefined) : undefined;
+    return reply
+      .code(200)
+      .header('cache-control', 'private, no-store')
+      .send(await questions.lister(db, idDe(req), req.identite?.userId ?? null, curseur));
+  });
+
+  app.post(contratQuestion.PATHS.questions(), async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    await exigerDebit(limiteur, `questions:${identite.userId}`);
+    const parse = contratQuestion.QuestionCreateSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return reply.code(201).send(await questions.poser(db, identite.userId, idDe(req), parse.data));
+  });
+
+  app.get(contratQuestion.PATHS.boutique, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    const q = req.query as { filtre?: unknown; curseur?: unknown };
+    const filtre: contratQuestion.QuestionFilter =
+      q.filtre === 'toutes' ? 'toutes' : 'sans_reponse';
+    const curseur = typeof q.curseur === 'string' ? q.curseur : undefined;
+    return reply
+      .code(200)
+      .send(await questions.listerBoutique(db, stockage, shopId, filtre, curseur));
+  });
+
+  app.put(contratQuestion.PATHS.reponse(), async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    await exigerDebit(limiteur, `questions:${identite.userId}`);
+    const parse = contratQuestion.QuestionReplySchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return reply
+      .code(200)
+      .send(await questions.repondre(db, stockage, shopId, idDe(req), parse.data));
+  });
+
+  app.patch(contratQuestion.PATHS.moderer(), async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    const parse = contratQuestion.QuestionModerationSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return reply
+      .code(200)
+      .send(await questions.moderer(db, stockage, shopId, idDe(req), parse.data));
   });
 
   // ── V2-3 — les abonnées de la boutique (F7.15, R-Q3) ───────────────────

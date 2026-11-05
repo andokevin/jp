@@ -210,6 +210,8 @@ describe('F1.7 — D4, GET /categories', () => {
     expect(app.routesOuvertes()).toEqual([
       'GET /a/:id (public)',
       'GET /articles/:id (public)',
+      // V2-6 — les questions se lisent sans compte (une seule par fiche, publique par nature).
+      'GET /articles/:id/questions (public)',
       'GET /b/:ref (public)',
       'GET /boutiques/:ref/articles (public)',
       'GET /boutiques/:ref/avis (public)',

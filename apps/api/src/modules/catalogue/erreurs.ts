@@ -55,6 +55,11 @@ export const ERREURS = {
   TRANSITION_INTERDITE: () =>
     new ErreurMetier('TRANSITION_INTERDITE', 409, 'error.transition_forbidden'),
 
+  // ── Questions (V2-6, F1.20) ──────────────────────────────────────────────
+
+  /** Une boutique ne pose pas de question sur son propre article. */
+  QUESTION_SOI: () => new ErreurMetier('QUESTION_SOI', 409, 'error.question_self'),
+
   // ── Promotion (V2-2, F1.9) ───────────────────────────────────────────────
 
   /** Un autre prix pendant une promotion : il se change par la promotion, ou après l'avoir arrêtée. */

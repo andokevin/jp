@@ -23,6 +23,11 @@ import {
   useClientVitrine,
   useFiche,
 } from '../../src/features/vitrine/index.js';
+import {
+  LIBELLES_QUESTIONS,
+  SectionQuestions,
+  useQuestionsFiche,
+} from '../../src/features/questions/index.js';
 import { baseApi } from '../../src/noyau/config.js';
 import { useEconomie } from '../../src/noyau/EconomieContexte.js';
 import { useLangue } from '../../src/noyau/LangueContexte.js';
@@ -45,6 +50,8 @@ export default function FichePublique() {
     [params.variante, params.quantite],
   );
   const achat = useAchatFiche({ base: BASE, langue, articleId: id, reprise });
+  // V2-6 (F1.20) — les questions publiques, sous la fiche.
+  const questions = useQuestionsFiche({ base: BASE, language: langue, articleId: id });
   const f = fiche.lecture.etat === 'pret' ? fiche.lecture.donnee : null;
   const preferee = useMemo(
     () => (f ? feuille.taillePreferee(f.variants, achat.profil) : null),
@@ -61,6 +68,14 @@ export default function FichePublique() {
         economie={useEconomie().actif}
         delai={(x) => texteDelai(la, x.shippingDelay)}
         corps={achat.corps}
+        questions={(x) => (
+          <SectionQuestions
+            l={LIBELLES_QUESTIONS[ecran]}
+            q={questions}
+            ouvert={x.listed}
+            surConnexion={() => router.push('/')}
+          />
+        )}
         pied={(x) => (
           <BarreJePrends
             l={la}

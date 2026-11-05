@@ -21,6 +21,7 @@ import { LIBELLES_COMMANDE } from '../../src/features/commande/index.js';
 import { LIBELLES_FRAIS } from '../../src/features/livraison/index.js';
 import { LIBELLES_ABONNEMENTS } from '../../src/features/abonnements/index.js';
 import { LIBELLES_DIRECT } from '../../src/features/direct/index.js';
+import { LIBELLES_QUESTIONS } from '../../src/features/questions/index.js';
 import { lienVitrine } from '../../src/features/vitrine/index.js';
 
 export default function Boutique() {
@@ -104,6 +105,10 @@ function Liste({
       directs={{
         libelle: LIBELLES_DIRECT[langue].mesDirects,
         surAppui: () => router.push('/boutique/directs'),
+      }}
+      questions={{
+        libelle: LIBELLES_QUESTIONS[langue].entree,
+        surAppui: () => router.push('/boutique/questions'),
       }}
       abonnees={{
         libelle: LIBELLES_ABONNEMENTS[langue].mesAbonnees,
