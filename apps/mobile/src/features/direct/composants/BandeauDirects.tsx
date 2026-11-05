@@ -16,7 +16,11 @@ export function BandeauDirects(props: {
   if (props.directs.length === 0) return null;
   return (
     <View style={styles.bloc}>
-      <Text style={styles.titre} accessibilityRole="header">
+      <Text
+        style={styles.titre}
+        accessibilityRole="header"
+        accessibilityLabel={props.l.enDirectMaintenant}
+      >
         ● {props.l.enDirectMaintenant}
       </Text>
       <ScrollView

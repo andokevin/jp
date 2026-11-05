@@ -12,7 +12,10 @@ export function PastilleDirect(props: {
   const vif = props.statut === 'ongoing';
   return (
     <View style={[styles.pastille, vif ? styles.vif : styles.neutre]}>
-      <Text style={[styles.texte, vif && styles.texteVif]}>
+      <Text
+        style={[styles.texte, vif && styles.texteVif]}
+        accessibilityLabel={props.l.statuts[props.statut]}
+      >
         {vif ? '● ' : ''}
         {props.l.statuts[props.statut]}
       </Text>
