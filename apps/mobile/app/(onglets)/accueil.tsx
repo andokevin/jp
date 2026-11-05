@@ -25,6 +25,7 @@ import {
   LIBELLES_DIRECT,
   useDirectsEnCours,
 } from '../../src/features/direct/index.js';
+import { LIBELLES_FIL, LienFil } from '../../src/features/fil/index.js';
 import { baseApi } from '../../src/noyau/config.js';
 import { useEconomie } from '../../src/noyau/EconomieContexte.js';
 import { useLangue } from '../../src/noyau/LangueContexte.js';
@@ -59,6 +60,7 @@ export default function Accueil() {
       bandeaux={
         <>
           <RechargerAuRetour />
+          <LienFil l={LIBELLES_FIL[ecran]} surAppui={() => router.push('/fil')} />
           <BandeauDirects
             l={LIBELLES_DIRECT[ecran]}
             directs={directs}
