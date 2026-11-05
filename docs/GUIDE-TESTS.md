@@ -1,0 +1,180 @@
+# Guide de test — chaque fonctionnalité de JP
+
+Une fiche par fonctionnalité : **où aller**, **quoi faire**, **ce qu'on doit voir**. Cochez au fur et à mesure. Si un résultat diffère, notez l'écran, l'action et le message, avec une capture si possible.
+
+## Avant de commencer
+
+**Deux téléphones, ou deux comptes :**
+- **A**, l'acheteuse ;
+- **B**, la boutique.
+
+Plusieurs fonctionnalités se voient des deux côtés : abonnements, direct, commandes.
+
+**Où tester :**
+- **Sur votre PC (Expo Go)** : API locale + ngrok, `OTP_EN_CLAIR=1`. Le code de connexion s'affiche dans le terminal de l'API.
+- **Sur l'APK (EAS)** : API sur Render (voir `DEPLOIEMENT.md`). Le code arrive **par courriel** : utilisez de vraies adresses. Les comptes de démo `@demo.jp.test` ne reçoivent pas de courriel.
+
+**Données de démo (local)** : `pnpm db:demo`. Elle crée 3 boutiques, des articles en ligne, et une robe en promotion pendant 7 jours. Comptes : `hanta@demo.jp.test`, `tiana@demo.jp.test`, `rado@demo.jp.test`.
+
+**Pour vérifier les fins de promotion et les réservations expirées, lancez aussi les travailleurs** : `pnpm --filter @jp/api travailleurs`.
+
+---
+
+## 1. Compte et réglages
+
+| # | Fonctionnalité | Étapes | Résultat attendu |
+|---|---|---|---|
+| 1.1 | Connexion par code | Ouvrir l'app → saisir son courriel → « Recevoir le code » → saisir le code | Arrivée sur l'**Accueil** avec 4 onglets (Accueil, Panier, Commandes, Moi) |
+| 1.2 | Mauvais code | Saisir un faux code 3 fois | Message clair, attente imposée après plusieurs essais |
+| 1.3 | Profil | Moi → Profil → prénom, tailles, mesures → Enregistrer | Valeurs gardées après fermeture et réouverture de l'app |
+| 1.4 | Langue | Moi → Langue → Malagasy | Tous les écrans passent en malgache, messages d'erreur du serveur compris |
+| 1.5 | Économie de données | Moi → Économie de données → activer | Bandeau de confirmation ; images plus légères |
+| 1.6 | Adresses | Moi → Adresses → ajouter (quartier, repères, téléphone) | L'adresse apparaît et devient sélectionnable au panier |
+| 1.7 | Téléphone | Moi → Téléphone → ajouter un numéro | Code reçu, numéro vérifié |
+| 1.8 | Changer de courriel | Moi → Courriel → nouvelle adresse → code | Courriel changé ; un avertissement part à l'ancienne adresse |
+| 1.9 | Appareils | Moi → Appareils | La session en cours est listée ; « déconnecter » une autre session fonctionne |
+| 1.10 | Blocages | Vitrine d'une boutique → bloquer → Moi → Blocages | La boutique apparaît, se débloque |
+| 1.11 | Désactiver puis réactiver | Moi → Compte → Désactiver → se reconnecter | Bandeau « compte désactivé », réactivation possible |
+| 1.12 | Suppression programmée | Moi → Compte → Supprimer | Bandeau avec la date ; « Annuler la suppression » fonctionne |
+| 1.13 | Déconnexion | Moi → Se déconnecter | Retour à l'écran de connexion |
+| 1.14 | Hors ligne | Couper le réseau, naviguer | Bandeau « pas de connexion », aucun écran blanc ; reprise au retour du réseau |
+
+## 2. Découvrir et chercher (V2-1)
+
+| # | Fonctionnalité | Étapes | Résultat attendu |
+|---|---|---|---|
+| 2.1 | Accueil | Ouvrir l'onglet Accueil | Catégories, boutiques vérifiées, nouveautés ; défilement continu (page suivante) |
+| 2.2 | Catégorie | Toucher une catégorie | Les nouveautés se filtrent ; la puce est cochée |
+| 2.3 | Recherche | Taper « robe » | Les résultats arrivent après une courte pause, avec « n résultats » ; « robe » trouve aussi « Robé » |
+| 2.4 | Recherches récentes | Valider une recherche, vider le champ, toucher le champ | « Recherches récentes » s'affiche ; une ligne la relance ; « Effacer » vide la liste |
+| 2.5 | Filtres | « Filtres » → taille M, budget 10 000–50 000, état « Très bon » → Voir les résultats | Résultats conformes ; la puce affiche « Filtres (3) » |
+| 2.6 | Budget inversé | Min 50 000, max 10 000 | Erreur sous les champs, bouton éteint |
+| 2.7 | Tri | Trier : prix croissant, puis décroissant | L'ordre suit ; le défilement continue dans le même ordre |
+| 2.8 | Aucun résultat | Chercher « zzzz » | État vide avec « Tout effacer » |
+
+## 3. Vitrine et fiche article
+
+| # | Fonctionnalité | Étapes | Résultat attendu |
+|---|---|---|---|
+| 3.1 | Vitrine | Toucher une boutique | En-tête (nom, badge vérifiée, abonnées, délai d'expédition), onglets Articles, Directs, Avis, À propos |
+| 3.2 | Partage | ↗ sur la vitrine | Le lien `…/b/<slug>` se partage |
+| 3.3 | Fiche | Toucher un article | Photos, prix, tailles (les épuisées **barrées**, pas cachées), état, mesures, délai |
+| 3.4 | Prix barré (V2-2) | Ouvrir la robe en promotion (démo) | Prix payé en rouge, ancien prix barré, « −20 % », « Promotion jusqu'au … » |
+| 3.5 | Comparaison des mesures | Profil avec mesures → fiche mesurée | « Proche de vos mesures » ou « plus petit », selon le cas |
+
+## 4. Acheter
+
+| # | Fonctionnalité | Étapes | Résultat attendu |
+|---|---|---|---|
+| 4.1 | Je prends | Fiche → Je prends → taille → quantité → confirmer | « Il est à vous pendant 30 minutes » + minuteur |
+| 4.2 | Sans compte | Se déconnecter, ouvrir un lien d'article, Je prends | Réservation posée ; « Créer mon compte pour payer » ; après inscription, la même réservation est retrouvée |
+| 4.3 | File d'attente | Dernière pièce réservée par A ; B fait Je prends | B voit « Vous êtes 1ʳᵉ en file » ; quand la réservation de A expire, B passe en réservation active |
+| 4.4 | Panier | Onglet Panier | Lignes groupées par boutique, minuteurs, frais selon l'adresse, total ; un article en promo montre l'ancien prix barré |
+| 4.5 | Retirer | Panier → retirer une ligne | Ligne retirée, stock rendu |
+| 4.6 | Payer avec Papi | Panier → Payer → lien Papi | Paiement mobile money, puis commande « payée » (réel : 300 Ar minimum) |
+| 4.7 | Payer avec MVola via C4M | Panier → Payer → MVola → numéro | Demande reçue sur le téléphone MVola ; après validation, commande « payée » (relecture toutes les 4 s) |
+| 4.8 | Paiement refusé | Numéro MVola invalide | « MVola a refusé la demande », rien débité |
+
+## 5. Commandes et après-vente
+
+| # | Fonctionnalité | Étapes | Résultat attendu |
+|---|---|---|---|
+| 5.1 | Mes commandes | Onglet Commandes | Liste avec statuts (payée, en préparation, expédiée, livrée) |
+| 5.2 | Détail | Toucher une commande | Lignes, total, suivi, délai annoncé |
+| 5.3 | Remise en main propre | Commande → Remise | Fil de messages avec la boutique, code de remise |
+| 5.4 | Confirmer la réception | Commande livrée → Confirmer | Statut « confirmée » |
+| 5.5 | Avis | Commande confirmée → Noter | Note et commentaire visibles dans l'onglet Avis de la vitrine |
+| 5.6 | Signaler un problème | Commande → Signaler → motif + photos | Signalement créé ; la boutique le voit |
+| 5.7 | Annuler | Commande non payée → Annuler | Commande annulée, réservations rendues |
+
+## 6. Notifications
+
+| # | Fonctionnalité | Étapes | Résultat attendu |
+|---|---|---|---|
+| 6.1 | Boîte | Moi → Notifications | Liste, non lues en gras, pastille sur l'onglet ; « tout marquer lu » fonctionne |
+| 6.2 | Appui | Toucher une notification de commande, d'article ou de direct | L'écran concerné s'ouvre |
+| 6.3 | Push (APK seulement) | Payer une commande (côté B) | Notification sur le téléphone de B (Firebase configuré) |
+
+## 7. Boutique — vendre
+
+| # | Fonctionnalité | Étapes | Résultat attendu |
+|---|---|---|---|
+| 7.1 | Ouvrir sa boutique | Moi → Vendre sur JP → nom | Lien `…/b/<slug>` proposé ; écran « Mes articles » |
+| 7.2 | Nouvel article | Nouvel article → photos (1 à 8) → nom, prix, catégorie, état, mesures → Enregistrer | Brouillon créé ; « Pour mettre en ligne, il manque… » tant qu'un champ obligatoire manque |
+| 7.3 | Mettre en ligne | Fiche → Mettre en ligne | Pastille « En ligne » ; l'article apparaît dans la vitrine et dans les nouveautés |
+| 7.4 | Tailles et quantités | Fiche → Tailles et quantités → grille | Variantes créées ; une taille épuisée apparaît barrée côté acheteuse |
+| 7.5 | Création express | ⚡ Création express → photo + prix + quantité | Article créé avec un nom provisoire daté |
+| 7.6 | Stock | Stock → corriger une quantité (motif) | Historique des mouvements à jour ; alerte de seuil |
+| 7.7 | Masquer / brouillon | Fiche → Masquer | Disparaît des listes, reste joignable par son lien |
+| 7.8 | **Promotion (V2-2)** | Fiche → Mettre en promotion → prix plus bas → 7 jours → Lancer | « −x % jusqu'au … » ; prix barré côté acheteuse. Le champ prix est verrouillé pendant la promo |
+| 7.9 | Remise hors bornes | Prix à −2 % ou à −95 % | Message clair, bouton éteint |
+| 7.10 | Arrêter la promotion | Fiche → Arrêter la promotion | Prix d'avant rétabli, plus de prix barré |
+| 7.11 | Fin automatique | Promo de 1 jour, travailleurs lancés, attendre la fin (ou modifier la date en base) | Le prix d'avant revient tout seul |
+| 7.12 | **Dupliquer (V2-2)** | Fiche → Dupliquer | La copie s'ouvre : brouillon, mêmes photos et tailles, quantités à 0, prix d'avant la promo |
+| 7.13 | **Créer en lot (V2-2)** | Mes articles → Créer en lot → choisir 5 photos → prix de départ → Créer 5 brouillons | File « 1 sur 5 complétés » ; chaque fiche reprend la saisie précédente (prix, catégorie, état, taille) ; « Passer » y reviendra ; Terminer |
+| 7.14 | Lot, réseau coupé | Couper le réseau pendant l'envoi des photos | Photos en échec avec ↻ ; un appui les renvoie sans doublon |
+| 7.15 | Présentation, délai, frais | Mes articles → Présentation / Délai / Frais de livraison | Le texte « À propos », le délai annoncé et les frais par zone se voient côté acheteuse |
+| 7.16 | Commandes reçues | Mes articles → Commandes reçues | Liste ; détail ; marquer préparée, expédiée ; **bordereau** imprimable |
+| 7.17 | Mes ventes | Mes articles (haut) | Chiffre sur 30 jours par origine (direct, catalogue…) |
+
+## 8. Boutique — argent et retraits (lot R)
+
+| # | Fonctionnalité | Étapes | Résultat attendu |
+|---|---|---|---|
+| 8.1 | Mon argent | Mes articles → Argent | Disponible, en attente, versé ; mouvements |
+| 8.2 | Retirer | Argent → Retirer → montant ≥ 5 000 Ar | Retrait « demandé », versé sous 48 h ; frais à la charge de JP |
+| 8.3 | Sous le minimum | Demander 3 000 Ar | Refus : « Le retrait minimum est de 5 000 Ar » |
+| 8.4 | Deux à la fois | Demander un second retrait | Refus : un retrait est déjà en cours |
+| 8.5 | Côté équipe JP | `pnpm --filter @jp/api argent retraits`, puis `payer-retrait <id> <réf>` | Le retrait passe à « versé » ; la boutique est notifiée |
+
+## 9. Suivre une boutique (V2-3)
+
+| # | Fonctionnalité | Étapes | Résultat attendu |
+|---|---|---|---|
+| 9.1 | Suivre | A : vitrine de B → Suivre | Le bouton devient « ✓ Suivi » sans changer de taille ; le compteur d'abonnées monte tout de suite |
+| 9.2 | Ne plus suivre | Toucher « ✓ Suivi » | Le compteur redescend |
+| 9.3 | Sans compte | Déconnecté → vitrine → Suivre | Mène à la connexion |
+| 9.4 | Mes abonnements | A : Moi → Mes abonnements | La boutique, « n nouveautés cette semaine », interrupteur Promotions |
+| 9.5 | Couper les promotions | Interrupteur sur « coupées » | « Promotions coupées, vous restez abonnée » ; B lance une promo → A ne reçoit pas de notification |
+| 9.6 | Mes abonnées | B : Mes articles → Mes abonnées | Nombre, « +n sur 30 jours », prénoms et dates — **jamais** de courriel ni de numéro |
+| 9.7 | Notification de nouveauté | B met un article en ligne pour la 1ʳᵉ fois | A reçoit « Nouveauté chez B » ; l'appui ouvre l'article. Une seule fois par 24 h |
+| 9.8 | Notification de promo | B lance une promotion | A (promotions activées) reçoit « Promotion chez B » |
+
+## 10. Le direct, sans vidéo (V2-4a)
+
+| # | Fonctionnalité | Étapes | Résultat attendu |
+|---|---|---|---|
+| 10.1 | Préparer | B : Mes articles → Mes directs → Préparer un direct → titre, « Maintenant », 3 articles → Créer | Le panneau du direct s'ouvre, « À venir » |
+| 10.2 | Passer en direct | Panneau → Passer en direct | « ● EN DIRECT », chrono ; A (abonnée) reçoit « B est en direct » |
+| 10.3 | Bandeau d'accueil | A : Accueil | « ● En direct maintenant » avec le direct de B (relu toutes les 30 s) |
+| 10.4 | Montrer un article | B : Montrer sur un article | A voit l'article à l'écran (photo, prix, promo), en 3 s au plus |
+| 10.5 | Je prends en direct | A : Je prends → taille → confirmer | Réservé 10 min ; B voit « 1 en cours » et le disponible baisse |
+| 10.6 | Chat | A écrit « Taille M ? », B répond | Les deux messages apparaissent chez l'un et l'autre ; celui de B porte le nom de la boutique |
+| 10.7 | Numéro interdit | A écrit « appelle-moi au 034 12 345 67 » | Refus : « Pas de numéro de téléphone » |
+| 10.8 | Modérer | B : appui long sur un message | Masqué pour A, grisé chez B ; un nouvel appui long le rétablit |
+| 10.9 | Pause et reprise | Pause, puis Reprendre | « En pause », puis « EN DIRECT » ; le chrono ne repart pas de zéro |
+| 10.10 | Deux directs | B prépare un 2ᵉ direct et le démarre | Refus : « Un autre direct tourne. Arrêtez-le d'abord. » |
+| 10.11 | Terminer | Terminer → confirmer | Bilan : vendus, chiffre, durée, expirées, « Montrés, jamais pris » |
+| 10.12 | Après la fin | A : Je prends sur l'écran du direct terminé | Bouton éteint ; « Ce direct est terminé » |
+| 10.13 | Depuis la vitrine | A : vitrine de B → onglet Directs → toucher le direct | L'écran du direct s'ouvre |
+
+## 11. Le fil « Abonnements » (V2-5)
+
+| # | Fonctionnalité | Étapes | Résultat attendu |
+|---|---|---|---|
+| 11.1 | Fil vide | Nouveau compte → Accueil → Mes boutiques suivies | « Rien de neuf » puis **« Suggestions pour vous »**, à part |
+| 11.2 | Nouveautés regroupées | A suit B ; B met 3 articles en ligne le même jour | **Une** carte « 3 nouveautés chez B · aujourd'hui » avec les vignettes |
+| 11.3 | Promotion | B lance une promo | Carte « Promotion chez B » avec le prix barré |
+| 11.4 | Direct en tête | B passe en direct | La carte « ● EN DIRECT » passe en premier ; l'appui ouvre le direct |
+| 11.5 | Retour sur l'écran | Suivre une boutique puis revenir au fil | Le fil est relu tout seul |
+
+## 12. Interface et confort
+
+| # | Vérification | Résultat attendu |
+|---|---|---|
+| 12.1 | Tous les écrans, en malgache | Aucun texte coupé ni qui déborde |
+| 12.2 | Boutons et liens | Tous se touchent facilement au pouce (pas de cible minuscule) |
+| 12.3 | Lecteur d'écran (TalkBack) | Boutons, prix, prix barrés et états sont annoncés |
+| 12.4 | Réseau lent (3G) | Les écrans affichent « Chargement… », puis le contenu ; rien de bloqué |
+
+Le détail des corrections d'interface faites par l'agent UI/UX est dans `docs/design/REVUE-UX-V2.md`.
