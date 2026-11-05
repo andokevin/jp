@@ -212,13 +212,36 @@ En local, mettez l'adresse ngrok dans `JP_URL_PARTAGE` (`.env`) : WhatsApp doit 
 | 14.7 | Hors ligne | Couper le réseau → Partager → Autres | Le lien long (`…/a/…`) part quand même |
 | 14.8 | Ouvertures | (base) `share_link.clicks` après deux ouvertures depuis un navigateur | `clicks = 2` ; l'aperçu lu par WhatsApp ne compte pas |
 
-## 15. Interface et confort
+## 15. Parrainage (V2-9)
+
+Il faut trois comptes : A (la marraine), F (son amie) et B (une boutique qui encaisse). Pour le parrainage boutique, A doit aussi avoir une boutique.
+
+| # | Fonctionnalité | Étapes | Résultat attendu |
+|---|---|---|---|
+| 15.1 | Mon code | A : Moi → Parrainage | « Inviter une amie », le code `JP XXX XXX`, les règles (10 %, max 10 000 Ar, bon de 5 000 Ar, 90 jours) |
+| 15.2 | Partager | A : « Partager mon code » → WhatsApp | Le message porte le code et « 10 % sur ta première commande » |
+| 15.3 | J'ai un code | F (aucune commande) : Moi → Parrainage → « J'ai un code », taper le code en minuscules avec des espaces | Accepté ; « Vous avez été invitée par une amie » et le bandeau de réduction |
+| 15.4 | Refus | F retape un code ; A tape son propre code ; un code inventé | « Déjà parrainée » ; « votre propre code » ; « introuvable » |
+| 15.5 | Réduction | F commande 2 articles à 25 000 Ar chez B | Récapitulatif : « Réduction parrainage − 5 000 Ar » ; total 48 000 Ar (avec 3 000 de livraison) |
+| 15.6 | Article en promotion | F commande un article déjà à −20 % | Pas de réduction en plus sur cette ligne : la meilleure des deux, jamais l'addition |
+| 15.7 | Plafond | F commande 4 articles à 40 000 Ar | Réduction plafonnée à 10 000 Ar |
+| 15.8 | Bon de la marraine | F paie ; B expédie ; F touche « J'ai reçu » | A reçoit la notification « Bon de 5 000 Ar » ; Moi → Parrainage → Mes bons : « Disponible » |
+| 15.9 | Utiliser le bon | A commande pour 20 000 Ar ou plus | « Bon de parrainage − 5 000 Ar » ; le bon passe « Sur une commande à payer », puis « Utilisé » après paiement |
+| 15.10 | Bon rendu | A annule la commande avant de payer | Le bon redevient « Disponible » |
+| 15.11 | Minimum | A commande pour moins de 10 000 Ar | Le bon ne s'applique pas |
+| 15.12 | Annulation payée | F annule une commande payée avec réduction | Remboursée ; la réduction redevient disponible pour sa prochaine commande |
+| 15.13 | Parrainage boutique | Boutique C : Moi → Parrainage → code boutique de A ; C fait sa première vente payée | A est prévenue ; « Commission réduite jusqu'au … » (30 jours) ; ses nouvelles commandes à 4 % au lieu de 8 % |
+| 15.14 | La boutique touche tout | (base) le grand livre d'une commande avec réduction | La boutique est créditée du prix plein moins la commission ; JP inscrit la réduction au débit (`remise_parrainage`) |
+
+Les montants se règlent sans déploiement dans les paramètres d'exploitation (`parrainage_*`).
+
+## 16. Interface et confort
 
 | # | Vérification | Résultat attendu |
 |---|---|---|
-| 15.1 | Tous les écrans, en malgache | Aucun texte coupé ni qui déborde |
-| 15.2 | Boutons et liens | Tous se touchent facilement au pouce (pas de cible minuscule) |
-| 15.3 | Lecteur d'écran (TalkBack) | Boutons, prix, prix barrés et états sont annoncés |
-| 15.4 | Réseau lent (3G) | Les écrans affichent « Chargement… », puis le contenu ; rien de bloqué |
+| 16.1 | Tous les écrans, en malgache | Aucun texte coupé ni qui déborde |
+| 16.2 | Boutons et liens | Tous se touchent facilement au pouce (pas de cible minuscule) |
+| 16.3 | Lecteur d'écran (TalkBack) | Boutons, prix, prix barrés et états sont annoncés |
+| 16.4 | Réseau lent (3G) | Les écrans affichent « Chargement… », puis le contenu ; rien de bloqué |
 
 Le détail des corrections d'interface faites par l'agent UI/UX est dans `docs/design/REVUE-UX-V2.md`.
