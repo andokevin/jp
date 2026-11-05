@@ -182,13 +182,28 @@ Plusieurs fonctionnalités se voient des deux côtés : abonnements, direct, com
 | 12.8 | Masquer | B : Masquer sur une question | Elle disparaît de la fiche ; « Rétablir » la remet |
 | 12.9 | Plus de 3 | Poser 5 questions | 3 visibles ; « Voir les 5 questions » déplie ; les répondues sont en tête |
 
-## 13. Interface et confort
+## 13. « Prévenez-moi quand ça revient » (V2-7)
+
+Les travailleurs doivent tourner (`pnpm --filter @jp/api travailleurs`) : le retour est vérifié chaque minute.
+
+| # | Fonctionnalité | Étapes | Résultat attendu |
+|---|---|---|---|
+| 13.1 | Demander | Fiche d'un article avec une taille à 0 → toucher la taille barrée (🔔) → Me prévenir | « Vous êtes la première sur la liste » |
+| 13.2 | Ordre | Deux autres comptes demandent la même taille | Ils voient « 2ᵉ », puis « 3ᵉ » |
+| 13.3 | Taille disponible | (API) demander sur une taille en stock | Refus : « Cette taille est disponible : prenez-la » |
+| 13.4 | En proportion | B : Tailles et quantités → la taille passe de 0 à 2 | En une minute au plus, **2** comptes (les premiers) reçoivent « De retour : … » ; le 3ᵉ n'est pas prévenu |
+| 13.5 | Les suivantes | Laisser les 2 pièces 30 minutes sans réservation | Le 3ᵉ compte est prévenu à son tour |
+| 13.6 | Appui | Toucher la notification | La fiche s'ouvre, la taille est disponible |
+| 13.7 | Mes alertes | Moi → Mes alertes de retour | La taille, « En attente » ou « Revenue — disponible » ; « Ne plus me prévenir » la retire |
+| 13.8 | Article masqué | B masque l'article, puis réassort | Personne n'est prévenu tant qu'il est masqué |
+
+## 14. Interface et confort
 
 | # | Vérification | Résultat attendu |
 |---|---|---|
-| 13.1 | Tous les écrans, en malgache | Aucun texte coupé ni qui déborde |
-| 13.2 | Boutons et liens | Tous se touchent facilement au pouce (pas de cible minuscule) |
-| 13.3 | Lecteur d'écran (TalkBack) | Boutons, prix, prix barrés et états sont annoncés |
-| 13.4 | Réseau lent (3G) | Les écrans affichent « Chargement… », puis le contenu ; rien de bloqué |
+| 14.1 | Tous les écrans, en malgache | Aucun texte coupé ni qui déborde |
+| 14.2 | Boutons et liens | Tous se touchent facilement au pouce (pas de cible minuscule) |
+| 14.3 | Lecteur d'écran (TalkBack) | Boutons, prix, prix barrés et états sont annoncés |
+| 14.4 | Réseau lent (3G) | Les écrans affichent « Chargement… », puis le contenu ; rien de bloqué |
 
 Le détail des corrections d'interface faites par l'agent UI/UX est dans `docs/design/REVUE-UX-V2.md`.
