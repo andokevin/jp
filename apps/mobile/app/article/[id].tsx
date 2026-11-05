@@ -23,6 +23,9 @@ import {
   useClientVitrine,
   useFiche,
 } from '../../src/features/vitrine/index.js';
+import { ariary, formatBare } from '@jp/money';
+import { share } from '@jp/contracts';
+import { FeuillePartage, LIBELLES_PARTAGE, usePartage } from '../../src/features/partage/index.js';
 import {
   FeuilleAlerte,
   LIBELLES_ALERTES,
@@ -59,6 +62,9 @@ export default function FichePublique() {
   const questions = useQuestionsFiche({ base: BASE, language: langue, articleId: id });
   // V2-7 (F7.4) — « Prévenez-moi quand ça revient » sur une taille épuisée.
   const alerte = useAlerteVariante({ base: BASE, language: langue });
+  // V2-8 (F7.11) — partager vers WhatsApp, Messenger, Facebook.
+  const partage = usePartage({ base: BASE, language: langue });
+  const lp = LIBELLES_PARTAGE[ecran];
   const f = fiche.lecture.etat === 'pret' ? fiche.lecture.donnee : null;
   const preferee = useMemo(
     () => (f ? feuille.taillePreferee(f.variants, achat.profil) : null),
@@ -76,6 +82,18 @@ export default function FichePublique() {
         delai={(x) => texteDelai(la, x.shippingDelay)}
         corps={achat.corps}
         surVarianteEpuisee={alerte.ouvrir}
+        partage={{
+          libelle: lp.partager,
+          surAppui: (x) =>
+            partage.ouvrir({
+              targetType: 'article',
+              targetId: x.id,
+              titre: `${x.name} — ${formatBare(ariary(x.priceAriary))} Ar`,
+              sousTitre: x.boutique.nom,
+              image: x.photos[0]?.urls.list ?? null,
+              repli: share.lienArticle(x.id),
+            }),
+        }}
         indiceEpuisee={LIBELLES_ALERTES[ecran].epuiseeA11y}
         questions={(x) => (
           <SectionQuestions
@@ -151,6 +169,7 @@ export default function FichePublique() {
           router.push('/');
         }}
       />
+      <FeuillePartage l={lp} p={partage} />
     </>
   );
 }

@@ -10,6 +10,7 @@
  * une vendeuse ; sans échappement, `<script>` dans un nom serait exécuté par
  * le navigateur qui ouvre le lien.
  */
+import { z } from 'zod';
 import type { Language } from '@jp/i18n';
 
 /** L'adresse publique ; les liens partagés y pointent. */
@@ -26,6 +27,8 @@ export const PAGES_PARTAGEABLES = [
 
 export const lienVitrine = (slug: string) => `${BASE_PUBLIQUE}/b/${encodeURIComponent(slug)}`;
 export const lienArticle = (id: string) => `${BASE_PUBLIQUE}/a/${encodeURIComponent(id)}`;
+/** V2-8 (F7.11) — l'aperçu d'un direct. */
+export const lienDirect = (id: string) => `${BASE_PUBLIQUE}/d/${encodeURIComponent(id)}`;
 
 /**
  * La locale Open Graph de chaque langue. **Une table, pas un ternaire** : une
@@ -121,3 +124,54 @@ export function pageApercu(
     '</html>',
   ].join('\n');
 }
+
+// ── V2-8 — le partage vers WhatsApp et Facebook (F7.11) ───────────────────
+
+/**
+ * Ce qui se partage. Un lien COURT (`/p/:code`) est créé à chaque partage :
+ * il rend l'aperçu (photo, nom, prix…) que WhatsApp et Facebook affichent,
+ * ouvre l'application, et compte les ouvertures — le canal d'acquisition se
+ * mesure, il ne se devine pas.
+ */
+export const SHARE_TARGETS = ['article', 'boutique', 'direct'] as const;
+export type ShareTarget = (typeof SHARE_TARGETS)[number];
+
+export const SHARE_CHANNELS = ['whatsapp', 'messenger', 'facebook', 'autre'] as const;
+export type ShareChannel = (typeof SHARE_CHANNELS)[number];
+
+/** Huit caractères sans ambiguïté (ni 0/O ni 1/l/I) : se lisent et se recopient. */
+export const ALPHABET_CODE = 'abcdefghijkmnpqrstuvwxyz23456789';
+export const CODE_LONGUEUR = 8;
+
+/** `POST /partages` — la cible et le canal choisi. Sans compte possible. */
+export const ShareCreateSchema = z
+  .object({
+    targetType: z.enum(SHARE_TARGETS),
+    targetId: z.uuid(),
+    channel: z.enum(SHARE_CHANNELS),
+  })
+  .strict();
+export type ShareCreate = z.infer<typeof ShareCreateSchema>;
+
+/** Le lien rendu, et l'aperçu tel que la destinataire le verra. */
+export const ShareLinkSchema = z.object({
+  code: z.string().length(CODE_LONGUEUR),
+  url: z.url(),
+  preview: z.object({
+    title: z.string(),
+    description: z.string(),
+    image: z.string().nullable(),
+  }),
+});
+export type ShareLink = z.infer<typeof ShareLinkSchema>;
+
+/** Le texte du message partagé : le titre, puis le lien (l'aperçu suit le lien). */
+export function messagePartage(l: ShareLink): string {
+  return `${l.preview.title}\n${l.url}`;
+}
+
+export const PATHS = {
+  partages: '/partages',
+  court: (code: string = ':code') => `/p/${code === ':code' ? code : encodeURIComponent(code)}`,
+  apercuDirect: '/d/:id',
+} as const;

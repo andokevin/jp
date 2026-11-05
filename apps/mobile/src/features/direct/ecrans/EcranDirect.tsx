@@ -30,6 +30,8 @@ export function EcranDirect(props: {
   readonly surArticle: (id: string) => void;
   readonly surBoutique: (slug: string) => void;
   readonly surRetour: () => void;
+  /** V2-8 (F7.11) — partager le direct (WhatsApp, Facebook…). */
+  readonly partage?: { readonly libelle: string; readonly surAppui: (d: live.LivePublic) => void };
 }) {
   const { l } = props;
   const lv = LIBELLES_VITRINE[props.langue];
@@ -48,6 +50,15 @@ export function EcranDirect(props: {
           <Text style={styles.retour}>‹</Text>
         </Pressable>
         {e.etat === 'pret' ? <PastilleDirect l={l} statut={e.direct.status} /> : null}
+        {e.etat === 'pret' && props.partage ? (
+          <Pressable
+            onPress={() => e.etat === 'pret' && props.partage?.surAppui(e.direct)}
+            accessibilityRole="button"
+            style={styles.retourCible}
+          >
+            <Text style={styles.partageTexte}>{props.partage.libelle}</Text>
+          </Pressable>
+        ) : null}
       </View>
       {e.etat === 'chargement' ? (
         <View style={styles.etat}>
@@ -182,6 +193,7 @@ export function EcranDirect(props: {
 }
 
 const styles = StyleSheet.create({
+  partageTexte: { fontSize: 15, fontWeight: '700', color: PALETTE.action },
   page: { flex: 1, backgroundColor: PALETTE.fond },
   barre: {
     flexDirection: 'row',

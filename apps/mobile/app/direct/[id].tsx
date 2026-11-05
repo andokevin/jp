@@ -15,6 +15,8 @@ import {
   useAchatFiche,
 } from '../../src/features/achat/index.js';
 import { EcranDirect, LIBELLES_DIRECT, useDirectPublic } from '../../src/features/direct/index.js';
+import { share } from '@jp/contracts';
+import { FeuillePartage, LIBELLES_PARTAGE, usePartage } from '../../src/features/partage/index.js';
 import { baseApi } from '../../src/noyau/config.js';
 import { useEconomie } from '../../src/noyau/EconomieContexte.js';
 import { useLangue } from '../../src/noyau/LangueContexte.js';
@@ -30,6 +32,8 @@ export default function Direct() {
   const ecran = screenLanguage(langue);
   const la = LIBELLES_ACHAT[ecran];
   const direct = useDirectPublic({ base: BASE, language: langue, id: liveId });
+  // V2-8 (F7.11) — partager le direct : le canal d'acquisition principal.
+  const partage = usePartage({ base: BASE, language: langue });
   // L'article ouvert dans la feuille : figé à l'appui, pas suivi en direct —
   // la boutique peut passer à l'article suivant pendant que l'acheteuse choisit.
   const [choisi, setChoisi] = useState<live.LiveOnscreenArticle | null>(null);
@@ -58,7 +62,20 @@ export default function Direct() {
         surArticle={(x) => router.push({ pathname: '/article/[id]', params: { id: x } })}
         surBoutique={(ref) => router.push({ pathname: '/b/[ref]', params: { ref } })}
         surRetour={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+        partage={{
+          libelle: LIBELLES_PARTAGE[ecran].partager,
+          surAppui: (d) =>
+            partage.ouvrir({
+              targetType: 'direct',
+              targetId: d.id,
+              titre: `${d.boutique.nom} — ${d.title}`,
+              sousTitre: d.boutique.nom,
+              image: d.onscreen?.photo?.list ?? null,
+              repli: share.lienDirect(d.id),
+            }),
+        }}
       />
+      <FeuillePartage l={LIBELLES_PARTAGE[ecran]} p={partage} />
       {aJour ? (
         <FeuilleJePrends
           l={la}

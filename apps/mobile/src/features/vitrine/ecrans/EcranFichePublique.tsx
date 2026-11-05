@@ -36,6 +36,11 @@ export function EcranFichePublique(props: {
   readonly surVarianteEpuisee?: (v: storefront.PublicVariant) => void;
   /** V2-7 — le texte lu par le lecteur d'écran sur une taille épuisée appuyable. */
   readonly indiceEpuisee?: string;
+  /** V2-8 (F7.11) — « Partager » sous le prix. */
+  readonly partage?: {
+    readonly libelle: string;
+    readonly surAppui: (f: storefront.ArticlePublic) => void;
+  };
   /** F1.18 (D2) — les mesures du profil de l'acheteuse, pour la comparaison. */
   readonly corps?: measure.MesuresCorps | null;
   readonly surReessayer: () => void;
@@ -101,6 +106,10 @@ function Fiche(props: {
   readonly questions?: (f: storefront.ArticlePublic) => ReactNode;
   readonly surVarianteEpuisee?: (v: storefront.PublicVariant) => void;
   readonly indiceEpuisee?: string;
+  readonly partage?: {
+    readonly libelle: string;
+    readonly surAppui: (f: storefront.ArticlePublic) => void;
+  };
 }) {
   const { l, f } = props;
   const [photo, setPhoto] = useState(0);
@@ -165,6 +174,15 @@ function Fiche(props: {
       <PrixArticle l={l} prix={f.priceAriary} promo={f.promo} grand />
       {f.promo && finPromo(l, f.promo.endsAt) ? (
         <Text style={styles.finPromo}>{finPromo(l, f.promo.endsAt)}</Text>
+      ) : null}
+      {props.partage ? (
+        <Pressable
+          onPress={() => props.partage?.surAppui(f)}
+          accessibilityRole="button"
+          style={styles.partage}
+        >
+          <Text style={styles.partageTexte}>{props.partage.libelle}</Text>
+        </Pressable>
       ) : null}
       {f.listed && !uniques ? (
         <View style={styles.section}>
@@ -235,6 +253,8 @@ function Fiche(props: {
 }
 
 const styles = StyleSheet.create({
+  partage: { alignSelf: 'flex-start', minHeight: 48, justifyContent: 'center' },
+  partageTexte: { fontSize: 15, fontWeight: '700', color: PALETTE.action },
   page: { flex: 1, backgroundColor: PALETTE.fond },
   retour: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   retourTexte: { fontSize: 28, color: PALETTE.texte },
