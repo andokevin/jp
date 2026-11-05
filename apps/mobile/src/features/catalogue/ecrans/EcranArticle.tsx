@@ -576,5 +576,6 @@ const styles = StyleSheet.create({
   },
   ligneTexte: { flex: 1, fontSize: 15, color: PALETTE.texte },
   promo: { gap: 4, marginTop: ESPACE.s },
-  remise: { fontSize: 15, fontWeight: '700', color: PALETTE.danger },
+  // D-22 — la remise est framboise : en rouge, elle se lisait comme une erreur de saisie.
+  remise: { fontSize: 15, fontWeight: '700', color: PALETTE.action },
 });

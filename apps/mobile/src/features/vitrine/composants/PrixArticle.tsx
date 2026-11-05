@@ -5,6 +5,7 @@
  */
 import { StyleSheet, Text, View } from 'react-native';
 import type { article } from '@jp/contracts';
+import { COLORS } from '@jp/ui';
 
 import { PALETTE, RAYONS } from '../../../composants/theme.js';
 import type { LibellesVitrine } from '../libelles.js';
@@ -41,7 +42,9 @@ const styles = StyleSheet.create({
   rangee: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 6 },
   prix: { fontSize: 15, fontWeight: '700', color: PALETTE.texte },
   prixGrand: { fontSize: 20 },
-  prixRemise: { color: PALETTE.danger },
+  // Revue UX V2 (D-22) — un montant garde la couleur de l'argent (`amount`),
+  // l'étiquette de promotion prend le framboise ; le rouge reste à l'alerte.
+  prixRemise: { color: COLORS.amount },
   barre: {
     fontSize: 13,
     color: PALETTE.texteSecondaire,
@@ -52,7 +55,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     paddingVertical: 1,
     borderRadius: RAYONS.pilule,
-    backgroundColor: PALETTE.danger,
+    backgroundColor: PALETTE.action,
   },
   pastilleTexte: { fontSize: 12, fontWeight: '700', color: PALETTE.texteInverse },
 });
