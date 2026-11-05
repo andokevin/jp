@@ -19,7 +19,10 @@ import { article as contrat } from '@jp/contracts';
 import type { ScreenLanguage } from '@jp/identite';
 
 import { PageVerification } from '../../verification/composants/cadre.js';
+import { BoutonDestructifPlein, BoutonTexte } from '../../../composants/boutons.js';
 import { BoutonPrincipal, ChampTexte, MessageErreur } from '../../../composants/champs.js';
+import { DialogueConfirmation } from '../../../composants/dialogue.js';
+import { IconeSortie } from '../../../composants/icones.js';
 import { ESPACE, PALETTE, RAYONS } from '../../../composants/theme.js';
 import { useEnvoiUnique } from '../../../noyau/useEnvoiUnique.js';
 import type { ClientCatalogue } from '../api.js';
@@ -70,6 +73,8 @@ export function EcranLot(props: {
   const [precedente, setPrecedente] = useState<SaisieLot | null>(null);
   const [categorieOuverte, setCategorieOuverte] = useState(false);
   const [fini, setFini] = useState(false);
+  // Revue UX V2 — « Retour » avec des photos choisies : on demande avant de les perdre.
+  const [quitter, setQuitter] = useState(false);
   const categories = useCategories(props.client, UNIVERS);
 
   const ids = fiches.map((f) => f.id);
@@ -306,7 +311,7 @@ export function EcranLot(props: {
       titre={l.lot}
       horsLigne={horsLigne}
       texteHorsLigne={l.horsLigne}
-      surRetour={props.surRetour}
+      surRetour={photos.file.length > 0 ? () => setQuitter(true) : props.surRetour}
       pied={
         <View style={styles.pied}>
           {erreur ? <MessageErreur texte={erreur} /> : null}
@@ -354,6 +359,28 @@ export function EcranLot(props: {
         keyboardType="number-pad"
         unite="Ar"
       />
+      <DialogueConfirmation
+        visible={quitter}
+        titre={l.lotQuitterTitre}
+        icone={<IconeSortie taille={22} couleur={PALETTE.danger} />}
+        surFermeture={() => setQuitter(false)}
+        actions={
+          <>
+            <BoutonTexte texte={l.lotRester} surAppui={() => setQuitter(false)} />
+            <BoutonDestructifPlein
+              texte={l.lotQuitter}
+              enCours={false}
+              actif
+              surAppui={() => {
+                setQuitter(false);
+                props.surRetour();
+              }}
+            />
+          </>
+        }
+      >
+        <Text style={styles.dialogueTexte}>{l.lotQuitterTexte}</Text>
+      </DialogueConfirmation>
     </PageVerification>
   );
 }
@@ -385,4 +412,5 @@ const styles = StyleSheet.create({
   grande: { width: '100%', aspectRatio: 1, borderRadius: RAYONS.case },
   lien: { marginTop: ESPACE.m, minHeight: 56, justifyContent: 'center', gap: 2 },
   lienTexte: { fontSize: 16, color: PALETTE.texte, fontWeight: '600' },
+  dialogueTexte: { fontSize: 15, lineHeight: 22, color: PALETTE.texte },
 });
