@@ -40,6 +40,35 @@ export function resumeBoutique(ligne: LigneResumeBoutique): contrat.ShopSummary 
 }
 
 /**
+ * Lot R — les colonnes que lit `encaissementOuvert` : un autre module les
+ * sélectionne par cette constante, sans jamais nommer le statut brut (F0.7).
+ */
+export const SELECT_ENCAISSEMENT = {
+  verificationStatus: true,
+  mobileMoneyMsisdn: true,
+} as const satisfies Prisma.ShopSelect;
+
+/**
+ * Données de démonstration seulement (`pnpm db:demo`) : pose une boutique
+ * vérifiée avec son numéro, comme le ferait l'équipe après la vérification
+ * d'identité (F0.6). Refusé en production : là, seule la vérification réelle
+ * ouvre l'encaissement.
+ */
+export async function verifierPourDemo(
+  db: Prisma.TransactionClient,
+  shopId: string,
+  msisdn: string,
+): Promise<void> {
+  if (process.env['NODE_ENV'] === 'production') {
+    throw new Error('verifierPourDemo est refusé en production.');
+  }
+  await db.shop.update({
+    where: { id: shopId },
+    data: { verificationStatus: 'verified', mobileMoneyMsisdn: msisdn },
+  });
+}
+
+/**
  * F1.15 (RA-3) — la boutique peut-elle encaisser ? Vérifiée ET un numéro
  * Mobile Money posé. La règle lit le statut brut : elle vit donc ici, et
  * les autres modules n'en reçoivent que le booléen.

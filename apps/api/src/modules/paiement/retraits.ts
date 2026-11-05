@@ -23,7 +23,7 @@
 import { exploitation, payment as contrat } from '@jp/contracts';
 import { ariary, formatBare } from '@jp/money';
 import type { Prisma, PrismaClient } from '../../genere/prisma/client.js';
-import { encaissementOuvert } from '../identite/index.js';
+import { encaissementOuvert, SELECT_ENCAISSEMENT } from '../identite/index.js';
 import { ERREURS } from './erreurs.js';
 import {
   exigerMontant,
@@ -84,7 +84,7 @@ async function regles(db: Db, shopId: string): Promise<contrat.WithdrawalRules> 
     entier(db, 'retrait_delai_h'),
     db.shop.findUniqueOrThrow({
       where: { id: shopId },
-      select: { verificationStatus: true, mobileMoneyMsisdn: true },
+      select: SELECT_ENCAISSEMENT,
     }),
   ]);
   return {
@@ -122,7 +122,7 @@ export async function demander(
     await verrouiller(tx, shopId);
     const shop = await tx.shop.findUniqueOrThrow({
       where: { id: shopId },
-      select: { verificationStatus: true, mobileMoneyMsisdn: true },
+      select: SELECT_ENCAISSEMENT,
     });
     // DP-16 — le numéro vérifié est la seule destination possible.
     if (!encaissementOuvert(shop) || !shop.mobileMoneyMsisdn) throw ERREURS.RETRAIT_IMPOSSIBLE();
