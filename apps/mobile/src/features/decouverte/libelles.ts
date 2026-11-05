@@ -14,6 +14,8 @@ export interface LibellesDecouverte {
   readonly videCategorie: string;
   readonly horsLigne: string;
   readonly erreur: string;
+  /** Revue UX V2 — ce que lit le lecteur d'écran pendant le squelette. */
+  readonly chargement: string;
 }
 
 export const LIBELLES_DECOUVERTE: Readonly<Record<ScreenLanguage, LibellesDecouverte>> = {
@@ -29,6 +31,7 @@ export const LIBELLES_DECOUVERTE: Readonly<Record<ScreenLanguage, LibellesDecouv
     videCategorie: 'Rien dans cette catégorie pour l’instant.',
     horsLigne: 'Pas de connexion. Les boutiques s’afficheront au retour du réseau.',
     erreur: 'Impossible de charger les boutiques.',
+    chargement: 'Chargement des nouveautés…',
   },
   mg: {
     boutiques: 'Fivarotana voamarina',
@@ -42,5 +45,6 @@ export const LIBELLES_DECOUVERTE: Readonly<Record<ScreenLanguage, LibellesDecouv
     videCategorie: 'Mbola tsy misy na inona na inona amin’ity sokajy ity.',
     horsLigne: 'Tsy misy tambajotra. Hiseho ireo fivarotana rehefa miverina ny tambajotra.',
     erreur: 'Tsy azo nalaina ireo fivarotana.',
+    chargement: 'Mampiditra ny vaovao…',
   },
 };

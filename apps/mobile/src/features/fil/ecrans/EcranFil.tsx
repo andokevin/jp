@@ -8,7 +8,10 @@ import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { feed } from '@jp/contracts';
 import type { ScreenLanguage } from '@jp/identite';
 
+import { MIN_TAP_TARGET } from '@jp/ui';
+
 import { PageVerification } from '../../verification/composants/cadre.js';
+import { EtatChargement, EtatErreur, EtatVide } from '../../../composants/etats.js';
 import { ESPACE, PALETTE, RAYONS } from '../../../composants/theme.js';
 import { LIBELLES_VITRINE, VignetteArticle } from '../../vitrine/index.js';
 import type { EtatFil } from '../hooks/useFil.js';
@@ -38,6 +41,16 @@ export function EcranFil(props: {
           c.type === 'direct' ? props.surDirect(c.direct.id) : props.surBoutique(c.boutique.slug)
         }
         accessibilityRole="button"
+        // Le « ● » se voit, il ne se lit pas : le lecteur d'écran a la phrase.
+        accessibilityLabel={[
+          c.type === 'direct'
+            ? `${c.direct.status === 'scheduled' ? l.aVenir : l.enDirect}, ${c.boutique.nom}`
+            : null,
+          titreCarte(l, c),
+          c.type === 'nouveautes' ? texteJour(l, c.jour, maintenant) : null,
+        ]
+          .filter(Boolean)
+          .join(', ')}
         style={styles.entete}
       >
         {c.type === 'direct' ? (
@@ -86,15 +99,22 @@ export function EcranFil(props: {
       texteHorsLigne={l.horsLigne}
       surRetour={props.surRetour}
     >
-      <Pressable onPress={props.surAbonnements} accessibilityRole="link" style={styles.lienHaut}>
+      <Pressable
+        onPress={props.surAbonnements}
+        accessibilityRole="link"
+        accessibilityLabel={l.mesAbonnements}
+        style={styles.lienHaut}
+      >
         <Text style={styles.lien}>{l.mesAbonnements} ›</Text>
       </Pressable>
-      {e.etat === 'chargement' ? <Text style={styles.gris}>{l.chargement}</Text> : null}
+      {e.etat === 'chargement' ? <EtatChargement texte={l.chargement} /> : null}
       {e.etat === 'erreur' || e.etat === 'horsLigne' ? (
-        <Pressable onPress={props.surActualiser} accessibilityRole="button" style={styles.centre}>
-          <Text style={styles.gris}>{e.etat === 'erreur' ? l.erreur : l.horsLigne}</Text>
-          <Text style={styles.lien}>{l.reessayer}</Text>
-        </Pressable>
+        <EtatErreur
+          texte={e.etat === 'erreur' ? l.erreur : l.horsLigne}
+          horsLigne={e.etat === 'horsLigne'}
+          reessayer={l.reessayer}
+          surReessayer={props.surActualiser}
+        />
       ) : null}
       {e.etat === 'pret' ? (
         <FlatList
@@ -102,12 +122,7 @@ export function EcranFil(props: {
           data={e.fil.elements}
           keyExtractor={cleCarte}
           renderItem={({ item }) => carte(item)}
-          ListEmptyComponent={
-            <View style={styles.vide}>
-              <Text style={styles.titre}>{l.vide}</Text>
-              <Text style={styles.gris}>{l.videAide}</Text>
-            </View>
-          }
+          ListEmptyComponent={<EtatVide titre={l.vide} aide={l.videAide} />}
         />
       ) : null}
       {e.etat === 'pret' && e.fil.suggestions.length > 0 ? (
@@ -136,9 +151,8 @@ export function EcranFil(props: {
 }
 
 const styles = StyleSheet.create({
-  lienHaut: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-end' },
+  lienHaut: { minHeight: MIN_TAP_TARGET, justifyContent: 'center', alignSelf: 'flex-end' },
   lien: { fontSize: 15, fontWeight: '600', color: PALETTE.action },
-  centre: { alignItems: 'center', gap: ESPACE.s, padding: ESPACE.l },
   carte: {
     marginBottom: ESPACE.m,
     padding: ESPACE.s,
@@ -148,12 +162,11 @@ const styles = StyleSheet.create({
     borderColor: PALETTE.bordure,
   },
   carteDirect: { borderColor: PALETTE.danger, borderWidth: 1.5 },
-  entete: { gap: 2, minHeight: 44, justifyContent: 'center' },
+  entete: { gap: 2, minHeight: MIN_TAP_TARGET, justifyContent: 'center' },
   vif: { fontSize: 13, fontWeight: '700', color: PALETTE.danger },
   titre: { fontSize: 16, fontWeight: '700', color: PALETTE.texte },
   gris: { fontSize: 14, lineHeight: 20, color: PALETTE.texteSecondaire },
   grille: { flexDirection: 'row', flexWrap: 'wrap' },
   case: { width: '50%' },
-  vide: { gap: ESPACE.s, paddingVertical: ESPACE.l },
   suggestions: { gap: ESPACE.s, marginTop: ESPACE.l },
 });

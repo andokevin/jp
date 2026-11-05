@@ -17,6 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { storefront } from '@jp/contracts';
 import type { ScreenLanguage } from '@jp/identite';
 
+import { EtatErreur } from '../../../composants/etats.js';
 import { PALETTE, RAYONS } from '../../../composants/theme.js';
 import type { ClientVitrine } from '../api.js';
 import {
@@ -85,7 +86,12 @@ export function EcranVitrine(props: {
       <SafeAreaView style={styles.page} edges={['top', 'bottom']}>
         <Retour l={l} surRetour={props.surRetour} />
         {v.lecture.etat === 'chargement' ? (
-          <View style={styles.squelettes}>
+          <View
+            style={styles.squelettes}
+            accessible
+            accessibilityLabel={l.chargement}
+            accessibilityState={{ busy: true }}
+          >
             <View style={[styles.squelette, { height: 120 }]} />
             <View style={styles.grilleSquelette}>
               {[0, 1, 2, 3, 4, 5].map((i) => (
@@ -93,20 +99,18 @@ export function EcranVitrine(props: {
               ))}
             </View>
           </View>
-        ) : (
+        ) : v.lecture.etat === 'introuvable' ? (
           <View style={styles.centre}>
-            <Text style={styles.titre}>
-              {v.lecture.etat === 'introuvable'
-                ? l.introuvableBoutique
-                : v.lecture.etat === 'horsLigne'
-                  ? l.pasDeConnexion
-                  : l.erreur}
-            </Text>
-            {v.lecture.etat === 'introuvable' ? null : (
-              <Pressable onPress={v.recharger} accessibilityRole="button" style={styles.bouton}>
-                <Text style={styles.boutonTexte}>{l.reessayer}</Text>
-              </Pressable>
-            )}
+            <Text style={styles.titre}>{l.introuvableBoutique}</Text>
+          </View>
+        ) : (
+          <View style={styles.squelettes}>
+            <EtatErreur
+              texte={v.lecture.etat === 'horsLigne' ? l.pasDeConnexion : l.erreur}
+              horsLigne={v.lecture.etat === 'horsLigne'}
+              reessayer={l.reessayer}
+              surReessayer={v.recharger}
+            />
           </View>
         )}
       </SafeAreaView>

@@ -14,8 +14,10 @@
 import type { ReactNode, RefObject } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { GUEST_LABELS, screenLanguage } from '@jp/identite';
 
 import { IconeSansReseau } from '../../../composants/icones.js';
+import { useLangue } from '../../../noyau/LangueContexte.js';
 import { ESPACE, PALETTE, SERIF } from '../../../composants/theme.js';
 import { CIBLE } from '../theme.js';
 
@@ -41,6 +43,9 @@ export function PageVerification({
   readonly pied?: ReactNode;
   readonly children: ReactNode;
 }) {
+  // Revue UX V2 — le « Retour » lu par TalkBack suit la langue de l'écran :
+  // il était écrit en français pour tout le monde.
+  const { langue } = useLangue();
   return (
     <SafeAreaView style={styles.page} edges={['top', 'bottom']}>
       {horsLigne ? (
@@ -55,7 +60,7 @@ export function PageVerification({
           <Pressable
             onPress={surRetour}
             accessibilityRole="button"
-            accessibilityLabel="Retour"
+            accessibilityLabel={GUEST_LABELS[screenLanguage(langue)].back}
             // La zone touchable fait une cible entière pour une flèche de
             // 10 dp : c'est elle qui compte, pas le dessin *(C1)*.
             style={styles.retour}

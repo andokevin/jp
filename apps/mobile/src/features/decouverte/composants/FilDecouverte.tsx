@@ -23,9 +23,9 @@ import type { ScreenLanguage } from '@jp/identite';
 
 import { BadgeVerifie } from '../../../design/BadgeVerifie.js';
 import {
+  EtatErreur,
   ESPACE,
   HAUTEUR_CONTROLE,
-  IconeSansReseau,
   PALETTE,
   RAYONS,
 } from '../../../composants/index.js';
@@ -48,18 +48,15 @@ export function FilDecouverte(props: {
 }) {
   const { l, etat } = props;
 
-  if (etat.etat === 'chargement') return <Squelette />;
+  if (etat.etat === 'chargement') return <Squelette texte={l.chargement} />;
   if (etat.etat === 'horsLigne' || etat.etat === 'erreur') {
     return (
-      <View style={styles.message} accessibilityLiveRegion="polite">
-        {etat.etat === 'horsLigne' ? <IconeSansReseau taille={18} couleur={PALETTE.texte} /> : null}
-        <Text style={styles.messageTexte}>
-          {etat.etat === 'horsLigne' ? l.horsLigne : l.erreur}
-        </Text>
-        <Pressable onPress={props.surReessayer} accessibilityRole="button" style={styles.bouton}>
-          <Text style={styles.boutonTexte}>{l.reessayer}</Text>
-        </Pressable>
-      </View>
+      <EtatErreur
+        texte={etat.etat === 'horsLigne' ? l.horsLigne : l.erreur}
+        horsLigne={etat.etat === 'horsLigne'}
+        reessayer={l.reessayer}
+        surReessayer={props.surReessayer}
+      />
     );
   }
 
@@ -219,9 +216,14 @@ function CarteBoutique(props: {
 }
 
 /** Le chargement : la forme de ce qui arrive, sans tourniquet ni saut. */
-function Squelette() {
+function Squelette({ texte }: { readonly texte: string }) {
   return (
-    <View style={styles.fil} accessibilityLabel="…">
+    <View
+      style={styles.fil}
+      accessible
+      accessibilityLabel={texte}
+      accessibilityState={{ busy: true }}
+    >
       <View style={styles.puces}>
         {[64, 88, 96].map((w) => (
           <View key={w} style={[styles.bloque, { width: w, height: 36, borderRadius: 18 }]} />
@@ -275,13 +277,6 @@ const styles = StyleSheet.create({
   trouCarre: { flex: 1, aspectRatio: 1, margin: 6 },
   bloque: { backgroundColor: PALETTE.fondBandeau, borderRadius: RAYONS.carte },
   vide: { fontSize: 15, lineHeight: 22, color: PALETTE.texteSecondaire },
-  message: {
-    gap: ESPACE.s,
-    padding: ESPACE.m,
-    borderRadius: RAYONS.carte,
-    backgroundColor: PALETTE.fondBandeau,
-  },
-  messageTexte: { fontSize: 15, lineHeight: 22, color: PALETTE.texte },
   bouton: {
     minHeight: HAUTEUR_CONTROLE,
     alignItems: 'center',

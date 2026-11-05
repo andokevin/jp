@@ -4,6 +4,7 @@ import type { live } from '@jp/contracts';
 
 import { PageVerification } from '../../verification/composants/cadre.js';
 import { BoutonPrincipal } from '../../../composants/champs.js';
+import { EtatChargement, EtatErreur, EtatVide } from '../../../composants/etats.js';
 import { ESPACE, PALETTE } from '../../../composants/theme.js';
 import { PastilleDirect } from '../composants/PastilleDirect.js';
 import type { EtatListeDirects } from '../hooks/useMesDirects.js';
@@ -33,15 +34,18 @@ export function EcranMesDirects(props: {
         actif
         surAppui={props.surPreparer}
       />
-      {e.etat === 'chargement' ? <Text style={styles.gris}>{l.chargement}</Text> : null}
-      {e.etat === 'erreur' ? (
-        <Pressable onPress={props.surRecharger} accessibilityRole="button" style={styles.action}>
-          <Text style={styles.gris}>{l.erreur}</Text>
-          <Text style={styles.lien}>{l.reessayer}</Text>
-        </Pressable>
+      {e.etat === 'chargement' ? <EtatChargement texte={l.chargement} /> : null}
+      {/* Revue UX V2 — le hors-ligne avait le bandeau, mais aucun « Réessayer ». */}
+      {e.etat === 'erreur' || e.etat === 'horsLigne' ? (
+        <EtatErreur
+          texte={e.etat === 'erreur' ? l.erreur : l.horsLigne}
+          horsLigne={e.etat === 'horsLigne'}
+          reessayer={l.reessayer}
+          surReessayer={props.surRecharger}
+        />
       ) : null}
       {e.etat === 'pret' && e.donnee.elements.length === 0 ? (
-        <Text style={styles.gris}>{l.aucunDirect}</Text>
+        <EtatVide titre={l.aucunDirect} />
       ) : null}
       {e.etat === 'pret'
         ? e.donnee.elements.map((d) => (
@@ -80,6 +84,4 @@ const styles = StyleSheet.create({
   textes: { flex: 1, gap: 2 },
   nom: { fontSize: 16, fontWeight: '600', color: PALETTE.texte },
   gris: { fontSize: 14, lineHeight: 20, color: PALETTE.texteSecondaire },
-  action: { minHeight: 48, justifyContent: 'center', alignItems: 'center', gap: 4 },
-  lien: { fontSize: 15, fontWeight: '600', color: PALETTE.action },
 });
