@@ -197,13 +197,28 @@ Les travailleurs doivent tourner (`pnpm --filter @jp/api travailleurs`) : le ret
 | 13.7 | Mes alertes | Moi → Mes alertes de retour | La taille, « En attente » ou « Revenue — disponible » ; « Ne plus me prévenir » la retire |
 | 13.8 | Article masqué | B masque l'article, puis réassort | Personne n'est prévenu tant qu'il est masqué |
 
-## 14. Interface et confort
+## 14. Partager vers WhatsApp et Facebook (V2-8)
+
+En local, mettez l'adresse ngrok dans `JP_URL_PARTAGE` (`.env`) : WhatsApp doit pouvoir lire l'aperçu.
+
+| # | Fonctionnalité | Étapes | Résultat attendu |
+|---|---|---|---|
+| 14.1 | Feuille de partage | Fiche → « ↗ Partager » | La carte « Ce que la personne verra » (photo, « Robe — 50 000 Ar », boutique), puis WhatsApp, Messenger, Facebook, Autres |
+| 14.2 | WhatsApp | Toucher WhatsApp → choisir un contact → envoyer | Le message porte le titre et un lien court `…/p/xxxxxxxx` ; WhatsApp affiche l'aperçu (photo, titre) |
+| 14.3 | Ouvrir le lien | Le destinataire ouvre le lien sur son téléphone | Une page avec la photo et « Ouvrir dans JP » ; avec l'app installée, le bouton ouvre la fiche |
+| 14.4 | Vitrine et direct | Vitrine → ↗ ; direct → « ↗ Partager » | Même feuille ; pour un direct en cours, « Miora est en direct — … » |
+| 14.5 | Facebook | Toucher Facebook | La page de partage Facebook s'ouvre avec le lien |
+| 14.6 | Article retiré | Partager, puis supprimer l'article, puis ouvrir le lien | Page « Ce n'est plus disponible », pas d'erreur |
+| 14.7 | Hors ligne | Couper le réseau → Partager → Autres | Le lien long (`…/a/…`) part quand même |
+| 14.8 | Ouvertures | (base) `share_link.clicks` après deux ouvertures depuis un navigateur | `clicks = 2` ; l'aperçu lu par WhatsApp ne compte pas |
+
+## 15. Interface et confort
 
 | # | Vérification | Résultat attendu |
 |---|---|---|
-| 14.1 | Tous les écrans, en malgache | Aucun texte coupé ni qui déborde |
-| 14.2 | Boutons et liens | Tous se touchent facilement au pouce (pas de cible minuscule) |
-| 14.3 | Lecteur d'écran (TalkBack) | Boutons, prix, prix barrés et états sont annoncés |
-| 14.4 | Réseau lent (3G) | Les écrans affichent « Chargement… », puis le contenu ; rien de bloqué |
+| 15.1 | Tous les écrans, en malgache | Aucun texte coupé ni qui déborde |
+| 15.2 | Boutons et liens | Tous se touchent facilement au pouce (pas de cible minuscule) |
+| 15.3 | Lecteur d'écran (TalkBack) | Boutons, prix, prix barrés et états sont annoncés |
+| 15.4 | Réseau lent (3G) | Les écrans affichent « Chargement… », puis le contenu ; rien de bloqué |
 
 Le détail des corrections d'interface faites par l'agent UI/UX est dans `docs/design/REVUE-UX-V2.md`.

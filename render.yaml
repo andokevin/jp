@@ -71,6 +71,10 @@ services:
       # L'application mobile n'est pas un navigateur : aucune origine à autoriser.
       - key: ORIGINES_AUTORISEES
         value: ''
+      # V2-8 — l'adresse publique des liens partagés (/p/:code), servis par l'API.
+      # À changer si le service Render porte un autre nom, ou pour un domaine à vous.
+      - key: JP_URL_PARTAGE
+        value: https://jp-api.onrender.com
       - key: REDIS_URL
         fromService:
           type: keyvalue

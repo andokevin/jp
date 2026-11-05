@@ -71,8 +71,9 @@ Reprenez la clé API Brevo que vous utilisez déjà (`BREVO_CLE`) et une adresse
 4. Lancez la création. Le premier déploiement construit l'image (quelques minutes), applique les migrations, puis démarre.
    - ✅ Vérification : `https://jp-api.onrender.com/sante` répond `{"etat":"ok"}`. Si Render a donné un autre nom au service, notez l'adresse exacte : elle sert à l'étape 5.
    - ✅ Dans les journaux de `jp-travailleurs` : aucune erreur au démarrage.
-5. **Webhooks des paiements** : déclarez `https://jp-api.onrender.com/paiements/c4m/webhook` dans l'espace C4M, et l'URL de notification Papi si vous l'utilisez.
-6. (Facultatif) **Données de démonstration** : depuis votre PC, avec `.env` pointé sur Neon **et** les variables `S3_*` de R2, lancez `pnpm db:demo`, puis remettez votre `.env` local.
+5. **Liens partagés** : `JP_URL_PARTAGE` vaut `https://jp-api.onrender.com` dans `render.yaml`. Si Render a donné un autre nom au service, corrigez-la. Un lien partagé (`…/p/abcd2345`) doit ouvrir une page avec la photo et le bouton « Ouvrir dans JP ».
+6. **Webhooks des paiements** : déclarez `https://jp-api.onrender.com/paiements/c4m/webhook` dans l'espace C4M, et l'URL de notification Papi si vous l'utilisez.
+7. (Facultatif) **Données de démonstration** : depuis votre PC, avec `.env` pointé sur Neon **et** les variables `S3_*` de R2, lancez `pnpm db:demo`, puis remettez votre `.env` local.
 
 Chaque `git push` sur `master` redéploie automatiquement, migrations comprises.
 
