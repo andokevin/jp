@@ -64,7 +64,10 @@ export default function Panier() {
     <EcranPanier
       l={LIBELLES_PANIER[ecran]}
       la={LIBELLES_ACHAT[ecran]}
+      langue={ecran}
       panier={panier}
+      // Revue UX V2 — le panier vide renvoie vers l'onglet où l'on trouve des articles.
+      surDecouvrir={() => router.navigate('/accueil')}
       adresses={{
         items,
         choisie,

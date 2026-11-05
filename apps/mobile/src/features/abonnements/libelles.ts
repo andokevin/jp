@@ -39,9 +39,20 @@ export interface LibellesAbonnements {
   readonly horsLigne: string;
   readonly reessayer: string;
   readonly mois: readonly string[];
+  /** Revue UX V2 — « Ne plus suivre {boutique} ? » : la confirmation. */
+  readonly nePlusSuivreTitre: string;
+  readonly nePlusSuivreTexte: string;
+  readonly annuler: string;
+  /** Revue UX V2 — le nom stable de l'interrupteur (son état est lu à part). */
+  readonly promosA11y: string;
 }
 
 const FR: LibellesAbonnements = {
+  nePlusSuivreTitre: 'Ne plus suivre {boutique} ?',
+  nePlusSuivreTexte:
+    'Ses nouveautés et ses promotions n’arriveront plus dans votre fil. Vous pourrez la suivre à nouveau depuis sa vitrine.',
+  annuler: 'Annuler',
+  promosA11y: 'Notifications de promotions de {boutique}',
   suivre: 'Suivre',
   suivi: '✓ Suivi',
   suivreA11y: 'Suivre {boutique}',
@@ -86,6 +97,11 @@ const FR: LibellesAbonnements = {
 };
 
 const MG: LibellesAbonnements = {
+  nePlusSuivreTitre: 'Tsy hanaraka an’i {boutique} intsony ?',
+  nePlusSuivreTexte:
+    'Tsy ho tonga ao amin’ny lisitrao intsony ny vaovao sy ny fihenam-bidiny. Afaka manaraka azy indray ianao avy eo amin’ny fivarotany.',
+  annuler: 'Aoka ihany',
+  promosA11y: 'Fampahafantarana fihenam-bidy avy amin’i {boutique}',
   suivre: 'Araho',
   suivi: '✓ Arahina',
   suivreA11y: 'Araho {boutique}',

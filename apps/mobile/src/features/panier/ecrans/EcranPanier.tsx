@@ -8,9 +8,10 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { address } from '@jp/contracts';
-import { SPACING } from '@jp/ui';
+import type { ScreenLanguage } from '@jp/identite';
 
-import { BoutonPrincipal, MessageErreur } from '../../../composants/champs.js';
+import { BoutonPrincipal } from '../../../composants/champs.js';
+import { EtatErreur, EtatVide } from '../../../composants/etats.js';
 import { PALETTE, RAYONS } from '../../../composants/theme.js';
 import type { LibellesAchat } from '../../achat/index.js';
 import { PageVerification } from '../../verification/composants/cadre.js';
@@ -45,6 +46,10 @@ export function EcranPanier(props: {
   readonly surPayer?: () => void;
   /** F3.7 — commander une boutique (une commande par boutique, DP-11). */
   readonly surCommander?: (shopId: string) => Promise<void>;
+  /** Revue UX V2 — le panier vide mène à la découverte. */
+  readonly surDecouvrir?: () => void;
+  /** Revue UX V2 — la langue du badge « Boutique vérifiée » partagé. */
+  readonly langue?: ScreenLanguage;
 }) {
   const { l, panier } = props;
   const e = panier.etat;
@@ -104,14 +109,19 @@ export function EcranPanier(props: {
           <View style={styles.fantome} />
         </View>
       ) : e.etat === 'erreur' || e.etat === 'horsLigne' ? (
-        <View style={styles.bloc}>
-          {e.etat === 'erreur' ? <MessageErreur texte={l.erreur} /> : null}
-          <Pressable onPress={panier.reessayer} accessibilityRole="button" style={styles.cible}>
-            <Text style={styles.lien}>{l.reessayer}</Text>
-          </Pressable>
-        </View>
+        <EtatErreur
+          texte={e.etat === 'erreur' ? l.erreur : l.horsLigne}
+          horsLigne={e.etat === 'horsLigne'}
+          reessayer={l.reessayer}
+          surReessayer={panier.reessayer}
+        />
       ) : e.panier.groups.length === 0 ? (
-        <Text style={styles.vide}>{l.vide}</Text>
+        <EtatVide
+          titre={l.vide}
+          {...(props.surDecouvrir
+            ? { action: { libelle: l.decouvrir, surAppui: props.surDecouvrir } }
+            : {})}
+        />
       ) : (
         <>
           <ChoixAdresse l={l} adresses={props.adresses} />
@@ -124,6 +134,7 @@ export function EcranPanier(props: {
               recuMs={e.recuMs}
               surRetirer={panier.retirer}
               surArticle={props.surArticle}
+              {...(props.langue ? { langue: props.langue } : {})}
               {...(props.surCommander
                 ? { surCommander: () => props.surCommander!(g.shop.id) }
                 : {})}
@@ -232,8 +243,6 @@ function Rangee(props: { readonly texte: string; readonly valeur: string }) {
 }
 
 const styles = StyleSheet.create({
-  bloc: { marginTop: SPACING.m },
-  vide: { fontSize: 15, lineHeight: 22, color: PALETTE.texteSecondaire },
   fantome: {
     height: 140,
     marginBottom: 16,

@@ -55,6 +55,14 @@ export interface LibellesPanier {
   readonly erreur: string;
   readonly horsLigne: string;
   readonly reessayer: string;
+  /** Revue UX V2 — « Retirer {article} ? » : la réservation est rendue, d'autres peuvent la prendre. */
+  readonly retirerTitre: string;
+  readonly retirerTexte: string;
+  readonly garder: string;
+  /** Revue UX V2 — le panier vide mène quelque part. */
+  readonly decouvrir: string;
+  /** Lecteur d'écran : la vignette ouvre la fiche. « Voir {article} » */
+  readonly voirArticle: string;
 }
 
 export const LIBELLES_PANIER: Readonly<Record<ScreenLanguage, LibellesPanier>> = {
@@ -112,6 +120,12 @@ export const LIBELLES_PANIER: Readonly<Record<ScreenLanguage, LibellesPanier>> =
     erreur: 'Une erreur est survenue.',
     horsLigne: 'Pas de connexion.',
     reessayer: 'Réessayer',
+    retirerTitre: 'Retirer « {article} » ?',
+    retirerTexte:
+      'La réservation est rendue : l’article redevient disponible pour les autres clientes, et il peut partir.',
+    garder: 'Garder',
+    decouvrir: 'Découvrir des articles',
+    voirArticle: 'Voir {article}',
   },
   mg: {
     titre: 'Ny harona',
@@ -167,5 +181,11 @@ export const LIBELLES_PANIER: Readonly<Record<ScreenLanguage, LibellesPanier>> =
     erreur: 'Nisy olana.',
     horsLigne: 'Tsy misy fifandraisana.',
     reessayer: 'Andramo indray',
+    retirerTitre: 'Hesorina ny « {article} » ?',
+    retirerTexte:
+      'Averina ny fitahirizana : afaka mividy azy ny mpividy hafa, ary mety ho lany izy.',
+    garder: 'Tazomy',
+    decouvrir: 'Hijery entana',
+    voirArticle: 'Jereo ny {article}',
   },
 };
