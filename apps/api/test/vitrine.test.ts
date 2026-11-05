@@ -304,6 +304,9 @@ describe('F1.11 — les directs', () => {
           title: status,
           status,
           scheduledStartAt: debut,
+          // V2-4a — démarré : daté ; terminé : une fin (CHECK).
+          ...(status !== 'scheduled' ? { startedAt: debut } : {}),
+          ...(status === 'ended' ? { endedAt: debut } : {}),
           recordingUrl: recordingUrl ?? null,
         },
       });
@@ -328,6 +331,8 @@ describe('F1.11 — les directs', () => {
           title: `r${n}`,
           status: 'ended',
           scheduledStartAt: debut,
+          startedAt: debut,
+          endedAt: debut,
           recordingUrl: 'https://m.jp.mg/r.m3u8',
         },
       });

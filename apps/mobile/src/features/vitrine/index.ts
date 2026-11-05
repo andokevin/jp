@@ -30,3 +30,4 @@ export {
 export { EcranVitrine } from './ecrans/EcranVitrine.js';
 export { VignetteArticle } from './composants/VignetteArticle.js';
 export { EcranFichePublique } from './ecrans/EcranFichePublique.js';
+export { PrixArticle } from './composants/PrixArticle.js';

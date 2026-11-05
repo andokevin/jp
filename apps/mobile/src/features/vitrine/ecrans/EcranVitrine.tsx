@@ -41,6 +41,8 @@ export function EcranVitrine(props: {
   readonly refBoutique: string;
   readonly economie: boolean;
   readonly surOuvrirArticle: (id: string) => void;
+  /** V2-4a — ouvrir un direct de la boutique. */
+  readonly surOuvrirDirect?: (id: string) => void;
   readonly surRetour: () => void;
   /** V2-3 (F7.1) — le bouton « Suivre » (il lit la session à part : la vitrine est publique). */
   readonly suivre?: (nomBoutique: string) => ReactNode;
@@ -186,6 +188,7 @@ export function EcranVitrine(props: {
               <ListeDirects
                 l={l}
                 d={{ upcoming: directs.upcoming, past: { elements: [...d], curseurSuivant: null } }}
+                {...(props.surOuvrirDirect ? { surOuvrir: props.surOuvrirDirect } : {})}
               />
               <PiedSuite
                 l={l}

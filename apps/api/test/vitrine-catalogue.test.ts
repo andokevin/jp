@@ -57,7 +57,17 @@ const direct = (
   status: 'scheduled' | 'ongoing',
   debut: Date,
   title = 'Collection',
-) => base.prisma.liveStream.create({ data: { shopId, title, status, scheduledStartAt: debut } });
+) =>
+  base.prisma.liveStream.create({
+    // V2-4a — un direct en cours est daté (`live_stream_demarre_date`).
+    data: {
+      shopId,
+      title,
+      status,
+      scheduledStartAt: debut,
+      ...(status === 'ongoing' ? { startedAt: debut } : {}),
+    },
+  });
 
 describe('F1.19 — le direct en bandeau, le prochain rendez-vous (RC-1, RC-2)', () => {
   it('en cours : live.now, et la grille reste entière', async () => {
