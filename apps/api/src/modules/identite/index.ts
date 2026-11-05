@@ -45,6 +45,8 @@ export {
   resumeBoutique,
   encaissementOuvert,
   encaissementOuvertSql,
+  SELECT_ENCAISSEMENT,
+  verifierPourDemo,
 } from './resume-boutique.js';
 export type { LigneResumeBoutique } from './resume-boutique.js';
 

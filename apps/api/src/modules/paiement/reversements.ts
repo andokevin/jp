@@ -11,7 +11,9 @@
  *   - **disponible** : commande reçue (confirmée) sans signalement ouvert ;
  *   - **en attente** : payée mais pas encore reçue, ou reçue avec un
  *     signalement ouvert (RS-3 : tant que ce n'est pas réglé) ;
- *   - moins ce qui est **déjà versé** (`reversement`, sans commande).
+ *   - moins ce qui est **déjà versé** (`reversement`, sans commande) ;
+ *   - moins les **retraits demandés** pas encore versés (lot R) : leur montant
+ *     est bloqué, il ne sert pas deux fois.
  *
  * Verser et rembourser ne se font que par la commande d'exploitation
  * (`scripts/argent.ts`), jamais par une route : une écriture d'argent n'a
@@ -23,7 +25,7 @@ import { Prisma, type PrismaClient } from '../../genere/prisma/client.js';
 import type { payment as contrat } from '@jp/contracts';
 import { service as notification } from '../notification/index.js';
 
-const OPTIONS_TX = { maxWait: 10_000, timeout: 15_000 } as const;
+export const OPTIONS_TX = { maxWait: 10_000, timeout: 15_000 } as const;
 const MOUVEMENTS_MAX = 50;
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -35,6 +37,8 @@ export interface SoldeBoutique {
   readonly disponible: number;
   readonly enAttente: number;
   readonly verse: number;
+  /** Lot R — les retraits demandés, pas encore versés (déjà retirés du disponible). */
+  readonly enRetrait: number;
 }
 
 /** Les soldes, recalculés du grand livre ; une boutique, ou toutes celles qui ont un mouvement. */
@@ -48,6 +52,7 @@ export async function soldes(db: Db, shopId?: string): Promise<SoldeBoutique[]> 
       disponible: number;
       en_attente: number;
       verse: number;
+      en_retrait: number;
     }[]
   >`
     WITH nets AS (
@@ -67,19 +72,29 @@ export async function soldes(db: Db, shopId?: string): Promise<SoldeBoutique[]> 
        WHERE e.account = 'shop' AND e.type = 'reversement' AND e.direction = 'debit' ${filtre}
        GROUP BY e.holder_id
     ),
-    concernees AS (SELECT shop_id FROM nets UNION SELECT shop_id FROM verses)
+    bloques AS (
+      SELECT w.shop_id, SUM(w.amount)::int AS en_retrait
+        FROM withdrawal w
+       WHERE w.status = 'requested' ${shopId ? Prisma.sql`AND w.shop_id = ${shopId}::uuid` : Prisma.empty}
+       GROUP BY w.shop_id
+    ),
+    concernees AS (
+      SELECT shop_id FROM nets UNION SELECT shop_id FROM verses UNION SELECT shop_id FROM bloques
+    )
     SELECT s.id AS shop_id, s.name AS nom, s.mobile_money_msisdn AS mobile_money,
            (COALESCE((SELECT SUM(n.net) FROM nets n
                        WHERE n.shop_id = s.id AND n.status = 'confirmed' AND NOT n.litige), 0)
-            - COALESCE(v.verse, 0))::int AS disponible,
+            - COALESCE(v.verse, 0) - COALESCE(b.en_retrait, 0))::int AS disponible,
            COALESCE((SELECT SUM(n.net) FROM nets n
                       WHERE n.shop_id = s.id
                         AND (n.status IN ('paid', 'awaiting_threshold', 'preparing', 'shipped', 'delivered')
                              OR (n.status = 'confirmed' AND n.litige))), 0)::int AS en_attente,
-           COALESCE(v.verse, 0)::int AS verse
+           COALESCE(v.verse, 0)::int AS verse,
+           COALESCE(b.en_retrait, 0)::int AS en_retrait
       FROM concernees c
       JOIN shop s ON s.id = c.shop_id
       LEFT JOIN verses v ON v.shop_id = s.id
+      LEFT JOIN bloques b ON b.shop_id = s.id
      ORDER BY s.name`;
   return lignes.map((l) => ({
     shopId: l.shop_id,
@@ -88,6 +103,7 @@ export async function soldes(db: Db, shopId?: string): Promise<SoldeBoutique[]> 
     disponible: l.disponible,
     enAttente: l.en_attente,
     verse: l.verse,
+    enRetrait: l.en_retrait,
   }));
 }
 
@@ -137,10 +153,20 @@ export class RefusArgent extends Error {
   override readonly name = 'RefusArgent';
 }
 
-async function prevenir(
+const TYPES_NOTIFICATION = {
+  payout_sent: 'argent.verse',
+  refund_sent: 'argent.rembourse',
+  withdrawal_refused: 'argent.retrait_refuse',
+} as const;
+
+/**
+ * Prévient la personne, dans sa langue. `reference` : la référence du
+ * virement — ou, pour un retrait refusé, son motif.
+ */
+export async function prevenir(
   tx: Prisma.TransactionClient,
   destinataire: string,
-  cle: 'payout_sent' | 'refund_sent',
+  cle: keyof typeof TYPES_NOTIFICATION,
   montant: number,
   reference: string,
 ) {
@@ -148,7 +174,7 @@ async function prevenir(
   const langue = (u?.language ?? 'mg') as Language;
   await notification.notifier(tx, {
     destinataireId: destinataire,
-    type: cle === 'payout_sent' ? 'argent.verse' : 'argent.rembourse',
+    type: TYPES_NOTIFICATION[cle],
     titre: translate(`notification.${cle}.title`, langue),
     corps: translate(`notification.${cle}.body`, langue, {
       amount: formatBare(ariary(montant)),
@@ -157,7 +183,7 @@ async function prevenir(
   });
 }
 
-function exigerMontant(montant: number, reference: string) {
+export function exigerMontant(montant: number, reference: string) {
   if (!Number.isInteger(montant) || montant <= 0) {
     throw new RefusArgent('Le montant est un entier d’ariary strictement positif.');
   }

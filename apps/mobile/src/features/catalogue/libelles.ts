@@ -75,6 +75,31 @@ export interface LibellesArticle {
   readonly argentAucun: string;
   readonly mouvementsArgent: Readonly<Record<'sale' | 'cancellation' | 'payout' | 'other', string>>;
   readonly argentInfo: string;
+  // ── Lot R — les retraits ──
+  readonly retirerArgent: string;
+  readonly retirerTitre: string;
+  readonly retirerMontant: string;
+  readonly retirerTout: string;
+  /** « {numero} » : le numéro masqué. */
+  readonly retirerVers: string;
+  /** « {heures} » : le délai annoncé. */
+  readonly retirerDelai: string;
+  readonly retirerConfirmer: string;
+  readonly retirerEnvoi: string;
+  readonly retirerAnnuler: string;
+  /** « {montant} » */
+  readonly retraitMinimum: string;
+  readonly retraitVide: string;
+  /** « {montant} » */
+  readonly retraitSousMinimum: string;
+  /** « {montant} » */
+  readonly retraitAuDela: string;
+  readonly retraitImpossible: string;
+  /** « {montant} », « {heures} » */
+  readonly retraitEnCours: string;
+  readonly retraitDemande: string;
+  readonly retraits: string;
+  readonly statutsRetrait: Readonly<Record<'requested' | 'paid' | 'refused', string>>;
   readonly nouvel: string;
   readonly express: string;
   readonly aucunArticle: string;
@@ -231,6 +256,25 @@ const FR: LibellesArticle = {
   },
   argentInfo:
     'Les paiements arrivent chez JP, qui vous verse ce qui vous revient, commission déduite, sur votre mobile money.',
+  retirerArgent: 'Retirer',
+  retirerTitre: 'Retirer mon argent',
+  retirerMontant: 'Montant',
+  retirerTout: 'Tout retirer',
+  retirerVers: 'Vers votre mobile money vérifié : {numero}',
+  retirerDelai: 'Versé sous {heures} h. Les frais d’envoi sont pris en charge par JP.',
+  retirerConfirmer: 'Demander le retrait',
+  retirerEnvoi: 'Envoi…',
+  retirerAnnuler: 'Annuler',
+  retraitMinimum: 'Minimum {montant}',
+  retraitVide: 'Indiquez un montant.',
+  retraitSousMinimum: 'Le retrait minimum est de {montant}.',
+  retraitAuDela: 'Vous pouvez retirer au plus {montant}.',
+  retraitImpossible:
+    'Les retraits s’ouvrent quand votre boutique et votre numéro mobile money sont vérifiés.',
+  retraitEnCours: 'Retrait de {montant} demandé — versé sous {heures} h.',
+  retraitDemande: 'Retrait demandé. Vous serez prévenue au versement.',
+  retraits: 'Mes retraits',
+  statutsRetrait: { requested: 'Demandé', paid: 'Versé', refused: 'Refusé' },
   nouvel: 'Nouvel article',
   express: 'Création express',
   aucunArticle: 'Vous n’avez encore aucun article.',
@@ -403,6 +447,25 @@ const MG: LibellesArticle = {
   },
   argentInfo:
     'Any amin’i JP no tonga ny vola, ary alefany aminao amin’ny mobile money izay anao, afaka ny komisiona.',
+  retirerArgent: 'Haka vola',
+  retirerTitre: 'Haka ny volako',
+  retirerMontant: 'Vola',
+  retirerTout: 'Alaina daholo',
+  retirerVers: 'Ho amin’ny mobile money voamarina : {numero}',
+  retirerDelai: 'Alefa ao anatin’ny {heures} ora. JP no mandoa ny sarany.',
+  retirerConfirmer: 'Angataho ny vola',
+  retirerEnvoi: 'Alefa…',
+  retirerAnnuler: 'Aoka ihany',
+  retraitMinimum: 'Farafahakeliny {montant}',
+  retraitVide: 'Soraty ny vola.',
+  retraitSousMinimum: '{montant} ny fanalana vola kely indrindra.',
+  retraitAuDela: '{montant} no azonao alaina farafahabetsany.',
+  retraitImpossible:
+    'Azo atao ny fanalana vola rehefa voamarina ny fivarotana sy ny laharana mobile money.',
+  retraitEnCours: 'Nangatahina ny {montant} — alefa ao anatin’ny {heures} ora.',
+  retraitDemande: 'Voaray ny fangatahana. Hampahafantarina ianao rehefa lasa ny vola.',
+  retraits: 'Ny fanalana vola',
+  statutsRetrait: { requested: 'Nangatahina', paid: 'Nalefa', refused: 'Nolavina' },
   nouvel: 'Entana vaovao',
   express: 'Famoronana haingana',
   aucunArticle: 'Mbola tsy manana entana ianao.',

@@ -11,6 +11,12 @@
  *   pnpm --filter @jp/api argent reverser <shopId> <montant> <référence>
  *   pnpm --filter @jp/api argent rembourser <userId> <montant> <référence>
  *
+ * Lot R — les retraits demandés par les boutiques depuis l'application :
+ *   pnpm --filter @jp/api argent retraits                          ceux à virer
+ *   pnpm --filter @jp/api argent payer-retrait <id> <référence>    après le virement
+ *   pnpm --filter @jp/api argent refuser-retrait <id> <motif…>     la boutique lit le motif
+ *   pnpm --filter @jp/api argent rapprochement                     à comparer au solde du prestataire
+ *
  * Rejouer la même référence n'écrit rien de plus. Un montant au-delà du
  * disponible (ou du dû) est refusé.
  */
@@ -47,8 +53,49 @@ async function liste(): Promise<void> {
   dire('');
 }
 
+async function retraits(): Promise<void> {
+  const lignes = await paiement.retraits.aFaire(base);
+  dire(
+    `\n— Retraits à virer (${lignes.length}) — depuis l'espace du prestataire, puis payer-retrait`,
+  );
+  for (const r of lignes) {
+    dire(
+      `  ${r.id}  ${r.boutique.padEnd(24)} ${ar(r.montant).padStart(14)}  → ${r.msisdn}` +
+        `   (demandé le ${r.demandeLe.toISOString().slice(0, 16).replace('T', ' ')})`,
+    );
+  }
+  dire('');
+}
+
+async function rapprochement(): Promise<void> {
+  const r = await paiement.retraits.rapprochement(base);
+  dire('\n— Rapprochement (à comparer au solde affiché par le prestataire)');
+  dire(
+    `  Dû aux boutiques           ${ar(r.duBoutiques).padStart(14)}  (dont ${ar(r.enRetrait)} en retrait)`,
+  );
+  dire(`  Remboursements dus         ${ar(r.remboursementsDus).padStart(14)}`);
+  dire(`  Le compte doit couvrir     ${ar(r.duBoutiques + r.remboursementsDus).padStart(14)}`);
+  dire(`  Déjà versé aux boutiques   ${ar(r.dejaVerse).padStart(14)}`);
+  dire(`  Commissions JP             ${ar(r.commissionsJp).padStart(14)}`);
+  dire('');
+}
+
 async function main(): Promise<void> {
   if (commande === 'liste') return liste();
+  if (commande === 'retraits') return retraits();
+  if (commande === 'rapprochement') return rapprochement();
+  if (commande === 'payer-retrait' && id && montantBrut) {
+    // Ici, le troisième mot est la référence du virement.
+    const r = await paiement.retraits.payer(base, id, montantBrut);
+    dire(r.deja ? 'Déjà inscrit sous cette référence : rien de plus.' : 'Versé et inscrit.');
+    return;
+  }
+  if (commande === 'refuser-retrait' && id && montantBrut) {
+    const motif = process.argv.slice(4).join(' ');
+    await paiement.retraits.refuser(base, id, motif);
+    dire('Refusé : le montant est de nouveau disponible pour la boutique.');
+    return;
+  }
   const montant = Number(montantBrut);
   if ((commande === 'reverser' || commande === 'rembourser') && id && reference) {
     const r =
@@ -59,7 +106,8 @@ async function main(): Promise<void> {
     return;
   }
   console.error(
-    'Usage : argent liste | argent reverser <shopId> <montant> <référence> | argent rembourser <userId> <montant> <référence>',
+    'Usage : argent liste | reverser <shopId> <montant> <référence> | rembourser <userId> <montant> <référence>\n' +
+      '        argent retraits | payer-retrait <id> <référence> | refuser-retrait <id> <motif…> | rapprochement',
   );
   process.exitCode = 2;
 }

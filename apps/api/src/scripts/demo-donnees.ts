@@ -23,6 +23,7 @@ import { ouvrirSession } from '../plateforme/auth.js';
 import type { Stockage } from '../plateforme/stockage.js';
 import { enregistrerRoutesCatalogue } from '../modules/catalogue/routes.js';
 import { enregistrerRoutesLivraison } from '../modules/livraison/routes.js';
+import { verifierPourDemo } from '../modules/identite/index.js';
 
 /** Le dessin posé sur la photo — une silhouette blanche, pas une fausse photo. */
 type Forme = 'robe' | 'haut' | 'chemise' | 'sac' | 'chaussure' | 'bijou' | 'lamba';
@@ -319,10 +320,7 @@ export async function semerDemo(db: PrismaClient, stockage: Stockage): Promise<B
       });
       // Ce que l'équipe fait après la vérification d'identité (F0.6) : en
       // démonstration, posé directement — il n'y a personne à vérifier.
-      await db.shop.update({
-        where: { id: shop.id },
-        data: { verificationStatus: 'verified', mobileMoneyMsisdn: b.msisdn },
-      });
+      await verifierPourDemo(db, shop.id, b.msisdn);
 
       for (const a of b.articles) {
         const photo = (await appeler(

@@ -6,6 +6,7 @@
  */
 
 import { rattraper } from './paiements.js';
+import { aFaire, payer, rapprochement, refuser } from './retraits.js';
 import { rembourser, remboursementsDus, reverser, soldes, RefusArgent } from './reversements.js';
 
 export const service = {
@@ -13,4 +14,6 @@ export const service = {
   rattrapage: { rattraper },
   /** Lot MVP 6 — ce que JP doit et ce qu'il verse (commande d'exploitation seulement). */
   argent: { soldes, reverser, remboursementsDus, rembourser, RefusArgent },
+  /** Lot R — les retraits demandés par les boutiques, traités par l'équipe. */
+  retraits: { aFaire, payer, refuser, rapprochement },
 } as const;
