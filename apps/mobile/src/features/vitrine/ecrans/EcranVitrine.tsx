@@ -11,7 +11,7 @@
  *   4. appui sur une vignette → la fiche est POUSSÉE : la vitrine reste
  *      montée, onglet et défilement sont intacts au retour.
  */
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { FlatList, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { storefront } from '@jp/contracts';
@@ -42,6 +42,10 @@ export function EcranVitrine(props: {
   readonly economie: boolean;
   readonly surOuvrirArticle: (id: string) => void;
   readonly surRetour: () => void;
+  /** V2-3 (F7.1) — le bouton « Suivre » (il lit la session à part : la vitrine est publique). */
+  readonly suivre?: (nomBoutique: string) => ReactNode;
+  /** V2-3 — le compteur d'abonnées à jour d'un appui. */
+  readonly abonnes?: number | null;
 }) {
   const { l, client, refBoutique: ref } = props;
   const v = useVitrine(client, ref);
@@ -115,7 +119,14 @@ export function EcranVitrine(props: {
           <Text style={styles.perimeTexte}>{l.horsLigne}</Text>
         </View>
       ) : null}
-      <EnteteBoutique l={l} langue={props.langue} h={h} surPartager={partager} />
+      <EnteteBoutique
+        l={l}
+        langue={props.langue}
+        h={h}
+        surPartager={partager}
+        {...(props.suivre ? { suivre: props.suivre(h.boutique.nom) } : {})}
+        {...(props.abonnes !== undefined ? { abonnes: props.abonnes } : {})}
+      />
       {/* F1.19 (RC-1, RC-2) — entre l'en-tête et les onglets : la grille reste entière. */}
       <Rendezvous l={l} live={h.live} />
       <OngletsVitrine l={l} actif={onglet} surChoisir={choisir} />

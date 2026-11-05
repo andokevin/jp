@@ -1,10 +1,16 @@
 /**
  * « /b/:ref » — F1.11, la vitrine publique d'une boutique (identifiant ou
- * slug). Sans compte : aucune session n'est lue ici.
+ * slug). Sans compte, elle se lit ; V2-3 — « Suivre » lit la session à part,
+ * et sans session l'appui mène à la connexion.
  */
 import { router, useLocalSearchParams } from 'expo-router';
 import { screenLanguage } from '@jp/identite';
 
+import {
+  BoutonSuivre,
+  LIBELLES_ABONNEMENTS,
+  useAbonnement,
+} from '../../src/features/abonnements/index.js';
 import {
   EcranVitrine,
   LIBELLES_VITRINE,
@@ -21,6 +27,8 @@ export default function Vitrine() {
   const { langue } = useLangue();
   const client = useClientVitrine(BASE, langue);
   const ecran = screenLanguage(langue);
+  const abonnement = useAbonnement({ base: BASE, language: langue, ref: String(ref) });
+  const la = LIBELLES_ABONNEMENTS[ecran];
   return (
     <EcranVitrine
       // Revue — une autre boutique dans le même écran (`setParams`) repart
@@ -33,6 +41,27 @@ export default function Vitrine() {
       economie={useEconomie().actif}
       surOuvrirArticle={(id) => router.push({ pathname: '/article/[id]', params: { id } })}
       surRetour={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+      abonnes={abonnement.etat?.followersCount ?? null}
+      suivre={(nom) =>
+        abonnement.connecte === false ? (
+          // Sans compte : l'appui mène à la connexion (F7.1).
+          <BoutonSuivre
+            l={la}
+            boutique={nom}
+            suivie={false}
+            enCours={false}
+            surAppui={() => router.push('/')}
+          />
+        ) : (
+          <BoutonSuivre
+            l={la}
+            boutique={nom}
+            suivie={abonnement.etat?.following ?? null}
+            enCours={abonnement.enCours}
+            surAppui={() => void abonnement.appuyer()}
+          />
+        )
+      }
     />
   );
 }
