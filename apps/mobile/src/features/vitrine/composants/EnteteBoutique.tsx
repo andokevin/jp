@@ -3,6 +3,7 @@
  * badge (seulement si vérifiée, RB-3), trois colonnes de chiffres, partage ;
  * bandeau neutre si les ventes sont suspendues (RV-2).
  */
+import type { ReactNode } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { storefront } from '@jp/contracts';
 import type { ScreenLanguage } from '@jp/identite';
@@ -17,8 +18,16 @@ export function EnteteBoutique(props: {
   readonly langue: ScreenLanguage;
   readonly h: storefront.StorefrontHeader;
   readonly surPartager: () => void;
+  /** V2-3 (F7.1) — le bouton « Suivre », posé sous le nom. */
+  readonly suivre?: ReactNode;
+  /** V2-3 — le compteur à jour d'un appui (optimiste) ; absent : celui de la vitrine. */
+  readonly abonnes?: number | null;
 }) {
-  const { l, h } = props;
+  const { l } = props;
+  const h =
+    props.abonnes === undefined || props.abonnes === null
+      ? props.h
+      : { ...props.h, followersCount: props.abonnes };
   const b = h.boutique;
   return (
     <View style={styles.bloc}>
@@ -49,6 +58,7 @@ export function EnteteBoutique(props: {
           <Text style={styles.partageIcone}>↗</Text>
         </Pressable>
       </View>
+      {props.suivre ? <View style={styles.suivre}>{props.suivre}</View> : null}
       <View style={styles.chiffres}>
         {colonnes(l, h).map((c) => (
           <View key={c.legende} style={styles.colonne} accessible accessibilityLabel={c.lu}>
@@ -70,6 +80,7 @@ export function EnteteBoutique(props: {
 
 const styles = StyleSheet.create({
   bloc: { gap: 16, paddingHorizontal: 16, paddingTop: 16 },
+  suivre: { flexDirection: 'row' },
   ligne: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   logo: { width: 56, height: 56, borderRadius: 28 },
   sansLogo: {

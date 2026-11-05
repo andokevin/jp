@@ -3,7 +3,84 @@
  *
  * Validation Zod depuis `@jp/contracts`. **Aucune logique métier ici** :
  * une route lit la requête, appelle le service, met en forme la réponse.
+ *
+ * V2-3 — suivre une boutique. Les écritures sont des états CIBLES (suivre,
+ * ne plus suivre, couper les promotions) : rejouer ne change rien, d'où
+ * aucune clé d'idempotence (D5 du catalogue). La liste des abonnées d'une
+ * boutique est une route `/boutique/*` : elle vit dans le catalogue.
  */
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { follow as contrat, paginationSchema } from '@jp/contracts';
+import type { PrismaClient } from '../../genere/prisma/client.js';
+import { exigerIdentite } from '../../plateforme/auth.js';
+import type { Limiteur } from '../../plateforme/debit.js';
+import { REGLES } from '../../plateforme/debit.js';
+import { champsFautifs, erreurs } from '../../plateforme/erreurs.js';
+import { abonnements } from './abonnements.js';
 
-/** Les routes du domaine. Remplies au fil des fonctionnalités. */
-export const routes = [] as const;
+/** Les routes du domaine. */
+export const routes = [
+  { methode: 'GET', chemin: contrat.PATHS.abonnements, quoi: 'Mes abonnements (F7.15)' },
+  { methode: 'GET', chemin: contrat.PATHS.abonnement(), quoi: 'Mon abonnement à une boutique' },
+  { methode: 'PUT', chemin: contrat.PATHS.abonnement(), quoi: 'Suivre une boutique (F7.1)' },
+  {
+    methode: 'DELETE',
+    chemin: contrat.PATHS.abonnement(),
+    quoi: 'Ne plus suivre une boutique (F7.1)',
+  },
+  {
+    methode: 'PATCH',
+    chemin: contrat.PATHS.abonnement(),
+    quoi: 'Couper les promotions d’une boutique (R-Q6)',
+  },
+] as const;
+
+const refDe = (req: FastifyRequest) => (req.params as { ref: string }).ref;
+
+async function exigerDebit(limiteur: Limiteur, cle: string) {
+  const verdict = await limiteur.verifier(cle, REGLES.ecriture);
+  if (!verdict.autorise) throw erreurs.debitDepasse(`${verdict.attendreS}s`);
+}
+
+function curseurDe(req: FastifyRequest): string | undefined {
+  const parse = paginationSchema.safeParse(req.query);
+  return parse.success ? (parse.data.curseur ?? undefined) : undefined;
+}
+
+export function enregistrerRoutesFidelite(
+  app: FastifyInstance,
+  db: PrismaClient,
+  limiteur: Limiteur,
+) {
+  app.get(contrat.PATHS.abonnements, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    return reply.code(200).send(await abonnements.lister(db, identite.userId, curseurDe(req)));
+  });
+
+  app.get(contrat.PATHS.abonnement(), async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    return reply.code(200).send(await abonnements.etat(db, identite.userId, refDe(req)));
+  });
+
+  app.put(contrat.PATHS.abonnement(), async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    await exigerDebit(limiteur, `abonnements:${identite.userId}`);
+    return reply.code(200).send(await abonnements.suivre(db, identite.userId, refDe(req)));
+  });
+
+  app.delete(contrat.PATHS.abonnement(), async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    await exigerDebit(limiteur, `abonnements:${identite.userId}`);
+    return reply.code(200).send(await abonnements.nePlusSuivre(db, identite.userId, refDe(req)));
+  });
+
+  app.patch(contrat.PATHS.abonnement(), async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    await exigerDebit(limiteur, `abonnements:${identite.userId}`);
+    const parse = contrat.FollowPrefsSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return reply
+      .code(200)
+      .send(await abonnements.regler(db, identite.userId, refDe(req), parse.data));
+  });
+}

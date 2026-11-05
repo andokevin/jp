@@ -46,7 +46,10 @@ function cible(
     return { kind: moi ? 'commande' : 'commandeRecue', id: orderId };
   }
   const articleId = champ(n.data, 'articleId');
-  if (articleId && n.type.startsWith('reservation.')) return { kind: 'article', id: articleId };
+  // V2-3 (F7.23) — une nouveauté ou une promotion d'une boutique suivie mène à l'article.
+  if (articleId && (n.type.startsWith('reservation.') || n.type.startsWith('abonnement.'))) {
+    return { kind: 'article', id: articleId };
+  }
   return null;
 }
 

@@ -19,6 +19,7 @@ export function textePanier(l: LibellesCoquille, n: number): string | null {
 export type CleEntreeMoi =
   | 'adresses'
   | 'notifications'
+  | 'abonnements'
   | 'profil'
   | 'email'
   | 'telephone'
@@ -48,6 +49,8 @@ export const SECTIONS_MOI: readonly SectionMoi[] = [
     entrees: [
       { cle: 'adresses', route: '/adresses' },
       { cle: 'notifications', route: '/notifications' },
+      // V2-3 (F7.15) — les boutiques suivies.
+      { cle: 'abonnements', route: '/abonnements' },
     ],
   },
   {

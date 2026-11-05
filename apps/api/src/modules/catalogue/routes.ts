@@ -21,6 +21,7 @@ import {
   stock as contratStock,
   dashboard as contratTableau,
   shipping as contratLivraison,
+  follow as contratAbonnement,
   share,
 } from '@jp/contracts';
 import { translate } from '@jp/i18n';
@@ -33,6 +34,7 @@ import type { Limiteur } from '../../plateforme/debit.js';
 import { REGLES, reseauIp } from '../../plateforme/debit.js';
 import { champsFautifs, erreurs } from '../../plateforme/erreurs.js';
 import { executerUneSeuleFois } from '../../plateforme/idempotence.js';
+import { service as fidelite } from '../fidelite/index.js';
 import type { Stockage } from '../../plateforme/stockage.js';
 import { articles } from './articles.js';
 import { boutique } from './boutique.js';
@@ -55,6 +57,11 @@ export const routes = [
     quoi: 'Créer un article en trois champs, en direct (F1.1)',
   },
   { methode: 'POST', chemin: contrat.PATHS.lot, quoi: 'Créer des brouillons en lot (F1.3)' },
+  {
+    methode: 'GET',
+    chemin: contratAbonnement.PATHS.abonnes,
+    quoi: 'Les abonnées de ma boutique (F7.15)',
+  },
   { methode: 'GET', chemin: contrat.PATHS.article, quoi: 'Un de mes articles (F1.1)' },
   { methode: 'PATCH', chemin: contrat.PATHS.article, quoi: 'Modifier un de mes articles (F1.1)' },
   {
@@ -381,9 +388,13 @@ export function enregistrerRoutesCatalogue(
     await exigerDebit(limiteur, `articles:${identite.userId}`);
     const parse = contrat.ArticlePromoSetSchema.safeParse(req.body);
     if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
-    return reply
-      .code(200)
-      .send(await articles.lancerPromo(db, stockage, shopId, idDe(req), parse.data));
+    const fiche = await articles.lancerPromo(db, stockage, shopId, idDe(req), parse.data);
+    // V2-3 (F7.23, R-Q6) — les abonnées qui gardent les promotions de la
+    // boutique ; au plus une fois par 24 h. Un échec ici ne défait pas la promotion.
+    await fidelite.abonnes
+      .prevenir(db, shopId, { type: 'promo', articleId: fiche.id })
+      .catch((e: unknown) => req.log.warn({ err: e }, 'abonnées non prévenues (promotion)'));
+    return reply.code(200).send(fiche);
   });
 
   app.delete(contrat.PATHS.promotion(), async (req, reply) => {
@@ -436,7 +447,23 @@ export function enregistrerRoutesCatalogue(
     const parse = contrat.ArticleStatusChangeSchema.safeParse(req.body);
     if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
     const r = await articles.changerEtat(db, stockage, shopId, idDe(req), parse.data.status);
+    // V2-3 (F7.23) — la PREMIÈRE mise en ligne est une nouveauté pour les abonnées.
+    if (r.premiere) {
+      await fidelite.abonnes
+        .prevenir(db, shopId, { type: 'nouveaute', articleId: r.fiche.id })
+        .catch((e: unknown) => req.log.warn({ err: e }, 'abonnées non prévenues (nouveauté)'));
+    }
     return reply.code(200).send(r.fiche);
+  });
+
+  // ── V2-3 — les abonnées de la boutique (F7.15, R-Q3) ───────────────────
+
+  app.get(contratAbonnement.PATHS.abonnes, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    const parse = paginationSchema.safeParse(req.query);
+    const curseur = parse.success ? (parse.data.curseur ?? undefined) : undefined;
+    return reply.code(200).send(await fidelite.abonnes.lister(db, shopId, curseur));
   });
 
   /**
