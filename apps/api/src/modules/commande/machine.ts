@@ -7,6 +7,7 @@
  */
 import type { order as contrat } from '@jp/contracts';
 import type { Prisma } from '../../genere/prisma/client.js';
+import { service as fidelite } from '../fidelite/index.js';
 import { ERREURS } from './erreurs.js';
 
 type Statut = contrat.OrderStatus;
@@ -52,4 +53,8 @@ export async function changerStatut(
     data: { status: vers },
   });
   if (count === 0) throw ERREURS.COMMANDE_MODIFIEE();
+  // V2-9 (F7.12) — le parrainage se valide sur les faits : la première vente
+  // d'une boutique invitée (payée), la première commande d'une amie (confirmée).
+  if (vers === 'paid') await fidelite.parrainage.surPayee(tx, orderId, new Date());
+  if (vers === 'confirmed') await fidelite.parrainage.surConfirmee(tx, orderId, new Date());
 }

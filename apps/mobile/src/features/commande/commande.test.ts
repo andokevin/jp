@@ -20,6 +20,7 @@ function ligne(name: string, size = 'M', quantity = 1): order.OrderLine {
     quantity,
     unitPriceAriary: 25_000,
     lineTotalAriary: 25_000 * quantity,
+    lineDiscountAriary: 0,
   };
 }
 
@@ -34,6 +35,8 @@ function commande(lines: order.OrderLine[]): order.Order {
     subtotalAriary: 50_000,
     shippingFeeAriary: 3_000,
     totalAriary: 53_000,
+    referralDiscountAriary: 0,
+    creditAriary: 0,
     addressId: id(),
     createdAt: new Date().toISOString(),
     cancellation: null,

@@ -21,6 +21,9 @@ export interface LibellesCommande {
   readonly sousTotal: string;
   readonly livraison: string;
   readonly offerte: string;
+  /** V2-9 (F7.12) — payées par JP, retirées du total. */
+  readonly remiseParrainage: string;
+  readonly bonParrainage: string;
   readonly total: string;
   readonly paiementBientot: string;
   /** F4.1 — le paiement par Papi. */
@@ -151,6 +154,8 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
     sousTotal: 'Sous-total',
     livraison: 'Livraison',
     offerte: 'Offerte',
+    remiseParrainage: 'Réduction parrainage',
+    bonParrainage: 'Bon de parrainage',
     total: 'Total',
     paiementBientot: 'Le paiement Mobile Money s’ouvre à l’étape suivante.',
     payer: 'Payer · {montant} Ar',
@@ -315,6 +320,8 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
     sousTotal: 'Vidiny',
     livraison: 'Fandefasana',
     offerte: 'Maimaim-poana',
+    remiseParrainage: 'Fihenam-bidy fanolorana',
+    bonParrainage: 'Tapakila fanolorana',
     total: 'Totaliny',
     paiementBientot: 'Amin’ny dingana manaraka no misokatra ny fandoavana Mobile Money.',
     payer: 'Handoa · {montant} Ar',

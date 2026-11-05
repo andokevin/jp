@@ -24,6 +24,7 @@ import { erreurs } from '../../plateforme/erreurs.js';
 import type { Stockage } from '../../plateforme/stockage.js';
 import { estUuid } from '../../plateforme/uuid.js';
 import { service as catalogue } from '../catalogue/index.js';
+import { service as fidelite } from '../fidelite/index.js';
 import {
   encaissementOuvertSql,
   resumeBoutique,
@@ -53,6 +54,9 @@ export const SELECT_COMMANDE = {
   status: true,
   subtotal: true,
   shippingFee: true,
+  // V2-9 — la réduction de parrainage et le bon.
+  discount: true,
+  walletCreditUsed: true,
   total: true,
   addressId: true,
   createdAt: true,
@@ -92,6 +96,7 @@ export const SELECT_COMMANDE = {
       id: true,
       quantity: true,
       unitPrice: true,
+      lineDiscount: true,
       reservationId: true,
       shop: { select: SELECT_RESUME_BOUTIQUE },
       variant: {
@@ -158,10 +163,13 @@ export function vue(stockage: Stockage, o: LigneCommande): contrat.Order {
         quantity: l.quantity,
         unitPriceAriary: l.unitPrice,
         lineTotalAriary: l.unitPrice * l.quantity,
+        lineDiscountAriary: l.lineDiscount,
       };
     }),
     subtotalAriary: o.subtotal,
     shippingFeeAriary: o.shippingFee,
+    referralDiscountAriary: o.discount,
+    creditAriary: o.walletCreditUsed,
     totalAriary: o.total,
     addressId: o.addressId,
     createdAt: o.createdAt.toISOString(),
@@ -235,10 +243,28 @@ export async function creer(
         lignes: { select: { reservationId: true } },
       },
     });
+    // V2-9 (F7.12) — la réduction de filleule (R-U7, par ligne) et le bon de
+    // marraine, s'ils sont à prendre. Ce que portent les commandes en attente
+    // de cette boutique (rendues ou remplacées ci-dessous) reste à prendre.
+    const avantages = await fidelite.parrainage.avantages(
+      tx,
+      userId,
+      enAttente.map((o) => o.id),
+      groupe.lines.map((l) => ({
+        cle: l.reservation.id,
+        quantite: l.reservation.quantity,
+        prixUnitaire: l.unitPriceAriary,
+        prixAvant: l.originalPriceAriary,
+      })),
+      maintenant,
+    );
+    const credit = avantages.bon?.amount ?? 0;
+    const totalFinal = groupe.totalAriary - avantages.remise - credit;
+
     for (const o of enAttente) {
       const siennes = o.lignes.map((l) => l.reservationId ?? '').sort();
       const identique =
-        o.total === groupe.totalAriary &&
+        o.total === totalFinal &&
         o.addressId === saisie.addressId &&
         siennes.length === reservees.length &&
         siennes.every((r, k) => r === reservees[k]);
@@ -248,7 +274,13 @@ export async function creer(
 
     const [{ n }] = await tx.$queryRaw<[{ n: bigint }]>`
       SELECT nextval('sales_order_numero_seq') AS n`;
-    const taux = await tauxCommission(tx);
+    // V2-9 — la commission réduite d'une boutique marraine (première vente de sa filleule).
+    const taux = await fidelite.parrainage.tauxCommission(
+      tx,
+      saisie.shopId,
+      await tauxCommission(tx),
+      maintenant,
+    );
     const articles = await tx.article.findMany({
       where: { id: { in: groupe.lines.map((l) => l.articleId) } },
       select: { id: true, universeKey: true },
@@ -274,7 +306,10 @@ export async function creer(
         addressId: saisie.addressId,
         subtotal: groupe.subtotalAriary,
         shippingFee: groupe.delivery.amountAriary,
-        total: groupe.totalAriary,
+        // V2-9 — payés par JP ; CHECK total = sous-total + livraison − remise − bon.
+        discount: avantages.remise,
+        walletCreditUsed: credit,
+        total: totalFinal,
         // F5.9 (RD-4) — la promesse vue avant d'acheter, figée.
         announcedShippingDays: groupe.shippingDelay?.days ?? null,
         announcedDeliveryBy: groupe.deliveredBy ? new Date(groupe.deliveredBy) : null,
@@ -285,6 +320,7 @@ export async function creer(
             reservationId: l.reservation.id,
             quantity: l.reservation.quantity,
             unitPrice: l.unitPriceAriary,
+            lineDiscount: avantages.remises.get(l.reservation.id) ?? 0,
             commissionPerMille: taux,
             paymentTermsMode: 'commission' as const,
           })),
@@ -292,6 +328,7 @@ export async function creer(
       },
       select: { id: true },
     });
+    if (avantages.bon) await fidelite.parrainage.poserBon(tx, avantages.bon.id, cree.id);
     return { id: cree.id, creee: true };
   }, OPTIONS_TX);
 

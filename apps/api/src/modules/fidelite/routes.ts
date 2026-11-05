@@ -10,13 +10,14 @@
  * boutique est une route `/boutique/*` : elle vit dans le catalogue.
  */
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { follow as contrat, paginationSchema } from '@jp/contracts';
+import { follow as contrat, paginationSchema, referral as contratParrainage } from '@jp/contracts';
 import type { PrismaClient } from '../../genere/prisma/client.js';
 import { exigerIdentite } from '../../plateforme/auth.js';
 import type { Limiteur } from '../../plateforme/debit.js';
 import { REGLES } from '../../plateforme/debit.js';
 import { champsFautifs, erreurs } from '../../plateforme/erreurs.js';
 import { abonnements } from './abonnements.js';
+import { parrainage } from './parrainage.js';
 
 /** Les routes du domaine. */
 export const routes = [
@@ -33,6 +34,8 @@ export const routes = [
     chemin: contrat.PATHS.abonnement(),
     quoi: 'Couper les promotions d’une boutique (R-Q6)',
   },
+  { methode: 'GET', chemin: contratParrainage.PATHS.parrainage, quoi: 'Mon parrainage (F7.12)' },
+  { methode: 'POST', chemin: contratParrainage.PATHS.filleul, quoi: 'J’ai un code (F7.12)' },
 ] as const;
 
 const refDe = (req: FastifyRequest) => (req.params as { ref: string }).ref;
@@ -82,5 +85,23 @@ export function enregistrerRoutesFidelite(
     return reply
       .code(200)
       .send(await abonnements.regler(db, identite.userId, refDe(req), parse.data));
+  });
+
+  // ── V2-9 — le parrainage (F7.12) ────────────────────────────────────────
+
+  app.get(contratParrainage.PATHS.parrainage, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    return reply
+      .code(200)
+      .header('cache-control', 'private, no-store')
+      .send(await parrainage.lire(db, identite.userId));
+  });
+
+  app.post(contratParrainage.PATHS.filleul, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    await exigerDebit(limiteur, `parrainage:${identite.userId}`);
+    const parse = contratParrainage.ReferralJoinSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return reply.code(201).send(await parrainage.rejoindre(db, identite.userId, parse.data));
   });
 }
