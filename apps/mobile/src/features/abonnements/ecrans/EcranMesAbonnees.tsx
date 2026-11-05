@@ -3,9 +3,15 @@
  * nouvelles des 30 derniers jours, puis la liste — un prénom et une date,
  * jamais une adresse ni un numéro.
  */
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { PageVerification } from '../../verification/composants/cadre.js';
+import {
+  BoutonSecondaire,
+  EtatChargement,
+  EtatErreur,
+  EtatVide,
+} from '../../../composants/etats.js';
 import { ESPACE, PALETTE, RAYONS } from '../../../composants/theme.js';
 import type { EtatAbonnees } from '../hooks/useMesAbonnees.js';
 import type { LibellesAbonnements } from '../libelles.js';
@@ -26,14 +32,14 @@ export function EcranMesAbonnees(props: {
       texteHorsLigne={l.horsLigne}
       surRetour={props.surRetour}
     >
-      {e.etat === 'chargement' ? <Text style={styles.gris}>{l.chargement}</Text> : null}
+      {e.etat === 'chargement' ? <EtatChargement texte={l.chargement} /> : null}
       {e.etat === 'erreur' || e.etat === 'horsLigne' ? (
-        <View style={styles.centre}>
-          <Text style={styles.gris}>{e.etat === 'erreur' ? l.erreur : l.horsLigne}</Text>
-          <Pressable onPress={props.surRecharger} accessibilityRole="button" style={styles.action}>
-            <Text style={styles.lien}>{l.reessayer}</Text>
-          </Pressable>
-        </View>
+        <EtatErreur
+          texte={e.etat === 'erreur' ? l.erreur : l.horsLigne}
+          horsLigne={e.etat === 'horsLigne'}
+          reessayer={l.reessayer}
+          surReessayer={props.surRecharger}
+        />
       ) : null}
       {e.etat === 'pret' ? (
         <>
@@ -44,9 +50,7 @@ export function EcranMesAbonnees(props: {
             </Text>
           </View>
           <Text style={styles.petit}>{l.confidentialite}</Text>
-          {e.donnees.elements.length === 0 ? (
-            <Text style={styles.gris}>{l.aucuneAbonnee}</Text>
-          ) : null}
+          {e.donnees.elements.length === 0 ? <EtatVide titre={l.aucuneAbonnee} /> : null}
           {e.donnees.elements.map((a, i) => (
             <View key={`${a.since}-${i}`} style={styles.ligne}>
               <Text style={styles.nom}>{a.firstName ?? l.anonyme}</Text>
@@ -54,9 +58,9 @@ export function EcranMesAbonnees(props: {
             </View>
           ))}
           {e.donnees.curseurSuivant ? (
-            <Pressable onPress={props.surSuite} accessibilityRole="button" style={styles.action}>
-              <Text style={styles.lien}>{l.voirPlus}</Text>
-            </Pressable>
+            <View style={styles.suite}>
+              <BoutonSecondaire libelle={l.voirPlus} surAppui={props.surSuite} />
+            </View>
           ) : null}
         </>
       ) : null}
@@ -65,7 +69,6 @@ export function EcranMesAbonnees(props: {
 }
 
 const styles = StyleSheet.create({
-  centre: { alignItems: 'center', gap: ESPACE.s, paddingVertical: ESPACE.m },
   carte: {
     padding: ESPACE.m,
     gap: 4,
@@ -84,6 +87,5 @@ const styles = StyleSheet.create({
   nom: { fontSize: 16, fontWeight: '600', color: PALETTE.texte },
   gris: { fontSize: 14, lineHeight: 20, color: PALETTE.texteSecondaire },
   petit: { fontSize: 13, color: PALETTE.texteSecondaire, marginVertical: ESPACE.s },
-  action: { minHeight: 48, justifyContent: 'center', alignItems: 'center' },
-  lien: { fontSize: 15, fontWeight: '600', color: PALETTE.action },
+  suite: { marginTop: ESPACE.m },
 });

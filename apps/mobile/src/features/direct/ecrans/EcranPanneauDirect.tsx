@@ -7,9 +7,11 @@
 import { useEffect, useState } from 'react';
 import { Alert, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { live } from '@jp/contracts';
+import { MIN_TAP_TARGET } from '@jp/ui';
 
 import { PageVerification } from '../../verification/composants/cadre.js';
 import { BoutonPrincipal, MessageErreur } from '../../../composants/champs.js';
+import { BoutonSecondaire, EtatChargement, EtatErreur } from '../../../composants/etats.js';
 import { ESPACE, PALETTE, RAYONS } from '../../../composants/theme.js';
 import { ChatDirect } from '../composants/ChatDirect.js';
 import { PastilleDirect } from '../composants/PastilleDirect.js';
@@ -32,11 +34,18 @@ export function EcranPanneauDirect(props: {
     return () => clearInterval(t);
   }, []);
 
-  const terminer = () =>
-    Alert.alert(l.terminerConfirmer, l.terminerAide, [
-      { text: l.annuler, style: 'cancel' },
-      { text: l.terminer, style: 'destructive', onPress: () => void p.arreter() },
-    ]);
+  // Revue UX V2 — un direct jamais lancé s'annule : la question, l'aide et le
+  // bouton le disent, et le retrait (« Garder ») ne porte plus le même mot.
+  const terminer = (demarre: boolean) =>
+    demarre
+      ? Alert.alert(l.terminerConfirmer, l.terminerAide, [
+          { text: l.annuler, style: 'cancel' },
+          { text: l.terminer, style: 'destructive', onPress: () => void p.arreter() },
+        ])
+      : Alert.alert(l.annulerDirectConfirmer, l.annulerDirectAide, [
+          { text: l.garder, style: 'cancel' },
+          { text: l.annulerDirect, style: 'destructive', onPress: () => void p.arreter() },
+        ]);
 
   if (e.etat !== 'pret') {
     return (
@@ -46,7 +55,17 @@ export function EcranPanneauDirect(props: {
         texteHorsLigne={l.horsLigne}
         surRetour={props.surRetour}
       >
-        <Text style={styles.gris}>{e.etat === 'erreur' ? l.erreur : l.chargement}</Text>
+        {/* Revue UX V2 — hors ligne affichait « Chargement… » sans fin, et l'erreur sans « Réessayer ». */}
+        {e.etat === 'chargement' ? (
+          <EtatChargement texte={l.chargement} />
+        ) : (
+          <EtatErreur
+            texte={e.etat === 'erreur' ? l.erreur : l.horsLigne}
+            horsLigne={e.etat === 'horsLigne'}
+            reessayer={l.reessayer}
+            surReessayer={p.relire}
+          />
+        )}
       </PageVerification>
     );
   }
@@ -76,21 +95,30 @@ export function EcranPanneauDirect(props: {
               surAppui={() => void p.demarrer()}
             />
           ) : null}
+          {/*
+           * Revue UX V2 — deux boutons en contour : neutre pour la pause (elle
+           * se reprend), rouge pour l'arrêt (il ne se reprend pas). Avant, deux
+           * textes nus que rien ne désignait comme des boutons.
+           */}
           <View style={styles.rangee}>
             {d.status === 'ongoing' ? (
-              <Pressable
-                onPress={() => void p.pause()}
-                accessibilityRole="button"
-                style={styles.secondaire}
-              >
-                <Text style={styles.secondaireTexte}>{l.pause}</Text>
-              </Pressable>
+              <View style={styles.moitie}>
+                <BoutonSecondaire
+                  libelle={l.pause}
+                  ton="neutre"
+                  actif={!p.enCours}
+                  surAppui={() => void p.pause()}
+                />
+              </View>
             ) : null}
-            <Pressable onPress={terminer} accessibilityRole="button" style={styles.secondaire}>
-              <Text style={[styles.secondaireTexte, styles.danger]}>
-                {d.startedAt ? l.terminer : l.annuler}
-              </Text>
-            </Pressable>
+            <View style={styles.moitie}>
+              <BoutonSecondaire
+                libelle={d.startedAt ? l.terminer : l.annulerDirect}
+                ton="danger"
+                actif={!p.enCours}
+                surAppui={() => terminer(d.startedAt !== null)}
+              />
+            </View>
           </View>
           {p.erreur ? <MessageErreur texte={p.erreur === 'erreur' ? l.erreur : p.erreur} /> : null}
         </View>
@@ -174,6 +202,8 @@ function LigneArticle(props: {
           onPress={props.surMontrer}
           accessibilityRole="button"
           accessibilityState={{ selected: props.aLecran }}
+          // Ce que fait l'appui, pas l'état affiché : « Retirer de l'écran ».
+          accessibilityLabel={`${props.aLecran ? l.retirerEcran : l.montrer}, ${a.name}`}
           style={[styles.montrer, props.aLecran && styles.montrerActif]}
         >
           <Text style={[styles.montrerTexte, props.aLecran && styles.montrerTexteActif]}>
@@ -221,8 +251,7 @@ const styles = StyleSheet.create({
   chrono: { fontSize: 18, fontWeight: '700', color: PALETTE.texte, fontVariant: ['tabular-nums'] },
   actions: { gap: ESPACE.s, marginTop: ESPACE.m },
   rangee: { flexDirection: 'row', gap: ESPACE.s },
-  secondaire: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  secondaireTexte: { fontSize: 16, fontWeight: '600', color: PALETTE.texte },
+  moitie: { flex: 1 },
   danger: { color: PALETTE.danger },
   note: {
     marginTop: ESPACE.s,
@@ -253,7 +282,7 @@ const styles = StyleSheet.create({
   nom: { fontSize: 15, fontWeight: '600', color: PALETTE.texte },
   gris: { fontSize: 14, lineHeight: 20, color: PALETTE.texteSecondaire },
   montrer: {
-    minHeight: 40,
+    minHeight: MIN_TAP_TARGET,
     paddingHorizontal: ESPACE.m,
     justifyContent: 'center',
     borderRadius: RAYONS.pilule,

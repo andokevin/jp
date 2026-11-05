@@ -27,10 +27,13 @@ export function LienDestructif({
   texte,
   actif,
   surAppui,
+  accessibilityLabel,
 }: {
   readonly texte: string;
   readonly actif: boolean;
   readonly surAppui: () => void;
+  /** Revue UX V2 — « Retirer {article} du panier » : le mot visible seul ne dit pas quoi. */
+  readonly accessibilityLabel?: string;
 }) {
   return (
     <Pressable
@@ -38,6 +41,7 @@ export function LienDestructif({
       disabled={!actif}
       accessibilityRole="button"
       accessibilityState={{ disabled: !actif }}
+      {...(accessibilityLabel ? { accessibilityLabel } : {})}
       // La cible fait 48 dp de haut alors que le texte en fait 17 : c'est
       // l'écart entre « ça marche sur mon écran » et « ça marche avec un
       // pouce, dans un taxi-be ».

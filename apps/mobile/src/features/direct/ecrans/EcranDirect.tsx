@@ -10,7 +10,9 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { live } from '@jp/contracts';
 
-import { ESPACE, PALETTE, RAYONS } from '../../../composants/index.js';
+import { MIN_TAP_TARGET } from '@jp/ui';
+
+import { EtatChargement, EtatErreur, ESPACE, PALETTE, RAYONS } from '../../../composants/index.js';
 import { BoutonPrincipal } from '../../../composants/champs.js';
 import { LIBELLES_VITRINE, PrixArticle } from '../../vitrine/index.js';
 import type { ScreenLanguage } from '@jp/identite';
@@ -40,19 +42,26 @@ export function EcranDirect(props: {
           onPress={props.surRetour}
           accessibilityRole="button"
           accessibilityLabel={lv.retour}
-          hitSlop={8}
+          // Revue UX V2 — la même cible de 48 × 48 que la vitrine et la fiche.
+          style={styles.retourCible}
         >
           <Text style={styles.retour}>‹</Text>
         </Pressable>
         {e.etat === 'pret' ? <PastilleDirect l={l} statut={e.direct.status} /> : null}
       </View>
-      {e.etat === 'chargement' ? <Text style={styles.centre}>{l.chargement}</Text> : null}
+      {e.etat === 'chargement' ? (
+        <View style={styles.etat}>
+          <EtatChargement texte={l.chargement} />
+        </View>
+      ) : null}
       {e.etat === 'erreur' || e.etat === 'horsLigne' ? (
-        <View style={styles.centreBloc}>
-          <Text style={styles.gris}>{e.etat === 'erreur' ? l.erreur : l.horsLigne}</Text>
-          <Pressable onPress={props.direct.relire} accessibilityRole="button" style={styles.action}>
-            <Text style={styles.lien}>{l.reessayer}</Text>
-          </Pressable>
+        <View style={styles.etat}>
+          <EtatErreur
+            texte={e.etat === 'erreur' ? l.erreur : l.horsLigne}
+            horsLigne={e.etat === 'horsLigne'}
+            reessayer={l.reessayer}
+            surReessayer={props.direct.relire}
+          />
         </View>
       ) : null}
       {e.etat === 'pret' ? (
@@ -68,6 +77,8 @@ export function EcranDirect(props: {
           <Pressable
             onPress={() => props.surBoutique(e.direct.boutique.slug)}
             accessibilityRole="link"
+            accessibilityLabel={lv.voirBoutique.replace('{boutique}', e.direct.boutique.nom)}
+            style={styles.lienBoutique}
           >
             <Text style={styles.boutique}>{e.direct.boutique.nom} ›</Text>
           </Pressable>
@@ -130,7 +141,7 @@ export function EcranDirect(props: {
                     key={a.id}
                     onPress={() => props.surArticle(a.id)}
                     accessibilityRole="button"
-                    accessibilityLabel={a.name}
+                    accessibilityLabel={a.soldOut ? `${a.name}, ${l.epuise}` : a.name}
                     style={styles.vignette}
                   >
                     {a.thumb ? (
@@ -144,6 +155,8 @@ export function EcranDirect(props: {
                     <Text style={styles.miniNom} numberOfLines={1}>
                       {a.name}
                     </Text>
+                    {/* R-Z1 — l'image pâlie ne suffit pas : le mot le dit aussi. */}
+                    {a.soldOut ? <Text style={styles.miniEpuise}>{l.epuise}</Text> : null}
                   </Pressable>
                 ))}
               </ScrollView>
@@ -177,10 +190,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: ESPACE.m,
     minHeight: 48,
   },
-  retour: { fontSize: 30, color: PALETTE.texte, paddingRight: ESPACE.m },
+  retourCible: {
+    width: MIN_TAP_TARGET,
+    height: MIN_TAP_TARGET,
+    marginLeft: -ESPACE.s,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retour: { fontSize: 30, color: PALETTE.texte },
   defilement: { padding: ESPACE.m, gap: ESPACE.m, paddingBottom: ESPACE.xl },
-  centre: { padding: ESPACE.m, color: PALETTE.texteSecondaire },
-  centreBloc: { alignItems: 'center', gap: ESPACE.s, padding: ESPACE.l },
+  etat: { padding: ESPACE.m },
   bandeau: {
     padding: ESPACE.s,
     borderRadius: RAYONS.carte,
@@ -188,6 +207,8 @@ const styles = StyleSheet.create({
     color: PALETTE.texte,
   },
   titre: { fontSize: 22, fontWeight: '700', color: PALETTE.texte },
+  // 48 dp de cible : le nom seul en faisait 20.
+  lienBoutique: { minHeight: MIN_TAP_TARGET, justifyContent: 'center', alignSelf: 'flex-start' },
   boutique: { fontSize: 15, fontWeight: '600', color: PALETTE.action },
   video: {
     aspectRatio: 16 / 9,
@@ -216,7 +237,6 @@ const styles = StyleSheet.create({
   attenue: { opacity: 0.5 },
   sansImage: { backgroundColor: PALETTE.fondBandeau },
   miniNom: { fontSize: 13, color: PALETTE.texte },
+  miniEpuise: { fontSize: 12, fontWeight: '700', color: PALETTE.texteSecondaire },
   gris: { fontSize: 14, color: PALETTE.texteSecondaire },
-  action: { minHeight: 48, justifyContent: 'center' },
-  lien: { fontSize: 15, fontWeight: '600', color: PALETTE.action },
 });

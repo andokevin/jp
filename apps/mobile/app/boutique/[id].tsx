@@ -1,10 +1,11 @@
 /** « /boutique/:id » — F1.1 : rouvrir un article pour le modifier. */
 import { useCallback } from 'react';
-import { Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 
 import { EcranArticle, useCatalogue, useCharge } from '../../src/features/catalogue/index.js';
-import { PALETTE } from '../../src/composants/theme.js';
+import { estHorsLigne, messageErreur } from '../../src/features/catalogue/erreur.js';
+import { EtatChargement, EtatErreur } from '../../src/composants/etats.js';
+import { PageVerification } from '../../src/features/verification/composants/cadre.js';
 
 export default function ModifierArticle() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -12,14 +13,27 @@ export default function ModifierArticle() {
   const lire = useCallback(() => client.lire(String(id)), [client, id]);
   const fiche = useCharge(lire);
   if (fiche.etat.etat !== 'pret') {
+    // Revue UX V2 — avant : un texte nu, sans retour ni « Réessayer ». Le
+    // message est celui du serveur quand il en donne un (`messageErreur`).
+    const e = fiche.etat;
     return (
-      <View style={{ flex: 1, backgroundColor: PALETTE.fond, padding: 16 }}>
-        {fiche.etat.etat === 'erreur' ? (
-          <Text>{l.erreurInconnue}</Text>
+      <PageVerification
+        titre={l.mesArticles}
+        horsLigne={e.etat === 'erreur' && estHorsLigne(e.erreur)}
+        texteHorsLigne={l.horsLigne}
+        surRetour={() => router.back()}
+      >
+        {e.etat === 'erreur' ? (
+          <EtatErreur
+            texte={messageErreur(l, e.erreur)}
+            horsLigne={estHorsLigne(e.erreur)}
+            reessayer={l.reessayer}
+            surReessayer={fiche.recharger}
+          />
         ) : (
-          <Text>{l.chargement}</Text>
+          <EtatChargement texte={l.chargement} />
         )}
-      </View>
+      </PageVerification>
     );
   }
   return (

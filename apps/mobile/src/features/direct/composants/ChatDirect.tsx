@@ -41,15 +41,28 @@ export function ChatDirect(props: {
       {props.messages.slice(-MONTRES).map((m) => (
         <Pressable
           key={m.id}
-          {...(props.surModerer ? { onLongPress: () => props.surModerer?.(m) } : {})}
+          {...(props.surModerer
+            ? {
+                onLongPress: () => props.surModerer?.(m),
+                // Revue UX V2 — l'appui long ne se devine pas au lecteur
+                // d'écran : l'action est proposée dans son menu.
+                accessibilityActions: [
+                  { name: 'longpress', label: m.hidden ? l.retablir : l.masquer },
+                ],
+                onAccessibilityAction: (ev: { nativeEvent: { actionName: string } }) => {
+                  if (ev.nativeEvent.actionName === 'longpress') props.surModerer?.(m);
+                },
+              }
+            : {})}
           accessibilityHint={props.surModerer ? (m.hidden ? l.retablir : l.masquer) : undefined}
-          style={[styles.message, m.hidden && styles.masque]}
+          style={styles.message}
         >
           <Text style={[styles.auteur, m.fromShop && styles.boutique]}>
             {auteur(l, m, props.boutique)}
             {m.hidden ? ` · ${l.masque}` : ''}
           </Text>
-          <Text style={styles.texte}>{m.text}</Text>
+          {/* Masqué : gris et barré, plus une opacité qui tombait sous 4,5:1. */}
+          <Text style={[styles.texte, m.hidden && styles.texteMasque]}>{m.text}</Text>
         </Pressable>
       ))}
       {props.peutEcrire ? (
@@ -69,9 +82,17 @@ export function ChatDirect(props: {
             onPress={() => void envoyer()}
             disabled={props.envoi || texte.trim().length === 0}
             accessibilityRole="button"
+            accessibilityState={{ disabled: props.envoi || texte.trim().length === 0 }}
             style={styles.envoyer}
           >
-            <Text style={styles.envoyerTexte}>{l.envoyer}</Text>
+            <Text
+              style={[
+                styles.envoyerTexte,
+                (props.envoi || texte.trim().length === 0) && styles.envoyerEteint,
+              ]}
+            >
+              {l.envoyer}
+            </Text>
           </Pressable>
         </View>
       ) : (
@@ -94,10 +115,10 @@ const styles = StyleSheet.create({
   bloc: { gap: ESPACE.s },
   titre: { fontSize: 17, fontWeight: '700', color: PALETTE.texte },
   message: { paddingVertical: 4, gap: 1 },
-  masque: { opacity: 0.45 },
   auteur: { fontSize: 13, fontWeight: '700', color: PALETTE.texteSecondaire },
   boutique: { color: PALETTE.action },
   texte: { fontSize: 15, color: PALETTE.texte },
+  texteMasque: { color: PALETTE.texteSecondaire, textDecorationLine: 'line-through' },
   rangee: { flexDirection: 'row', gap: ESPACE.s, alignItems: 'center' },
   champ: {
     flex: 1,
@@ -109,8 +130,9 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: PALETTE.texte,
   },
-  envoyer: { minHeight: 44, paddingHorizontal: ESPACE.s, justifyContent: 'center' },
+  envoyer: { minHeight: HAUTEUR_CONTROLE, paddingHorizontal: ESPACE.s, justifyContent: 'center' },
   envoyerTexte: { fontSize: 15, fontWeight: '700', color: PALETTE.action },
+  envoyerEteint: { color: PALETTE.texteSecondaire },
   gris: { fontSize: 14, color: PALETTE.texteSecondaire },
   refus: { fontSize: 14, color: PALETTE.danger },
 });

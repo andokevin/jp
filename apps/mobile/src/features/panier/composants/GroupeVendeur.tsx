@@ -6,9 +6,13 @@
 import { useRef, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { article, type cart } from '@jp/contracts';
-import { ApiRequestFailed, Offline } from '@jp/identite';
+import { ApiRequestFailed, Offline, type ScreenLanguage } from '@jp/identite';
 
+import { BadgeVerifie } from '../../../design/BadgeVerifie.js';
 import { BoutonPrincipal, MessageErreur } from '../../../composants/champs.js';
+import { BoutonDestructifPlein, BoutonTexte, LienDestructif } from '../../../composants/boutons.js';
+import { DialogueConfirmation } from '../../../composants/dialogue.js';
+import { IconeCroix } from '../../../composants/icones.js';
 import { PALETTE, RAYONS } from '../../../composants/theme.js';
 import { MinuteurReservation, type LibellesAchat } from '../../achat/index.js';
 import type { LibellesPanier } from '../libelles.js';
@@ -23,6 +27,8 @@ export function GroupeVendeur(props: {
   readonly surArticle: (articleId: string) => void;
   /** F3.7 — commander cette boutique ; absent : pas de bouton. */
   readonly surCommander?: () => Promise<void>;
+  /** Revue UX V2 — la langue du badge « Boutique vérifiée » partagé. */
+  readonly langue?: ScreenLanguage;
 }) {
   const { l, groupe: g } = props;
   const livraison = texteLivraison(g.delivery, l);
@@ -65,7 +71,15 @@ export function GroupeVendeur(props: {
         <Text style={styles.boutique} accessibilityRole="header" numberOfLines={1}>
           {g.shop.nom}
         </Text>
-        {g.shop.verifiee ? <Text style={styles.badge}>✓ {l.verifiee}</Text> : null}
+        {g.shop.verifiee ? (
+          // Revue UX V2 — le badge partagé (violet, D-22), le même qu'en vitrine ;
+          // sans langue fournie, l'ancienne mention reste.
+          props.langue ? (
+            <BadgeVerifie taille="small" langue={props.langue} />
+          ) : (
+            <Text style={styles.badge}>✓ {l.verifiee}</Text>
+          )
+        ) : null}
       </View>
       {g.lines.map((ligne) => (
         <LignePanier
@@ -118,8 +132,12 @@ function LignePanier(props: {
   const { l, ligne } = props;
   const r = ligne.reservation;
   const [enCours, setEnCours] = useState(false);
+  // Revue UX V2 — retirer rend la réservation : une autre cliente peut la
+  // prendre aussitôt. On demande d'abord *(heuristique 5)*.
+  const [confirmer, setConfirmer] = useState(false);
   const variante = article.libelleVariante(ligne.size, ligne.color);
   const retirer = async () => {
+    setConfirmer(false);
     if (enCours) return;
     setEnCours(true);
     try {
@@ -131,7 +149,12 @@ function LignePanier(props: {
   };
   return (
     <View style={[styles.ligne, enCours && styles.estompee]}>
-      <Pressable onPress={() => props.surArticle(ligne.articleId)} accessibilityRole="link">
+      <Pressable
+        onPress={() => props.surArticle(ligne.articleId)}
+        accessibilityRole="link"
+        // Une image seule : sans libellé, TalkBack annonçait « lien » et rien d'autre.
+        accessibilityLabel={l.voirArticle.replace('{article}', ligne.name)}
+      >
         {ligne.thumbUrl ? (
           <Image source={{ uri: ligne.thumbUrl }} style={styles.vignette} />
         ) : (
@@ -156,17 +179,35 @@ function LignePanier(props: {
         {r.suspended ? (
           <Text style={styles.gris}>{l.enPaiement}</Text>
         ) : (
-          <Pressable
-            onPress={() => void retirer()}
-            disabled={enCours}
-            accessibilityRole="button"
+          // D-22 — retirer détruit une réservation : le lien rouge de F0.2,
+          // jamais le framboise de l'achat.
+          <LienDestructif
+            texte={l.retirer}
             accessibilityLabel={l.retirerLibelle.replace('{article}', ligne.name)}
-            style={styles.cible}
-          >
-            <Text style={styles.lien}>{l.retirer}</Text>
-          </Pressable>
+            actif={!enCours}
+            surAppui={() => setConfirmer(true)}
+          />
         )}
       </View>
+      <DialogueConfirmation
+        visible={confirmer}
+        titre={l.retirerTitre.replace('{article}', ligne.name)}
+        icone={<IconeCroix taille={22} couleur={PALETTE.danger} />}
+        surFermeture={() => setConfirmer(false)}
+        actions={
+          <>
+            <BoutonTexte texte={l.garder} surAppui={() => setConfirmer(false)} />
+            <BoutonDestructifPlein
+              texte={l.retirer}
+              enCours={enCours}
+              actif={!enCours}
+              surAppui={() => void retirer()}
+            />
+          </>
+        }
+      >
+        <Text style={styles.dialogueTexte}>{l.retirerTexte}</Text>
+      </DialogueConfirmation>
     </View>
   );
 }
@@ -210,6 +251,5 @@ const styles = StyleSheet.create({
   barre: { fontSize: 13, color: PALETTE.texteSecondaire, textDecorationLine: 'line-through' },
   gris: { flexShrink: 1, fontSize: 13, lineHeight: 18, color: PALETTE.texteSecondaire },
   alerte: { color: PALETTE.danger },
-  cible: { minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'flex-end' },
-  lien: { fontSize: 14, fontWeight: '600', color: PALETTE.action },
+  dialogueTexte: { fontSize: 15, lineHeight: 22, color: PALETTE.texte },
 });

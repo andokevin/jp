@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { storefront } from '@jp/contracts';
 
+import { EtatErreur, EtatVide } from '../../../composants/etats.js';
 import { PALETTE, RAYONS } from '../../../composants/theme.js';
 import type { Lecture } from '../hooks/useVitrine.js';
 import type { LibellesVitrine } from '../libelles.js';
@@ -35,21 +36,22 @@ export function EtatLecture<T>(props: {
     );
   }
   if (lecture.etat !== 'pret') {
+    // Revue UX V2 — la forme commune des échecs de lecture (`composants/etats`).
     return (
-      <View style={styles.centre}>
-        <Text style={styles.gris}>
-          {lecture.etat === 'horsLigne' ? l.pasDeConnexion : l.erreur}
-        </Text>
-        <Pressable onPress={props.surReessayer} accessibilityRole="button" style={styles.lien}>
-          <Text style={styles.lienTexte}>{l.reessayer}</Text>
-        </Pressable>
+      <View style={styles.liste}>
+        <EtatErreur
+          texte={lecture.etat === 'horsLigne' ? l.pasDeConnexion : l.erreur}
+          horsLigne={lecture.etat === 'horsLigne'}
+          reessayer={l.reessayer}
+          surReessayer={props.surReessayer}
+        />
       </View>
     );
   }
   if (props.vide(lecture.donnee)) {
     return (
-      <View style={styles.centre}>
-        <Text style={styles.gris}>{props.texteVide}</Text>
+      <View style={styles.liste}>
+        <EtatVide titre={props.texteVide} />
       </View>
     );
   }
@@ -162,7 +164,8 @@ export function ListeAvis(props: {
             accessibilityLabel={l.surCinq.replace('{n}', String(a.note))}
           >
             {'★'.repeat(a.note)}
-            <Text style={styles.etoilesVides}>{'★'.repeat(5 - a.note)}</Text>
+            {/* Revue UX V2 (R-Z1) — l'étoile vide est creuse : la forme change, pas seulement le gris. */}
+            <Text style={styles.etoilesVides}>{'☆'.repeat(5 - a.note)}</Text>
           </Text>
           {a.text ? <Text style={styles.texte}>{a.text}</Text> : null}
           <Text style={styles.gris}>
@@ -204,7 +207,8 @@ const styles = StyleSheet.create({
   texte: { fontSize: 15, lineHeight: 21, color: PALETTE.texte },
   gris: { fontSize: 14, color: PALETTE.texteSecondaire },
   etoiles: { fontSize: 16, color: PALETTE.texte },
-  etoilesVides: { color: PALETTE.bordure },
+  // `bordure` sur blanc faisait 1,4:1 ; le gris secondaire tient 7:1.
+  etoilesVides: { color: PALETTE.texteSecondaire },
   reponse: {
     marginLeft: 16,
     padding: 12,

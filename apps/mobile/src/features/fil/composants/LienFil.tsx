@@ -6,12 +6,20 @@ import type { LibellesFil } from '../libelles.js';
 
 export function LienFil(props: { readonly l: LibellesFil; readonly surAppui: () => void }) {
   return (
-    <Pressable onPress={props.surAppui} accessibilityRole="link" style={styles.carte}>
+    <Pressable
+      onPress={props.surAppui}
+      accessibilityRole="link"
+      // Revue UX V2 — sans lui, TalkBack lisait aussi le chevron « › ».
+      accessibilityLabel={`${props.l.entree}, ${props.l.entreeAide}`}
+      style={styles.carte}
+    >
       <View style={styles.textes}>
         <Text style={styles.titre}>{props.l.entree}</Text>
         <Text style={styles.aide}>{props.l.entreeAide}</Text>
       </View>
-      <Text style={styles.chevron}>›</Text>
+      <Text style={styles.chevron} importantForAccessibility="no">
+        ›
+      </Text>
     </Pressable>
   );
 }

@@ -89,7 +89,8 @@ const styles = StyleSheet.create({
   titre: { fontSize: 20, fontWeight: '700', color: PALETTE.texte },
   sousTitre: { fontSize: 15, fontWeight: '700', color: PALETTE.texte },
   gris: { fontSize: 14, lineHeight: 20, color: PALETTE.texteSecondaire },
-  remise: { fontSize: 15, fontWeight: '700', color: PALETTE.danger },
+  // D-22 — la remise est framboise : en rouge, elle se lisait comme une erreur de saisie.
+  remise: { fontSize: 15, fontWeight: '700', color: PALETTE.action },
   puces: { flexDirection: 'row', flexWrap: 'wrap', gap: ESPACE.s },
   puce: {
     minHeight: 40,

@@ -12,6 +12,7 @@ import type { ScreenLanguage } from '@jp/identite';
 
 import { BadgeVerifie } from '../../../design/BadgeVerifie.js';
 import { BlocMesures } from '../composants/BlocMesures.js';
+import { EtatErreur } from '../../../composants/etats.js';
 import { PALETTE, RAYONS } from '../../../composants/theme.js';
 import type { Lecture } from '../hooks/useVitrine.js';
 import type { LibellesVitrine } from '../libelles.js';
@@ -47,25 +48,29 @@ export function EcranFichePublique(props: {
         <Text style={styles.retourTexte}>‹</Text>
       </Pressable>
       {lecture.etat === 'chargement' ? (
-        <View style={styles.contenu}>
+        <View
+          style={styles.contenu}
+          accessible
+          accessibilityLabel={l.chargement}
+          accessibilityState={{ busy: true }}
+        >
           <View style={[styles.squelette, { width: props.largeur - 32, aspectRatio: 1 }]} />
           <View style={[styles.squelette, { height: 20, width: '60%' }]} />
           <View style={[styles.squelette, { height: 20, width: '30%' }]} />
         </View>
-      ) : lecture.etat !== 'pret' ? (
+      ) : lecture.etat === 'introuvable' ? (
         <View style={styles.centre}>
-          <Text style={styles.titre}>
-            {lecture.etat === 'introuvable'
-              ? l.introuvableArticle
-              : lecture.etat === 'horsLigne'
-                ? l.pasDeConnexion
-                : l.erreur}
-          </Text>
-          {lecture.etat === 'introuvable' ? null : (
-            <Pressable onPress={props.surReessayer} accessibilityRole="button" style={styles.lien}>
-              <Text style={styles.lienTexte}>{l.reessayer}</Text>
-            </Pressable>
-          )}
+          <Text style={styles.titre}>{l.introuvableArticle}</Text>
+        </View>
+      ) : lecture.etat !== 'pret' ? (
+        // Revue UX V2 — la forme commune des échecs de lecture (`composants/etats`).
+        <View style={styles.contenu}>
+          <EtatErreur
+            texte={lecture.etat === 'horsLigne' ? l.pasDeConnexion : l.erreur}
+            horsLigne={lecture.etat === 'horsLigne'}
+            reessayer={l.reessayer}
+            surReessayer={props.surReessayer}
+          />
         </View>
       ) : (
         <>
@@ -224,7 +229,8 @@ const styles = StyleSheet.create({
   titre: { fontSize: 20, fontWeight: '700', color: PALETTE.texte },
   boutique: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48 },
   boutiqueNom: { fontSize: 15, color: PALETTE.texte, textDecorationLine: 'underline' },
-  finPromo: { fontSize: 14, fontWeight: '600', color: PALETTE.danger },
+  // D-22 — une mention de promotion est framboise ; le rouge reste à l'alerte.
+  finPromo: { fontSize: 14, fontWeight: '600', color: PALETTE.action },
   section: { gap: 8 },
   sectionTitre: { fontSize: 13, fontWeight: '700', color: PALETTE.texteSecondaire },
   variantes: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -241,7 +247,5 @@ const styles = StyleSheet.create({
   texte: { fontSize: 15, lineHeight: 21, color: PALETTE.texte },
   gris: { fontSize: 14, color: PALETTE.texteSecondaire },
   centre: { alignItems: 'center', gap: 8, padding: 32 },
-  lien: { minHeight: 48, justifyContent: 'center' },
-  lienTexte: { fontSize: 15, color: PALETTE.texte, textDecorationLine: 'underline' },
   squelette: { borderRadius: RAYONS.carte, backgroundColor: PALETTE.fondBandeau },
 });

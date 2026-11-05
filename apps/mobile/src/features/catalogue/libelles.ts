@@ -187,6 +187,16 @@ export interface LibellesArticle {
   readonly passer: string;
   readonly terminer: string;
   readonly lotFini: string;
+  /** Revue UX V2 — les titres des groupes de « Mes articles ». */
+  readonly sectionGerer: string;
+  readonly sectionVitrine: string;
+  /** Revue UX V2 — l'état vide de « Mes articles » : ce qu'on fait ensuite. */
+  readonly aucunArticleAide: string;
+  /** Revue UX V2 — quitter « Créer en lot » avec des photos déjà choisies. */
+  readonly lotQuitterTitre: string;
+  readonly lotQuitterTexte: string;
+  readonly lotQuitter: string;
+  readonly lotRester: string;
 }
 
 const FR: LibellesArticle = {
@@ -378,6 +388,14 @@ const FR: LibellesArticle = {
   passer: 'Passer',
   terminer: 'Terminer',
   lotFini: 'Tout est complété. Les brouillons sont dans Mes articles.',
+  sectionGerer: 'Gérer',
+  sectionVitrine: 'Ma vitrine',
+  aucunArticleAide:
+    'Touchez « Nouvel article », ou photographiez un arrivage entier avec « Créer en lot ».',
+  lotQuitterTitre: 'Quitter sans créer le lot ?',
+  lotQuitterTexte: 'Les photos choisies et le prix de départ ne seront pas gardés.',
+  lotQuitter: 'Quitter',
+  lotRester: 'Rester',
   mois: [
     'janv.',
     'févr.',
@@ -579,6 +597,14 @@ const MG: LibellesArticle = {
   passer: 'Dingano',
   terminer: 'Vita',
   lotFini: 'Vita daholo. Ao amin’ny « Ny entako » ireo drafitra.',
+  sectionGerer: 'Fitantanana',
+  sectionVitrine: 'Ny fivarotako',
+  aucunArticleAide:
+    'Tsindrio « Entana vaovao », na alao sary indray mandeha ny entana tonga miaraka amin’ny « Mamorona maromaro ».',
+  lotQuitterTitre: 'Hiala nefa tsy mamorona ?',
+  lotQuitterTexte: 'Tsy ho voatahiry ireo sary nofidina sy ny vidiny fanombohana.',
+  lotQuitter: 'Hiala',
+  lotRester: 'Hijanona',
   mois: ['Jan', 'Feb', 'Mar', 'Apr', 'Mey', 'Jon', 'Jol', 'Aog', 'Sep', 'Okt', 'Nov', 'Des'],
 };
 

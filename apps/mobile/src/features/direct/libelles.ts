@@ -63,9 +63,22 @@ export interface LibellesDirect {
   readonly erreur: string;
   readonly horsLigne: string;
   readonly reessayer: string;
+  /**
+   * Revue UX V2 — un direct jamais lancé s'« annule » : la confirmation dit
+   * ce qui se passe (il ne pourra plus être lancé), et le bouton de retrait
+   * ne porte plus le même mot que l'action (« Annuler » / « Annuler »).
+   */
+  readonly annulerDirect: string;
+  readonly annulerDirectConfirmer: string;
+  readonly annulerDirectAide: string;
+  readonly garder: string;
 }
 
 const FR: LibellesDirect = {
+  annulerDirect: 'Annuler le direct',
+  annulerDirectConfirmer: 'Annuler ce direct ?',
+  annulerDirectAide: 'Il ne pourra plus être lancé : il faudra en préparer un autre.',
+  garder: 'Garder',
   statuts: { scheduled: 'À venir', ongoing: 'EN DIRECT', paused: 'En pause', ended: 'Terminé' },
   enDirect: 'EN DIRECT',
   enDirectMaintenant: 'En direct maintenant',
@@ -129,6 +142,10 @@ const FR: LibellesDirect = {
 };
 
 const MG: LibellesDirect = {
+  annulerDirect: 'Foano ny mivantana',
+  annulerDirectConfirmer: 'Hofoanana ity mivantana ity ?',
+  annulerDirectAide: 'Tsy ho azo alefa intsony izy : mila manomana hafa ianao.',
+  garder: 'Tazomy',
   statuts: { scheduled: 'Ho avy', ongoing: 'MIVANTANA', paused: 'Mijanona kely', ended: 'Vita' },
   enDirect: 'MIVANTANA',
   enDirectMaintenant: 'Mivantana izao',

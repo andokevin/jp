@@ -3,7 +3,7 @@
  * La liste est relue à chaque retour sur l'écran.
  */
 import { useCallback, useRef } from 'react';
-import { Share, View } from 'react-native';
+import { Share } from 'react-native';
 import type { article } from '@jp/contracts';
 import { router, useFocusEffect } from 'expo-router';
 
@@ -15,7 +15,8 @@ import {
   useMesArticles,
   useTableauDeBord,
 } from '../../src/features/catalogue/index.js';
-import { PALETTE } from '../../src/composants/theme.js';
+import { EtatChargement } from '../../src/composants/etats.js';
+import { PageVerification } from '../../src/features/verification/composants/cadre.js';
 import { LIBELLES_COMMANDE } from '../../src/features/commande/index.js';
 import { LIBELLES_FRAIS } from '../../src/features/livraison/index.js';
 import { LIBELLES_ABONNEMENTS } from '../../src/features/abonnements/index.js';
@@ -26,7 +27,17 @@ export default function Boutique() {
   const { client, l } = useCatalogue();
   const boutique = useBoutique(client);
   if (boutique.etat.etat === 'chargement') {
-    return <View style={{ flex: 1, backgroundColor: PALETTE.fond }} />;
+    // Revue UX V2 — un écran blanc sans retour devient la page et son squelette.
+    return (
+      <PageVerification
+        titre={l.mesArticles}
+        horsLigne={false}
+        texteHorsLigne={l.horsLigne}
+        surRetour={() => router.back()}
+      >
+        <EtatChargement texte={l.chargement} />
+      </PageVerification>
+    );
   }
   if (boutique.etat.etat === 'pret' && boutique.etat.donnee === null) {
     return (
