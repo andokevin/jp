@@ -355,10 +355,30 @@ async function confirmer(
     0,
   );
   const shopId = ls[0]?.shop_id ?? null;
+  // V2-9 (F7.12) — la réduction de parrainage et le bon sont payés par JP :
+  // la boutique touche son dû sur le montant AVANT eux, et JP inscrit la
+  // dépense au débit. Crédits − débits = montant encaissé, toujours.
+  const [avantages] = await tx.$queryRaw<{ remise: number; bon: number }[]>`
+    SELECT discount AS remise, wallet_credit_used AS bon FROM sales_order
+     WHERE id = ${t.orderId}::uuid`;
+  const payeParJp = (avantages?.remise ?? 0) + (avantages?.bon ?? 0);
   const ecritures = [
-    { account: 'shop' as const, holderId: shopId, amount: t.amount - commission },
+    { account: 'shop' as const, holderId: shopId, amount: t.amount + payeParJp - commission },
     { account: 'jp_commission' as const, holderId: null, amount: commission },
   ].filter((e) => e.amount > 0);
+  if (payeParJp > 0) {
+    await tx.ledgerEntry.create({
+      data: {
+        paymentId: t.id,
+        type: 'remise_parrainage',
+        reference,
+        amount: payeParJp,
+        direction: 'debit',
+        account: 'jp_commission',
+        holderId: null,
+      },
+    });
+  }
   for (const e of ecritures) {
     await tx.ledgerEntry.create({
       data: {

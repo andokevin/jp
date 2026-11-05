@@ -415,6 +415,21 @@ enum PaymentStatus {
   @@map("payment_status")
 }
 
+/// V2-9 (F7.12) — les deux parrainages.
+enum ReferralType {
+  acheteuse
+  boutique
+
+  @@map("referral_type")
+}
+
+enum ReferralStatus {
+  pending
+  validated
+
+  @@map("referral_status")
+}
+
 enum LedgerDirection {
   debit
   credit
@@ -691,6 +706,11 @@ model User {
   alertesStock            StockAlert[]
   abonnementsSuivis       Follow[]                  @relation("suiveur")
   abonnes                 Follow[]                  @relation("suivi")
+  /// V2-9 (F7.12) — le parrainage.
+  codesParrainage         ReferralCode[]            @relation("codes_parrainage")
+  filleules               Referral[]                @relation("marraine")
+  parrainages             Referral[]                @relation("filleule")
+  bons                    Voucher[]                 @relation("bons")
   messagesDirect          LiveStreamMessage[]
   evenementsPossedes      Event[]                   @relation("proprietaire_evenement")
   participations          EventParticipation[]      @relation("participant")
@@ -1216,11 +1236,11 @@ model Article {
   description String?
 
   /// **Entiers en Ariary, jamais de flottant** (D6).
-  priceAriary         Int  @map("price_ariary")
+  priceAriary         Int       @map("price_ariary")
   /// V2-2 (F1.9) — le prix d'avant la promotion (le prix barré). `CHECK` :
   /// plus haut que `price_ariary`, et présent si et seulement si
   /// `promo_ends_at` l'est. `price_ariary` reste le prix payé (R-U2).
-  originalPriceAriary Int? @map("original_price_ariary")
+  originalPriceAriary Int?      @map("original_price_ariary")
   /// V2-2 (F1.9, R-U11) — la fin de la promotion ; le travailleur
   /// `fin-promotions` remet alors le prix d'avant. Index partiel
   /// `article_fin_promo` (migration).
@@ -2369,8 +2389,10 @@ model SalesOrder {
   /// **Entiers en Ariary** (D6).
   subtotal         Int @map("subtotal")
   shippingFee      Int @default(0) @map("shipping_fee")
+  /// V2-9 (F7.12) — la réduction de parrainage : la somme des `line_discount` (R-U7). Payée par JP.
   discount         Int @default(0)
   shippingDiscount Int @default(0) @map("shipping_discount")
+  /// V2-9 — le bon de parrainage utilisé (`voucher.used_order_id`). Payé par JP.
   walletCreditUsed Int @default(0) @map("wallet_credit_used")
   total            Int
 
@@ -2392,6 +2414,8 @@ model SalesOrder {
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   lignes              OrderLine[]
+  /// V2-9 — le bon posé sur cette commande.
+  bons                Voucher[]
   paiements           Payment[]
   facture             Invoice?
   expedition          Shipment?
@@ -3706,4 +3730,62 @@ model CommissionSchedule {
 
   @@index([universeKey, tier, startsAt])
   @@map("commission_schedule")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Parrainage (V2-9, F7.12)
+// ─────────────────────────────────────────────────────────────────────────
+
+/// Un code par personne et par type, stable : il circule sur WhatsApp.
+/// `CHECK referral_code_forme` : `JP` puis six caractères sans ambiguïté.
+model ReferralCode {
+  user   User         @relation("codes_parrainage", fields: [userId], references: [id], onDelete: Restrict)
+  userId String       @map("user_id") @db.Uuid
+  type   ReferralType
+  code   String       @unique(map: "referral_code_code_key")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@id([userId, type])
+  @@map("referral_code")
+}
+
+/// Une invitée rattachée à sa marraine. `CHECK` : jamais soi-même ; daté si validé.
+/// Validé à la première commande confirmée (acheteuse) ou à la première vente (boutique).
+model Referral {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  type        ReferralType
+  sponsor     User           @relation("marraine", fields: [sponsorId], references: [id], onDelete: Restrict)
+  sponsorId   String         @map("sponsor_id") @db.Uuid
+  referee     User           @relation("filleule", fields: [refereeId], references: [id], onDelete: Restrict)
+  refereeId   String         @map("referee_id") @db.Uuid
+  code        String
+  status      ReferralStatus @default(pending)
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  validatedAt DateTime?      @map("validated_at") @db.Timestamptz(6)
+
+  bons Voucher[]
+
+  @@unique([refereeId, type], map: "referral_un_par_type")
+  @@index([sponsorId, type, status, validatedAt], map: "referral_marraine")
+  @@map("referral")
+}
+
+/// Le bon de la marraine, payé par JP. Posé sur une commande (`usedOrderId`),
+/// il revient si elle est annulée : la disponibilité se lit au statut.
+model Voucher {
+  id          String      @id @default(uuid(7)) @db.Uuid
+  user        User        @relation("bons", fields: [userId], references: [id], onDelete: Restrict)
+  userId      String      @map("user_id") @db.Uuid
+  amount      Int
+  reason      String
+  referral    Referral?   @relation(fields: [referralId], references: [id], onDelete: Restrict)
+  referralId  String?     @unique(map: "voucher_un_par_parrainage") @map("referral_id") @db.Uuid
+  expiresAt   DateTime    @map("expires_at") @db.Timestamptz(6)
+  usedOrder   SalesOrder? @relation(fields: [usedOrderId], references: [id], onDelete: Restrict)
+  usedOrderId String?     @map("used_order_id") @db.Uuid
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([userId, expiresAt], map: "voucher_porteuse")
+  @@map("voucher")
 }

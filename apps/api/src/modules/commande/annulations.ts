@@ -74,6 +74,26 @@ async function contrePasser(
     where: { paymentId: p.id, type: 'encaissement', direction: 'credit' },
     select: { account: true, holderId: true, amount: true },
   });
+  // V2-9 — la part payée par JP (réduction de parrainage, bon) revient à JP :
+  // son débit est contre-passé par un crédit, sinon JP paierait une remise
+  // sur une commande remboursée.
+  const remises = await tx.ledgerEntry.findMany({
+    where: { paymentId: p.id, type: 'remise_parrainage', direction: 'debit' },
+    select: { account: true, holderId: true, amount: true },
+  });
+  for (const r of remises) {
+    await tx.ledgerEntry.create({
+      data: {
+        paymentId: p.id,
+        type: 'annulation_remise',
+        reference,
+        amount: r.amount,
+        direction: 'credit',
+        account: r.account,
+        holderId: r.holderId,
+      },
+    });
+  }
   for (const c of credits) {
     await tx.ledgerEntry.create({
       data: {

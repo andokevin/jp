@@ -37,6 +37,7 @@ import { LIBELLES_JURIDIQUE } from '../../juridique/index.js';
 import { LIBELLES_ADRESSES } from '../../livraison/index.js';
 import { LIBELLES_ABONNEMENTS } from '../../abonnements/index.js';
 import { LIBELLES_ALERTES } from '../../alertes/index.js';
+import { LIBELLES_PARRAINAGE } from '../../parrainage/index.js';
 import { LIBELLES_NOTIFICATIONS } from '../../notifications/index.js';
 import { IconeChevron } from '../composants/icones.js';
 import type { LibellesCoquille } from '../libelles.js';
@@ -53,6 +54,8 @@ function libelleEntree(cle: CleEntreeMoi, langue: ScreenLanguage, l: LibellesCoq
       return LIBELLES_ABONNEMENTS[langue].mesAbonnements;
     case 'alertes':
       return LIBELLES_ALERTES[langue].mesAlertes;
+    case 'parrainage':
+      return LIBELLES_PARRAINAGE[langue].titre;
     case 'profil':
       return PROFILE_LABELS[langue].profileTitle;
     case 'email':

@@ -5,6 +5,7 @@
  * module pour les autres modules.
  */
 import { abonnements } from './abonnements.js';
+import { parrainage } from './parrainage.js';
 
 export const service = {
   /**
@@ -15,5 +16,16 @@ export const service = {
     prevenir: abonnements.prevenir,
     prevenirDirect: abonnements.prevenirDirect,
     lister: abonnements.abonnes,
+  },
+  /**
+   * V2-9 (F7.12) — le parrainage, appelé par la commande : les avantages à la
+   * création, la commission réduite, la validation au paiement et à la confirmation.
+   */
+  parrainage: {
+    avantages: parrainage.avantages,
+    poserBon: parrainage.poserBon,
+    tauxCommission: parrainage.tauxCommission,
+    surPayee: parrainage.surPayee,
+    surConfirmee: parrainage.surConfirmee,
   },
 } as const;
