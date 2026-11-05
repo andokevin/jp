@@ -168,13 +168,27 @@ Plusieurs fonctionnalités se voient des deux côtés : abonnements, direct, com
 | 11.4 | Direct en tête | B passe en direct | La carte « ● EN DIRECT » passe en premier ; l'appui ouvre le direct |
 | 11.5 | Retour sur l'écran | Suivre une boutique puis revenir au fil | Le fil est relu tout seul |
 
-## 12. Interface et confort
+## 12. Questions publiques sur une fiche (V2-6)
+
+| # | Fonctionnalité | Étapes | Résultat attendu |
+|---|---|---|---|
+| 12.1 | Poser | A : fiche d'un article de B → bas de la fiche → « Posez votre question » → Envoyer | « Question envoyée » ; elle apparaît sous « Questions (1) », signée « Vous » ; B reçoit « Nouvelle question : … » |
+| 12.2 | Sans compte | Déconnecté → fiche | Les questions se lisent ; « Connectez-vous pour poser une question » |
+| 12.3 | Numéro refusé | Taper « appelez-moi au 034 12 345 67 » | Message rouge dès la frappe, Envoyer éteint |
+| 12.4 | Autre messagerie | Taper « on continue sur WhatsApp » | « Restez sur JP… », Envoyer éteint |
+| 12.5 | Sa propre fiche | B pose une question sur son article | Refus : « Pas de question sur votre propre article » |
+| 12.6 | Répondre | B : Mes articles → Questions des clientes → « À répondre (1) » → réponse → Répondre | La question quitte « À répondre » ; A reçoit « B a répondu à votre question » ; la réponse est sous la question, sur la fiche |
+| 12.7 | Modifier la réponse | B : Toutes → Modifier la réponse | La fiche montre la nouvelle réponse ; A n'est pas prévenue une seconde fois |
+| 12.8 | Masquer | B : Masquer sur une question | Elle disparaît de la fiche ; « Rétablir » la remet |
+| 12.9 | Plus de 3 | Poser 5 questions | 3 visibles ; « Voir les 5 questions » déplie ; les répondues sont en tête |
+
+## 13. Interface et confort
 
 | # | Vérification | Résultat attendu |
 |---|---|---|
-| 12.1 | Tous les écrans, en malgache | Aucun texte coupé ni qui déborde |
-| 12.2 | Boutons et liens | Tous se touchent facilement au pouce (pas de cible minuscule) |
-| 12.3 | Lecteur d'écran (TalkBack) | Boutons, prix, prix barrés et états sont annoncés |
-| 12.4 | Réseau lent (3G) | Les écrans affichent « Chargement… », puis le contenu ; rien de bloqué |
+| 13.1 | Tous les écrans, en malgache | Aucun texte coupé ni qui déborde |
+| 13.2 | Boutons et liens | Tous se touchent facilement au pouce (pas de cible minuscule) |
+| 13.3 | Lecteur d'écran (TalkBack) | Boutons, prix, prix barrés et états sont annoncés |
+| 13.4 | Réseau lent (3G) | Les écrans affichent « Chargement… », puis le contenu ; rien de bloqué |
 
 Le détail des corrections d'interface faites par l'agent UI/UX est dans `docs/design/REVUE-UX-V2.md`.
