@@ -235,13 +235,36 @@ Il faut trois comptes : A (la marraine), F (son amie) et B (une boutique qui enc
 
 Les montants se règlent sans déploiement dans les paramètres d'exploitation (`parrainage_*`).
 
-## 16. Interface et confort
+## 16. Promotion boutique (V2-10)
+
+Il faut une boutique B avec trois articles en ligne (50 000, 25 000 et 4 000 Ar), une acheteuse A qui suit B, et la livraison de B à 3 000 Ar.
+
+| # | Fonctionnalité | Étapes | Résultat attendu |
+|---|---|---|---|
+| 16.1 | Entrée | B : Mes articles → Promotions | « Mes promotions », vide la première fois, et « Nouvelle promotion » |
+| 16.2 | Le net (R-U10) | Nouvelle promotion → Pourcentage, 20 | Sous le formulaire : « Robe … : 50 000 Ar → 40 000 Ar, commission 3 200 Ar. Vous recevez 36 800 Ar. » et la règle « une seule remise par article » |
+| 16.3 | Prix trop bas | Montant, 5 000 | « 1 article trop bon marché pour cette remise : inchangé » (celui à 4 000 Ar) |
+| 16.4 | Remise forte (R-U12) | Pourcentage, 60 | Le bouton reste éteint jusqu'à « Je confirme une remise de plus de 50 % » |
+| 16.5 | Lancer | Pourcentage 20, Maintenant, 7 jours, toute la boutique, prévenir activé → Lancer | La promotion « En cours » ; partout (vitrine, fiche, recherche, panier) l'article à 50 000 Ar affiche 40 000 Ar et le prix barré |
+| 16.6 | Abonnées (F7.23) | A : regarder ses notifications | « Miora : −20 % », « Jusqu'au … » ; un appui ouvre la vitrine, qui annonce « −20 % · toute la boutique · jusqu'au … » |
+| 16.7 | Une par jour | B lance une seconde promotion le même jour | A ne reçoit pas de seconde notification de B |
+| 16.8 | Regroupement (R-U4) | A suit 5 boutiques, toutes lancent une promotion le même jour | A reçoit 3 notifications, puis une seule « 5 boutiques suivies en promotion » |
+| 16.9 | Non-cumul (F7.26) | Avant de lancer, mettre un article à −50 % pour 20 jours (fiche → Promotion) | Cet article garde son −50 % ; l'aperçu le compte dans « gardent une promotion plus avantageuse » |
+| 16.10 | Commande | A commande l'article en promotion et paie | Le prix payé est le prix promotionnel ; dans Promotions, « 1 commande · 40 000 Ar » |
+| 16.11 | Arrêter (R-U11) | Promotions → Arrêter | « Terminée » ; les prix d'avant reviennent tout de suite |
+| 16.12 | Programmée (F7.8) | Nouvelle promotion → Début « Demain 8 h » → Programmer | « Programmée » ; aucun prix ne change avant demain 8 h, puis la promotion démarre seule et A est prévenue une fois |
+| 16.13 | Livraison offerte | Nouvelle promotion → Livraison offerte, dès 30 000 → Lancer | Panier de 25 000 Ar : « Plus que 5 000 Ar pour la livraison offerte » ; à 50 000 Ar : « Livraison offerte − 3 000 Ar », total 50 000 Ar |
+| 16.14 | Commande livrée offerte | A commande ce panier de 50 000 Ar | La commande affiche « Livraison offerte − 3 000 » ; (base) la boutique est créditée de 50 000 − commission |
+| 16.15 | Plafond | Lancer 11 promotions | La 11ᵉ est refusée : « Dix promotions au plus à la fois » |
+| 16.16 | Sélection | Nouvelle promotion → « une sélection » → cocher un article | Seul cet article change de prix |
+
+## 17. Interface et confort
 
 | # | Vérification | Résultat attendu |
 |---|---|---|
-| 16.1 | Tous les écrans, en malgache | Aucun texte coupé ni qui déborde |
-| 16.2 | Boutons et liens | Tous se touchent facilement au pouce (pas de cible minuscule) |
-| 16.3 | Lecteur d'écran (TalkBack) | Boutons, prix, prix barrés et états sont annoncés |
-| 16.4 | Réseau lent (3G) | Les écrans affichent « Chargement… », puis le contenu ; rien de bloqué |
+| 17.1 | Tous les écrans, en malgache | Aucun texte coupé ni qui déborde |
+| 17.2 | Boutons et liens | Tous se touchent facilement au pouce (pas de cible minuscule) |
+| 17.3 | Lecteur d'écran (TalkBack) | Boutons, prix, prix barrés et états sont annoncés |
+| 17.4 | Réseau lent (3G) | Les écrans affichent « Chargement… », puis le contenu ; rien de bloqué |
 
 Le détail des corrections d'interface faites par l'agent UI/UX est dans `docs/design/REVUE-UX-V2.md`.
