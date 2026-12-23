@@ -1,0 +1,105 @@
+# Le plan Render de JP (« Blueprint ») — Render › New › Blueprint › ce dépôt.
+#
+#   jp-api           l'API (Fastify), derrière HTTPS, sonde /sante
+#   jp-travailleurs  les files BullMQ (fin des promotions, réservations
+#                    expirées, push…) — un processus à part, même image
+#   jp-redis         Redis pour les files (BullMQ exige `noeviction`)
+#
+# La base PostgreSQL et le stockage des photos sont ailleurs (voir
+# docs/DEPLOIEMENT.md) : Neon (Francfort) et Cloudflare R2. Les secrets
+# (`sync: false`) se saisissent dans le tableau de bord, jamais ici.
+#
+# Région : Francfort, la plus proche de Madagascar chez Render.
+
+envVarGroups:
+  - name: jp-commun
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Le propriétaire : migrations seulement (preDeployCommand).
+      - key: DATABASE_URL
+        sync: false
+      # Le rôle jp_app, restreint : ce que l'API utilise.
+      - key: DATABASE_URL_APP
+        sync: false
+      - key: JP_URL_WEB
+        sync: false
+      - key: BREVO_CLE
+        sync: false
+      - key: BREVO_EXPEDITEUR
+        sync: false
+      - key: BREVO_NOM_EXPEDITEUR
+        value: JP
+      - key: S3_POINT
+        sync: false
+      - key: S3_REGION
+        value: auto
+      - key: S3_SEAU
+        sync: false
+      - key: S3_CLE_ID
+        sync: false
+      - key: S3_CLE_SECRETE
+        sync: false
+      - key: S3_URL_PUBLIQUE
+        sync: false
+      - key: PAPI_CLE
+        sync: false
+      - key: PAPI_URL_NOTIFICATION
+        sync: false
+      - key: C4M_CLE
+        sync: false
+      - key: C4M_WEBHOOK_SECRET
+        sync: false
+      - key: EXPO_ACCESS_TOKEN
+        sync: false
+
+services:
+  - type: web
+    name: jp-api
+    runtime: docker
+    region: frankfurt
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /sante
+    # Les migrations avant chaque version ; un échec arrête le déploiement.
+    preDeployCommand: pnpm exec prisma migrate deploy
+    envVars:
+      - fromGroup: jp-commun
+      # Un seul relais (le proxy de Render) devant l'API : l'adresse du client est la bonne.
+      - key: TRUST_PROXY
+        value: '1'
+      # L'application mobile n'est pas un navigateur : aucune origine à autoriser.
+      - key: ORIGINES_AUTORISEES
+        value: ''
+      # V2-8 — l'adresse publique des liens partagés (/p/:code), servis par l'API.
+      # À changer si le service Render porte un autre nom, ou pour un domaine à vous.
+      - key: JP_URL_PARTAGE
+        value: https://jp-api.onrender.com
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: jp-redis
+          property: connectionString
+
+  - type: worker
+    name: jp-travailleurs
+    runtime: docker
+    region: frankfurt
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    dockerCommand: pnpm --filter @jp/api exec tsx src/travailleurs.ts
+    envVars:
+      - fromGroup: jp-commun
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: jp-redis
+          property: connectionString
+
+  - type: keyvalue
+    name: jp-redis
+    region: frankfurt
+    plan: starter
+    # BullMQ : une file ne doit jamais perdre une tâche faute de mémoire.
+    maxmemoryPolicy: noeviction
+    ipAllowList: []

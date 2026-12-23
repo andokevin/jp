@@ -1,0 +1,12 @@
+**/node_modules
+.git
+.env
+.env.*
+!.env.example
+apps/mobile
+apps/web
+docs
+plan
+**/*.tsbuildinfo
+**/.turbo
+apps/api/test
