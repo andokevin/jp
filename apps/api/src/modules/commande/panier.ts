@@ -21,6 +21,7 @@ import type { Stockage } from '../../plateforme/stockage.js';
 import { service as catalogue } from '../catalogue/index.js';
 import { resumeBoutique, SELECT_RESUME_BOUTIQUE } from '../identite/index.js';
 import { service as livraison } from '../livraison/index.js';
+import { service as promotion } from '../promotion/index.js';
 import { reservations } from '../stock/index.js';
 
 /** Une ligne avant calcul : tout, sauf son total. */
@@ -34,6 +35,11 @@ export interface GroupeBrut {
   /** F5.9 — le délai annoncé et la date estimée, calculés par `lire` (horloge). */
   readonly shippingDelay: contrat.CartGroup['shippingDelay'];
   readonly deliveredBy: contrat.CartGroup['deliveredBy'];
+  /**
+   * V2-10 (F7.22) — la livraison offerte en cours : dès ce montant
+   * d'articles (0 : sans minimum) ; `null` ou absent : aucune offre.
+   */
+  readonly livraisonOfferteDes?: number | null;
 }
 
 /**
@@ -41,6 +47,8 @@ export interface GroupeBrut {
  * Ligne = prix × quantité ; groupe = somme des lignes + frais ; panier =
  * somme des groupes. Un frais inconnu (pas d'adresse, pas livré) rend le
  * total du groupe — et celui du panier — `null`, jamais un total partiel.
+ * V2-10 — la livraison offerte retire les frais entiers quand le sous-total
+ * atteint le minimum (R-U7 : assiette distincte des remises d'articles).
  */
 export function recapituler(
   groupes: readonly GroupeBrut[],
@@ -52,15 +60,24 @@ export function recapituler(
       lineTotalAriary: multiply(ariary(l.unitPriceAriary), l.reservation.quantity) as number,
     }));
     const sousTotal = add(...lines.map((l) => ariary(l.lineTotalAriary)));
+    const des = g.livraisonOfferteDes ?? null;
+    const offerte =
+      g.delivery.status === 'livrable' && des !== null && sousTotal >= des
+        ? g.delivery.amountAriary
+        : 0;
     return {
       shop: g.shop,
       lines,
       subtotalAriary: sousTotal,
       delivery: g.delivery,
+      shippingDiscountAriary: offerte,
+      freeShippingFromAriary: des,
       shippingDelay: g.shippingDelay,
       deliveredBy: g.deliveredBy,
       totalAriary:
-        g.delivery.status === 'livrable' ? add(sousTotal, ariary(g.delivery.amountAriary)) : null,
+        g.delivery.status === 'livrable'
+          ? add(sousTotal, ariary(g.delivery.amountAriary - offerte))
+          : null,
     };
   });
   const tousConnus = groups.every((g) => g.delivery.status === 'livrable');
@@ -73,13 +90,15 @@ export function recapituler(
         ),
       )
     : null;
+  const offertes = groups.reduce((n, g) => n + g.shippingDiscountAriary, 0);
   return {
     addressId,
     groups,
     lineCount: groups.reduce((n, g) => n + g.lines.length, 0),
     subtotalAriary: sousTotal,
     deliveryAriary: frais,
-    totalAriary: frais === null ? null : add(sousTotal, frais),
+    shippingDiscountAriary: offertes,
+    totalAriary: frais === null ? null : add(sousTotal, ariary(frais - offertes)),
     payments: groups.length,
   };
 }
@@ -180,6 +199,12 @@ export async function lire(
     parBoutique.set(a.shop.id, groupe);
   }
 
+  // V2-10 (F7.22) — la livraison offerte en cours de chaque boutique.
+  const offertes = await promotion.promotions.livraisonOfferte(
+    db,
+    [...parBoutique.keys()],
+    maintenant,
+  );
   const groupes = await Promise.all(
     [...parBoutique.values()].map(async (g): Promise<GroupeBrut> => {
       const delivery: contrat.CartDelivery = addressId
@@ -190,7 +215,7 @@ export async function lire(
         g.shippingDelay && delivery.status === 'livrable'
           ? shipping.livreVers(maintenant, g.shippingDelay.days, delivery.transitDays)
           : null;
-      return { ...g, delivery, deliveredBy };
+      return { ...g, delivery, deliveredBy, livraisonOfferteDes: offertes.get(g.shop.id) ?? null };
     }),
   );
   return recapituler(groupes, addressId);

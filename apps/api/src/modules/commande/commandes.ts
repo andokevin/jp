@@ -17,7 +17,7 @@
  *   5. numéro (séquence), commission (réglage), puis la commande et ses
  *      lignes, chacune liée à sa réservation.
  */
-import { exploitation, order as contrat } from '@jp/contracts';
+import { order as contrat } from '@jp/contracts';
 import type { Language } from '@jp/i18n';
 import type { Prisma, PrismaClient } from '../../genere/prisma/client.js';
 import { erreurs } from '../../plateforme/erreurs.js';
@@ -37,15 +37,6 @@ import * as panier from './panier.js';
 const OPTIONS_TX = { maxWait: 10_000, timeout: 15_000 } as const;
 const LISTE_MAX = 50;
 
-/** RC-4 — la commission JP figée sur chaque ligne, en pour mille. */
-async function tauxCommission(tx: Prisma.TransactionClient): Promise<number> {
-  const cle = 'taux_commission_defaut';
-  const lu = await tx.setting.findUnique({ where: { cle }, select: { valeur: true } });
-  const n = Number(lu?.valeur);
-  if (lu && exploitation.validate(cle, lu.valeur) === null && Number.isInteger(n)) return n;
-  return Number(exploitation.definition(cle)?.default ?? 0);
-}
-
 // ── La vue ──────────────────────────────────────────────────────────────────
 
 export const SELECT_COMMANDE = {
@@ -54,6 +45,7 @@ export const SELECT_COMMANDE = {
   status: true,
   subtotal: true,
   shippingFee: true,
+  shippingDiscount: true,
   // V2-9 — la réduction de parrainage et le bon.
   discount: true,
   walletCreditUsed: true,
@@ -168,6 +160,7 @@ export function vue(stockage: Stockage, o: LigneCommande): contrat.Order {
     }),
     subtotalAriary: o.subtotal,
     shippingFeeAriary: o.shippingFee,
+    shippingDiscountAriary: o.shippingDiscount,
     referralDiscountAriary: o.discount,
     creditAriary: o.walletCreditUsed,
     totalAriary: o.total,
@@ -274,18 +267,14 @@ export async function creer(
 
     const [{ n }] = await tx.$queryRaw<[{ n: bigint }]>`
       SELECT nextval('sales_order_numero_seq') AS n`;
-    // V2-9 — la commission réduite d'une boutique marraine (première vente de sa filleule).
-    const taux = await fidelite.parrainage.tauxCommission(
-      tx,
-      saisie.shopId,
-      await tauxCommission(tx),
-      maintenant,
-    );
+    // RC-4, V2-9 — la commission figée, réduite pour une boutique marraine.
+    const taux = await fidelite.parrainage.tauxBoutique(tx, saisie.shopId, maintenant);
     const articles = await tx.article.findMany({
       where: { id: { in: groupe.lines.map((l) => l.articleId) } },
-      select: { id: true, universeKey: true },
+      select: { id: true, universeKey: true, promotionId: true },
     });
     const univers = new Map(articles.map((a) => [a.id, a.universeKey]));
+    const promotions = new Map(articles.map((a) => [a.id, a.promotionId]));
     const premiere = groupe.lines[0]!;
     // F3.14 — le direct de la réservation suit la commande (F11.7 en mesure le temps).
     const reservee = await tx.reservation.findUnique({
@@ -306,6 +295,8 @@ export async function creer(
         addressId: saisie.addressId,
         subtotal: groupe.subtotalAriary,
         shippingFee: groupe.delivery.amountAriary,
+        // V2-10 (F7.22) — la livraison offerte par la boutique, figée.
+        shippingDiscount: groupe.shippingDiscountAriary,
         // V2-9 — payés par JP ; CHECK total = sous-total + livraison − remise − bon.
         discount: avantages.remise,
         walletCreditUsed: credit,
@@ -321,6 +312,8 @@ export async function creer(
             quantity: l.reservation.quantity,
             unitPrice: l.unitPriceAriary,
             lineDiscount: avantages.remises.get(l.reservation.id) ?? 0,
+            // R-U7 — la promotion boutique qui a fait le prix figé, nommée sur la facture.
+            promotionId: promotions.get(l.articleId) ?? null,
             commissionPerMille: taux,
             paymentTermsMode: 'commission' as const,
           })),

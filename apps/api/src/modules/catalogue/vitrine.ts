@@ -247,11 +247,35 @@ export async function lire(
   maintenant: Date = new Date(),
 ): Promise<contrat.Storefront> {
   const s = await trouver(db, ref, SELECT_ENTETE);
-  const [header, premiere] = await Promise.all([
+  const [header, premiere, promotions] = await Promise.all([
     entete(db, s, maintenant),
     grille(db, stockage, s.id, undefined, taille),
+    promotionsEnCours(db, s.id, maintenant),
   ]);
-  return { header, articles: premiere };
+  return { header, articles: premiere, promotions };
+}
+
+/**
+ * V2-10 (F7.22) — les promotions boutique en cours, annoncées en tête de
+ * vitrine (« −20 % jusqu'au 12 décembre », « Livraison offerte dès … »).
+ * Lues ici : le module promotion dépend du catalogue, pas l'inverse.
+ */
+async function promotionsEnCours(
+  db: PrismaClient,
+  shopId: string,
+  maintenant: Date,
+): Promise<contrat.Storefront['promotions']> {
+  const lignes = await db.promotion.findMany({
+    where: {
+      shopId,
+      status: 'active',
+      startsAt: { lte: maintenant },
+      endsAt: { gt: maintenant },
+    },
+    orderBy: { endsAt: 'asc' },
+    select: { type: true, value: true, minOrderAriary: true, scope: true, endsAt: true },
+  });
+  return lignes.map((p) => ({ ...p, endsAt: p.endsAt.toISOString() }));
 }
 
 /** RV-4, D2 — la grille : en ligne seulement, par date de publication. */

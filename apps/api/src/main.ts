@@ -35,6 +35,7 @@ import { clientPapi } from './modules/paiement/papi.js';
 import { enregistrerRoutesPaiement } from './modules/paiement/routes.js';
 import { enregistrerRoutesNotification } from './modules/notification/routes.js';
 import { enregistrerRoutesFidelite } from './modules/fidelite/routes.js';
+import { enregistrerRoutesPromotion } from './modules/promotion/routes.js';
 import { enregistrerRoutesDirect } from './modules/direct/routes.js';
 import { enregistrerRoutesContenu } from './modules/contenu/routes.js';
 import { prestataireFactice } from './modules/direct/index.js';
@@ -199,6 +200,8 @@ const app = await creerServeur({
     enregistrerRoutesNotification(fastify, prisma, limiteur);
     // V2-3 — suivre une boutique.
     enregistrerRoutesFidelite(fastify, prisma, limiteur);
+    // V2-10 — les promotions boutique (F7.22).
+    enregistrerRoutesPromotion(fastify, prisma, limiteur);
     // V2-4a — le direct ; la vidéo factice tant que le prestataire n'est pas choisi (V2-4b).
     enregistrerRoutesDirect(fastify, prisma, limiteur, STOCKAGE, prestataireFactice);
     // V2-5 — le fil « Abonnements ».
