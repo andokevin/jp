@@ -17,6 +17,11 @@ import {
   useClientVitrine,
 } from '../../src/features/vitrine/index.js';
 import { share } from '@jp/contracts';
+import {
+  BandeauPalier,
+  LIBELLES_FIDELITE,
+  useMonPalier,
+} from '../../src/features/fidelite/index.js';
 import { FeuillePartage, LIBELLES_PARTAGE, usePartage } from '../../src/features/partage/index.js';
 import { baseApi } from '../../src/noyau/config.js';
 import { useEconomie } from '../../src/noyau/EconomieContexte.js';
@@ -32,6 +37,8 @@ export default function Vitrine() {
   const abonnement = useAbonnement({ base: BASE, language: langue, ref: String(ref) });
   const la = LIBELLES_ABONNEMENTS[ecran];
   const partage = usePartage({ base: BASE, language: langue });
+  // V2-11 (F7.19) — mon palier chez cette boutique, si je suis connectée.
+  const palier = useMonPalier({ base: BASE, language: langue, ref: String(ref) });
   return (
     <>
       <EcranVitrine
@@ -57,6 +64,11 @@ export default function Vitrine() {
         }
         surRetour={() => (router.canGoBack() ? router.back() : router.replace('/'))}
         abonnes={abonnement.etat?.followersCount ?? null}
+        palier={(nom) =>
+          palier ? (
+            <BandeauPalier l={LIBELLES_FIDELITE[ecran]} palier={palier} boutique={nom} />
+          ) : null
+        }
         suivre={(nom) =>
           abonnement.connecte === false ? (
             // Sans compte : l'appui mène à la connexion (F7.1).

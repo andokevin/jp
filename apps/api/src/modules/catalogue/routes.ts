@@ -22,6 +22,7 @@ import {
   dashboard as contratTableau,
   shipping as contratLivraison,
   follow as contratAbonnement,
+  loyalty as contratFidelite,
   question as contratQuestion,
   restock as contratRetour,
   share,
@@ -96,6 +97,19 @@ export const routes = [
     chemin: contratAbonnement.PATHS.abonnes,
     quoi: 'Les abonnées de ma boutique (F7.15)',
   },
+  { methode: 'GET', chemin: contratFidelite.PATHS.clientes, quoi: 'Mes clientes (F7.5)' },
+  {
+    methode: 'GET',
+    chemin: contratFidelite.PATHS.cliente(),
+    quoi: 'La fiche d’une cliente (F7.5)',
+  },
+  {
+    methode: 'PUT',
+    chemin: contratFidelite.PATHS.note(),
+    quoi: 'La note privée sur une cliente (F7.5)',
+  },
+  { methode: 'GET', chemin: contratFidelite.PATHS.paliers, quoi: 'Mes paliers (F7.6)' },
+  { methode: 'PUT', chemin: contratFidelite.PATHS.paliers, quoi: 'Régler mes paliers (F7.6)' },
   { methode: 'GET', chemin: contrat.PATHS.article, quoi: 'Un de mes articles (F1.1)' },
   { methode: 'PATCH', chemin: contrat.PATHS.article, quoi: 'Modifier un de mes articles (F1.1)' },
   {
@@ -569,6 +583,54 @@ export function enregistrerRoutesCatalogue(
     return reply
       .code(200)
       .send(await questions.moderer(db, stockage, shopId, idDe(req), parse.data));
+  });
+
+  // ── V2-11 — mes clientes et mes paliers (F7.5, F7.6, F7.18) ─────────────
+  // Les écritures sont des états cibles (la note, les paliers) : rejouer ne
+  // change rien, d'où aucune clé d'idempotence.
+
+  app.get(contratFidelite.PATHS.clientes, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    const parse = contratFidelite.CustomerListQuerySchema.safeParse(req.query);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return reply
+      .code(200)
+      .header('cache-control', 'private, no-store')
+      .send(await fidelite.rang.lister(db, shopId, parse.data));
+  });
+
+  app.get(contratFidelite.PATHS.cliente(), async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    return reply
+      .code(200)
+      .header('cache-control', 'private, no-store')
+      .send(await fidelite.rang.fiche(db, shopId, idDe(req)));
+  });
+
+  app.put(contratFidelite.PATHS.note(), async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    await exigerDebit(limiteur, `clientes:${identite.userId}`);
+    const parse = contratFidelite.CustomerNoteSetSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return reply.code(200).send(await fidelite.rang.fixerNote(db, shopId, idDe(req), parse.data));
+  });
+
+  app.get(contratFidelite.PATHS.paliers, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    return reply.code(200).send(await fidelite.rang.lirePaliers(db, shopId));
+  });
+
+  app.put(contratFidelite.PATHS.paliers, async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    await exigerDebit(limiteur, `paliers:${identite.userId}`);
+    const parse = contratFidelite.TiersSetSchema.safeParse(req.body);
+    if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+    return reply.code(200).send(await fidelite.rang.fixerPaliers(db, shopId, parse.data));
   });
 
   // ── V2-3 — les abonnées de la boutique (F7.15, R-Q3) ───────────────────

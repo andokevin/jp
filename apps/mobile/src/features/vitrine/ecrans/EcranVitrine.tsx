@@ -52,6 +52,8 @@ export function EcranVitrine(props: {
   readonly suivre?: (nomBoutique: string) => ReactNode;
   /** V2-3 — le compteur d'abonnées à jour d'un appui. */
   readonly abonnes?: number | null;
+  /** V2-11 (F7.19) — « Vous êtes cliente Or » (il lit la session à part). */
+  readonly palier?: (nomBoutique: string) => ReactNode;
 }) {
   const { l, client, refBoutique: ref } = props;
   const lp = LIBELLES_PROMOTION[props.langue];
@@ -145,6 +147,7 @@ export function EcranVitrine(props: {
       />
       {/* F1.19 (RC-1, RC-2) — entre l'en-tête et les onglets : la grille reste entière. */}
       <Rendezvous l={l} live={h.live} />
+      {props.palier ? props.palier(h.boutique.nom) : null}
       {/* V2-10 (F7.22) — « −20 % sur toute la boutique, jusqu'au 12 déc. » */}
       {v.promotions.length > 0 ? (
         <View style={styles.promotions} accessibilityRole="summary">

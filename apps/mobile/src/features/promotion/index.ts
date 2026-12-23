@@ -17,3 +17,4 @@ export {
   type ArticleChoisissable,
 } from './ecrans/EcranNouvellePromotion.js';
 export { dateCourte, libelleOffre, resteAvantLivraisonOfferte } from './vue.js';
+export { Puces } from './ecrans/Puces.js';

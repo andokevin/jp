@@ -6,6 +6,7 @@
  */
 import { abonnements } from './abonnements.js';
 import { parrainage } from './parrainage.js';
+import { rang } from './rang.js';
 
 export const service = {
   /**
@@ -29,5 +30,19 @@ export const service = {
     tauxBoutique: parrainage.tauxBoutique,
     surPayee: parrainage.surPayee,
     surConfirmee: parrainage.surConfirmee,
+  },
+  /**
+   * V2-11 (F7.18, F7.6, F7.5) — le rang client : à la confirmation, le
+   * balayage de nuit, « Mes clientes » et les paliers (routes `/boutique/*`
+   * du catalogue).
+   */
+  rang: {
+    surConfirmee: rang.surConfirmee,
+    balayer: rang.balayer,
+    lister: rang.lister,
+    fiche: rang.fiche,
+    fixerNote: rang.fixerNote,
+    lirePaliers: rang.lirePaliers,
+    fixerPaliers: rang.fixerPaliers,
   },
 } as const;

@@ -12,7 +12,7 @@ export function Puces<T extends string | number>(props: {
 }) {
   return (
     <View style={styles.bloc} accessibilityRole="radiogroup" accessibilityLabel={props.titre}>
-      <Text style={styles.titre}>{props.titre}</Text>
+      {props.titre ? <Text style={styles.titre}>{props.titre}</Text> : null}
       <View style={styles.rangee}>
         {props.choix.map((c) => {
           const actif = c.valeur === props.valeur;

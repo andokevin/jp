@@ -26,6 +26,7 @@ import {
 } from './jobs/alertes-stock.js';
 import { MOTIF_DELAIS, TACHE_DELAIS, traiterDelaisExpedition } from './jobs/delais-expedition.js';
 import { MOTIF_PURGE, TACHE_PURGE, traiterPurgeRetention } from './jobs/purge-retention.js';
+import { MOTIF_RANGS, TACHE_RANGS, traiterRangsClients } from './jobs/rang-client.js';
 import { PERIODE_PUSH_MS, TACHE_PUSH, traiterEnvoiPush } from './jobs/envoi-push.js';
 import { expoPush } from './modules/notification/index.js';
 import {
@@ -131,6 +132,14 @@ await file('purge-retention').upsertJobScheduler(
   TACHE_PURGE,
   { pattern: MOTIF_PURGE },
   { name: TACHE_PURGE, data: {} },
+);
+
+// V2-11 (F7.18, R-R10) — chaque nuit, le rang client : rattrapage, paliers échus, avertissements.
+travailleurs.push(travailleur('rang-client', traiterRangsClients(base), { concurrence: 1 }));
+await file('rang-client').upsertJobScheduler(
+  TACHE_RANGS,
+  { pattern: MOTIF_RANGS },
+  { name: TACHE_RANGS, data: {} },
 );
 
 // F4.10 (RB10) — le filet des paiements : seulement si Papi est configuré.
