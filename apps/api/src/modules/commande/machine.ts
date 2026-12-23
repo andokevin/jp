@@ -56,5 +56,9 @@ export async function changerStatut(
   // V2-9 (F7.12) — le parrainage se valide sur les faits : la première vente
   // d'une boutique invitée (payée), la première commande d'une amie (confirmée).
   if (vers === 'paid') await fidelite.parrainage.surPayee(tx, orderId, new Date());
-  if (vers === 'confirmed') await fidelite.parrainage.surConfirmee(tx, orderId, new Date());
+  if (vers === 'confirmed') {
+    await fidelite.parrainage.surConfirmee(tx, orderId, new Date());
+    // V2-11 (R-R2, R-R11) — le journal et le rang : seules les confirmées comptent.
+    await fidelite.rang.surConfirmee(tx, orderId, new Date());
+  }
 }
