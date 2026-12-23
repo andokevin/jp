@@ -280,13 +280,34 @@ Il faut une boutique B et au moins 6 acheteuses. « Confirmée » veut dire : pa
 | 17.14 | Désactiver (R-R4) | Désactiver les paliers | La liste reste, sans palier ; la vitrine n'affiche plus de palier |
 | 17.15 | Échéance (R-R10) | (base) Vieillir les achats d'une cliente à 11 mois, puis lancer la tâche de nuit | Notification « Votre palier … se termine » une seule fois ; après 12 mois, le palier baisse |
 
-## 18. Interface et confort
+## 18. Offres de palier et codes personnels (V2-12)
+
+Il faut la boutique B de la section 17 (5 clientes ou plus, paliers actifs), une cliente « Argent » (3 commandes confirmées), une cliente « Bronze », et un compte sans commande.
+
+| # | Fonctionnalité | Étapes | Résultat attendu |
+|---|---|---|---|
+| 18.1 | Offre de palier | B : Promotions → Nouvelle promotion → −20 %, « Pour : Clientes Argent et plus » → Lancer | « En cours · réservée aux clientes Argent et plus » ; dans Mes articles, les prix ne changent pas |
+| 18.2 | Prévenues (F7.24) | Regarder les notifications | La cliente Argent : « Réservé aux clientes Argent de … » ; la cliente Bronze : rien |
+| 18.3 | Fiche, éligible | Argent ouvre la fiche d'un article à 50 000 Ar | « Votre prix cliente Argent : 40 000 Ar » |
+| 18.4 | Fiche, grisée | Bronze, puis le compte sans commande, ouvrent la même fiche | « Clientes Argent : 40 000 Ar », grisé ; la vitrine dit « Réservée aux clientes Argent : −20 % » |
+| 18.5 | Panier et commande | Argent réserve l'article, ouvre le panier, commande | « Offre clientes Argent − 10 000 Ar » ; la commande affiche « Offre clientes fidèles − 10 000 » ; total 43 000 Ar (3 000 de livraison) |
+| 18.6 | Qui paie | (base) le grand livre après paiement | La boutique reçoit 43 000 − commission ; aucune ligne `remise_parrainage` |
+| 18.7 | Palier perdu (R-U5) | Argent met l'article au panier, B désactive les paliers, Argent commande | La commande passe, sans l'offre, au prix normal |
+| 18.8 | Pas pour la livraison | Nouvelle promotion → Livraison offerte avec un palier | Bouton éteint : « La livraison offerte vaut pour tout le monde » |
+| 18.9 | Envoyer un code (F7.9) | B : Mes clientes → une cliente → Envoyer un code, 5 000 Ar, 30 jours | « Code JC… envoyé » ; la cliente reçoit « … vous offre 5 000 Ar » avec le code |
+| 18.10 | Code en vitrine | La cliente ouvre la vitrine de B | « Votre code JC… : 5 000 Ar, jusqu'au … — déduit tout seul » |
+| 18.11 | Posé tout seul | La cliente commande chez B | « Votre code − 5 000 Ar » au panier et « Code personnel − 5 000 » sur la commande ; dans la fiche cliente : « Sur une commande à payer » |
+| 18.12 | Rendu (R-U6) | Elle annule cette commande avant de payer | Le code redevient « Disponible » et se pose sur la commande suivante |
+| 18.13 | Jamais gratuit | Code de 10 000 Ar sur une barrette à 3 000 Ar | Le code s'arrête à 2 900 Ar : 100 Ar restent à payer |
+| 18.14 | Seulement mes clientes | (API) envoyer un code à quelqu'un qui n'a jamais commandé chez B | Refusé (introuvable) |
+
+## 19. Interface et confort
 
 | # | Vérification | Résultat attendu |
 |---|---|---|
-| 18.1 | Tous les écrans, en malgache | Aucun texte coupé ni qui déborde |
-| 18.2 | Boutons et liens | Tous se touchent facilement au pouce (pas de cible minuscule) |
-| 18.3 | Lecteur d'écran (TalkBack) | Boutons, prix, prix barrés et états sont annoncés |
-| 18.4 | Réseau lent (3G) | Les écrans affichent « Chargement… », puis le contenu ; rien de bloqué |
+| 19.1 | Tous les écrans, en malgache | Aucun texte coupé ni qui déborde |
+| 19.2 | Boutons et liens | Tous se touchent facilement au pouce (pas de cible minuscule) |
+| 19.3 | Lecteur d'écran (TalkBack) | Boutons, prix, prix barrés et états sont annoncés |
+| 19.4 | Réseau lent (3G) | Les écrans affichent « Chargement… », puis le contenu ; rien de bloqué |
 
 Le détail des corrections d'interface faites par l'agent UI/UX est dans `docs/design/REVUE-UX-V2.md`.
