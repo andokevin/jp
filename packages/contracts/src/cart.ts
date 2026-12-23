@@ -60,7 +60,14 @@ export const CartGroupSchema = z.object({
   lines: z.array(CartLineSchema).min(1),
   subtotalAriary: montant,
   delivery: CartDeliverySchema,
-  /** Sous-total + frais ; `null` tant que les frais ne sont pas connus. */
+  /**
+   * V2-10 (F7.22) — la livraison offerte par la boutique : les frais entiers,
+   * ou 0 (pas de promotion, minimum pas atteint, frais inconnus).
+   */
+  shippingDiscountAriary: montant.default(0),
+  /** V2-10 — le minimum d'articles qui offre la livraison ; `null` : aucune offre en cours. */
+  freeShippingFromAriary: montant.nullable().default(null),
+  /** Sous-total + frais − livraison offerte ; `null` tant que les frais ne sont pas connus. */
   totalAriary: montant.nullable(),
   /** F5.9 (RD-2) — le délai de préparation de la boutique ; `null` : pas encore connu. */
   shippingDelay: ShippingDelaySchema.nullable(),
@@ -78,6 +85,8 @@ export const CartSchema = z.object({
   subtotalAriary: montant,
   /** La somme des frais ; `null` si une boutique n'a pas de frais connus. */
   deliveryAriary: montant.nullable(),
+  /** V2-10 — la somme des livraisons offertes. */
+  shippingDiscountAriary: montant.default(0),
   totalAriary: montant.nullable(),
   /** DP-11 — une confirmation de paiement par boutique, annoncée avant de payer. */
   payments: z.number().int().min(0),

@@ -51,6 +51,7 @@ export async function terminerEchues(
        SET price_ariary = original_price_ariary,
            original_price_ariary = NULL,
            promo_ends_at = NULL,
+           promotion_id = NULL,
            updated_at = now()
      WHERE promo_ends_at IS NOT NULL AND promo_ends_at <= ${maintenant}`;
 }

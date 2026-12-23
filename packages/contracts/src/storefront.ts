@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { CLOTHING_CONDITIONS, PhotoUploadedSchema, PromoSchema, universeKey } from './article.js';
 import { MeasurementsSchema } from './measure.js';
 import { pageSchema } from './common.js';
+import { ShopPromotionSchema } from './promotion.js';
 import { ShippingDelaySchema } from './shipping.js';
 import { ShopSummarySchema } from './shop.js';
 
@@ -79,6 +80,8 @@ export const StorefrontTilePageSchema = pageSchema(StorefrontTileSchema);
 export const StorefrontSchema = z.object({
   header: StorefrontHeaderSchema,
   articles: StorefrontTilePageSchema,
+  /** V2-10 (F7.22) — les promotions en cours, annoncées en tête de vitrine. */
+  promotions: z.array(ShopPromotionSchema).default([]),
 });
 export type Storefront = z.infer<typeof StorefrontSchema>;
 

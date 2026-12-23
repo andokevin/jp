@@ -1245,6 +1245,10 @@ model Article {
   /// `fin-promotions` remet alors le prix d'avant. Index partiel
   /// `article_fin_promo` (migration).
   promoEndsAt         DateTime? @map("promo_ends_at") @db.Timestamptz(6)
+  /// V2-10 (F7.22) — la promotion boutique qui a posé le prix barré ; `NULL`
+  /// pour une promotion d'article (F1.9). Index partiel `article_promotion`.
+  promotion           Promotion? @relation("prix_pose", fields: [promotionId], references: [id], onDelete: SetNull)
+  promotionId         String?    @map("promotion_id") @db.Uuid
 
   /// F1.7 (RE-1, D2) — `draft`, `online`, `hidden` seulement : `CHECK` refuse
   /// `sold_out`, calculé sur le disponible.
@@ -2176,8 +2180,10 @@ model Promotion {
   eventId String? @map("event_id") @db.Uuid
 
   type  PromotionType
-  /// `CHECK > 0`. Une remise de zéro n'est pas une remise.
+  /// `CHECK` : > 0, sauf la livraison offerte (0). Pour cent au plus 90.
   value Int
+  /// V2-10 — la livraison offerte dès ce montant d'articles ; `NULL` : sans minimum.
+  minOrderAriary Int? @map("min_order_ariary")
 
   scope      PromotionScope @default(shop)
   categoryId String?        @map("category_id") @db.Uuid
@@ -2205,6 +2211,8 @@ model Promotion {
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   articles       PromotionArticle[]
+  /// V2-10 — les articles dont elle porte aujourd'hui le prix barré.
+  articlesPrixPose Article[] @relation("prix_pose")
   beneficiaires  PromotionBeneficiary[]
   lignesRemisees OrderLine[]
 
