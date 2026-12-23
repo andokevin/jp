@@ -18,7 +18,7 @@ import type { storefront } from '@jp/contracts';
 import type { ScreenLanguage } from '@jp/identite';
 
 import { EtatErreur } from '../../../composants/etats.js';
-import { PALETTE, RAYONS } from '../../../composants/theme.js';
+import { ESPACE, PALETTE, RAYONS } from '../../../composants/theme.js';
 import type { ClientVitrine } from '../api.js';
 import {
   APropos,
@@ -32,6 +32,7 @@ import { Rendezvous } from '../composants/Rendezvous.js';
 import { OngletsVitrine } from '../composants/OngletsVitrine.js';
 import { VignetteArticle } from '../composants/VignetteArticle.js';
 import { useOnglet, useVitrine } from '../hooks/useVitrine.js';
+import { dateCourte, libelleOffre, LIBELLES_PROMOTION } from '../../promotion/index.js';
 import type { LibellesVitrine } from '../libelles.js';
 import { lienVitrine, type Onglet } from '../vue.js';
 
@@ -53,6 +54,7 @@ export function EcranVitrine(props: {
   readonly abonnes?: number | null;
 }) {
   const { l, client, refBoutique: ref } = props;
+  const lp = LIBELLES_PROMOTION[props.langue];
   const v = useVitrine(client, ref);
   const [onglet, setOnglet] = useState<Onglet>('articles');
   const liste = useRef<FlatList<storefront.StorefrontTile>>(null);
@@ -143,6 +145,18 @@ export function EcranVitrine(props: {
       />
       {/* F1.19 (RC-1, RC-2) — entre l'en-tête et les onglets : la grille reste entière. */}
       <Rendezvous l={l} live={h.live} />
+      {/* V2-10 (F7.22) — « −20 % sur toute la boutique, jusqu'au 12 déc. » */}
+      {v.promotions.length > 0 ? (
+        <View style={styles.promotions} accessibilityRole="summary">
+          {v.promotions.map((p, i) => (
+            <Text key={i} style={styles.promotion}>
+              {libelleOffre(lp, p)}
+              {p.type === 'free_shipping' ? '' : ` · ${lp.perimetres[p.scope]}`}
+              {` · ${lp.jusquau(dateCourte(lp, p.endsAt))}`}
+            </Text>
+          ))}
+        </View>
+      ) : null}
       <OngletsVitrine l={l} actif={onglet} surChoisir={choisir} />
     </View>
   );
@@ -284,6 +298,15 @@ function Retour(props: { readonly l: LibellesVitrine; readonly surRetour: () => 
 }
 
 const styles = StyleSheet.create({
+  promotions: {
+    marginHorizontal: ESPACE.m,
+    marginBottom: ESPACE.s,
+    padding: ESPACE.s,
+    gap: 2,
+    borderRadius: RAYONS.carte,
+    backgroundColor: PALETTE.fondBandeau,
+  },
+  promotion: { fontSize: 15, fontWeight: '700', color: PALETTE.action },
   page: { flex: 1, backgroundColor: PALETTE.fond },
   contenu: { paddingBottom: 24 },
   retour: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },

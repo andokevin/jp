@@ -56,6 +56,8 @@ export function EcranMesArticles(props: {
   readonly abonnees?: Entree;
   /** V2-6 (F1.20) — l'entrée « Questions des clientes ». */
   readonly questions?: Entree;
+  /** V2-10 (F7.22) — l'entrée « Promotions ». */
+  readonly promotions?: Entree;
   /** F3.9 — l'entrée « Commandes reçues » (libellé du domaine commande). */
   readonly commandes?: Entree;
   readonly surOuvrir: (id: string) => void;
@@ -81,6 +83,7 @@ export function EcranMesArticles(props: {
     { libelle: l.stock, surAppui: props.surStock },
     ...(props.abonnees ? [props.abonnees] : []),
     ...(props.questions ? [props.questions] : []),
+    ...(props.promotions ? [props.promotions] : []),
     ...(props.vitrine ? [{ libelle: l.argent, surAppui: props.vitrine.surArgent }] : []),
   ];
   const vitrine: readonly Raccourci[] = [
