@@ -11,6 +11,7 @@ import { erreurs } from '../../plateforme/erreurs.js';
 import { depuisCurseur, enPage } from '../../plateforme/pagination.js';
 import type { Stockage } from '../../plateforme/stockage.js';
 import { encaissementOuvert, resumeBoutique, SELECT_RESUME_BOUTIQUE } from '../identite/index.js';
+import { service as fidelite } from '../fidelite/index.js';
 import { mesuresDe } from './articles.js';
 import { ERREURS } from './erreurs.js';
 import { urlsPhoto } from './photos.js';
@@ -269,6 +270,8 @@ async function promotionsEnCours(
     where: {
       shopId,
       status: 'active',
+      // Les offres réservées (palier, code) ne s'annoncent pas ici : voir « mon palier ».
+      audience: 'everyone',
       startsAt: { lte: maintenant },
       endsAt: { gt: maintenant },
     },
@@ -427,6 +430,8 @@ export async function fiche(
   db: PrismaClient,
   stockage: Stockage,
   articleId: string,
+  /** V2-12 (F7.24) — la personne connectée, pour SON prix de palier ; `null` : anonyme. */
+  viewerId: string | null = null,
 ): Promise<contrat.ArticlePublic> {
   if (!estUuid(articleId)) throw erreurs.introuvable();
   const l = await db.article.findFirst({
@@ -517,6 +522,13 @@ export async function fiche(
     averageShippingDelayH: l.shop.averageShippingDelay,
     shippingDelay: shipping.delaiAnnonce(l.shop),
     listed,
+    tierOffer: await fidelite.offres.pourArticle(db, viewerId, {
+      id: l.id,
+      shopId: l.shopId,
+      categoryId: l.categoryId,
+      priceAriary: l.priceAriary,
+      originalPriceAriary: promoDe(l)?.originalPriceAriary ?? null,
+    }),
   };
 }
 

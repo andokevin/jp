@@ -113,6 +113,9 @@ interface LignePromotion {
   readonly status: 'draft' | contrat.PromotionStatus;
   readonly notify_followers: boolean;
   readonly notified_at: Date | null;
+  /** V2-12 — `everyone`, `loyalty_tier` (F7.24) ou `named_customers` (un code, F7.9). */
+  readonly audience: string;
+  readonly min_tier_id: string | null;
 }
 
 const perimetreDe = (p: LignePromotion): Perimetre => ({
@@ -125,7 +128,8 @@ const perimetreDe = (p: LignePromotion): Perimetre => ({
 
 /** Pose le prix de la promotion sur les articles qui le prennent. Rend leur nombre. */
 async function appliquer(tx: Tx, p: LignePromotion): Promise<number> {
-  if (p.type === 'free_shipping') return 0;
+  // Une offre réservée (palier, code) ne se pose jamais : son prix dépend de qui regarde.
+  if (p.type === 'free_shipping' || p.audience !== 'everyone') return 0;
   const n = nouveauPrix(p.type, p.value);
   return tx.$executeRaw`
     UPDATE article a
@@ -157,7 +161,7 @@ async function terminer(tx: Tx, id: string, vers: 'ended' | 'cancelled'): Promis
 async function verrouiller(tx: Tx, id: string): Promise<LignePromotion | null> {
   const [p] = await tx.$queryRaw<LignePromotion[]>`
     SELECT id, shop_id, type, value, min_order_ariary, scope, category_id, starts_at,
-           ends_at, status, notify_followers, notified_at
+           ends_at, status, notify_followers, notified_at, audience::text AS audience, min_tier_id
       FROM promotion WHERE id = ${id}::uuid FOR UPDATE`;
   return p ?? null;
 }
@@ -196,6 +200,13 @@ async function demarrer(
 /** F7.23 — après la transaction : un échec ici ne défait pas la promotion. */
 async function annoncer(db: PrismaClient, p: LignePromotion | null): Promise<void> {
   if (!p) return;
+  if (p.audience === 'loyalty_tier') {
+    // F7.24 — seules les clientes du palier (et des suivants), nommément.
+    await fidelite.offres
+      .prevenirOffre(db, p.id)
+      .catch((e: unknown) => console.warn('[promotion] clientes non prévenues', e));
+    return;
+  }
   await fidelite.abonnes
     .prevenirPromotion(db, p.shop_id, {
       id: p.id,
@@ -224,6 +235,14 @@ async function valider(
     const n = await db.article.count({ where: { id: { in: ids }, shopId, deletedAt: null } });
     if (n !== ids.length) throw erreurs.requeteInvalide({ articleIds: 'perimetre_incomplet' });
   }
+  if (s.minTierId) {
+    // F7.24 — un palier de MA boutique, fidélisation active.
+    const t = await db.loyaltyTier.findFirst({
+      where: { id: s.minTierId, shopId, shop: { loyaltyEnabled: true } },
+      select: { id: true },
+    });
+    if (!t) throw erreurs.requeteInvalide({ minTierId: 'palier_inconnu' });
+  }
 }
 
 /** La vue d'une promotion, avec ses résultats (F7.23). */
@@ -240,10 +259,11 @@ async function vue(db: Tx, p: LignePromotion): Promise<contrat.Promotion> {
     SELECT
       (SELECT count(*)::int FROM article WHERE promotion_id = ${p.id}::uuid) AS articles,
       (SELECT count(*)::int FROM notification
-        WHERE type = 'abonnement.promo' AND data->>'promotionId' = ${p.id}) AS notified,
+        WHERE type IN ('abonnement.promo', 'fidelite.offre')
+          AND data->>'promotionId' = ${p.id}) AS notified,
       (SELECT count(*)::int FROM notification
-        WHERE type = 'abonnement.promo' AND data->>'promotionId' = ${p.id}
-          AND read_at IS NOT NULL) AS opened,
+        WHERE type IN ('abonnement.promo', 'fidelite.offre')
+          AND data->>'promotionId' = ${p.id} AND read_at IS NOT NULL) AS opened,
       (SELECT count(DISTINCT l.order_id)::int FROM order_line l JOIN sales_order o ON o.id = l.order_id
         WHERE l.promotion_id = ${p.id}::uuid
           AND o.status NOT IN ('draft', 'awaiting_payment', 'cancelled', 'refunded')) AS orders,
@@ -262,6 +282,12 @@ async function vue(db: Tx, p: LignePromotion): Promise<contrat.Promotion> {
     endsAt: p.ends_at.toISOString(),
     status: p.status === 'draft' ? 'scheduled' : p.status,
     notifyFollowers: p.notify_followers,
+    minTier: p.min_tier_id
+      ? await db.loyaltyTier.findUnique({
+          where: { id: p.min_tier_id },
+          select: { id: true, name: true },
+        })
+      : null,
     articleCount: r?.articles ?? 0,
     results: {
       notified: r?.notified ?? 0,
@@ -276,7 +302,7 @@ async function lireUne(db: Tx, shopId: string, id: string): Promise<LignePromoti
   if (!estUuid(id)) throw erreurs.introuvable();
   const [p] = await db.$queryRaw<LignePromotion[]>`
     SELECT id, shop_id, type, value, min_order_ariary, scope, category_id, starts_at,
-           ends_at, status, notify_followers, notified_at
+           ends_at, status, notify_followers, notified_at, audience::text AS audience, min_tier_id
       FROM promotion WHERE id = ${id}::uuid AND shop_id = ${shopId}::uuid`;
   if (!p) throw erreurs.introuvable();
   return p;
@@ -308,8 +334,12 @@ export const promotions = {
         FROM follow f JOIN shop s ON s.user_id = f.followed_id
        WHERE s.id = ${shopId}::uuid AND f.type = 'shop' AND f.promo_notifications`;
     const taux = await fidelite.parrainage.tauxBoutique(db, shopId, maintenant);
+    // F7.24 — une offre de palier prévient les clientes éligibles, pas les abonnées.
+    const prevenues = s.minTierId
+      ? await fidelite.offres.eligibles(db, shopId, s.minTierId)
+      : (boutique?.followers ?? 0);
     const commun = {
-      followers: s.notifyFollowers ? (boutique?.followers ?? 0) : 0,
+      followers: s.notifyFollowers ? prevenues : 0,
       commissionPerMille: taux,
     };
     if (s.type === 'free_shipping') {
@@ -373,8 +403,13 @@ export const promotions = {
       // Le plafond se compte sous le verrou de la boutique : deux créations
       // simultanées ne passent pas à onze.
       await tx.$queryRaw`SELECT id FROM shop WHERE id = ${shopId}::uuid FOR UPDATE`;
+      // Les codes personnels (F7.9) ne comptent pas : ce sont des gestes, pas des promotions.
       const enCours = await tx.promotion.count({
-        where: { shopId, status: { in: ['scheduled', 'active'] } },
+        where: {
+          shopId,
+          status: { in: ['scheduled', 'active'] },
+          audience: { not: 'named_customers' },
+        },
       });
       if (enCours >= PROMOTIONS_MAX) throw ERREURS.PROMOTIONS_TROP();
       const p = await tx.promotion.create({
@@ -385,7 +420,8 @@ export const promotions = {
           minOrderAriary: s.type === 'free_shipping' ? s.minOrderAriary : null,
           scope: s.scope,
           categoryId: s.scope === 'category' ? s.categoryId : null,
-          audience: 'everyone',
+          audience: s.minTierId ? 'loyalty_tier' : 'everyone',
+          minTierId: s.minTierId,
           startsAt: debut,
           endsAt: new Date(s.endsAt),
           status: 'scheduled',
@@ -408,9 +444,9 @@ export const promotions = {
   async lister(db: PrismaClient, shopId: string): Promise<contrat.PromotionList> {
     const lignes = await db.$queryRaw<LignePromotion[]>`
       SELECT id, shop_id, type, value, min_order_ariary, scope, category_id, starts_at,
-             ends_at, status, notify_followers, notified_at
+             ends_at, status, notify_followers, notified_at, audience::text AS audience, min_tier_id
         FROM promotion
-       WHERE shop_id = ${shopId}::uuid AND status <> 'draft'
+       WHERE shop_id = ${shopId}::uuid AND status <> 'draft' AND audience <> 'named_customers'
        ORDER BY (status IN ('scheduled', 'active')) DESC, starts_at DESC
        LIMIT 30`;
     return { elements: await Promise.all(lignes.map((p) => vue(db, p))) };
@@ -456,7 +492,7 @@ export const promotions = {
     const aLancer = await db.$queryRaw<{ id: string; status: string }[]>`
       SELECT id, status::text FROM promotion
        WHERE (status = 'scheduled' AND starts_at <= ${maintenant})
-          OR (status = 'active' AND type <> 'free_shipping')`;
+          OR (status = 'active' AND type <> 'free_shipping' AND audience = 'everyone')`;
     let demarrees = 0;
     for (const p of aLancer) {
       const annonce = await demarrer(db, p.id, maintenant);
@@ -479,7 +515,7 @@ export const promotions = {
     const lignes = await db.$queryRaw<{ shop_id: string; minimum: number }[]>`
       SELECT shop_id, min(COALESCE(min_order_ariary, 0))::int AS minimum
         FROM promotion
-       WHERE shop_id = ANY(${[...shopIds]}::uuid[]) AND type = 'free_shipping'
+       WHERE shop_id = ANY(${[...shopIds]}::uuid[]) AND type = 'free_shipping' AND audience = 'everyone'
          AND status = 'active' AND starts_at <= ${maintenant} AND ends_at > ${maintenant}
        GROUP BY shop_id`;
     return new Map(lignes.map((l) => [l.shop_id, l.minimum]));

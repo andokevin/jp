@@ -18,6 +18,7 @@
 import { decodeCursor, encodeCursor, loyalty as contrat } from '@jp/contracts';
 import { date, translate, type Language } from '@jp/i18n';
 import { Prisma, type PrismaClient } from '../../genere/prisma/client.js';
+import { offres } from './offres.js';
 import { erreurs } from '../../plateforme/erreurs.js';
 import { estUuid } from '../../plateforme/uuid.js';
 
@@ -84,14 +85,14 @@ async function paliersDe(tx: Tx, shopId: string): Promise<readonly Palier[]> {
  * clientes au moins : sinon, aucun palier ne se montre (ni à elle, ni aux
  * clientes).
  */
-async function visible(tx: Tx, shopId: string): Promise<boolean> {
+export async function visible(tx: Tx, shopId: string): Promise<boolean> {
   const s = await tx.shop.findUnique({ where: { id: shopId }, select: { loyaltyEnabled: true } });
   if (!s?.loyaltyEnabled) return false;
   const n = await tx.customerRank.count({ where: { shopId } });
   return n >= contrat.CLIENTES_MIN;
 }
 
-async function langueDe(tx: Tx, userId: string): Promise<Language> {
+export async function langueDe(tx: Tx, userId: string): Promise<Language> {
   const u = await tx.user.findUnique({ where: { id: userId }, select: { language: true } });
   return (u?.language ?? 'mg') as Language;
 }
@@ -252,6 +253,19 @@ function versCliente(l: LigneCliente, montrerPalier: boolean): contrat.Customer 
     orders: l.order_count,
     lastOrderAt: l.last_order_at?.toISOString() ?? null,
   };
+}
+
+/**
+ * V2-12 (F7.24) — le rang du palier de la cliente chez la boutique, relu
+ * côté serveur (R-U5) ; 0 sans palier, ou si la boutique ne classe pas.
+ */
+export async function rangPalier(tx: Tx, shopId: string, userId: string | null): Promise<number> {
+  if (!userId || !(await visible(tx, shopId))) return 0;
+  const r = await tx.customerRank.findUnique({
+    where: { shopId_userId: { shopId, userId } },
+    select: { tier: { select: { rankOrder: true } } },
+  });
+  return r?.tier?.rankOrder ?? 0;
 }
 
 const SELECT_CLIENTE = Prisma.sql`
@@ -481,6 +495,8 @@ export const rang = {
       }),
     ]);
     return {
+      // V2-12 (F7.9) — les codes envoyés à cette cliente.
+      codes: await offres.codesDe(db, userId, shopId),
       customer: versCliente(l, montrer),
       orders: commandes.map((o) => ({
         id: o.id,
@@ -530,6 +546,10 @@ export const rang = {
       select: { id: true },
     });
     if (!s) throw erreurs.introuvable();
+    // V2-12 (F7.9) — mes codes encore utilisables : ils valent même sans paliers.
+    const codes = (await offres.codesDe(db, userId, s.id)).filter(
+      (c) => c.status === 'disponible' || c.status === 'reserve',
+    );
     const vide: contrat.MyTier = {
       visible: false,
       tier: null,
@@ -537,6 +557,8 @@ export const rang = {
       keptUntil: null,
       amountAriary: 0,
       orders: 0,
+      offers: [],
+      codes,
     };
     if (!(await visible(db, s.id))) return vide;
     const r = await db.customerRank.findUnique({
@@ -564,6 +586,9 @@ export const rang = {
       keptUntil: r?.tierKeptUntil?.toISOString() ?? null,
       amountAriary: montant,
       orders: commandes,
+      // V2-12 (F7.24) — les offres de palier : les miennes, et celles à gagner (grisées).
+      offers: await offres.pourVitrine(db, s.id, userId),
+      codes,
     };
   },
 };

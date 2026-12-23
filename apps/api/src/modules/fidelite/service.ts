@@ -6,6 +6,7 @@
  */
 import { abonnements } from './abonnements.js';
 import { parrainage } from './parrainage.js';
+import { offres } from './offres.js';
 import { rang } from './rang.js';
 
 export const service = {
@@ -44,5 +45,20 @@ export const service = {
     fixerNote: rang.fixerNote,
     lirePaliers: rang.lirePaliers,
     fixerPaliers: rang.fixerPaliers,
+  },
+  /**
+   * V2-12 (F7.24, F7.9) — les offres de palier (fiche, panier, commande,
+   * vitrine) et les codes personnels (commande, fiche cliente).
+   */
+  offres: {
+    pourLignes: offres.pourLignes,
+    pourArticle: offres.pourArticle,
+    pourVitrine: offres.pourVitrine,
+    codeLibre: offres.codeLibre,
+    poserCode: offres.poserCode,
+    codesDe: offres.codesDe,
+    envoyerCode: offres.envoyerCode,
+    prevenirOffre: offres.prevenirOffre,
+    eligibles: offres.eligibles,
   },
 } as const;
