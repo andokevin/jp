@@ -489,6 +489,8 @@ export const articles = {
           priceAriary: saisie.priceAriary,
           originalPriceAriary: origine,
           promoEndsAt: fin,
+          // V2-10 — la promotion de l'article prend la place de celle de la boutique.
+          promotionId: null,
         },
       });
       return lireLigne(tx, shopId, articleId);
@@ -513,6 +515,7 @@ export const articles = {
             priceAriary: actuel.original_price_ariary,
             originalPriceAriary: null,
             promoEndsAt: null,
+            promotionId: null,
           },
         });
       }

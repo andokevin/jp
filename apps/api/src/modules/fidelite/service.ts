@@ -15,6 +15,7 @@ export const service = {
   abonnes: {
     prevenir: abonnements.prevenir,
     prevenirDirect: abonnements.prevenirDirect,
+    prevenirPromotion: abonnements.prevenirPromotion,
     lister: abonnements.abonnes,
   },
   /**
@@ -25,6 +26,7 @@ export const service = {
     avantages: parrainage.avantages,
     poserBon: parrainage.poserBon,
     tauxCommission: parrainage.tauxCommission,
+    tauxBoutique: parrainage.tauxBoutique,
     surPayee: parrainage.surPayee,
     surConfirmee: parrainage.surConfirmee,
   },

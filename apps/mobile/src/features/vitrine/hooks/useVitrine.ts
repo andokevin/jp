@@ -48,6 +48,8 @@ export function useVitrine(client: ClientVitrine, ref: string) {
     etat: 'chargement',
   });
   const [tuiles, setTuiles] = useState<readonly storefront.StorefrontTile[]>([]);
+  /** V2-10 (F7.22) — les promotions boutique en cours, annoncées en tête. */
+  const [promotions, setPromotions] = useState<storefront.Storefront['promotions']>([]);
   const [suivant, setSuivant] = useState<string | null>(null);
   const [enSuite, setEnSuite] = useState(false);
   const [erreurSuite, setErreurSuite] = useState(false);
@@ -66,6 +68,7 @@ export function useVitrine(client: ClientVitrine, ref: string) {
         MEMOIRE.garder(ref, v);
         setLecture({ etat: 'pret', donnee: v.header, perimee: false });
         setTuiles(v.articles.elements);
+        setPromotions(v.promotions);
         setSuivant(v.articles.curseurSuivant);
       },
       (e: unknown) => {
@@ -75,6 +78,7 @@ export function useVitrine(client: ClientVitrine, ref: string) {
         if (ancienne) {
           setLecture({ etat: 'pret', donnee: ancienne.header, perimee: true });
           setTuiles(ancienne.articles.elements);
+          setPromotions(ancienne.promotions);
           // Pas de page suivante hors ligne : elle échouerait.
           setSuivant(null);
         } else {
@@ -116,6 +120,7 @@ export function useVitrine(client: ClientVitrine, ref: string) {
   return {
     lecture,
     tuiles,
+    promotions,
     aUneSuite: suivant !== null,
     enSuite,
     erreurSuite,

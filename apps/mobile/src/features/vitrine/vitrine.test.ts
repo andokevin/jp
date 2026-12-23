@@ -103,6 +103,7 @@ describe('F1.11 — mémoire et pages', () => {
   const v = (id: string, slug: string): storefront.Storefront => ({
     header: entete({ boutique: { id, nom: 'M', slug, logoUrl: null, verifiee: false } }),
     articles: { elements: [], curseurSuivant: null },
+    promotions: [],
   });
 
   it('hors ligne : retrouvée par l’identifiant comme par le slug ; bornée', () => {

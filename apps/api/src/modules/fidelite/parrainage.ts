@@ -368,6 +368,17 @@ export const parrainage = {
     return valide > 0 ? Math.floor((base * r.facteur) / 1000) : base;
   },
 
+  /**
+   * RC-4 — la commission figée sur une ligne : le taux par défaut
+   * (`taux_commission_defaut`), réduit si la boutique est marraine (ci-dessus).
+   * Partagée par la commande et l'aperçu d'une promotion (R-U10) : la boutique
+   * voit le net qu'elle touchera vraiment.
+   */
+  async tauxBoutique(tx: Tx, shopId: string, maintenant: Date): Promise<number> {
+    const base = await parametre(tx, 'taux_commission_defaut');
+    return parrainage.tauxCommission(tx as Prisma.TransactionClient, shopId, base, maintenant);
+  },
+
   /** Une commande vient d'être payée : la première vente d'une boutique invitée valide son parrainage. */
   async surPayee(tx: Prisma.TransactionClient, orderId: string, maintenant: Date) {
     const [o] = await tx.$queryRaw<{ vendeuse: string }[]>`

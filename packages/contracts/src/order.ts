@@ -178,11 +178,13 @@ export const OrderSchema = z.object({
   lines: z.array(OrderLineSchema),
   subtotalAriary: montant,
   shippingFeeAriary: montant,
+  /** V2-10 (F7.22) — la livraison offerte par la boutique. */
+  shippingDiscountAriary: montant.default(0),
   /** V2-9 (F7.12) — la réduction de parrainage (première commande), payée par JP. */
   referralDiscountAriary: montant.default(0),
   /** V2-9 — le bon de parrainage utilisé, payé par JP. */
   creditAriary: montant.default(0),
-  /** Ce qui est payé : sous-total + livraison − réduction − bon. */
+  /** Ce qui est payé : sous-total + livraison − livraison offerte − réduction − bon. */
   totalAriary: montant,
   addressId: z.uuid().nullable(),
   createdAt: z.iso.datetime({ offset: true }),

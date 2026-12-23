@@ -197,6 +197,9 @@ function Detail({
       <View style={styles.colonne}>
         <Rangee texte={l.sousTotal} valeur={montant(c.subtotalAriary)} />
         <Rangee texte={l.livraison} valeur={texteFrais(c.shippingFeeAriary, l)} />
+        {c.shippingDiscountAriary > 0 ? (
+          <Rangee texte={l.livraisonOfferte} valeur={`− ${montant(c.shippingDiscountAriary)}`} />
+        ) : null}
         {c.referralDiscountAriary > 0 ? (
           <Rangee texte={l.remiseParrainage} valeur={`− ${montant(c.referralDiscountAriary)}`} />
         ) : null}

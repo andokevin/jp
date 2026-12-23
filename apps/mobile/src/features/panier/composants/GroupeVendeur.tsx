@@ -15,6 +15,7 @@ import { DialogueConfirmation } from '../../../composants/dialogue.js';
 import { IconeCroix } from '../../../composants/icones.js';
 import { PALETTE, RAYONS } from '../../../composants/theme.js';
 import { MinuteurReservation, type LibellesAchat } from '../../achat/index.js';
+import { LIBELLES_PROMOTION, resteAvantLivraisonOfferte } from '../../promotion/index.js';
 import type { LibellesPanier } from '../libelles.js';
 import { montant, texteEstimation, texteLivraison } from '../panier-vue.js';
 
@@ -32,6 +33,8 @@ export function GroupeVendeur(props: {
 }) {
   const { l, groupe: g } = props;
   const livraison = texteLivraison(g.delivery, l);
+  const lp = LIBELLES_PROMOTION[props.langue ?? 'fr'];
+  const reste = resteAvantLivraisonOfferte(g);
   const estimation = texteEstimation(g, l);
   const [enCours, setEnCours] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
@@ -97,6 +100,17 @@ export function GroupeVendeur(props: {
           <Text style={[styles.gris, livraison.alerte && styles.alerte]}>{livraison.texte}</Text>
           <Text style={[styles.gris, livraison.alerte && styles.alerte]}>{livraison.montant}</Text>
         </View>
+        {/* V2-10 (F7.22, R-U8) — la livraison offerte, nommée ; ou ce qu'il manque. */}
+        {g.shippingDiscountAriary > 0 ? (
+          <View style={styles.rangee}>
+            <Text style={[styles.gris, styles.offert]}>{lp.livraisonOfferte}</Text>
+            <Text style={[styles.gris, styles.offert]}>
+              − {montant(g.shippingDiscountAriary)} Ar
+            </Text>
+          </View>
+        ) : reste !== null ? (
+          <Text style={[styles.gris, styles.offert]}>{lp.plusQue(montant(reste))}</Text>
+        ) : null}
         {estimation ? <Text style={styles.gris}>{estimation}</Text> : null}
         <View style={styles.rangee}>
           <Text style={styles.texte}>{l.totalBoutique}</Text>
@@ -213,6 +227,7 @@ function LignePanier(props: {
 }
 
 const styles = StyleSheet.create({
+  offert: { color: PALETTE.succes, fontWeight: '600' },
   carte: {
     gap: 12,
     padding: 16,

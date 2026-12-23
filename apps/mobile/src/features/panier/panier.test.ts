@@ -55,6 +55,8 @@ function panier(
       lines: g.lines,
       subtotalAriary: 10_000,
       delivery: g.delivery,
+      shippingDiscountAriary: 0,
+      freeShippingFromAriary: null,
       totalAriary: total,
       shippingDelay: null,
       deliveredBy: null,
@@ -62,6 +64,7 @@ function panier(
     lineCount: groupes.reduce((n, g) => n + g.lines.length, 0),
     subtotalAriary: 10_000,
     deliveryAriary: total === null ? null : 0,
+    shippingDiscountAriary: 0,
     totalAriary: total,
     payments: groupes.length,
   };
