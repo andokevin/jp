@@ -66,6 +66,7 @@ export const PROMOTION_PROBLEMS = [
   'debut_trop_loin',
   'duree_courte',
   'duree_longue',
+  'livraison_pour_toutes',
 ] as const;
 export type PromotionProblem = (typeof PROMOTION_PROBLEMS)[number];
 
@@ -87,6 +88,12 @@ export const PromotionCreateSchema = z
     notifyFollowers: z.boolean().default(true),
     /** R-U12 — la boutique a confirmé une remise de plus de 50 %. */
     confirmHighDiscount: z.boolean().default(false),
+    /**
+     * V2-12 (F7.24) — réservée aux clientes de ce palier et des suivants ;
+     * `null` : tout le monde. Une offre réservée n'est jamais posée sur
+     * l'article : son prix dépend de qui regarde.
+     */
+    minTierId: z.uuid().nullable().default(null),
   })
   .strict();
 export type PromotionCreate = z.infer<typeof PromotionCreateSchema>;
@@ -107,7 +114,8 @@ export function problemePromotion(
     | 'categoryId'
     | 'articleIds'
     | 'confirmHighDiscount'
-  >,
+  > &
+    Partial<Pick<PromotionCreate, 'minTierId'>>,
   maintenant: Date,
 ): PromotionProblem | null {
   if (p.type === 'percentage') {
@@ -117,6 +125,7 @@ export function problemePromotion(
   }
   if (p.type === 'amount' && p.value < PRICE_MIN_ARIARY) return 'valeur_faible';
   if (p.type === 'free_shipping' && p.scope !== 'shop') return 'livraison_toute_boutique';
+  if (p.type === 'free_shipping' && p.minTierId) return 'livraison_pour_toutes';
   if (p.scope === 'category' && !p.categoryId) return 'perimetre_incomplet';
   if (p.scope === 'selection' && p.articleIds.length === 0) return 'perimetre_incomplet';
   const grace = 5 * 60 * 1000;
@@ -170,6 +179,8 @@ export const PromotionSchema = z.object({
   endsAt: instant,
   status: z.enum(PROMOTION_STATUSES),
   notifyFollowers: z.boolean(),
+  /** V2-12 (F7.24) — réservée à ce palier et aux suivants ; `null` : tout le monde. */
+  minTier: z.object({ id: z.uuid(), name: z.string() }).nullable().default(null),
   /** Les articles portant aujourd'hui son prix barré (0 une fois finie). */
   articleCount: z.number().int().min(0),
   results: z.object({
