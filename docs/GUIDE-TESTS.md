@@ -258,13 +258,35 @@ Il faut une boutique B avec trois articles en ligne (50 000, 25 000 et 4 000 Ar)
 | 16.15 | Plafond | Lancer 11 promotions | La 11ᵉ est refusée : « Dix promotions au plus à la fois » |
 | 16.16 | Sélection | Nouvelle promotion → « une sélection » → cocher un article | Seul cet article change de prix |
 
-## 17. Interface et confort
+## 17. Rang client et paliers (V2-11)
+
+Il faut une boutique B et au moins 6 acheteuses. « Confirmée » veut dire : payée, expédiée, puis « J'ai reçu ».
+
+| # | Fonctionnalité | Étapes | Résultat attendu |
+|---|---|---|---|
+| 17.1 | Entrée | B : Mes articles → Mes clientes | La liste, et la phrase « Le rang compte les achats confirmés des 12 derniers mois… » |
+| 17.2 | Démarrage (R-R6) | Avec 1 à 4 clientes confirmées | Message « Les paliers s'activeront à partir de 5 clientes » ; aucune cliente n'a de palier ; pas de tri ni de filtre |
+| 17.3 | Confirmées seulement (R-R2) | Une acheteuse paie mais ne confirme pas | Elle n'apparaît pas dans la liste |
+| 17.4 | Classement | 5 clientes ou plus, dont une à 3 commandes | Elle est en tête, avec « Argent » ; les autres « Bronze » |
+| 17.5 | Montée annoncée | L'acheteuse confirme sa 3ᵉ commande | Notification « Cliente Argent chez … ! » |
+| 17.6 | Vitrine (F7.19) | L'acheteuse ouvre la vitrine de B | « Vous êtes cliente Argent chez … », « Encore 3 commande(s) ou 200 000 Ar pour devenir Or » |
+| 17.7 | Filtres | Mes clientes → « Meilleures du mois », un palier, « Inactives depuis 3 mois » | La liste suit le filtre |
+| 17.8 | Fiche | Toucher une cliente | Ses commandes chez B, ses tailles, ses articles préférés, « Garde son palier jusqu'au … » |
+| 17.9 | Note privée | Écrire une note → Enregistrer | « Note enregistrée » ; la cliente ne la voit nulle part |
+| 17.10 | Annulation | L'acheteuse annule une commande payée | Son score baisse de 20 points |
+| 17.11 | Par boutique (R-R1) | Elle achète aussi chez une boutique C | Chez B, rien de ce qu'elle dépense chez C ne compte |
+| 17.12 | Paliers (F7.6) | Mes clientes → Mes paliers → renommer « Or » en « Fidèle », seuil 4 commandes → Enregistrer | « Paliers enregistrés » ; les clientes sont reclassées tout de suite |
+| 17.13 | Ordre incohérent | Mettre 2 commandes à « Fidèle » (moins qu'Argent) | Bouton éteint : « Chaque palier doit demander plus que le précédent » |
+| 17.14 | Désactiver (R-R4) | Désactiver les paliers | La liste reste, sans palier ; la vitrine n'affiche plus de palier |
+| 17.15 | Échéance (R-R10) | (base) Vieillir les achats d'une cliente à 11 mois, puis lancer la tâche de nuit | Notification « Votre palier … se termine » une seule fois ; après 12 mois, le palier baisse |
+
+## 18. Interface et confort
 
 | # | Vérification | Résultat attendu |
 |---|---|---|
-| 17.1 | Tous les écrans, en malgache | Aucun texte coupé ni qui déborde |
-| 17.2 | Boutons et liens | Tous se touchent facilement au pouce (pas de cible minuscule) |
-| 17.3 | Lecteur d'écran (TalkBack) | Boutons, prix, prix barrés et états sont annoncés |
-| 17.4 | Réseau lent (3G) | Les écrans affichent « Chargement… », puis le contenu ; rien de bloqué |
+| 18.1 | Tous les écrans, en malgache | Aucun texte coupé ni qui déborde |
+| 18.2 | Boutons et liens | Tous se touchent facilement au pouce (pas de cible minuscule) |
+| 18.3 | Lecteur d'écran (TalkBack) | Boutons, prix, prix barrés et états sont annoncés |
+| 18.4 | Réseau lent (3G) | Les écrans affichent « Chargement… », puis le contenu ; rien de bloqué |
 
 Le détail des corrections d'interface faites par l'agent UI/UX est dans `docs/design/REVUE-UX-V2.md`.
