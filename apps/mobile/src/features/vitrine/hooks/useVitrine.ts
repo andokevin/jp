@@ -13,6 +13,8 @@ import type { Language } from '@jp/i18n';
 import { ApiRequestFailed, Offline } from '@jp/identite';
 
 import { useEconomie } from '../../../noyau/EconomieContexte.js';
+import { etatSession } from '../../../noyau/session.js';
+import { secret } from '../../../noyau/stockage.js';
 import { ClientVitrine } from '../api.js';
 import { ajouterPage, MEMOIRE, MEMOIRE_FICHES } from '../vue.js';
 
@@ -21,6 +23,30 @@ export function useClientVitrine(base: string, language: Language): ClientVitrin
   return useMemo(
     () => new ClientVitrine({ base, language, dataSaver }),
     [base, language, dataSaver],
+  );
+}
+
+/**
+ * V2-12 (F7.24) — le client de la FICHE : connectée, elle porte son prix de
+ * palier. La session est lue après le premier rendu ; le client change alors
+ * et la fiche se relit une fois, avec le jeton. Les autres écrans publics
+ * gardent `useClientVitrine` (aucun jeton, aucune seconde lecture).
+ */
+export function useClientFiche(base: string, language: Language): ClientVitrine {
+  const dataSaver = useEconomie().actif;
+  const [jeton, setJeton] = useState<string | null>(null);
+  useEffect(() => {
+    let vivant = true;
+    void etatSession(secret).then((s) => {
+      if (vivant && s.quoi === 'ouverte') setJeton(s.token);
+    });
+    return () => {
+      vivant = false;
+    };
+  }, []);
+  return useMemo(
+    () => new ClientVitrine({ base, language, dataSaver, jetonFiche: () => jeton }),
+    [base, language, dataSaver, jeton],
   );
 }
 

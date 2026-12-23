@@ -1,9 +1,10 @@
 /** « /boutique/promotion-nouvelle » — V2-10 (F7.22, R-U10) : lancer ou programmer une promotion. */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { router } from 'expo-router';
 import { screenLanguage } from '@jp/identite';
 
 import { useCatalogue } from '../../src/features/catalogue/index.js';
+import { ClientFidelite } from '../../src/features/fidelite/index.js';
 import {
   EcranNouvellePromotion,
   LIBELLES_PROMOTION,
@@ -29,6 +30,18 @@ function Vue(props: { readonly lireJeton: () => string | null }) {
   // La première page de mes articles, pour une sélection.
   const [articles, setArticles] = useState<readonly ArticleChoisissable[] | null>(null);
   const [horsLigne, setHorsLigne] = useState(false);
+  // V2-12 (F7.24) — mes paliers, si la fidélisation est active.
+  const fidelite = useMemo(
+    () => new ClientFidelite({ base: BASE, language: langue, token }),
+    [langue, token],
+  );
+  const [paliers, setPaliers] = useState<readonly { id: string; name: string }[]>([]);
+  useEffect(() => {
+    fidelite.paliers().then(
+      (t) => setPaliers(t.enabled ? t.tiers : []),
+      () => setPaliers([]),
+    );
+  }, [fidelite]);
   useEffect(() => {
     client.lister().then(
       (p) => setArticles(p.elements.filter((a) => a.status !== 'draft')),
@@ -41,6 +54,7 @@ function Vue(props: { readonly lireJeton: () => string | null }) {
       n={n}
       articles={articles}
       horsLigne={horsLigne}
+      paliers={paliers}
       surLancee={() => router.back()}
       surRetour={() => router.back()}
     />

@@ -31,7 +31,6 @@ export interface LibellesFidelite {
   readonly noteAide: string;
   readonly enregistrer: string;
   readonly enregistree: string;
-  readonly bientot: string;
   // ── Les paliers ──────────────────────────────────────────────────────
   readonly paliers: string;
   readonly activer: string;
@@ -52,6 +51,24 @@ export interface LibellesFidelite {
   readonly encore: (commandes: number | null, montant: string | null, palier: string) => string;
   readonly premierPalier: (palier: string, commandes: number | null) => string;
   readonly jusquau: (date: string) => string;
+  /** V2-12 (F7.24) — une offre de palier sur la vitrine : la mienne, ou à gagner. */
+  readonly offreMienne: (offre: string, palier: string) => string;
+  readonly offreAGagner: (offre: string, palier: string) => string;
+  readonly offre: {
+    readonly percentage: (v: number) => string;
+    readonly amount: (m: string) => string;
+  };
+  /** V2-12 (F7.9) — « Votre code JCAB23CD : 5 000 Ar, jusqu'au 12 janv. » */
+  readonly monCode: (code: string, montant: string, date: string) => string;
+  // ── La fiche cliente (F7.9) ──────────────────────────────────────────
+  readonly envoyerCode: string;
+  readonly montantCode: string;
+  readonly validite: string;
+  readonly jours: (n: number) => string;
+  readonly codeEnvoye: (code: string) => string;
+  readonly codes: string;
+  readonly statutsCode: Readonly<Record<'disponible' | 'reserve' | 'utilise' | 'expire', string>>;
+  readonly montantInvalide: string;
   readonly mois: readonly string[];
 }
 
@@ -85,7 +102,6 @@ export const LIBELLES_FIDELITE: Readonly<Record<ScreenLanguage, LibellesFidelite
     noteAide: 'Visible de vous seule. Jamais de la cliente.',
     enregistrer: 'Enregistrer la note',
     enregistree: 'Note enregistrée.',
-    bientot: 'Offrir une promotion ou envoyer un code : bientôt.',
     paliers: 'Mes paliers',
     activer: 'Paliers de fidélité',
     desactiveAide: 'Désactivés : la liste de vos clientes reste disponible, sans palier.',
@@ -108,6 +124,23 @@ export const LIBELLES_FIDELITE: Readonly<Record<ScreenLanguage, LibellesFidelite
       `Encore ${[c ? `${c} commande(s)` : null, m ? `${m} Ar` : null].filter(Boolean).join(' ou ')} pour devenir ${p}`,
     premierPalier: (p, c) => `Dès ${c ?? 1} commande confirmée, vous serez cliente ${p}`,
     jusquau: (d) => `jusqu’au ${d}`,
+    offreMienne: (o, p) => `Votre offre clientes ${p} : ${o}`,
+    offreAGagner: (o, p) => `Réservée aux clientes ${p} : ${o}`,
+    offre: { percentage: (v) => `−${v} %`, amount: (m) => `−${m} Ar par article` },
+    monCode: (c, m, d) => `Votre code ${c} : ${m} Ar, jusqu’au ${d} — déduit tout seul`,
+    envoyerCode: 'Envoyer un code',
+    montantCode: 'Montant offert (Ar)',
+    validite: 'Valable',
+    jours: (n) => `${n} jours`,
+    codeEnvoye: (c) => `Code ${c} envoyé.`,
+    codes: 'Codes envoyés',
+    statutsCode: {
+      disponible: 'Disponible',
+      reserve: 'Sur une commande à payer',
+      utilise: 'Utilisé',
+      expire: 'Expiré',
+    },
+    montantInvalide: 'Entre 500 et 200 000 Ar.',
     mois: [
       'janv.',
       'févr.',
@@ -155,7 +188,6 @@ export const LIBELLES_FIDELITE: Readonly<Record<ScreenLanguage, LibellesFidelite
     noteAide: 'Ianao irery no mahita azy. Tsy hitan’ny mpanjifa mihitsy.',
     enregistrer: 'Raketo',
     enregistree: 'Voaray ny fanamarihana.',
-    bientot: 'Hanome fihenam-bidy na kaody : tsy ho ela.',
     paliers: 'Ny sokajiko',
     activer: 'Sokajy fitokisana',
     desactiveAide: 'Raha atsahatra : mijanona ny lisitry ny mpanjifa, tsy misy sokajy.',
@@ -178,6 +210,23 @@ export const LIBELLES_FIDELITE: Readonly<Record<ScreenLanguage, LibellesFidelite
       `${[c ? `Kaomandy ${c}` : null, m ? `${m} Ar` : null].filter(Boolean).join(' na ')} sisa dia ho ${p}`,
     premierPalier: (p, c) => `Rehefa voamarina ny kaomandy ${c ?? 1}, ho mpanjifa ${p} ianao`,
     jusquau: (d) => `hatramin’ny ${d}`,
+    offreMienne: (o, p) => `Tolotrao mpanjifa ${p} : ${o}`,
+    offreAGagner: (o, p) => `Ho an’ny mpanjifa ${p} : ${o}`,
+    offre: { percentage: (v) => `−${v} %`, amount: (m) => `−${m} Ar isaky ny entana` },
+    monCode: (c, m, d) => `Kaodinao ${c} : ${m} Ar, hatramin’ny ${d} — esorina ho azy`,
+    envoyerCode: 'Handefa kaody',
+    montantCode: 'Vola omena (Ar)',
+    validite: 'Manan-kery',
+    jours: (n) => `${n} andro`,
+    codeEnvoye: (c) => `Lasa ny kaody ${c}.`,
+    codes: 'Kaody nalefa',
+    statutsCode: {
+      disponible: 'Azo ampiasaina',
+      reserve: 'Amin’ny kaomandy tsy voaloa',
+      utilise: 'Efa nampiasaina',
+      expire: 'Lany daty',
+    },
+    montantInvalide: 'Eo anelanelan’ny 500 sy 200 000 Ar.',
     mois: ['Jan', 'Feb', 'Mar', 'Apr', 'Mey', 'Jon', 'Jol', 'Aog', 'Sep', 'Okt', 'Nov', 'Des'],
   },
 };

@@ -28,7 +28,8 @@ export function useMonPalier(o: {
       jeton.current = s.token;
       try {
         const m = await client.monPalier(o.ref);
-        if (vivant) setPalier(m.visible ? m : null);
+        // Un code vaut même sans paliers (R-R6 ne concerne que le classement).
+        if (vivant) setPalier(m.visible || m.codes.length > 0 ? m : null);
       } catch {
         // Un palier non lu ne casse pas la vitrine.
       }

@@ -62,3 +62,15 @@ describe('problemePromotion', () => {
     expect(PATHS.arret('x')).toBe('/boutique/promotions/x/arret');
   });
 });
+
+describe('V2-12 (F7.24) — réservée à un palier', () => {
+  it('la livraison offerte vaut pour tout le monde', () => {
+    expect(
+      problemePromotion(
+        { ...base, type: 'free_shipping', value: 0, minTierId: crypto.randomUUID() },
+        maintenant,
+      ),
+    ).toBe('livraison_pour_toutes');
+    expect(problemePromotion({ ...base, minTierId: crypto.randomUUID() }, maintenant)).toBeNull();
+  });
+});

@@ -99,6 +99,9 @@ describe('le panier — ce qui manque pour la livraison offerte', () => {
     },
     shippingDiscountAriary: offerte,
     freeShippingFromAriary: des,
+    tierDiscountAriary: 0,
+    tierName: null,
+    codeDiscountAriary: 0,
     totalAriary: sousTotal + 3_000 - offerte,
     shippingDelay: null,
     deliveredBy: null,
@@ -116,5 +119,24 @@ describe('les deux langues', () => {
     expect(Object.keys(LIBELLES_PROMOTION.mg.problemes).sort()).toEqual(
       Object.keys(fr.problemes).sort(),
     );
+  });
+});
+
+describe('V2-12 (F7.24) — réservée à un palier', () => {
+  it('le palier part avec la saisie ; la livraison offerte reste pour toutes', () => {
+    const s = saisieDe({ ...FORMULAIRE_VIDE, valeur: '15', palier: 'p-or' }, maintenant);
+    expect(s.minTierId).toBe('p-or');
+    expect(saisieDe(FORMULAIRE_VIDE, maintenant).minTierId).toBeNull();
+    expect(
+      problemeDe(
+        fr,
+        {
+          ...FORMULAIRE_VIDE,
+          type: 'free_shipping',
+          palier: '0190f0f0-0000-7000-8000-000000000001',
+        },
+        maintenant,
+      ),
+    ).toBe(fr.problemes.livraison_pour_toutes);
   });
 });

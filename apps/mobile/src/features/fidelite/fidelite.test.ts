@@ -3,7 +3,15 @@ import { describe, expect, it } from 'vitest';
 import type { loyalty } from '@jp/contracts';
 
 import { LIBELLES_FIDELITE } from './libelles.js';
-import { dateCourte, problemeDe, texteProgression, versEnvoi, versSaisie } from './vue.js';
+import {
+  dateCourte,
+  montantCode,
+  problemeDe,
+  texteOffre,
+  texteProgression,
+  versEnvoi,
+  versSaisie,
+} from './vue.js';
 
 const fr = LIBELLES_FIDELITE.fr;
 const base: loyalty.MyTier = {
@@ -13,6 +21,8 @@ const base: loyalty.MyTier = {
   keptUntil: '2027-11-05T10:00:00Z',
   amountAriary: 60_000,
   orders: 2,
+  offers: [],
+  codes: [],
 };
 
 describe('F7.19 — la progression', () => {
@@ -91,5 +101,33 @@ describe('F7.6 — la saisie des paliers', () => {
 describe('les deux langues', () => {
   it('mêmes clés en malgache', () => {
     expect(Object.keys(LIBELLES_FIDELITE.mg).sort()).toEqual(Object.keys(fr).sort());
+  });
+});
+
+describe('V2-12 — offres de palier et codes', () => {
+  it('« Votre offre clientes Or : −15 % » ; grisée : « Réservée aux clientes VIP »', () => {
+    const o = {
+      type: 'percentage' as const,
+      value: 15,
+      scope: 'shop' as const,
+      tierName: 'Or',
+      tierRank: 3,
+      eligible: true,
+      endsAt: '2027-01-12T10:00:00Z',
+    };
+    expect(texteOffre(fr, o)).toBe('Votre offre clientes Or : −15 %');
+    expect(texteOffre(fr, { ...o, eligible: false, tierName: 'VIP' })).toBe(
+      'Réservée aux clientes VIP : −15 %',
+    );
+    expect(texteOffre(fr, { ...o, type: 'amount', value: 5_000 })).toMatch(
+      /^Votre offre clientes Or : −5.000 Ar par article$/,
+    );
+  });
+
+  it('le montant d’un code : entre 500 et 200 000 Ar', () => {
+    expect(montantCode('5 000')).toBe(5_000);
+    expect(montantCode('400')).toBeNull();
+    expect(montantCode('250000')).toBeNull();
+    expect(montantCode('abc')).toBeNull();
   });
 });

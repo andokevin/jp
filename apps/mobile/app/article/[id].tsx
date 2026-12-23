@@ -20,7 +20,7 @@ import {
 import {
   EcranFichePublique,
   LIBELLES_VITRINE,
-  useClientVitrine,
+  useClientFiche,
   useFiche,
 } from '../../src/features/vitrine/index.js';
 import { ariary, formatBare } from '@jp/money';
@@ -48,7 +48,8 @@ export default function FichePublique() {
   const params = useLocalSearchParams<{ id: string; variante?: string; quantite?: string }>();
   const id = String(params.id);
   const { langue } = useLangue();
-  const client = useClientVitrine(BASE, langue);
+  // V2-12 (F7.24) — la fiche porte mon prix de palier si je suis connectée.
+  const client = useClientFiche(BASE, langue);
   const fiche = useFiche(client, id);
   const ecran = screenLanguage(langue);
   const la = LIBELLES_ACHAT[ecran];

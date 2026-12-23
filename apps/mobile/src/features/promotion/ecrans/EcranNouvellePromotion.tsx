@@ -27,6 +27,8 @@ export function EcranNouvellePromotion(props: {
   /** Mes articles, pour une sélection ; `null` tant qu'ils se chargent. */
   readonly articles: readonly ArticleChoisissable[] | null;
   readonly horsLigne: boolean;
+  /** V2-12 (F7.24) — mes paliers (fidélisation active) ; vide : « tout le monde » seulement. */
+  readonly paliers?: readonly { readonly id: string; readonly name: string }[];
   readonly surLancee: () => void;
   readonly surRetour: () => void;
 }) {
@@ -131,8 +133,23 @@ export function EcranNouvellePromotion(props: {
             })}
           </View>
         ) : null}
+        {!livraison && props.paliers && props.paliers.length > 0 ? (
+          <Puces
+            titre={l.pour}
+            valeur={f.palier ?? 'tous'}
+            choix={[
+              { valeur: 'tous', libelle: l.toutLeMonde },
+              ...props.paliers.map((p) => ({ valeur: p.id, libelle: l.palierEtPlus(p.name) })),
+            ]}
+            surChoix={(v) => n.changer({ palier: v === 'tous' ? null : v })}
+          />
+        ) : null}
         <Interrupteur
-          libelle={l.prevenir(apercu?.followers ?? 0)}
+          libelle={
+            f.palier
+              ? l.prevenirClientes(apercu?.followers ?? 0)
+              : l.prevenir(apercu?.followers ?? 0)
+          }
           valeur={f.prevenir}
           surChange={(prevenir) => n.changer({ prevenir })}
         />

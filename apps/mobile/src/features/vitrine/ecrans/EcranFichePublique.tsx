@@ -9,6 +9,7 @@ import { FlatList, Image, Pressable, ScrollView, StyleSheet, Text, View } from '
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { article, type measure, type storefront } from '@jp/contracts';
 import type { ScreenLanguage } from '@jp/identite';
+import { ariary, formatBare } from '@jp/money';
 
 import { BadgeVerifie } from '../../../design/BadgeVerifie.js';
 import { BlocMesures } from '../composants/BlocMesures.js';
@@ -172,6 +173,14 @@ function Fiche(props: {
         {f.boutique.verifiee ? <BadgeVerifie taille="small" langue={props.langue} /> : null}
       </Pressable>
       <PrixArticle l={l} prix={f.priceAriary} promo={f.promo} grand />
+      {/* V2-12 (F7.24) — SON prix de palier ; sinon l'offre à gagner, grisée. */}
+      {f.tierOffer ? (
+        <Text style={f.tierOffer.eligible ? styles.prixPalier : styles.prixPalierGris}>
+          {(f.tierOffer.eligible ? l.votrePrixPalier : l.prixPalierReserve)
+            .replace('{palier}', f.tierOffer.tierName)
+            .replace('{prix}', formatBare(ariary(f.tierOffer.priceAriary)))}
+        </Text>
+      ) : null}
       {f.promo && finPromo(l, f.promo.endsAt) ? (
         <Text style={styles.finPromo}>{finPromo(l, f.promo.endsAt)}</Text>
       ) : null}
@@ -253,6 +262,8 @@ function Fiche(props: {
 }
 
 const styles = StyleSheet.create({
+  prixPalier: { fontSize: 16, fontWeight: '700', color: PALETTE.action },
+  prixPalierGris: { fontSize: 14, color: PALETTE.texteSecondaire },
   partage: { alignSelf: 'flex-start', minHeight: 48, justifyContent: 'center' },
   partageTexte: { fontSize: 15, fontWeight: '700', color: PALETTE.action },
   page: { flex: 1, backgroundColor: PALETTE.fond },

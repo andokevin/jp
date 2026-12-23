@@ -36,6 +36,8 @@ function commande(lines: order.OrderLine[]): order.Order {
     shippingFeeAriary: 3_000,
     totalAriary: 53_000,
     shippingDiscountAriary: 0,
+    tierDiscountAriary: 0,
+    codeDiscountAriary: 0,
     referralDiscountAriary: 0,
     creditAriary: 0,
     addressId: id(),

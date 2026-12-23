@@ -61,3 +61,18 @@ export function problemeDe(l: LibellesFidelite, s: loyalty.TiersSet): string | n
 
 /** L'onglet « Inactives » : trois mois sans commande. */
 export const INACTIVES_JOURS = 90;
+
+/** V2-12 (F7.24) — « Votre offre clientes Or : −15 % » ou « Réservée aux clientes VIP : … ». */
+export function texteOffre(l: LibellesFidelite, o: loyalty.TierOffer): string {
+  const offre =
+    o.type === 'percentage' ? l.offre.percentage(o.value) : l.offre.amount(montantAr(o.value));
+  return o.eligible ? l.offreMienne(offre, o.tierName) : l.offreAGagner(offre, o.tierName);
+}
+
+/** V2-12 (F7.9) — le montant saisi d'un code, ou `null` hors bornes. */
+export function montantCode(saisie: string): number | null {
+  const n = Number(saisie.replace(/[\s.]/g, ''));
+  return Number.isInteger(n) && n >= loyalty.CODE_MONTANT_MIN && n <= loyalty.CODE_MONTANT_MAX
+    ? n
+    : null;
+}

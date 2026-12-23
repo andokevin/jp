@@ -13,7 +13,12 @@ export class ClientFidelite {
     },
   ) {}
 
-  private async appeler(methode: string, chemin: string, json?: unknown): Promise<unknown> {
+  private async appeler(
+    methode: string,
+    chemin: string,
+    json?: unknown,
+    plus: Record<string, string> = {},
+  ): Promise<unknown> {
     const f = this.options.fetch ?? globalThis.fetch.bind(globalThis);
     const entetes: Record<string, string> = {
       [HEADERS.language]: this.options.language ?? DEFAULT_LANGUAGE,
@@ -21,6 +26,7 @@ export class ClientFidelite {
     const jeton = this.options.token();
     if (jeton) entetes['Authorization'] = `Bearer ${jeton}`;
     if (json !== undefined) entetes['Content-Type'] = 'application/json';
+    Object.assign(entetes, plus);
     let r: Response;
     try {
       r = await f(`${this.options.base}${chemin}`, {
@@ -62,6 +68,13 @@ export class ClientFidelite {
       note: string | null;
     };
     return r.note;
+  }
+
+  /** F7.9 — la clé d'idempotence est donnée par l'appelant : deux appuis, un code. */
+  async envoyerCode(id: string, s: loyalty.CodeSend, cle: string): Promise<loyalty.PersonalCode> {
+    return loyalty.PersonalCodeSchema.parse(
+      await this.appeler('POST', loyalty.PATHS.codes(id), s, { [HEADERS.idempotency]: cle }),
+    );
   }
 
   async paliers(): Promise<loyalty.Tiers> {

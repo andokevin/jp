@@ -23,6 +23,9 @@ export interface LibellesCommande {
   readonly offerte: string;
   /** V2-10 (F7.22) — la livraison offerte par la boutique. */
   readonly livraisonOfferte: string;
+  /** V2-12 (F7.24, F7.9) — payés par la boutique. */
+  readonly offrePalier: string;
+  readonly codePersonnel: string;
   /** V2-9 (F7.12) — payées par JP, retirées du total. */
   readonly remiseParrainage: string;
   readonly bonParrainage: string;
@@ -157,6 +160,8 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
     livraison: 'Livraison',
     offerte: 'Offerte',
     livraisonOfferte: 'Livraison offerte',
+    offrePalier: 'Offre clientes fidèles',
+    codePersonnel: 'Code personnel',
     remiseParrainage: 'Réduction parrainage',
     bonParrainage: 'Bon de parrainage',
     total: 'Total',
@@ -324,6 +329,8 @@ export const LIBELLES_COMMANDE: Readonly<Record<ScreenLanguage, LibellesCommande
     livraison: 'Fandefasana',
     offerte: 'Maimaim-poana',
     livraisonOfferte: 'Fandefasana maimaim-poana',
+    offrePalier: 'Tolotra mpanjifa mahatoky',
+    codePersonnel: 'Kaody manokana',
     remiseParrainage: 'Fihenam-bidy fanolorana',
     bonParrainage: 'Tapakila fanolorana',
     total: 'Totaliny',

@@ -111,6 +111,19 @@ export function GroupeVendeur(props: {
         ) : reste !== null ? (
           <Text style={[styles.gris, styles.offert]}>{lp.plusQue(montant(reste))}</Text>
         ) : null}
+        {/* V2-12 (F7.24, F7.9, R-U8) — l'offre de mon palier et mon code, nommés. */}
+        {g.tierDiscountAriary > 0 ? (
+          <View style={styles.rangee}>
+            <Text style={[styles.gris, styles.offert]}>{lp.offrePalier(g.tierName ?? '')}</Text>
+            <Text style={[styles.gris, styles.offert]}>− {montant(g.tierDiscountAriary)} Ar</Text>
+          </View>
+        ) : null}
+        {g.codeDiscountAriary > 0 ? (
+          <View style={styles.rangee}>
+            <Text style={[styles.gris, styles.offert]}>{lp.votreCode}</Text>
+            <Text style={[styles.gris, styles.offert]}>− {montant(g.codeDiscountAriary)} Ar</Text>
+          </View>
+        ) : null}
         {estimation ? <Text style={styles.gris}>{estimation}</Text> : null}
         <View style={styles.rangee}>
           <Text style={styles.texte}>{l.totalBoutique}</Text>

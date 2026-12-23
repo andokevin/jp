@@ -56,6 +56,9 @@ export interface LibellesVitrine {
   readonly photo: string;
   /** « Voir la boutique {boutique} » */
   readonly voirBoutique: string;
+  /** V2-12 (F7.24) — « Votre prix cliente Or : 40 000 Ar » ; grisé : réservé. */
+  readonly votrePrixPalier: string;
+  readonly prixPalierReserve: string;
   readonly suiteEchouee: string;
   // ── F1.18 — état et mesures (design §5) ────────────────────────────────
   /** « État : {etat} » */
@@ -129,6 +132,8 @@ export const LIBELLES_VITRINE: Readonly<Record<ScreenLanguage, LibellesVitrine>>
     surCinq: '{n} sur 5',
     photo: 'Photo {i} sur {n}',
     voirBoutique: 'Voir la boutique {boutique}',
+    votrePrixPalier: 'Votre prix cliente {palier} : {prix} Ar',
+    prixPalierReserve: 'Clientes {palier} : {prix} Ar',
     suiteEchouee: 'La suite n’a pas pu être chargée.',
     etat: 'État : {etat}',
     conditions: {
@@ -222,6 +227,8 @@ export const LIBELLES_VITRINE: Readonly<Record<ScreenLanguage, LibellesVitrine>>
     surCinq: '{n} amin’ny 5',
     photo: 'Sary {i} amin’ny {n}',
     voirBoutique: 'Jereo ny fivarotana {boutique}',
+    votrePrixPalier: 'Vidinao mpanjifa {palier} : {prix} Ar',
+    prixPalierReserve: 'Mpanjifa {palier} : {prix} Ar',
     suiteEchouee: 'Tsy tonga ny tohiny.',
     etat: 'Toetra : {etat}',
     conditions: {
