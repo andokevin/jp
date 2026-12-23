@@ -885,7 +885,8 @@ model Shop {
   declaredShippingDays Int?    @map("declared_shipping_days")
   /// **Dénormalisé** — abonnés au sens social, pas l'abonnement payant.
   followersCount       Int     @default(0) @map("followers_count")
-  loyaltyEnabled       Boolean @default(false) @map("loyalty_enabled")
+  /// V2-11 (R-R4) — la fidélisation (paliers) : active, désactivable.
+  loyaltyEnabled       Boolean @default(true) @map("loyalty_enabled")
 
   /// Suppression douce. `NULL` = vivante. Aucun `DELETE` n'est jamais émis :
   /// une boutique supprimée garde ses commandes, ses avis et ses litiges.
@@ -3256,6 +3257,12 @@ model CustomerRank {
   lastOrderAt        DateTime? @map("last_order_at") @db.Timestamptz(6)
   lostDisputesCount  Int       @default(0) @map("lost_disputes_count")
   cancellationsCount Int       @default(0) @map("cancellations_count")
+
+  /// V2-11 (R-R10) — le palier tient jusqu'à cette date sans nouvelle
+  /// commande (le plus vieil achat qui le soutient sort de la fenêtre).
+  tierKeptUntil DateTime? @map("tier_kept_until") @db.Timestamptz(6)
+  /// L'avertissement de perte, envoyé une fois par échéance.
+  tierWarnedAt  DateTime? @map("tier_warned_at") @db.Timestamptz(6)
 
   computedAt DateTime @default(now()) @map("computed_at") @db.Timestamptz(6)
 
