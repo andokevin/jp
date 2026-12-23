@@ -23,6 +23,7 @@ import { LIBELLES_ABONNEMENTS } from '../../src/features/abonnements/index.js';
 import { LIBELLES_DIRECT } from '../../src/features/direct/index.js';
 import { LIBELLES_QUESTIONS } from '../../src/features/questions/index.js';
 import { LIBELLES_PROMOTION } from '../../src/features/promotion/index.js';
+import { LIBELLES_FIDELITE } from '../../src/features/fidelite/index.js';
 import { lienVitrine } from '../../src/features/vitrine/index.js';
 
 export default function Boutique() {
@@ -118,6 +119,10 @@ function Liste({
       promotions={{
         libelle: LIBELLES_PROMOTION[langue].entree,
         surAppui: () => router.push('/boutique/promotions'),
+      }}
+      clientes={{
+        libelle: LIBELLES_FIDELITE[langue].entree,
+        surAppui: () => router.push('/boutique/clientes'),
       }}
       frais={{
         libelle: LIBELLES_FRAIS[langue].entree,
