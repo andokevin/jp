@@ -54,6 +54,7 @@ export function EcranPromotions(props: {
               <View style={styles.entete}>
                 <Text style={styles.offre}>
                   {libelleOffre(l, x)} · {l.perimetres[x.scope]}
+                  {x.minTier ? ` · ${l.reservee(x.minTier.name)}` : ''}
                 </Text>
                 <Text style={[styles.statut, x.status === 'active' && styles.vif]}>
                   {l.statuts[x.status]}

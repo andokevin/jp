@@ -20,6 +20,7 @@ import type { PrismaClient } from '../../genere/prisma/client.js';
 import type { Stockage } from '../../plateforme/stockage.js';
 import { service as catalogue } from '../catalogue/index.js';
 import { resumeBoutique, SELECT_RESUME_BOUTIQUE } from '../identite/index.js';
+import { service as fidelite } from '../fidelite/index.js';
 import { service as livraison } from '../livraison/index.js';
 import { service as promotion } from '../promotion/index.js';
 import { reservations } from '../stock/index.js';
@@ -40,6 +41,10 @@ export interface GroupeBrut {
    * d'articles (0 : sans minimum) ; `null` ou absent : aucune offre.
    */
   readonly livraisonOfferteDes?: number | null;
+  /** V2-12 (F7.24) — l'offre de mon palier sur ce groupe, et son nom. */
+  readonly palier?: { readonly montant: number; readonly nom: string | null } | null;
+  /** V2-12 (F7.9) — mon code personnel chez cette boutique (son montant plein). */
+  readonly code?: number;
 }
 
 /**
@@ -65,6 +70,9 @@ export function recapituler(
       g.delivery.status === 'livrable' && des !== null && sousTotal >= des
         ? g.delivery.amountAriary
         : 0;
+    // V2-12 — l'offre de palier, puis le code (jamais une commande gratuite : 100 Ar restent).
+    const palier = g.palier?.montant ?? 0;
+    const code = Math.max(0, Math.min(g.code ?? 0, sousTotal - palier - 100));
     return {
       shop: g.shop,
       lines,
@@ -72,11 +80,14 @@ export function recapituler(
       delivery: g.delivery,
       shippingDiscountAriary: offerte,
       freeShippingFromAriary: des,
+      tierDiscountAriary: palier,
+      tierName: palier > 0 ? (g.palier?.nom ?? null) : null,
+      codeDiscountAriary: code,
       shippingDelay: g.shippingDelay,
       deliveredBy: g.deliveredBy,
       totalAriary:
         g.delivery.status === 'livrable'
-          ? add(sousTotal, ariary(g.delivery.amountAriary - offerte))
+          ? add(ariary(sousTotal - palier - code), ariary(g.delivery.amountAriary - offerte))
           : null,
     };
   });
@@ -91,6 +102,8 @@ export function recapituler(
       )
     : null;
   const offertes = groups.reduce((n, g) => n + g.shippingDiscountAriary, 0);
+  // V2-12 — les offres de palier et les codes, déjà retirés de chaque groupe.
+  const remises = groups.reduce((n, g) => n + g.tierDiscountAriary + g.codeDiscountAriary, 0);
   return {
     addressId,
     groups,
@@ -98,7 +111,7 @@ export function recapituler(
     subtotalAriary: sousTotal,
     deliveryAriary: frais,
     shippingDiscountAriary: offertes,
-    totalAriary: frais === null ? null : add(sousTotal, ariary(frais - offertes)),
+    totalAriary: frais === null ? null : add(ariary(sousTotal - remises), ariary(frais - offertes)),
     payments: groups.length,
   };
 }
@@ -150,6 +163,7 @@ export async function lire(
           priceAriary: true,
           originalPriceAriary: true,
           promoEndsAt: true,
+          categoryId: true,
           photos: { select: { storageKey: true }, orderBy: { position: 'asc' }, take: 1 },
           shop: {
             select: {
@@ -164,6 +178,7 @@ export async function lire(
     },
   });
   const parId = new Map(variantes.map((v) => [v.id, v]));
+  const categories = new Map(variantes.map((v) => [v.article.id, v.article.categoryId]));
 
   // Une Map garde l'ordre d'insertion : les boutiques suivent leur plus
   // ancienne réservation, et les lignes le leur.
@@ -215,7 +230,30 @@ export async function lire(
         g.shippingDelay && delivery.status === 'livrable'
           ? shipping.livreVers(maintenant, g.shippingDelay.days, delivery.transitDays)
           : null;
-      return { ...g, delivery, deliveredBy, livraisonOfferteDes: offertes.get(g.shop.id) ?? null };
+      // V2-12 (F7.24, F7.9, R-U5) — l'offre de MON palier, relu maintenant, et mon code.
+      const palier = await fidelite.offres.pourLignes(
+        db,
+        userId,
+        g.shop.id,
+        g.lines.map((l) => ({
+          cle: l.reservation.id,
+          articleId: l.articleId,
+          categoryId: categories.get(l.articleId) ?? null,
+          quantite: l.reservation.quantity,
+          prixUnitaire: l.unitPriceAriary,
+          prixAvant: l.originalPriceAriary,
+        })),
+        maintenant,
+      );
+      const code = await fidelite.offres.codeLibre(db, userId, g.shop.id, [], maintenant);
+      return {
+        ...g,
+        delivery,
+        deliveredBy,
+        livraisonOfferteDes: offertes.get(g.shop.id) ?? null,
+        palier: palier.total > 0 ? { montant: palier.total, nom: palier.palier } : null,
+        code: code?.amount ?? 0,
+      };
     }),
   );
   return recapituler(groupes, addressId);

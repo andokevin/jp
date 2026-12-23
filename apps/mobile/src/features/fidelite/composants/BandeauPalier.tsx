@@ -4,7 +4,7 @@ import type { loyalty } from '@jp/contracts';
 
 import { ESPACE, PALETTE, RAYONS } from '../../../composants/theme.js';
 import type { LibellesFidelite } from '../libelles.js';
-import { dateCourte, texteProgression } from '../vue.js';
+import { dateCourte, montantAr, texteOffre, texteProgression } from '../vue.js';
 
 export function BandeauPalier(props: {
   readonly l: LibellesFidelite;
@@ -12,8 +12,8 @@ export function BandeauPalier(props: {
   readonly boutique: string;
 }) {
   const { l, palier: m } = props;
-  const progression = texteProgression(l, m);
-  if (!m.tier && !progression) return null;
+  const progression = m.visible ? texteProgression(l, m) : null;
+  if (!m.tier && !progression && m.offers.length === 0 && m.codes.length === 0) return null;
   return (
     <View style={styles.bandeau} accessibilityRole="summary">
       {m.tier ? <Text style={styles.fort}>{l.vousEtes(m.tier.name, props.boutique)}</Text> : null}
@@ -21,6 +21,18 @@ export function BandeauPalier(props: {
       {m.tier && m.keptUntil ? (
         <Text style={styles.gris}>{l.garde(dateCourte(l, m.keptUntil))}</Text>
       ) : null}
+      {/* V2-12 (F7.24) — mes offres en clair ; celles des paliers suivants grisées. */}
+      {m.offers.map((o, i) => (
+        <Text key={i} style={o.eligible ? styles.fort : styles.gris}>
+          {texteOffre(l, o)} · {l.jusquau(dateCourte(l, o.endsAt))}
+        </Text>
+      ))}
+      {/* V2-12 (F7.9) — mes codes, posés tout seuls sur la prochaine commande. */}
+      {m.codes.map((c) => (
+        <Text key={c.code} style={styles.texte}>
+          {l.monCode(c.code, montantAr(c.amountAriary), dateCourte(l, c.expiresAt))}
+        </Text>
+      ))}
     </View>
   );
 }

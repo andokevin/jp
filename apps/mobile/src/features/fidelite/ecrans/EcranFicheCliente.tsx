@@ -12,6 +12,7 @@ import { BoutonPrincipal, ChampTexte } from '../../../composants/champs.js';
 import { ESPACE, PALETTE } from '../../../composants/theme.js';
 import type { UseFicheCliente } from '../hooks/useFicheCliente.js';
 import type { LibellesFidelite } from '../libelles.js';
+import { Puces } from '../../promotion/index.js';
 import { dateCourte, montantAr } from '../vue.js';
 
 export function EcranFicheCliente(props: {
@@ -108,7 +109,48 @@ export function EcranFicheCliente(props: {
             />
             {f.enregistree ? <Text style={styles.vif}>{l.enregistree}</Text> : null}
           </View>
-          <Text style={styles.gris}>{l.bientot}</Text>
+          {/* V2-12 (F7.9) — un geste : un code à usage unique, posé tout seul. */}
+          <View style={styles.bloc}>
+            <Text style={styles.titre}>{l.envoyerCode}</Text>
+            <ChampTexte
+              label={l.montantCode}
+              valeur={f.code.montant}
+              exemple="5 000"
+              enErreur={!f.code.valide}
+              surSaisie={f.code.changerMontant}
+              keyboardType="number-pad"
+            />
+            {f.code.valide ? null : <Text style={styles.gris}>{l.montantInvalide}</Text>}
+            <Puces
+              titre={l.validite}
+              valeur={f.code.jours}
+              choix={([7, 30, 90] as const).map((j) => ({ valeur: j, libelle: l.jours(j) }))}
+              surChoix={f.code.changerJours}
+            />
+            <BoutonPrincipal
+              libelle={l.envoyerCode}
+              libelleAttente={l.envoi}
+              enCours={f.code.envoi}
+              actif={f.code.valide && !f.code.envoi}
+              surAppui={() => void f.code.envoyer()}
+            />
+            {f.code.envoye ? <Text style={styles.vif}>{l.codeEnvoye(f.code.envoye)}</Text> : null}
+          </View>
+          {e.fiche.codes.length > 0 ? (
+            <View style={styles.bloc}>
+              <Text style={styles.titre}>{l.codes}</Text>
+              {e.fiche.codes.map((c) => (
+                <View key={c.code} style={styles.ligne}>
+                  <Text style={styles.texte}>
+                    {c.code} · {montantAr(c.amountAriary)} Ar
+                  </Text>
+                  <Text style={styles.gris}>
+                    {l.statutsCode[c.status]} · {l.jusquau(dateCourte(l, c.expiresAt))}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
         </View>
       ) : null}
     </PageVerification>

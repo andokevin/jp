@@ -358,8 +358,10 @@ async function confirmer(
   // V2-9 (F7.12) — la réduction de parrainage et le bon sont payés par JP :
   // la boutique touche son dû sur le montant AVANT eux, et JP inscrit la
   // dépense au débit. Crédits − débits = montant encaissé, toujours.
+  // V2-12 — seule la part JP des remises (parrainage) ; l'offre de palier et
+  // le code sont payés par la boutique : ils ont déjà réduit ce qui est encaissé.
   const [avantages] = await tx.$queryRaw<{ remise: number; bon: number }[]>`
-    SELECT discount AS remise, wallet_credit_used AS bon FROM sales_order
+    SELECT discount - shop_discount AS remise, wallet_credit_used AS bon FROM sales_order
      WHERE id = ${t.orderId}::uuid`;
   const payeParJp = (avantages?.remise ?? 0) + (avantages?.bon ?? 0);
   const ecritures = [

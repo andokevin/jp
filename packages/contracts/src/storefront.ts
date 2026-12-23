@@ -174,6 +174,19 @@ export const ArticlePublicSchema = z.object({
   shippingDelay: ShippingDelaySchema.nullable(),
   /** `false` pour un article masqué : joignable par son lien, absent des listes (RE-5). */
   listed: z.boolean(),
+  /**
+   * V2-12 (F7.24) — la meilleure offre réservée à un palier sur cet article.
+   * `eligible` : la personne connectée y a droit, c'est SON prix ; sinon
+   * l'offre se montre grisée, avec ce qui manque. `null` : aucune.
+   */
+  tierOffer: z
+    .object({
+      priceAriary: z.number().int(),
+      tierName: z.string(),
+      eligible: z.boolean(),
+    })
+    .nullable()
+    .default(null),
 });
 export type ArticlePublic = z.infer<typeof ArticlePublicSchema>;
 

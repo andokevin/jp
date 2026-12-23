@@ -46,6 +46,7 @@ export const SELECT_COMMANDE = {
   subtotal: true,
   shippingFee: true,
   shippingDiscount: true,
+  shopDiscount: true,
   // V2-9 — la réduction de parrainage et le bon.
   discount: true,
   walletCreditUsed: true,
@@ -134,6 +135,21 @@ function frise(o: LigneCommande): contrat.TimelineStep[] {
   return etapes;
 }
 
+/** V2-12 — les remises d'une commande, par nature (R-U8 : nommées sur la facture). */
+function repartition(o: {
+  readonly discount: number;
+  readonly shopDiscount: number;
+  readonly lignes: readonly { readonly lineDiscount: number }[];
+}) {
+  const lignes = o.lignes.reduce((s, l) => s + l.lineDiscount, 0);
+  const code = Math.max(0, o.discount - lignes);
+  return {
+    referralDiscountAriary: o.discount - o.shopDiscount,
+    tierDiscountAriary: Math.max(0, o.shopDiscount - code),
+    codeDiscountAriary: code,
+  };
+}
+
 export function vue(stockage: Stockage, o: LigneCommande): contrat.Order {
   const premiere = o.lignes[0];
   if (!premiere) throw new Error(`commande sans ligne : ${o.id}`);
@@ -161,7 +177,9 @@ export function vue(stockage: Stockage, o: LigneCommande): contrat.Order {
     subtotalAriary: o.subtotal,
     shippingFeeAriary: o.shippingFee,
     shippingDiscountAriary: o.shippingDiscount,
-    referralDiscountAriary: o.discount,
+    // V2-12 — qui paie quoi : le code = remises − remises de lignes ; l'offre
+    // de palier = part boutique − code ; le parrainage = part JP.
+    ...repartition(o),
     creditAriary: o.walletCreditUsed,
     totalAriary: o.total,
     addressId: o.addressId,
@@ -236,23 +254,81 @@ export async function creer(
         lignes: { select: { reservationId: true } },
       },
     });
-    // V2-9 (F7.12) — la réduction de filleule (R-U7, par ligne) et le bon de
-    // marraine, s'ils sont à prendre. Ce que portent les commandes en attente
-    // de cette boutique (rendues ou remplacées ci-dessous) reste à prendre.
-    const avantages = await fidelite.parrainage.avantages(
+    // V2-12 (F7.24, R-U5) — l'offre de palier de chaque ligne, palier relu
+    // maintenant : perdu depuis le panier, elle saute sans faire échouer la
+    // commande. Payée par la boutique.
+    const lesArticles = await tx.article.findMany({
+      where: { id: { in: groupe.lines.map((l) => l.articleId) } },
+      select: { id: true, universeKey: true, promotionId: true, categoryId: true },
+    });
+    const categories = new Map(lesArticles.map((a) => [a.id, a.categoryId]));
+    const exclues = enAttente.map((o) => o.id);
+    const palier = await fidelite.offres.pourLignes(
       tx,
       userId,
-      enAttente.map((o) => o.id),
+      saisie.shopId,
       groupe.lines.map((l) => ({
         cle: l.reservation.id,
+        articleId: l.articleId,
+        categoryId: categories.get(l.articleId) ?? null,
         quantite: l.reservation.quantity,
         prixUnitaire: l.unitPriceAriary,
         prixAvant: l.originalPriceAriary,
       })),
       maintenant,
     );
+    // V2-9 (F7.12) — la réduction de filleule et le bon de marraine, s'ils sont
+    // à prendre. R-U7 : sur chaque ligne, le parrainage ne prend la place de
+    // l'offre de palier que s'il fait mieux — une seule remise par ligne. Ce
+    // que portent les commandes en attente de cette boutique (rendues ou
+    // remplacées ci-dessous) reste à prendre.
+    const avantages = await fidelite.parrainage.avantages(
+      tx,
+      userId,
+      exclues,
+      groupe.lines.map((l) => ({
+        cle: l.reservation.id,
+        quantite: l.reservation.quantity,
+        prixUnitaire: l.unitPriceAriary,
+        prixAvant: l.originalPriceAriary,
+        remisePalier: palier.remises.get(l.reservation.id)?.montant ?? 0,
+      })),
+      maintenant,
+    );
+    /** La remise retenue sur chaque ligne, et qui la paie. */
+    const retenues = new Map<
+      string,
+      { montant: number; promotionId: string | null; boutique: boolean }
+    >();
+    for (const l of groupe.lines) {
+      const cle = l.reservation.id;
+      const parrainage = avantages.remises.get(cle);
+      const offre = palier.remises.get(cle);
+      if (parrainage)
+        retenues.set(cle, { montant: parrainage, promotionId: null, boutique: false });
+      else if (offre)
+        retenues.set(cle, {
+          montant: offre.montant,
+          promotionId: offre.promotionId,
+          boutique: true,
+        });
+    }
+    const remisesBoutique = [...retenues.values()]
+      .filter((r) => r.boutique)
+      .reduce((s, r) => s + r.montant, 0);
     const credit = avantages.bon?.amount ?? 0;
-    const totalFinal = groupe.totalAriary - avantages.remise - credit;
+    // V2-12 (F7.9) — le code personnel, posé tout seul, après le bon : jamais
+    // une commande gratuite (100 Ar restent à payer).
+    const resteArticles = groupe.subtotalAriary - avantages.remise - remisesBoutique - credit;
+    const libre = await fidelite.offres.codeLibre(tx, userId, saisie.shopId, exclues, maintenant);
+    const code = libre ? Math.max(0, Math.min(libre.amount, resteArticles - 100)) : 0;
+    const remiseTotale = avantages.remise + remisesBoutique + code;
+    const totalFinal =
+      groupe.subtotalAriary +
+      groupe.delivery.amountAriary -
+      groupe.shippingDiscountAriary -
+      remiseTotale -
+      credit;
 
     for (const o of enAttente) {
       const siennes = o.lignes.map((l) => l.reservationId ?? '').sort();
@@ -269,10 +345,7 @@ export async function creer(
       SELECT nextval('sales_order_numero_seq') AS n`;
     // RC-4, V2-9 — la commission figée, réduite pour une boutique marraine.
     const taux = await fidelite.parrainage.tauxBoutique(tx, saisie.shopId, maintenant);
-    const articles = await tx.article.findMany({
-      where: { id: { in: groupe.lines.map((l) => l.articleId) } },
-      select: { id: true, universeKey: true, promotionId: true },
-    });
+    const articles = lesArticles;
     const univers = new Map(articles.map((a) => [a.id, a.universeKey]));
     const promotions = new Map(articles.map((a) => [a.id, a.promotionId]));
     const premiere = groupe.lines[0]!;
@@ -298,7 +371,10 @@ export async function creer(
         // V2-10 (F7.22) — la livraison offerte par la boutique, figée.
         shippingDiscount: groupe.shippingDiscountAriary,
         // V2-9 — payés par JP ; CHECK total = sous-total + livraison − remise − bon.
-        discount: avantages.remise,
+        // V2-9, V2-12 — remises d'articles (une par ligne) et code ; la part
+        // de la boutique (offre de palier, code) dit qui paie.
+        discount: remiseTotale,
+        shopDiscount: remisesBoutique + code,
         walletCreditUsed: credit,
         total: totalFinal,
         // F5.9 (RD-4) — la promesse vue avant d'acheter, figée.
@@ -311,9 +387,11 @@ export async function creer(
             reservationId: l.reservation.id,
             quantity: l.reservation.quantity,
             unitPrice: l.unitPriceAriary,
-            lineDiscount: avantages.remises.get(l.reservation.id) ?? 0,
+            lineDiscount: retenues.get(l.reservation.id)?.montant ?? 0,
             // R-U7 — la promotion boutique qui a fait le prix figé, nommée sur la facture.
-            promotionId: promotions.get(l.articleId) ?? null,
+            // L'offre de palier retenue, sinon la promotion boutique du prix figé.
+            promotionId:
+              retenues.get(l.reservation.id)?.promotionId ?? promotions.get(l.articleId) ?? null,
             commissionPerMille: taux,
             paymentTermsMode: 'commission' as const,
           })),
@@ -322,6 +400,9 @@ export async function creer(
       select: { id: true },
     });
     if (avantages.bon) await fidelite.parrainage.poserBon(tx, avantages.bon.id, cree.id);
+    if (libre && code > 0) {
+      await fidelite.offres.poserCode(tx, libre.promotionId, userId, cree.id, maintenant);
+    }
     return { id: cree.id, creee: true };
   }, OPTIONS_TX);
 

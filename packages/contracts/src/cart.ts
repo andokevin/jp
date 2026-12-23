@@ -67,7 +67,13 @@ export const CartGroupSchema = z.object({
   shippingDiscountAriary: montant.default(0),
   /** V2-10 — le minimum d'articles qui offre la livraison ; `null` : aucune offre en cours. */
   freeShippingFromAriary: montant.nullable().default(null),
-  /** Sous-total + frais − livraison offerte ; `null` tant que les frais ne sont pas connus. */
+  /** V2-12 (F7.24) — l'offre réservée à mon palier, payée par la boutique. */
+  tierDiscountAriary: montant.default(0),
+  /** Le nom du palier de cette offre (« Offre clientes Or ») ; `null` : aucune. */
+  tierName: z.string().nullable().default(null),
+  /** V2-12 (F7.9) — mon code personnel, posé tout seul. */
+  codeDiscountAriary: montant.default(0),
+  /** Sous-total + frais − livraison offerte − offre de palier − code ; `null` sans frais connus. */
   totalAriary: montant.nullable(),
   /** F5.9 (RD-2) — le délai de préparation de la boutique ; `null` : pas encore connu. */
   shippingDelay: ShippingDelaySchema.nullable(),

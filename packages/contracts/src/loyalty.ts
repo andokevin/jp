@@ -220,6 +220,8 @@ export const CustomerDetailSchema = z.object({
   note: z.string().nullable(),
   /** R-R10 — le palier tient jusqu'à… sans nouvelle commande ; `null` : aucun palier. */
   tierKeptUntil: instant.nullable(),
+  /** V2-12 (F7.9) — les codes envoyés à cette cliente, les plus récents d'abord. */
+  codes: z.array(z.lazy(() => PersonalCodeSchema)).default([]),
 });
 export type CustomerDetail = z.infer<typeof CustomerDetailSchema>;
 
@@ -244,11 +246,63 @@ export const MyTierSchema = z.object({
   keptUntil: instant.nullable(),
   amountAriary: z.number().int().min(0),
   orders: z.number().int().min(0),
+  /** V2-12 (F7.24) — les offres de palier en cours, les miennes et celles à gagner. */
+  offers: z.array(z.lazy(() => TierOfferSchema)).default([]),
+  /** V2-12 (F7.9) — mes codes chez cette boutique, encore utilisables. */
+  codes: z.array(z.lazy(() => PersonalCodeSchema)).default([]),
 });
 export type MyTier = z.infer<typeof MyTierSchema>;
 
+// ── V2-12 — les codes personnels (F7.9) et les offres de palier (F7.24) ───────
+
+/** `JC` puis six caractères sans ambiguïté (l'alphabet du parrainage) : se dicte. */
+export const CODE_PERSONNEL = /^JC[A-HJKMNP-Z2-9]{6}$/;
+export const CODE_MONTANT_MIN = 500;
+export const CODE_MONTANT_MAX = 200_000;
+export const CODE_JOURS_MIN = 7;
+export const CODE_JOURS_MAX = 90;
+
+/** `POST /boutique/clientes/:id/codes` — « Envoyer un code » depuis la fiche. */
+export const CodeSendSchema = z
+  .object({
+    amountAriary: z.number().int().min(CODE_MONTANT_MIN).max(CODE_MONTANT_MAX),
+    days: z.number().int().min(CODE_JOURS_MIN).max(CODE_JOURS_MAX).default(30),
+  })
+  .strict();
+export type CodeSend = z.infer<typeof CodeSendSchema>;
+
+export const CODE_STATUSES = ['disponible', 'reserve', 'utilise', 'expire'] as const;
+export type CodeStatus = (typeof CODE_STATUSES)[number];
+
+/**
+ * Un code personnel : nominatif, à usage unique (R-U6), posé TOUT SEUL sur
+ * la prochaine commande chez la boutique ; il revient si elle est annulée.
+ */
+export const PersonalCodeSchema = z.object({
+  code: z.string().regex(CODE_PERSONNEL),
+  amountAriary: z.number().int().min(1),
+  expiresAt: instant,
+  /** `reserve` : posé sur une commande pas encore payée. */
+  status: z.enum(CODE_STATUSES),
+});
+export type PersonalCode = z.infer<typeof PersonalCodeSchema>;
+
+/** Une offre réservée à un palier, telle que la vitrine l'annonce (visible, grisée si hors palier). */
+export const TierOfferSchema = z.object({
+  type: z.enum(['percentage', 'amount']),
+  value: z.number().int().min(1),
+  scope: z.enum(['shop', 'category', 'selection']),
+  tierName: z.string(),
+  tierRank: z.number().int().min(1),
+  /** La personne connectée y a droit maintenant. */
+  eligible: z.boolean(),
+  endsAt: instant,
+});
+export type TierOffer = z.infer<typeof TierOfferSchema>;
+
 export const PATHS = {
   clientes: '/boutique/clientes',
+  codes: (id = ':id') => `/boutique/clientes/${id}/codes`,
   cliente: (id = ':id') => `/boutique/clientes/${id}`,
   note: (id = ':id') => `/boutique/clientes/${id}/note`,
   paliers: '/boutique/paliers',

@@ -44,6 +44,12 @@ export interface LibellesPromotion {
   readonly perimetre: string;
   readonly choisirArticles: string;
   readonly prevenir: (n: number) => string;
+  /** V2-12 (F7.24) — la cible. */
+  readonly pour: string;
+  readonly toutLeMonde: string;
+  readonly palierEtPlus: (palier: string) => string;
+  readonly prevenirClientes: (n: number) => string;
+  readonly reservee: (palier: string) => string;
   readonly confirmerForte: string;
   /** R-U10 — « Robe 50 000 Ar → 40 000 Ar, commission 3 200 Ar : vous recevez 36 800 Ar. » */
   readonly net: (
@@ -66,6 +72,9 @@ export interface LibellesPromotion {
   readonly mois: readonly string[];
   // ── Panier, commande, vitrine ────────────────────────────────────────
   readonly livraisonOfferte: string;
+  /** V2-12 — au panier : « Offre clientes Or », « Votre code ». */
+  readonly offrePalier: (palier: string) => string;
+  readonly votreCode: string;
   readonly plusQue: (montant: string) => string;
   readonly jusquau: (date: string) => string;
 }
@@ -115,6 +124,11 @@ export const LIBELLES_PROMOTION: Readonly<Record<ScreenLanguage, LibellesPromoti
     perimetre: 'Sur',
     choisirArticles: 'Choisissez les articles',
     prevenir: (n) => `Prévenir mes ${n} abonnée(s)`,
+    pour: 'Pour',
+    toutLeMonde: 'Tout le monde',
+    palierEtPlus: (p) => `Clientes ${p} et plus`,
+    prevenirClientes: (n) => `Prévenir les ${n} cliente(s) concernée(s)`,
+    reservee: (p) => `réservée aux clientes ${p} et plus`,
     confirmerForte: 'Je confirme une remise de plus de 50 %',
     net: (n, a, p, c, v) => `${n} : ${a} Ar → ${p} Ar, commission ${c} Ar. Vous recevez ${v} Ar.`,
     concernes: (n) => `${n} article(s) concerné(s).`,
@@ -136,6 +150,7 @@ export const LIBELLES_PROMOTION: Readonly<Record<ScreenLanguage, LibellesPromoti
       debut_trop_loin: 'Programmez au plus 60 jours à l’avance.',
       duree_courte: 'Une heure au moins.',
       duree_longue: 'Trente jours au plus.',
+      livraison_pour_toutes: 'La livraison offerte vaut pour tout le monde.',
     },
     mois: [
       'janv.',
@@ -152,6 +167,8 @@ export const LIBELLES_PROMOTION: Readonly<Record<ScreenLanguage, LibellesPromoti
       'déc.',
     ],
     livraisonOfferte: 'Livraison offerte',
+    offrePalier: (p) => `Offre clientes ${p}`,
+    votreCode: 'Votre code',
     plusQue: (m) => `Plus que ${m} Ar pour la livraison offerte`,
     jusquau: (d) => `jusqu’au ${d}`,
   },
@@ -194,6 +211,11 @@ export const LIBELLES_PROMOTION: Readonly<Record<ScreenLanguage, LibellesPromoti
     perimetre: 'Amin’ny',
     choisirArticles: 'Fidio ny entana',
     prevenir: (n) => `Hampahafantatra ny mpanaraka ${n}`,
+    pour: 'Ho an’ny',
+    toutLeMonde: 'Ny rehetra',
+    palierEtPlus: (p) => `Mpanjifa ${p} sy ambony`,
+    prevenirClientes: (n) => `Hampahafantatra ny mpanjifa ${n} voakasika`,
+    reservee: (p) => `ho an’ny mpanjifa ${p} sy ambony ihany`,
     confirmerForte: 'Manamafy fihenana mihoatra ny 50 % aho',
     net: (n, a, p, c, v) => `${n} : ${a} Ar → ${p} Ar, komisiona ${c} Ar. Azonao ${v} Ar.`,
     concernes: (n) => `Entana ${n} voakasika.`,
@@ -214,9 +236,12 @@ export const LIBELLES_PROMOTION: Readonly<Record<ScreenLanguage, LibellesPromoti
       debut_trop_loin: '60 andro mialoha farafahabetsany.',
       duree_courte: 'Adiny iray farafahakeliny.',
       duree_longue: '30 andro farafahabetsany.',
+      livraison_pour_toutes: 'Ho an’ny rehetra ny fandefasana maimaim-poana.',
     },
     mois: ['Jan', 'Feb', 'Mar', 'Apr', 'Mey', 'Jon', 'Jol', 'Aog', 'Sep', 'Okt', 'Nov', 'Des'],
     livraisonOfferte: 'Fandefasana maimaim-poana',
+    offrePalier: (p) => `Tolotra mpanjifa ${p}`,
+    votreCode: 'Ny kaodinao',
     plusQue: (m) => `${m} Ar sisa dia maimaim-poana ny fandefasana`,
     jusquau: (d) => `hatramin’ny ${d}`,
   },

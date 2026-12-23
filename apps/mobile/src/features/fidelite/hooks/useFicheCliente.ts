@@ -1,10 +1,11 @@
 /** V2-11 (F7.5) — la fiche d'une cliente, et sa note privée. */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { loyalty } from '@jp/contracts';
 import type { Language } from '@jp/i18n';
 import { Offline } from '@jp/identite';
 
 import { ClientFidelite } from '../api.js';
+import { montantCode } from '../vue.js';
 
 export type EtatFiche =
   | { readonly etat: 'chargement' }
@@ -56,9 +57,49 @@ export function useFicheCliente(o: {
     }
   }, [client, o.id, note]);
 
+  // V2-12 (F7.9) — « Envoyer un code » : montant et validité, une clé par saisie.
+  const [montant, setMontant] = useState('5000');
+  const [jours, setJours] = useState<7 | 30 | 90>(30);
+  const [envoiCode, setEnvoiCode] = useState(false);
+  const [envoye, setEnvoye] = useState<string | null>(null);
+  const cle = useRef(crypto.randomUUID());
+  const envoyerCode = useCallback(async () => {
+    const n = montantCode(montant);
+    if (n === null) return;
+    setEnvoiCode(true);
+    setEnvoye(null);
+    try {
+      const c = await client.envoyerCode(o.id, { amountAriary: n, days: jours }, cle.current);
+      setEnvoye(c.code);
+      cle.current = crypto.randomUUID();
+      lire();
+    } catch {
+      setEnvoye(null);
+    } finally {
+      setEnvoiCode(false);
+    }
+  }, [client, o.id, montant, jours, lire]);
+
   return {
     etat,
     lire,
+    code: {
+      montant,
+      changerMontant: (t: string) => {
+        setMontant(t);
+        setEnvoye(null);
+        cle.current = crypto.randomUUID();
+      },
+      jours,
+      changerJours: (j: 7 | 30 | 90) => {
+        setJours(j);
+        cle.current = crypto.randomUUID();
+      },
+      valide: montantCode(montant) !== null,
+      envoi: envoiCode,
+      envoye,
+      envoyer: envoyerCode,
+    },
     note,
     changerNote: (t: string) => {
       setNote(t);

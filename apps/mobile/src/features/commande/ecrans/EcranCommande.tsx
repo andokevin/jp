@@ -200,6 +200,12 @@ function Detail({
         {c.shippingDiscountAriary > 0 ? (
           <Rangee texte={l.livraisonOfferte} valeur={`− ${montant(c.shippingDiscountAriary)}`} />
         ) : null}
+        {c.tierDiscountAriary > 0 ? (
+          <Rangee texte={l.offrePalier} valeur={`− ${montant(c.tierDiscountAriary)}`} />
+        ) : null}
+        {c.codeDiscountAriary > 0 ? (
+          <Rangee texte={l.codePersonnel} valeur={`− ${montant(c.codeDiscountAriary)}`} />
+        ) : null}
         {c.referralDiscountAriary > 0 ? (
           <Rangee texte={l.remiseParrainage} valeur={`− ${montant(c.referralDiscountAriary)}`} />
         ) : null}

@@ -22,6 +22,7 @@ export {
 } from './vue.js';
 export {
   useClientVitrine,
+  useClientFiche,
   useFiche,
   useOnglet,
   useVitrine,

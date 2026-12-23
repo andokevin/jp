@@ -2,6 +2,9 @@
  * F1.11 — le client de la vitrine publique (spec D1). **Sans compte** : aucun
  * jeton n'est envoyé, même si l'acheteuse est connectée — la vitrine est la
  * même pour tout le monde, et une réponse publique se met en cache.
+ *
+ * V2-12 (F7.24) — une exception, la fiche : connectée, elle porte SON prix
+ * de palier. Le jeton ne part qu'avec elle (`jetonFiche`).
  */
 import { storefront, type Page } from '@jp/contracts';
 import type { Language } from '@jp/i18n';
@@ -12,6 +15,8 @@ export interface OptionsVitrine {
   readonly language?: Language;
   readonly dataSaver?: boolean;
   readonly fetch?: typeof fetch;
+  /** V2-12 — le jeton de la session, pour la fiche seulement ; absent : anonyme. */
+  readonly jetonFiche?: () => string | null;
 }
 
 const requete = (curseur: string | undefined, taille?: number) => {
@@ -24,9 +29,11 @@ const requete = (curseur: string | undefined, taille?: number) => {
 
 export class ClientVitrine {
   private readonly appeler: ReturnType<typeof createCaller>;
+  private readonly appelerFiche: ReturnType<typeof createCaller>;
 
   constructor(o: OptionsVitrine) {
     this.appeler = createCaller({ ...o, token: () => null });
+    this.appelerFiche = createCaller({ ...o, token: o.jetonFiche ?? (() => null) });
   }
 
   async vitrine(ref: string): Promise<storefront.Storefront> {
@@ -55,7 +62,7 @@ export class ClientVitrine {
 
   async fiche(id: string): Promise<storefront.ArticlePublic> {
     return storefront.ArticlePublicSchema.parse(
-      await this.appeler('GET', storefront.PATHS.article(id)),
+      await this.appelerFiche('GET', storefront.PATHS.article(id)),
     );
   }
 }

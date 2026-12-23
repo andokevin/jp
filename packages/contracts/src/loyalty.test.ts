@@ -51,3 +51,18 @@ describe('la saisie', () => {
     expect(PATHS.monPalier()).toBe('/boutiques/:ref/mon-palier');
   });
 });
+
+describe('V2-12 (F7.9) — le code personnel', () => {
+  it('JC + six caractères sans ambiguïté ; montant et validité bornés', async () => {
+    const { CODE_PERSONNEL, CodeSendSchema } = await import('./loyalty.js');
+    expect(CODE_PERSONNEL.test('JCAB23CD')).toBe(true);
+    expect(CODE_PERSONNEL.test('JPAB23CD')).toBe(false);
+    expect(CODE_PERSONNEL.test('JCAB0CDE')).toBe(false);
+    expect(CodeSendSchema.parse({ amountAriary: 5_000 })).toEqual({
+      amountAriary: 5_000,
+      days: 30,
+    });
+    expect(CodeSendSchema.safeParse({ amountAriary: 499 }).success).toBe(false);
+    expect(CodeSendSchema.safeParse({ amountAriary: 5_000, days: 91 }).success).toBe(false);
+  });
+});

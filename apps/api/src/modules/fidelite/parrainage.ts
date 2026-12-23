@@ -115,15 +115,14 @@ async function remiseDisponible(
     select: { status: true },
   });
   if (p?.status !== 'pending') return false;
-  const prise = await db.salesOrder.count({
-    where: {
-      buyerId: userId,
-      discount: { gt: 0 },
-      status: { notIn: [...ANNULEES] },
-      ...(exclues.length ? { id: { notIn: [...exclues] } } : {}),
-    },
-  });
-  return prise === 0;
+  // V2-12 — seule la part payée par JP dit « réduction de parrainage prise » :
+  // une offre de palier ou un code (payés par la boutique) ne la consomment pas.
+  const [r] = await db.$queryRaw<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM sales_order
+     WHERE buyer_id = ${userId}::uuid AND discount - shop_discount > 0
+       AND status NOT IN ('cancelled', 'refunded')
+       AND NOT (id = ANY(${[...exclues, '00000000-0000-0000-0000-000000000000']}::uuid[]))`;
+  return (r?.n ?? 0) === 0;
 }
 
 /** Le plus ancien bon utilisable : non expiré, libre ou posé sur une commande annulée (ou à remplacer). */
@@ -154,6 +153,11 @@ export interface LignePourRemise {
   readonly prixUnitaire: number;
   /** Le prix d'avant une promotion en cours, s'il y en a une. */
   readonly prixAvant: number | null;
+  /**
+   * V2-12 (R-U7) — l'offre de palier de la ligne (payée par la boutique) :
+   * le parrainage ne la prend que s'il fait mieux. Une seule remise par ligne.
+   */
+  readonly remisePalier?: number;
 }
 
 export interface Avantages {
@@ -321,13 +325,15 @@ export const parrainage = {
         const reste = r.discountMaxAriary - remise;
         if (reste <= 0) break;
         const d = Math.min(remiseLigne(l, r.discountPercent), reste);
-        if (d > 0) {
+        if (d > 0 && d > (l.remisePalier ?? 0)) {
           remises.set(l.cle, d);
           remise += d;
         }
       }
     }
-    const sousTotal = lignes.reduce((s, l) => s + l.prixUnitaire * l.quantite, 0);
+    // Les offres de palier gardées (lignes où le parrainage ne fait pas mieux).
+    const palier = lignes.reduce((s, l) => s + (remises.has(l.cle) ? 0 : (l.remisePalier ?? 0)), 0);
+    const sousTotal = lignes.reduce((s, l) => s + l.prixUnitaire * l.quantite, 0) - palier;
     let bon: Avantages['bon'] = null;
     if (sousTotal - remise >= Math.max(r.voucherMinOrderAriary, 1)) {
       const b = await bonDisponible(tx, userId, exclues, maintenant);
@@ -415,9 +421,10 @@ export const parrainage = {
   async surConfirmee(tx: Prisma.TransactionClient, orderId: string, maintenant: Date) {
     const o = await tx.salesOrder.findUnique({
       where: { id: orderId },
-      select: { buyerId: true, discount: true },
+      select: { buyerId: true, discount: true, shopDiscount: true },
     });
-    if (!o || o.discount <= 0) return;
+    // V2-12 — la réduction de parrainage est la part payée par JP.
+    if (!o || o.discount - o.shopDiscount <= 0) return;
     const p = await tx.referral.updateManyAndReturn({
       where: { refereeId: o.buyerId, type: 'acheteuse', status: 'pending' },
       data: { status: 'validated', validatedAt: maintenant },

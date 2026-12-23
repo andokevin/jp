@@ -2398,8 +2398,12 @@ model SalesOrder {
   /// **Entiers en Ariary** (D6).
   subtotal         Int @map("subtotal")
   shippingFee      Int @default(0) @map("shipping_fee")
-  /// V2-9 (F7.12) — la réduction de parrainage : la somme des `line_discount` (R-U7). Payée par JP.
+  /// V2-9, V2-12 — les remises d'articles (`line_discount`, une par ligne,
+  /// R-U7 : parrainage ou offre de palier) plus le code personnel (F7.9).
   discount         Int @default(0)
+  /// V2-12 — la part de `discount` payée par la boutique (offre de palier,
+  /// code personnel) ; le reste (parrainage) est payé par JP. `CHECK` ≤ `discount`.
+  shopDiscount     Int @default(0) @map("shop_discount")
   shippingDiscount Int @default(0) @map("shipping_discount")
   /// V2-9 — le bon de parrainage utilisé (`voucher.used_order_id`). Payé par JP.
   walletCreditUsed Int @default(0) @map("wallet_credit_used")

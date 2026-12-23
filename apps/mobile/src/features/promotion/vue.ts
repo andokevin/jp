@@ -50,6 +50,8 @@ export interface Formulaire {
   readonly articleIds: readonly string[];
   readonly prevenir: boolean;
   readonly confirmeForte: boolean;
+  /** V2-12 (F7.24) — réservée à ce palier et aux suivants ; `null` : tout le monde. */
+  readonly palier: string | null;
 }
 
 export const FORMULAIRE_VIDE: Formulaire = {
@@ -62,6 +64,7 @@ export const FORMULAIRE_VIDE: Formulaire = {
   articleIds: [],
   prevenir: true,
   confirmeForte: false,
+  palier: null,
 };
 
 /** « Demain 8 h » à l'heure de Madagascar (UTC+3), en instant UTC. */
@@ -94,6 +97,7 @@ export function saisieDe(f: Formulaire, maintenant: Date): promotion.PromotionCr
     articleIds: !livraison && f.perimetre === 'selection' ? [...f.articleIds] : [],
     notifyFollowers: f.prevenir,
     confirmHighDiscount: f.confirmeForte,
+    minTierId: f.palier,
   };
 }
 

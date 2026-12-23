@@ -104,6 +104,11 @@ export const routes = [
     quoi: 'La fiche d’une cliente (F7.5)',
   },
   {
+    methode: 'POST',
+    chemin: contratFidelite.PATHS.codes(),
+    quoi: 'Envoyer un code à une cliente (F7.9)',
+  },
+  {
     methode: 'PUT',
     chemin: contratFidelite.PATHS.note(),
     quoi: 'La note privée sur une cliente (F7.5)',
@@ -618,6 +623,34 @@ export function enregistrerRoutesCatalogue(
     return reply.code(200).send(await fidelite.rang.fixerNote(db, shopId, idDe(req), parse.data));
   });
 
+  // V2-12 (F7.9) — un code personnel : un geste, protégé par une clé
+  // d'idempotence (deux appuis n'envoient pas deux codes).
+  app.post(contratFidelite.PATHS.codes(), async (req, reply) => {
+    const identite = exigerIdentite(req.identite);
+    const cle = lireCle(req);
+    const { id: shopId } = await boutique.exiger(db, identite.userId);
+    const r = await executerUneSeuleFois(
+      db,
+      {
+        cle,
+        methode: 'POST',
+        chemin: contratFidelite.PATHS.codes(idDe(req)),
+        corps: req.body ?? null,
+        utilisateurId: identite.userId,
+      },
+      async () => {
+        await exigerDebit(limiteur, `codes:${identite.userId}`);
+        const parse = contratFidelite.CodeSendSchema.safeParse(req.body);
+        if (!parse.success) throw erreurs.requeteInvalide(champsFautifs(parse.error.issues));
+        return {
+          status: 201,
+          corps: await fidelite.offres.envoyerCode(db, shopId, idDe(req), parse.data),
+        };
+      },
+    );
+    return reply.code(r.status).send(r.corps);
+  });
+
   app.get(contratFidelite.PATHS.paliers, async (req, reply) => {
     const identite = exigerIdentite(req.identite);
     const { id: shopId } = await boutique.exiger(db, identite.userId);
@@ -773,7 +806,11 @@ export function enregistrerRoutesCatalogue(
   app.get('/articles/:id', PUBLIQUE, async (req, reply) => {
     await lirePublic(req);
     const { id } = req.params as { id: string };
-    return publique(reply, await vitrine.fiche(db, stockage, id));
+    const viewer = req.identite?.userId ?? null;
+    const f = await vitrine.fiche(db, stockage, id, viewer);
+    // V2-12 (F7.24) — connectée, la fiche porte SON prix de palier : jamais en cache partagé.
+    if (viewer) return reply.code(200).header('cache-control', 'private, no-store').send(f);
+    return publique(reply, f);
   });
 
   // Lot B — la découverte : publique, même débit et même cache que la vitrine.

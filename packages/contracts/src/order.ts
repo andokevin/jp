@@ -180,6 +180,10 @@ export const OrderSchema = z.object({
   shippingFeeAriary: montant,
   /** V2-10 (F7.22) — la livraison offerte par la boutique. */
   shippingDiscountAriary: montant.default(0),
+  /** V2-12 (F7.24) — l'offre réservée à un palier, payée par la boutique. */
+  tierDiscountAriary: montant.default(0),
+  /** V2-12 (F7.9) — le code personnel de la boutique. */
+  codeDiscountAriary: montant.default(0),
   /** V2-9 (F7.12) — la réduction de parrainage (première commande), payée par JP. */
   referralDiscountAriary: montant.default(0),
   /** V2-9 — le bon de parrainage utilisé, payé par JP. */
